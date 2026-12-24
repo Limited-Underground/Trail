@@ -494,7 +494,7 @@ entry](PROGRESS_LOG.md#ot-0500-end-or-block-with-bluetooth-off-says-the-device-i
 Enter code now opens fresh instead of showing an earlier chat's result, and the keyboard's Done connects once the 6
 digits are in (I-417; host-tested in a topic, phone check pending; [progress
 entry](PROGRESS_LOG.md#ot-0497-enter-code-starts-fresh-and-done-connects-i-417)).
-A text to someone who is away or removed this phone now says "Not delivered yet" while the chat is asked to start
+A text to someone who is away or removed this phone now says "Failed sending. Retrying." while the chat is asked to start
 again (D-328; I-415 app side; firmware half and bench pending; [progress
 entry](PROGRESS_LOG.md#ot-0502-a-text-waiting-for-a-removed-contact-says-waiting-for-them-to-answer-i-415-app-side-d-328)).
 Request location now says "They have no location right now" when the other device answers without a fresh position

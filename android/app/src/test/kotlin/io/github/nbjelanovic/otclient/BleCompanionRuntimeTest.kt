@@ -4593,7 +4593,7 @@ class BleCompanionRuntimeTest {
     @Test
     fun aTextWrittenWhileThisPhonesDeviceIsOffGoesOnceWhenItIsBack() {
         // I-442 (2026-12-21 bench, A10 R7): board A off, phone A writes `r3`; Send was turned off. D-264: the phone
-        // keeps the text ("Not delivered yet. Trying again.") and it goes by itself, once, when board A is back.
+        // keeps the text ("Failed sending. Will retry.") and it goes by itself, once, when board A is back.
         val store = V1DirectChatStore()
         val f = ConfigurationFixture(profile = 5, withSessionOwner = true, directChat = { _, _ -> }, directStore = store)
         f.name(); f.clock()
@@ -4653,7 +4653,7 @@ class BleCompanionRuntimeTest {
         assertTrue(owner.submitDirectAction(V1DirectAction.Send(binding, "r3")), "kept, not turned away")
         val kept = chat().messages.last()
         assertEquals("r3", kept.text)
-        assertEquals("Not delivered yet. Trying again.", V1DirectChatRules.deliveryText(kept))
+        assertEquals("Failed sending. Will retry.", V1DirectChatRules.deliveryText(kept))
         assertNull(owner.state.directChat.noticeFor(binding))
         assertFalse("r3" in taken)
 

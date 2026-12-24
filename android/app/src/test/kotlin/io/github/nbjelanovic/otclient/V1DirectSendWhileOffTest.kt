@@ -16,7 +16,7 @@ import kotlin.test.assertTrue
 
 /**
  * I-442 (2026-12-21 bench, A10 R7): with phone A's own device off, Send was turned off, so `r3` could not be written.
- * D-264: the phone keeps the text, shows "Not delivered yet. Trying again." and sends it by itself, once, with its id,
+ * D-264: the phone keeps the text, shows "Failed sending. Will retry." and sends it by itself, once, with its id,
  * when the chat is back.
  */
 class V1DirectSendWhileOffTest {
@@ -33,7 +33,7 @@ class V1DirectSendWhileOffTest {
         val kept = model.messages(alice).single()
         assertTrue(kept.outgoing)
         assertEquals(CompanionDirectDelivery.FAILED, kept.delivery)
-        assertEquals("Not delivered yet. Trying again.", V1DirectChatRules.deliveryText(kept))
+        assertEquals("Failed sending. Will retry.", V1DirectChatRules.deliveryText(kept))
         assertFalse(model.pause(alice).paused, "a text that never left the phone says nothing about the other device")
 
         // About a minute later board A is back and lists the chat again (same keys).
@@ -45,7 +45,7 @@ class V1DirectSendWhileOffTest {
         model.onResult(CompanionDirectResult.Plain(CompanionDirectOperation.SEND, CompanionDirectStatus.OK))
         assertNull(model.resendDue(alice), "it goes once, not again at once")
         model.onResult(CompanionDirectResult.Delivery(0, 5uL, sent.text.messageId, CompanionDirectDelivery.DELIVERED))
-        assertEquals("Delivered to the device", V1DirectChatRules.deliveryText(model.messages(alice).single()))
+        assertEquals("Sending…", V1DirectChatRules.deliveryText(model.messages(alice).single()))
     }
 
     @Test

@@ -100,17 +100,16 @@ class V1EndRemoveBlockTest {
         assertNull(h.session.state().people.again)
         assertFalse(h.session.state().chats.single().pause.paused)
         h.answer(plainOf(CompanionDirectOperation.AGAIN))
-        // D-328 (I-415, I-525): asked and not answered (they are away, or removed this phone): the text is not delivered
-        // yet, not "Sent to your device" and not waiting for an answer from someone who never got it.
+        // D-328, D-406: asked and not answered (they are away, or removed this phone): the text is being retried. One on
+        // the other device already is still on its way to their phone.
         val asked = h.session.state().chats.single()
         assertTrue(asked.awaitingAccept)
         val waiting = asked.messages.single()
-        assertEquals("Not delivered yet", V1DirectChatRules.deliveryText(waiting, asked.awaitingAccept))
-        // One the other device may have is never said to be undelivered; one it has keeps its own words.
-        assertEquals("Delivery not confirmed", V1DirectChatRules.deliveryText(
-            waiting.copy(delivery = CompanionDirectDelivery.UNCONFIRMED), awaitingAccept = true))
-        assertEquals("Delivered to the device", V1DirectChatRules.deliveryText(
-            waiting.copy(delivery = CompanionDirectDelivery.DELIVERED), awaitingAccept = true))
+        for (phase in listOf(CompanionDirectDelivery.QUEUED, CompanionDirectDelivery.FAILED, CompanionDirectDelivery.UNCONFIRMED))
+            assertEquals("Failed sending. Retrying.",
+                V1DirectChatRules.deliveryText(waiting.copy(delivery = phase), asked.awaitingAccept), "$phase")
+        assertEquals("Sending…", V1DirectChatRules.deliveryText(
+            waiting.copy(delivery = CompanionDirectDelivery.DELIVERED), asked.awaitingAccept))
         h.pollFor<CompanionDirectCommand.ReadStart>(20); h.answer(startAsker())
         h.stillSilent()
         assertTrue(h.session.poll())
