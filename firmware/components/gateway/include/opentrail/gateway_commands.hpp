@@ -201,6 +201,9 @@ public:
     };
     // True when everything was read and every event taken.
     [[nodiscard]] bool look(GroupPort& port, Sink& sink);
+    // I-522: the member's roster name as last read, empty when it has none or
+    // the roster was not read.
+    [[nodiscard]] std::string_view name_of(std::uint64_t group, const MemberKey& member) const;
 
 private:
     struct Known {

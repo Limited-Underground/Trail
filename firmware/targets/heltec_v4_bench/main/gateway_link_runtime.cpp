@@ -44,6 +44,9 @@ constexpr std::uint64_t kPositionScanMs = 5000, kPositionRepeatMs = 60000;
 constexpr std::size_t kReceiveBytes = 1024;
 constexpr std::size_t kFrameBytes = gw::kResultBytes + 14;
 constexpr std::uint64_t kRosterRetryMs = 5000;
+// How long a text or position of a member without a known name waits for a
+// roster that is still to be read: two retries. Then it goes with the ID form.
+constexpr std::uint64_t kNameWaitMs = 12000;
 
 std::atomic<bool> g_have_ip{false};
 std::atomic<bool> g_welcomed{false};
@@ -331,23 +334,43 @@ struct Sent {
 };
 std::array<Sent, 16> g_positions{};
 
-void offer_texts(companion::GroupMemberMessenger& messenger) {
+// A roster changed (set from inside the group owner's call), or not yet read.
+bool g_rosters_changed = true;
+std::uint64_t g_rosters_at = 0;
+// Since when a roster is to be read; 0: none is.
+std::uint64_t g_rosters_since = 0;
+
+// I-522: the member's name in this group's roster, as the People page shows it,
+// or the ID form when it has none. 0: its roster is still to be read; wait.
+std::size_t shown_name(std::uint64_t group, const gw::MemberKey& member, std::uint64_t now,
+                       std::array<char, gw::kNameBytes>& out) {
+    const auto name = g_commands->watch.name_of(group, member);
+    if (!name.empty() && name.size() <= out.size()) {
+        std::copy(name.begin(), name.end(), out.begin());
+        return name.size();
+    }
+    if (g_rosters_changed && now - g_rosters_since < kNameWaitMs) return 0;
+    return gw::member_name(member, out.data(), out.size());
+}
+
+void offer_texts(companion::GroupMemberMessenger& messenger, std::uint64_t now) {
     // Texts the server acknowledged leave the board's kept texts (in the
     // phone's place): every text below the lowest still waiting.
     const auto lowest = g_outbox->lowest_text_serial();
     messenger.collect_inbound(lowest ? *lowest - 1 : g_last_serial);
     companion::GroupMemberMessenger::Inbound in{};
     while (!g_outbox->full() && messenger.next_inbound(g_last_serial, in)) {
-        g_last_serial = in.serial;
         gw::MemberKey member{};
         std::copy_n(in.sender.begin(), member.size(), member.begin());
-        char name[gw::kNameBytes];
-        const auto name_size = gw::member_name(member, name, sizeof name);
+        std::array<char, gw::kNameBytes> name{};
+        const auto name_size = shown_name(in.group, member, now, name);
+        if (name_size == 0) break;  // the texts keep their order
+        g_last_serial = in.serial;
         char id[gw::kIdBytes];
         const auto id_size = gw::text_id(id, sizeof id, in.group, member, in.number);
         std::array<char, gw::kMessageBytes> json{};
         const auto size = gw::encode_group_text(json.data(), json.size(), {id, id_size}, in.group, member,
-                                                {name, name_size}, in.text.data(), in.size);
+                                                {name.data(), name_size}, in.text.data(), in.size);
         // A text the contract cannot carry is skipped (and collected).
         if (size != 0) (void)g_outbox->push(gw::Outbox::Kind::text, in.serial, member, {id, id_size}, json.data(), size);
     }
@@ -368,16 +391,18 @@ void offer_positions(companion::GroupMemberMessenger& messenger, std::uint64_t n
         const bool moved = slot->member != member || slot->position.latitude_e4 != pin.position.latitude_e4 ||
                            slot->position.longitude_e4 != pin.position.longitude_e4;
         if (!moved && now - slot->at < kPositionRepeatMs) continue;
-        char name[gw::kNameBytes];
-        const auto name_size = gw::member_name(member, name, sizeof name);
+        std::array<char, gw::kNameBytes> name{};
+        const auto name_size = shown_name(pin.group, member, now, name);
+        if (name_size == 0) continue;
         char id[gw::kIdBytes];
         // Positions are never resent after a restart, so a boot-unique prefix is enough.
         const auto id_size = static_cast<std::size_t>(std::snprintf(
             id, sizeof id, "p-%08lx-%lu", static_cast<unsigned long>(g_boot_tag),
             static_cast<unsigned long>(++g_position_count)));
         std::array<char, gw::kMessageBytes> json{};
-        const auto size = gw::encode_position(json.data(), json.size(), {id, id_size}, member, {name, name_size},
-                                              pin.position.latitude_e4, pin.position.longitude_e4);
+        const auto size = gw::encode_position(json.data(), json.size(), {id, id_size}, member,
+                                              {name.data(), name_size}, pin.position.latitude_e4,
+                                              pin.position.longitude_e4);
         if (size == 0 || !g_outbox->push(gw::Outbox::Kind::position, 0, member, {id, id_size}, json.data(), size))
             continue;
         *slot = {member, pin.position, now};
@@ -404,9 +429,6 @@ public:
 };
 BoardLinks g_links_view;
 
-// A roster changed (set from inside the group owner's call), or not yet read.
-bool g_rosters_changed = true;
-std::uint64_t g_rosters_at = 0;
 std::uint32_t g_event_count = 0;
 
 class EventSink final : public gw::RosterWatch::Sink {
@@ -566,8 +588,10 @@ void note_gateway_signal(std::uint64_t now, BoardGroupMessagesRuntime& messages,
 void service_gateway_link(std::uint64_t now, BoardGroupMessagesRuntime& messages) {
     if (!g_lock) return;
     auto* messenger = messages.gateway_messenger();
+    if (!g_rosters_changed) g_rosters_since = 0;
+    else if (g_rosters_since == 0) g_rosters_since = now;
     if (messenger && xSemaphoreTake(g_lock, 0) == pdTRUE) {
-        offer_texts(*messenger);
+        offer_texts(*messenger, now);
         offer_positions(*messenger, now);
         xSemaphoreGive(g_lock);
     }
