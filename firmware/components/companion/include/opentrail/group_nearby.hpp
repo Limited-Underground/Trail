@@ -158,7 +158,7 @@ struct JoinLimits {
     std::uint64_t answer_grace_ms{15000};
 };
 
-enum class ApproveStatus : std::uint8_t { ok, busy, full, not_found, invalid };
+enum class ApproveStatus : std::uint8_t { ok, busy, full, not_found, invalid, unavailable };
 
 // The board's invite signer and store. Before issuing it checks that the group
 // is active and has room and that this board runs no join in any group (it runs
@@ -185,6 +185,7 @@ struct WaitingJoin {
     JoinCode code{};
     std::uint32_t remaining_ms{0};
     bool removed_before{false};
+    qr::ApprovedJoiner device{};  // to recognise a member that asks again
 };
 
 class GroupJoinDesk {
@@ -315,6 +316,11 @@ public:
     // The frame to transmit now, if any.
     [[nodiscard]] bool next_frame(std::uint64_t now_ms, SentFrame& out);
     [[nodiscard]] AskStatus status(std::uint64_t now_ms);
+    // Until this request ends by itself.
+    [[nodiscard]] std::uint64_t remaining_ms(std::uint64_t now_ms) {
+        now_ms = observe(now_ms);
+        return now_ms < deadline_ms_ ? deadline_ms_ - now_ms : 0;
+    }
     // Empty until both boards have it.
     [[nodiscard]] const JoinCode& code() const { return code_; }
     // Once, while approved and at most as long as an invite lives.

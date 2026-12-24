@@ -38,6 +38,11 @@ enum class CompanionGroupOperation(val wire: Int) {
      * only of a device that reports [CompanionFeature.GROUP_COMING]: an older one refuses the write (ATT 0x08).
      */
     GROUP_COMING(18),
+    /**
+     * I-501: whether this board is the group's administrator. Group in; the same group and one byte out, 1 for yes and
+     * 0 for no. Asked only of a device that reports [CompanionFeature.GROUP_ADMIN].
+     */
+    GROUP_ADMIN(19),
 }
 
 /** I-159: whether this board has a pair with another member of a group (Group Pairs). */
@@ -236,7 +241,13 @@ data class CompanionGroupResult(
     val location: CompanionGroupLocation? = null,
     val pairs: CompanionGroupPairs? = null,
     val coming: CompanionGroupComing? = null,
+    val admin: CompanionGroupAdmin? = null,
 )
+
+/** I-501: whether the board that answered administers [groupId]. */
+data class CompanionGroupAdmin(val groupId: ULong, val administrator: Boolean) {
+    override fun toString() = "CompanionGroupAdmin(administrator=$administrator)"
+}
 
 class CompanionGroupRosterMember(
     val alias: String,
@@ -385,6 +396,26 @@ object CompanionGroupConfigurationCodec {
         return command(PAIRS_COMMAND_BYTES, CompanionGroupOperation.GROUP_COMING).also {
             littleEndian(it).putLong(HEADER_BYTES, groupId.toLong())
         }
+    }
+
+    /** I-501: whether this board is the administrator of [groupId]. */
+    fun groupAdmin(groupId: ULong): ByteArray? {
+        if (groupId == 0uL) return null
+        return command(PAIRS_COMMAND_BYTES, CompanionGroupOperation.GROUP_ADMIN).also {
+            littleEndian(it).putLong(HEADER_BYTES, groupId.toLong())
+        }
+    }
+
+    private fun decodeAdminResult(status: CompanionGroupStatus, bytes: ByteArray): CompanionGroupResult? {
+        val operation = CompanionGroupOperation.GROUP_ADMIN
+        if (status != CompanionGroupStatus.OK) {
+            return CompanionGroupResult(operation, status).takeIf { bytes.size == HEADER_BYTES }
+        }
+        if (bytes.size != PAIRS_COMMAND_BYTES + 1) return null
+        val group = littleEndian(bytes).getLong(HEADER_BYTES).toULong()
+        val administrator = when (u8(bytes[PAIRS_COMMAND_BYTES])) { 0 -> false; 1 -> true; else -> return null }
+        if (group == 0uL) return null
+        return CompanionGroupResult(operation, status, admin = CompanionGroupAdmin(group, administrator))
     }
 
     private fun decodePairsResult(
@@ -708,7 +739,8 @@ object CompanionGroupConfigurationCodec {
             CompanionGroupOperation.READ_GROUP_MESSAGES -> bytes.size == READ_MESSAGES_COMMAND_BYTES
             CompanionGroupOperation.READ_GROUP_LOCATIONS -> bytes.size == LOCATIONS_COMMAND_BYTES &&
                 littleEndian(bytes).getLong(HEADER_BYTES) != 0L && u8(bytes[HEADER_BYTES + 8]) < MAX_LOCATION_PEERS
-            CompanionGroupOperation.GROUP_PAIRS, CompanionGroupOperation.GROUP_COMING -> bytes.size == PAIRS_COMMAND_BYTES &&
+            CompanionGroupOperation.GROUP_PAIRS, CompanionGroupOperation.GROUP_COMING,
+            CompanionGroupOperation.GROUP_ADMIN -> bytes.size == PAIRS_COMMAND_BYTES &&
                 littleEndian(bytes).getLong(HEADER_BYTES) != 0L
             // D-375: retired; never a valid command from this app.
             CompanionGroupOperation.ACCEPT_MEMBER -> false
@@ -741,6 +773,7 @@ object CompanionGroupConfigurationCodec {
             operation != CompanionGroupOperation.JOIN) return null
         if (operation == CompanionGroupOperation.JOIN_PROGRESS) return decodeJoinProgress(status, bytes)
         if (operation == CompanionGroupOperation.READ_GROUP_LOCATIONS) return decodeLocationResult(status, bytes)
+        if (operation == CompanionGroupOperation.GROUP_ADMIN) return decodeAdminResult(status, bytes)
         if (operation == CompanionGroupOperation.GROUP_PAIRS || operation == CompanionGroupOperation.GROUP_COMING)
             return decodePairsResult(operation, status, bytes)
         if (operation == CompanionGroupOperation.SEND_GROUP_TEXT || operation == CompanionGroupOperation.READ_GROUP_MESSAGES ||

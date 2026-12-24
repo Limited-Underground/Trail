@@ -25,6 +25,8 @@ enum class CompanionFeature(val bit: Int) {
     GROUP_END_PROGRESS(15),
     /** D-377 part 3: Group Coming (operation 18) answers how many texts are still coming from each member. */
     GROUP_COMING(16),
+    /** I-501: Group Admin (operation 19) answers whether this board is a group's administrator. */
+    GROUP_ADMIN(17),
     ;
 
     val mask: ULong get() = 1uL shl bit
@@ -37,7 +39,8 @@ enum class CompanionFeature(val bit: Int) {
          * What a device from before the version check serves: every feature up to bit 14. Later features need the
          * device to say so in its answer.
          */
-        val BEFORE_VERSION_CHECK: ULong = ALL and GROUP_END_PROGRESS.mask.inv() and GROUP_COMING.mask.inv()
+        val BEFORE_VERSION_CHECK: ULong =
+            ALL and GROUP_END_PROGRESS.mask.inv() and GROUP_COMING.mask.inv() and GROUP_ADMIN.mask.inv()
     }
 }
 

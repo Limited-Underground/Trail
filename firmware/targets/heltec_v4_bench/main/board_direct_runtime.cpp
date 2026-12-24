@@ -760,4 +760,8 @@ companion::ConfigurationDirectBackend& companion_direct_backend(
     return backend;
 }
 
+#if OPENTRAIL_GROUPS_NEARBY
+companion::DirectConversationOwner* direct_conversation_owner() { return g_owner; }
+#endif
+
 }  // namespace opentrail::target::heltec_v4_bench

@@ -580,8 +580,13 @@ GroupConfigurationResult ConfigurationGroupOwner::invite(const DeviceNameContext
         std::uint64_t end = 0;
         if (!issued.issued || !issued.timing.deadline(end) || at >= end) continue;
         roster::qr::Descriptor live{};
-        if (!roster::qr::verify_descriptor(*issued.issued, crypto_, live)) continue;
+        if (!roster::qr::verify_descriptor(*issued.issued, crypto_, live, roster::qr::expected_route(issued.route())))
+            continue;
         if (live.group != snapshot.group.group_id || live.admin != signer.public_key()) continue;
+#if OPENTRAIL_GROUPS_NEARBY
+        // An approved device is on its way; its invite is never shown as a code.
+        if (issued.joiner != nullptr) return {operation, Status::refused};
+#endif
         if (live.roster_version != snapshot.version || live.roster_digest != snapshot.digest)
             return {operation, Status::refused};  // Roster changed; wait for this invite to expire.
         GroupConfigurationResult result{operation, Status::ok, request.scope};
@@ -620,6 +625,9 @@ GroupConfigurationResult ConfigurationGroupOwner::read_invite(const GroupConfigu
     for (const auto& issued : issued_.view()) {
         std::uint64_t end = 0;
         if (!issued.issued || !issued.timing.deadline(end) || at >= end) continue;
+#if OPENTRAIL_GROUPS_NEARBY
+        if (issued.joiner != nullptr) continue;  // only that device gets it, sealed
+#endif
         const auto& wire = *issued.issued;
         // The invite ID sits at a fixed offset in the signed descriptor.
         constexpr std::size_t kInviteIdOffset = 84;
@@ -664,8 +672,15 @@ GroupConfigurationResult ConfigurationGroupOwner::join(const DeviceNameContext& 
     upload.wire.size = upload.total;
     const auto wire = upload.wire;
     upload = {};
+    return accept_invite(&context, admitted_ms, wire, roster::qr::Route::qr, result, signer, slots);
+}
+
+GroupConfigurationResult ConfigurationGroupOwner::accept_invite(const DeviceNameContext* context,
+    std::uint64_t admitted_ms, const roster::qr::DescriptorBytes& wire, roster::qr::Route route,
+    GroupConfigurationResult result, const roster::RosterSigner& signer, const Slots& slots) {
+    constexpr auto operation = Operation::join;
     roster::qr::Descriptor descriptor{};
-    if (!roster::qr::verify_descriptor(wire, crypto_, descriptor)) return {operation, Status::refused};
+    if (!roster::qr::verify_descriptor(wire, crypto_, descriptor, route)) return {operation, Status::refused};
     // A board does not join a group it administers.
     if (descriptor.admin == signer.public_key()) return {operation, Status::refused};
     roster::Fingerprint admin{}, local{};
@@ -691,7 +706,7 @@ GroupConfigurationResult ConfigurationGroupOwner::join(const DeviceNameContext& 
     if (opened != persistence::GroupJoinClaimError::none && opened != persistence::GroupJoinClaimError::missing)
         return {operation, Status::uncertain};
     if (claims.claimed(admin, descriptor.group, descriptor.invite_id)) return {operation, Status::stale};
-    if (!current(context, admitted_ms)) return {operation, Status::refused};
+    if (context != nullptr && !current(*context, admitted_ms)) return {operation, Status::refused};
     const auto claimed = claims.claim(admin, descriptor.group, descriptor.invite_id);
     if (claimed == persistence::GroupJoinClaimError::replayed) return {operation, Status::stale};
     if (claimed != persistence::GroupJoinClaimError::none) {
@@ -952,6 +967,11 @@ GroupConfigurationStatus ConfigurationGroupOwner::add_qr_join_member(const roste
     // An empty name picks the default "Member N" (recovery after restart).
     std::array<char, roster::kMaximumAliasBytes> fallback{};
     std::size_t fallback_size = 0;
+#if OPENTRAIL_GROUPS_NEARBY
+    // Also when a kept receipt is settled later (GroupQrMemberRecovery, which
+    // knows no name), as long as this board has not restarted.
+    if (const auto* approved = approved_name(d.invite_id)) alias = {approved->name.data(), approved->size};
+#endif
     if (alias.empty()) {
         if (!qr_join_member_alias(current, fallback, fallback_size)) return Status::refused;
         alias = {fallback.data(), fallback_size};
@@ -988,7 +1008,8 @@ GroupConfigurationStatus ConfigurationGroupOwner::add_qr_join_member(const roste
 bool ConfigurationGroupOwner::revoke_qr_join_invite(const roster::qr::Descriptor& d) noexcept {
     for (const auto& issued : issued_.view()) {
         roster::qr::Descriptor live{};
-        if (issued.issued && roster::qr::verify_descriptor(*issued.issued, crypto_, live) &&
+        if (issued.issued &&
+            roster::qr::verify_descriptor(*issued.issued, crypto_, live, roster::qr::expected_route(issued.route())) &&
             live.invite_id == d.invite_id) {
             const auto copy = *issued.issued;
             return issued_.revoke(copy);
@@ -1010,5 +1031,166 @@ bool ConfigurationGroupOwner::qr_join_successor_readback(const roster::qr::Descr
 const GroupPendingJoin* ConfigurationGroupOwner::pending_join(std::uint64_t now_ms) const noexcept {
     return pending_ && now_ms < pending_->deadline_ms ? &*pending_ : nullptr;
 }
+
+#if OPENTRAIL_GROUPS_NEARBY
+ConfigurationGroupOwner::NearbyGroupState ConfigurationGroupOwner::nearby_group(std::uint64_t group,
+                                                                                NearbyGroup& out) noexcept {
+    out = {};
+    const auto* signer = platform_.prepare();
+    if (!signer || !open_slots(signer->public_key(), false)) return NearbyGroupState::unavailable;
+    const auto* slot = slot_for(group);
+    if (!slot || slot->admin != signer->public_key()) return NearbyGroupState::not_ours;
+    roster::DurableRosterSnapshot snapshot{};
+    const auto opened = load_snapshot(*slot, snapshot);
+    if (opened != Error::none)
+        return opened == Error::refused ? NearbyGroupState::not_ours : NearbyGroupState::unavailable;
+    if (snapshot.state != roster::State::active || snapshot.group.group_id != group) return NearbyGroupState::not_ours;
+    auto& held = candidate_;
+    held = {};
+    if (roster::decode(roster_bytes_.data(), snapshot.bytes, held) != roster::FormatError::none ||
+        held.version != snapshot.version) return NearbyGroupState::unavailable;
+    out.rule = held.location_rule;
+    out.name.size = held.label_bytes;
+    std::copy_n(held.label.begin(), held.label_bytes, out.name.bytes.begin());
+    out.members = held.member_count;
+    return NearbyGroupState::active;
+}
+
+bool ConfigurationGroupOwner::nearby_member_name(std::uint64_t group, const roster::qr::ApprovedJoiner& joiner,
+                                                 GroupConfigurationLabel& out) noexcept {
+    out = {};
+    NearbyGroup unused{};
+    if (nearby_group(group, unused) != NearbyGroupState::active) return false;
+    for (std::size_t i = 0; i < candidate_.member_count; ++i) {
+        const auto& member = candidate_.members[i];
+        if (!roster::qr::approved_joiner_matches(joiner, member.key, crypto_)) continue;
+        out.size = member.alias_bytes;
+        std::copy_n(member.alias.begin(), member.alias_bytes, out.bytes.begin());
+        return true;
+    }
+    return false;
+}
+
+discovery::ApproveStatus ConfigurationGroupOwner::approve_joiner(std::uint64_t group,
+    const roster::qr::ApprovedJoiner& joiner, std::string_view name, roster::qr::DescriptorBytes& out) noexcept {
+    using Result = discovery::ApproveStatus;
+    out = {};
+    const auto at = now();
+    if (platform_.any_join_running() || pending_join(at) != nullptr) return Result::busy;
+    for (const auto& issued : issued_.view()) {
+        std::uint64_t end = 0;
+        if (issued.issued && issued.joiner != nullptr && issued.timing.deadline(end) && at < end) return Result::busy;
+    }
+    GroupConfigurationLabel listed{};
+    const bool rejoin = nearby_member_name(group, joiner, listed);
+    const auto* signer = platform_.prepare();
+    if (!signer || !open_slots(signer->public_key(), false)) return Result::unavailable;
+    const auto* slot = slot_for(group);
+    roster::DurableRosterSnapshot snapshot{};
+    if (!slot || slot->admin != signer->public_key()) return Result::not_found;
+    if (load_snapshot(*slot, snapshot) != Error::none) return Result::unavailable;
+    if (snapshot.state != roster::State::active || snapshot.group.group_id != group) return Result::not_found;
+    auto& held = candidate_;
+    held = {};
+    if (roster::decode(roster_bytes_.data(), snapshot.bytes, held) != roster::FormatError::none ||
+        held.version != snapshot.version) return Result::unavailable;
+    if (!rejoin && held.member_count >= roster::kMaximumMembers) return Result::full;
+    if (name.empty() || name.size() > roster::kMaximumAliasBytes || roster::alias_prefix(name) != name.size())
+        return Result::invalid;
+    if (rejoin) {
+        // It keeps its listed name, so that is the only one to approve.
+        if (name.size() != listed.size || !std::equal(name.begin(), name.end(), listed.bytes.begin()))
+            return Result::invalid;
+    } else if (!protocol::discovery::valid_name(reinterpret_cast<const std::uint8_t*>(name.data()), name.size(),
+                                                roster::kMaximumAliasBytes) ||
+               std::any_of(held.members.begin(), held.members.begin() + held.member_count,
+                           [&](const roster::Member& m) {
+                               return m.alias_bytes == name.size() &&
+                                      std::equal(name.begin(), name.end(), m.alias.begin());
+                           })) {
+        return Result::invalid;
+    }
+
+    roster::qr::Descriptor descriptor{};
+    descriptor.admin = signer->public_key();
+    descriptor.group = group;
+    descriptor.roster_version = snapshot.version;
+    descriptor.roster_digest = snapshot.digest;
+    descriptor.rule = held.location_rule;
+    descriptor.route = roster::qr::Route::approved;
+    descriptor.label_bytes = static_cast<std::uint8_t>(protocol::discovery::fitted_name_size(
+        held.label.data(), held.label_bytes, discovery::kInviteLabelMaxBytes));
+    std::copy_n(held.label.begin(), descriptor.label_bytes, descriptor.label.begin());
+    if (descriptor.label_bytes == 0) return Result::invalid;
+    if (!platform_.random_invite_id(descriptor.invite_id) || descriptor.invite_id == roster::qr::Nonce{})
+        return Result::unavailable;
+    const auto* invite_signer = platform_.invite_signer(descriptor);
+    if (!invite_signer || invite_signer->public_key() != descriptor.admin) return Result::unavailable;
+    // The board keeps one live invite per group; after this join a QR invite of
+    // the old roster would be out of date anyway.
+    for (const auto& issued : issued_.view()) {
+        roster::qr::Descriptor live{};
+        if (!issued.issued || !roster::qr::verify_descriptor(*issued.issued, crypto_, live, issued.route()) ||
+            live.group != group) continue;
+        const auto copy = *issued.issued;
+        (void)issued_.revoke(copy);
+    }
+    if (!issued_.issue(descriptor, {at, at}, at, crypto_, *invite_signer, out, &joiner)) return Result::busy;
+    auto& kept = approved_names_[next_approved_name_];
+    next_approved_name_ = (next_approved_name_ + 1) % approved_names_.size();
+    kept = {};
+    kept.invite_id = descriptor.invite_id;
+    std::copy(name.begin(), name.end(), kept.name.begin());
+    kept.size = name.size();
+    return Result::ok;
+}
+
+void ConfigurationGroupOwner::join_ended(const roster::qr::Nonce& invite_id) noexcept {
+    if (pending_ && pending_->descriptor.invite_id == invite_id) pending_.reset();
+}
+
+void ConfigurationGroupOwner::withdraw_approved(std::uint64_t group) noexcept {
+    if (platform_.qr_join_running(group)) return;
+    for (const auto& issued : issued_.view()) {
+        roster::qr::Descriptor live{};
+        if (!issued.issued || issued.joiner == nullptr ||
+            !roster::qr::verify_descriptor(*issued.issued, crypto_, live, roster::qr::Route::approved) ||
+            live.group != group) continue;
+        const auto copy = *issued.issued;
+        (void)issued_.revoke(copy);
+        return;
+    }
+}
+
+GroupConfigurationStatus ConfigurationGroupOwner::join_approved(const roster::qr::DescriptorBytes& wire) noexcept {
+    const auto* signer = platform_.prepare();
+    roster::Fingerprint local{};
+    if (!joins_ || !signer || !crypto_.fingerprint(signer->public_key(), local) || local == roster::Fingerprint{})
+        return Status::unavailable;
+    if (platform_.any_join_running()) return Status::refused;
+    // As execute() does: a board that holds no group yet has no pair index.
+    roster_.reset();
+    index_.emplace(catalog_, local);
+    const auto catalog = index_->reopen();
+    slots_ = {};
+    if (!inspect(signer->public_key(), slots_) || (catalog != IndexError::none && catalog != IndexError::missing))
+        return Status::uncertain;
+    if (catalog == IndexError::missing &&
+        std::any_of(slots_.begin(), slots_.end(), [](const Slot& slot) { return slot.group_id != 0; }))
+        return Status::uncertain;
+    return stored(accept_invite(nullptr, 0, wire, roster::qr::Route::approved, {Operation::join, Status::ok}, *signer,
+                                slots_)).status;
+}
+
+bool ConfigurationGroupOwner::join_member_alias(const roster::qr::Descriptor& d, const roster::Roster& current,
+    std::string_view sent, std::array<char, roster::kMaximumAliasBytes>& out, std::size_t& size) const noexcept {
+    if (d.route != roster::qr::Route::approved) return qr_join_member_alias(current, sent, out, size);
+    const auto* approved = approved_name(d.invite_id);
+    if (approved == nullptr) return false;
+    out = approved->name;
+    size = approved->size;
+    return true;
+}
+#endif
 
 } // namespace opentrail::companion
