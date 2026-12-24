@@ -423,6 +423,7 @@ def test_contract() -> None:
         "main/direct_trust_storage.cpp",
         "main/direct_trust_storage.hpp",
         # D-337: a member board's waiting group leave.
+        "main/group_ended_storage.hpp",
         "main/group_leave_storage.hpp",
         "main/companion_public_profile_storage.cpp",
         "main/companion_public_profile_storage.hpp",
@@ -3955,6 +3956,8 @@ def test_group_leave_and_command_log():
             "a Stop Trust keeps the pair keys a waiting leave goes over (D-340)")
     require("kGroupLeaveNvsNamespace" in (TARGET / "main/heltec_v4_factory_reset_storage.cpp").read_text(encoding="utf-8"),
             "factory reset erases the kept group leave (D-337)")
+    require("kGroupEndedNvsNamespace" in (TARGET / "main/heltec_v4_factory_reset_storage.cpp").read_text(encoding="utf-8"),
+            "factory reset erases the ended groups' progress (I-499)")
     join = (TARGET / "main/board_group_join_runtime.cpp").read_text(encoding="utf-8")
     require("group_join_completed(d.group)" in join and "register_join_completed_handler(" in messages and
             "void group_leave_dropped(std::uint64_t group)" in runtime,
