@@ -36,6 +36,8 @@ internal class BleGroupRosterSession(
     private val now: () -> Long = System::currentTimeMillis,
     /** I-501: the device can say whether it administers this group, and the phone has no record of its own. */
     private val asksAdministrator: (ULong) -> Boolean = { false },
+    /** I-504: the device confirmed that it forgot this group (Clear). */
+    private val onCleared: (ULong) -> Unit = {},
 ) {
     private data class Pending(val exchange: UInt, val operation: CompanionGroupOperation)
     private data class Readback(
@@ -602,6 +604,7 @@ internal class BleGroupRosterSession(
             is V1BoardGroupAction.Forget -> {
                 // I-199: the device read back no group under that scope: its place is free.
                 if (match != null) return fail()
+                onCleared(action.group.groupId)
                 "Cleared. Its place on this device is free for another group."
             }
             is V1BoardGroupAction.Invite -> {

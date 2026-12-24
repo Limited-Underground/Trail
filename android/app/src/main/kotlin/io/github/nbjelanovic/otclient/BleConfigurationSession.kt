@@ -89,6 +89,7 @@ internal class BleConfigurationSession(
             compatibility != null && compatibility.verdict != V1CompatibilityVerdict.CHECKING &&
                 compatibility.has(CompanionFeature.GROUP_ADMIN) && !groupAdministratorKnown(group)
         },
+        onCleared = { groupChat?.groupCleared(it) },
     ) else null
 
     private val groupMessages: BleGroupMessageSession? = if (groups != null && groupChat != null) BleGroupMessageSession(

@@ -49,13 +49,18 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import kotlinx.coroutines.flow.MutableStateFlow
 
-/** Which group texts the person has seen, per group. Kept as long as the texts are: while the app runs. */
+/** Which group texts the person has seen, per group. Kept as long as the texts are (I-504). */
 internal object V1GroupChatReadMarks {
     val seen = MutableStateFlow<Map<ULong, Long>>(emptyMap())
+    /** Keeps the marks with the texts, so an app restart shows no read text as new. */
+    internal var changed: () -> Unit = {}
 
     fun mark(groupId: ULong, id: Long) {
         val current = seen.value
-        if ((current[groupId] ?: 0L) < id) seen.value = current + (groupId to id)
+        if ((current[groupId] ?: 0L) < id) {
+            seen.value = current + (groupId to id)
+            changed()
+        }
     }
 }
 
@@ -194,6 +199,9 @@ internal fun V1GroupConversationScreen(
             V1GroupChatRules.notice(chat, entry.groupId, sendRefused)?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
+            // I-504: the texts still show; only keeping them fails.
+            if (chat.notKept) Text(stringResource(R.string.group_chat_not_kept), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error)
             V1SendPauseNotice(pause, enabled = canSend) { send(it) }
             when {
                 chat.available == false -> Text("This device's software can't send group messages.",

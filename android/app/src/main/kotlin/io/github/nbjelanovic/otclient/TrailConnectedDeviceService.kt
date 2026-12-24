@@ -184,6 +184,8 @@ class TrailConnectedDeviceService : Service() {
                 V1RememberedSharing.attach(AndroidV1RememberedSharingStorage(applicationContext))
                 // I-236: chats outside a group (history and texts not collected yet) are kept across an app restart.
                 V1DirectChatStore.process.model.attach(AndroidV1DirectChatStorage(applicationContext))
+                // I-504: group conversations are kept across an app restart too.
+                V1PhoneStores.openGroups(V1GroupChatStore.process, applicationContext)
                 // I-331: a group message turned away is logged by the check's name (never its text).
                 V1GroupChatStore.process.sendRefused = operationLog::recordGroupSendRefused
                 // I-504: what became of each group text the board offered (step, serial, number; never the text).

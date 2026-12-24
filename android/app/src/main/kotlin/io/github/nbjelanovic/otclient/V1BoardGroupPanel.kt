@@ -229,7 +229,7 @@ internal fun V1BoardGroupPanel(
     val opened = listed ?: held[0]?.takeIf { currentRoster && state.busy }
     // A group that left the device (cleared, or the read no longer lists it) closes its pages; a member who left the
     // roster closes theirs; Group settings is only the administrator's, and only while the group is live.
-    LaunchedEffect(page, opened, currentRoster, state.busy) {
+    LaunchedEffect(page, opened, known, currentRoster, state.busy) {
         if (!currentRoster || state.busy) return@LaunchedEffect
         when {
             page.owner != null && opened == null -> open(V1GroupPage.List)
