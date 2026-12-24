@@ -99,6 +99,24 @@ public:
     // The kept QR pair at a fixed position (GroupQrPairKeys::at).
     [[nodiscard]] virtual bool pair_at(std::size_t group_slot, std::size_t peer_slot, std::uint64_t& group,
                                        persistence::GroupQrPairKeys::Entry& out) = 0;
+    // I-517: whether the QR pair records can be read now. While false, a pair
+    // `pair_at` does not find has not ended: it and its waiting texts stay, and
+    // the next refresh asks again.
+    [[nodiscard]] virtual bool pairs_readable() { return true; }
+    // I-517: a waiting text will not reach `members` more members, and why
+    // (for the board's log; never the text itself).
+    enum class TextDrop : std::uint8_t {
+        pair_ended,          // the pair with that member ended or was replaced
+        left_group,          // the roster no longer lists that member
+        added_again,         // removed and added again after the text was written
+        expired,             // waited kSentLifetimeMs
+        expired_unreadable,  // the same, with the pair records unreadable at the end
+        evicted,             // newer texts needed its place
+        cleared,             // Clear or Stop Trust
+    };
+    virtual void text_dropped(std::uint64_t group, std::uint32_t number, unsigned members, TextDrop reason) {
+        (void)group, (void)number, (void)members, (void)reason;
+    }
     // F12: records in that pair's key record that its four lanes have started
     // (GroupQrPairKeys::mark_lanes_started). True once kept.
     [[nodiscard]] virtual bool mark_lanes_started(std::size_t group_slot, std::size_t peer_slot,
@@ -464,6 +482,7 @@ private:
         bool used{false};
         std::uint64_t group{0};
         std::uint32_t number{0};
+        std::uint32_t version{0};  // the roster version it was written under
         std::uint64_t recipients{0}, delivered{0}, failed{0};  // bit per pair position
         std::uint8_t no_pair{0};
         std::uint8_t size{0};
@@ -525,6 +544,11 @@ private:
     void restore_sent(std::uint64_t now_ms);
     void persist(std::size_t index);
     void expire_sent(std::uint64_t now_ms);
+    // I-517: these recipients (bits) will not get it; stored and logged.
+    void drop_text(std::size_t index, std::uint64_t recipients, GroupMessengerPort::TextDrop reason);
+    // I-517: finds each waiting text's members among the current pairs, and
+    // drops it only for members confirmed gone.
+    void settle_sent();
     [[nodiscard]] bool texts_wait(const Pair& state) const { return state.texts_held && state.heard_at == state.held_heard; }
     [[nodiscard]] Assembly* assembly_for(std::uint64_t group);
     [[nodiscard]] std::optional<std::uint32_t> next_number(std::uint64_t group, const identity::roster::GroupName&);
@@ -573,7 +597,10 @@ private:
     std::array<std::pair<std::uint64_t, bool>, persistence::GroupQrPairKeys::kGroups> owned_{};
     std::array<std::uint8_t, identity::roster::kMaximumRosterBytes> roster_scratch_{};
     identity::roster::PublicKey local_{};
-    bool have_local_{false};
+    bool have_local_{false};      // known since the last reset (local_)
+    bool local_readable_{false};  // and readable at the last refresh
+    bool pairs_readable_{false};
+    bool views_blind_{false};  // a view was asked for without the identity
     std::uint64_t refresh_at_{0}, views_at_{0}, now_ms_{0};
     std::uint32_t next_id_{1}, next_serial_{1}, inbox_head_{0};
     std::uint32_t sent_clock_{0};

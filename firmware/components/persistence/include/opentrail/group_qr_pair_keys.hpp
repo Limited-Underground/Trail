@@ -110,6 +110,10 @@ public:
     [[nodiscard]] GroupQrPairKeyError reclaim_unheld(const std::uint64_t* held, std::size_t count,
                                                      std::size_t& dropped);
 
+    // Whether the records are held in memory (a failed read or write drops
+    // them; reopen() reads them again).
+    [[nodiscard]] bool loaded() const { return loaded_; }
+
 private:
     struct Slot {
         bool used{false};

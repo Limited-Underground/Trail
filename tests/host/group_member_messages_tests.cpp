@@ -114,18 +114,23 @@ public:
     }
     void wipe_pairs() { expect(keys_.wipe_group(kGroup) == persistence::GroupQrPairKeyError::none, "wipe"); }
 
+    bool lose_local{false};  // I-517: a pairing holds the identity
     bool local(roster::PublicKey& out) override {
-        out = self_;
-        return true;
+        out = lose_local ? roster::PublicKey{} : self_;
+        return !lose_local;
     }
     bool fingerprint(const roster::PublicKey& key, roster::Fingerprint& out) override {
         return crypto_hash_sha256(out.data(), key.data(), key.size()) == 0;
     }
     bool hide_pairs{false};  // D-377 part 3 test: the kept pairs read as absent
     bool pair_at(std::size_t g, std::size_t p, std::uint64_t& group, persistence::GroupQrPairKeys::Entry& out) override {
-        if (hide_pairs) return false;
+        if (hide_pairs || unreadable) return false;
         return keys_.at(g, p, group, out);
     }
+    bool unreadable{false};  // I-517: the kept pairs cannot be read now
+    bool pairs_readable() override { return !unreadable; }
+    std::vector<TextDrop> drops;
+    void text_dropped(std::uint64_t, std::uint32_t, unsigned, TextDrop reason) override { drops.push_back(reason); }
     bool mark_lanes_started(std::size_t g, std::size_t p, const roster::Digest& transaction) override {
         if (refuse_mark) return false;
         if (keys_.mark_lanes_started(g, p, transaction) == persistence::GroupQrPairKeyError::none) return true;
@@ -641,6 +646,57 @@ void test_kept_sent_texts_survive_a_restart() {
 
 // D-377 part 2: at most kSentPerGroup texts of one group are kept; the next
 // one replaces the oldest whose recipients all answered, else the oldest.
+// I-517: a text waits for a member while this board's identity (a pairing
+// holds it) or its pair records cannot be read for minutes. Neither ends the
+// pair, so the text stays, and arrives once the member is reachable.
+void test_waiting_text_outlives_unreadable_records() {
+    for (const bool identity : {true, false}) {
+        Board a(16), b(26);
+        a.port->admin = true;
+        a.port->hold(make_roster(2, {a.key, b.key}));
+        a.keep_sent = true;
+        a.port->keep_sent = true;
+        pair_up(a, b, random_digest());
+        World w{{&a, &b}};
+        w.run(40);
+        w.drop_to_second = true;
+        const auto sent = say(a, "still waiting", w.now);
+        w.run(300);
+        (identity ? a.port->lose_local : a.port->unreadable) = true;
+        w.run(3000);  // 5 minutes
+        auto d = a.messenger->delivery(kGroup, sent.number);
+        expect(d && d->total == 1 && d->failed == 0 && d->delivered == 0, "still waiting while unreadable");
+        (identity ? a.port->lose_local : a.port->unreadable) = false;
+        w.drop_to_second = false;
+        w.run(300);
+        d = a.messenger->delivery(kGroup, sent.number);
+        expect(inbox_has(b, "still waiting") && d && d->delivered == 1 && d->failed == 0, "it arrives afterwards");
+        expect(a.port->drops.empty(), "nothing dropped");
+        // The limit: a text that waited 24 h is given up even while unreadable.
+        w.drop_to_second = true;
+        const auto old = say(a, "too old", w.now);
+        w.run(20);
+        (identity ? a.port->lose_local : a.port->unreadable) = true;
+        w.now += Messenger::kSentLifetimeMs;
+        w.run(40);
+        d = a.messenger->delivery(kGroup, old.number);
+        expect(d && d->failed == 1 && a.port->drops == std::vector{Port::TextDrop::expired_unreadable},
+               "given up after 24 h, with the reason");
+        // A pair confirmed gone still ends its waiting texts.
+        (identity ? a.port->lose_local : a.port->unreadable) = false;
+        w.run(40);
+        const auto last = say(a, "pair ends", w.now);
+        w.run(20);
+        a.port->wipe_pairs();
+        a.messenger->invalidate();
+        w.run(40);
+        d = a.messenger->delivery(kGroup, last.number);
+        expect(d && d->failed == 1 && a.port->drops.size() == 2 && a.port->drops.back() == Port::TextDrop::pair_ended,
+               "an ended pair drops its text, with the reason");
+    }
+    std::fprintf(stderr, "  a waiting text outlives unreadable records: ok\n");
+}
+
 void test_kept_sent_texts_per_group_limit() {
     Board a(17), b(27);
     a.port->admin = true;
@@ -1908,6 +1964,7 @@ int main() {
     test_kept_texts_survive_a_restart();
     test_kept_texts_full_refuses();
     test_kept_sent_texts_survive_a_restart();
+    test_waiting_text_outlives_unreadable_records();
     test_kept_sent_texts_per_group_limit();
     test_gap_check_want_and_gone();
     test_gap_check_ask_limits();
@@ -1934,6 +1991,6 @@ int main() {
     test_member_leave_unseen_removal_then_readded();
     test_member_leave_removal_fails_then_works();
     test_member_leave_ends_on_own_rejoin();
-    std::printf("PASS 36 F8 member message groups\n");
+    std::printf("PASS 37 F8 member message groups\n");
     return 0;
 }

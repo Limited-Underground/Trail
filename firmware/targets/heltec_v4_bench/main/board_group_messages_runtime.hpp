@@ -167,6 +167,8 @@ private:
     void text_kept(std::uint64_t group, const identity::roster::PublicKey& sender, std::uint32_t number,
                    std::uint32_t serial) override;
     bool wipe_ended_group_keys(std::uint64_t group) override;
+    bool pairs_readable() override;
+    void text_dropped(std::uint64_t group, std::uint32_t number, unsigned members, TextDrop reason) override;
     void introduced_opened(std::size_t index, const identity::roster::Digest& transaction) override;
     // IntroducedPairsPort
     const identity::roster::RosterCrypto& crypto() override { return crypto_; }
@@ -214,6 +216,7 @@ private:
     // I-504: the last phone read logged, so an idle phone's repeated empty reads log once.
     std::uint32_t logged_read_after_{0xffffffffU};
     bool may_send_{false}, queued_{false}, closed_{false};
+    bool pairs_readable_{true};  // I-517: as last logged
 };
 
 }  // namespace opentrail::target::heltec_v4_bench
