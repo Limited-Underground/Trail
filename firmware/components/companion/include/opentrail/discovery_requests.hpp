@@ -233,6 +233,16 @@ public:
     [[nodiscard]] RequestResult on_request(const wire::Request& request, std::uint64_t now_ms,
                                            bool may_answer = false);
     [[nodiscard]] std::optional<wire::Answer> stored_answer(const wire::Request& request, std::uint64_t now_ms) const;
+    // I-511: a contact's request to start again whose counter was taken here
+    // and which is still open (a copy or replay of an older one is not).
+    [[nodiscard]] bool again_open(const wire::Request& request, std::uint64_t now_ms) const;
+    // I-511: the start of this answer is gone without a pairing. Its copies
+    // must not go out any more (the asker would pair with nobody); a later
+    // copy of the request may get a new answer.
+    void withdraw_answer(const wire::Nonce& answer_nonce);
+    // I-511: the asker's pairing from this start was never answered: the
+    // outgoing request ends now, with no answer.
+    void give_up(const PairingStart& start, std::uint64_t now_ms);
     [[nodiscard]] std::size_t waiting_count(std::uint64_t now_ms) const;
     [[nodiscard]] const IncomingRequest* waiting(std::size_t index, std::uint64_t now_ms) const;
     [[nodiscard]] const IncomingRequest* find(std::uint32_t id, std::uint64_t now_ms) const;

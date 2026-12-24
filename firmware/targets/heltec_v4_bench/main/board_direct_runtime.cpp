@@ -215,6 +215,16 @@ private:
         std::optional<companion::discovery::IdentityKey> live_peer(std::uint64_t now_ms) const override {
             return direct_radio().live_peer(now_ms);
         }
+        // I-511: also a chat that waits while another holds the radio.
+        std::optional<companion::discovery::IdentityKey> working_peer(std::size_t index,
+                                                                      std::uint64_t now_ms) const override {
+            return direct_radio().working_peer(index, now_ms);
+        }
+        void asked_again(const companion::discovery::IdentityKey& peer, std::uint64_t now_ms) override {
+            ESP_LOGI(kTag, "people nearby: asked to start a working chat again; not answered");
+            direct_radio().asked_again(peer, now_ms);
+        }
+        static_assert(kChats == companion::DirectConversationOwner::kConversations);
     };
     LiveChat live_chat_;
     std::optional<companion::discovery::BoardDiscovery> discovery_;
@@ -353,6 +363,9 @@ public:
     void discovery_paired(const companion::discovery::PairingStart& start, std::uint64_t now) override {
         const bool settled = discovery_holder().bound(now).confirm(start, now);
         ESP_LOGI(kTag, "people nearby: pairing reached the picked key, request settled=%u", static_cast<unsigned>(settled));
+    }
+    void discovery_unanswered(const companion::discovery::PairingStart& start, std::uint64_t now) override {
+        discovery_holder().bound(now).unanswered(start, now);
     }
     // The attempt stays live on its own link and deadline until the consent
     // owner cancels it (decline, block, expiry, disconnect). A Finish ends the

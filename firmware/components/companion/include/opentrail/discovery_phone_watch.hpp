@@ -101,6 +101,9 @@ public:
         auto* d = current();
         return d != nullptr && d->confirm(start, now_ms);
     }
+    void unanswered(const PairingStart& start, std::uint64_t now_ms) {
+        if (auto* d = current()) d->unanswered(start, now_ms);
+    }
     bool on_frame(const std::uint8_t* data, std::size_t size, std::uint64_t now_ms) {
         auto* d = current();
         return d != nullptr && d->on_frame(data, size, now_ms);

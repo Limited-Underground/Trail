@@ -462,6 +462,9 @@ def describe(command: str, result: Optional[dict], desk: Desk) -> str:
         for m in result.get('members') or []:
             connected = {True: 'connected', False: 'not connected yet', None: 'this gateway'}[m.get('connected')]
             heard = f", heard {m['heardAgo']} s ago" if 'heardAgo' in m else ''
+            if 'rssi' in m:
+                snr = f", SNR {m['snr']} dB" if 'snr' in m else ''
+                heard += f", signal {m['rssi']} dBm{snr} ({m.get('signalAgo')} s ago)"
             lines.append(f"  {m.get('name')} ({m['member'][:8]}): {m.get('role')}, {connected}{heard}")
         return '\n'.join(lines)
     if command == 'group.send':
