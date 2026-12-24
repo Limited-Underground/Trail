@@ -1,6 +1,7 @@
 #include "heltec_v4_gnss.hpp"
 
 #ifdef ESP_PLATFORM
+#include "board_kind.hpp"
 #include "driver/gpio.h"
 #include "driver/uart.h"
 #include "esp_err.h"
@@ -408,6 +409,11 @@ bool HeltecV4Gnss::initialize() {
         return initialized_;
     }
     attempted_ = true;
+    // D-396: the G3 has no GNSS; its GPIO39 and GPIO42 are radio pins.
+    if constexpr (!board_has_gnss(kBuiltBoard)) {
+        initialized_ = false;
+        return false;
+    }
 
     constexpr auto uart = static_cast<uart_port_t>(kHeltecV4GnssUartNumber);
     bool uart_driver_installed = false;

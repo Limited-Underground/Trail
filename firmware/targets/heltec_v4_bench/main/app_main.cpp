@@ -716,7 +716,15 @@ extern "C" void app_main() {
              board_check.identity == opentrail::target::heltec_v43::BoardIdentity::heltec_v43
                  ? "heltec-v4.3" : "not-heltec-v4.3",
              board_check.radio_allowed ? "allowed" : "refused");
-    g_lora.set_board_check(board_check.identity);
+    // D-396: the G3's check is its memory (8 MB flash, 8 MB PSRAM), not the probe.
+    if constexpr (opentrail::target::heltec_v4_bench::kBuiltBoard ==
+                  opentrail::target::heltec_v4_bench::HeltecBoard::thinknode_g3) {
+        ESP_LOGI(kLogTag, "board_check g3 flash_bytes=%lu psram_bytes=%lu -> %s",
+                 static_cast<unsigned long>(board_check.flash_bytes),
+                 static_cast<unsigned long>(board_check.psram_bytes), board_check.g3_memory ? "g3" : "not-g3");
+        ESP_LOGI(kLogTag, "no screen for a pairing PIN: Bluetooth pairing stays closed");
+    }
+    g_lora.set_board_check(board_check.identity, board_check.g3_memory);
     g_lora.measure_noise(kLinkTestBeacons);
     const bool lora_started = g_lora.start();
     if (lora_started) {
@@ -1141,6 +1149,11 @@ extern "C" void app_main() {
             pairing_phase == PairingPhase::paired ? PairingLine::paired_here :
             pairing_phase == PairingPhase::failed ? PairingLine::failed : PairingLine::none);
         sections.mark(LoopSections::nearby);
+#endif
+#if OPENTRAIL_GATEWAY
+        // I-514: the signal of the frame a group member sent in this pass, if any.
+        opentrail::target::heltec_v4_bench::note_gateway_signal(
+            elapsed_ms, g_group_messages, g_lora.last_packet_status());
 #endif
         g_gnss.service(elapsed_ms);
         opentrail::target::heltec_v4_bench::publish_companion_gnss_observation(

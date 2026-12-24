@@ -438,6 +438,10 @@ void test_replay() {
     }
     expect(!data.empty(), "captured a DATA frame");
     expect(b.messenger->on_receive(data.data(), data.size(), w.now), "first copy taken");
+    // Gateway build (I-514): whose frame this moment's was.
+    roster::PublicKey from{};
+    expect(b.messenger->heard_from(w.now, from) && from == a.key, "the frame was A's");
+    expect(!b.messenger->heard_from(w.now + 1, from), "no frame at another moment");
     expect(inbox_count(b) == 1, "shown once");
     expect(b.messenger->on_receive(data.data(), data.size(), w.now), "second copy answered from the ACK cache");
     expect(inbox_count(b) == 1, "duplicate not shown again");
@@ -449,6 +453,7 @@ void test_replay() {
     auto tampered = data;
     tampered[tampered.size() - 1] ^= 1;
     expect(!b.messenger->on_receive(tampered.data(), tampered.size(), w.now), "tampered frame refused");
+    expect(!b.messenger->heard_from(w.now, from), "a refused frame is no member's");
     std::fprintf(stderr, "  replay and tamper: ok\n");
 }
 
