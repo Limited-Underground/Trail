@@ -71,6 +71,8 @@ The firmware advertises a bit only when its build serves that feature. Today the
 
 Bits 18–63 are free. A new feature takes the next free bit, in this table, in the same pull request as its code.
 
+One of them is kept for a feature that no released build has: 18, groups nearby (OT-0658), with group operations 20 to 28. A development build with `OPENTRAIL_GROUPS_NEARBY` advertises it. It moves into the table when a normal build has it. The next new feature takes 19.
+
 **A command the board does not understand.** A board refuses at the GATT write any command it cannot decode, so the app must only send what the board's feature bits say it has. From OT-0632 the refusal tells two cases apart:
 - ATT error **0x06** (request not supported) is for a well-formed command of the current session (right envelope, version and session nonce) whose kind or operation the board does not have, such as a newer group operation. The app should treat it as "this board lacks that feature" and keep the link.
 - ATT error **0x08** stays for everything else.

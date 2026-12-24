@@ -599,19 +599,45 @@ def run(output, cached_component=None, part="all"):
             suite("group_nearby_tests", nearby_sources, nearby_includes, (), " groups nearby scenario groups",
                   defines=('-DGROUP_NEARBY_VECTORS="' + (ROOT / "tests/fixtures/group_nearby_v1.tsv").as_posix() + '"',))
 
-            def without_check(original, mutated, name):
-                obj, exe = mutated.with_suffix(".o"), mutated.with_suffix(".exe")
-                units = [obj if source == original else output / "group_nearby_tests" / f"unit-{i}.o"
-                         for i, source in enumerate(nearby_sources)]
-                for command in ([cxx, "-std=c++17", "-fno-exceptions", "-fno-rtti", *flags,
-                                 *includes([*shared_includes, *nearby_includes]), "-c", mutated, "-o", obj],
-                                [cxx, "-Wl,--gc-sections", *crypto_objects, *units, "-o", exe]):
-                    dependencies.subprocess.run([str(part) for part in command], env=env, check=True,
-                                                capture_output=True, timeout=180)
-                return exe
-            removed = group_nearby_mutants.run(output / "group_nearby_mutants", without_check, workers=4)
+            # Whole boards: the phone commands, the group owner and the join.
+            board_sources = [ROOT / "firmware/components" / name for name in (
+                "companion/src/group_nearby.cpp", "companion/src/group_nearby_crypto.cpp",
+                "companion/src/group_nearby_board.cpp", "companion/src/companion_group_nearby_configuration.cpp",
+                "companion/src/companion_group_owner.cpp", "companion/src/discovery_tokens.cpp",
+                "companion/src/discovery_owner.cpp", "companion/src/companion_configuration_codec.cpp",
+                "companion/src/companion_direct_configuration.cpp", "companion/src/companion_public_profile_codec.cpp",
+                "companion/src/companion_confirmation_codec.cpp", "companion/src/companion_device_name_codec.cpp",
+                "companion/src/companion_device_name_owner.cpp", "identity/src/group_qr_invite.cpp",
+                "identity/src/group_roster.cpp", "identity/src/group_pair.cpp", "identity/src/durable_group_roster.cpp",
+                "persistence/src/group_pair_index.cpp", "persistence/src/group_join_claims.cpp",
+                "persistence/src/configuration_store.cpp")] + [ROOT / "tests/host/group_nearby_board_tests.cpp"]
+            board_includes = [*base, *[ROOT / "firmware/components" / name / "include" for name in
+                                       ("companion", "identity", "protocol", "time", "radio", "location", "delivery")]]
+            board_defines = ("-DOPENTRAIL_GROUPS_NEARBY=1",)
+            suite("group_nearby_board_tests", board_sources, board_includes, (), " groups nearby board scenario groups",
+                  defines=board_defines)
+
+            def without_check(suite_name, sources, include_dirs, defines=()):
+                def build(original, mutated, name):
+                    obj, exe = mutated.with_suffix(".o"), mutated.with_suffix(".exe")
+                    units = [obj if source == original else output / suite_name / f"unit-{i}.o"
+                             for i, source in enumerate(sources)]
+                    for command in ([cxx, "-std=c++17", "-fno-exceptions", "-fno-rtti", *flags, *defines,
+                                     *includes([*shared_includes, *include_dirs]), "-c", mutated, "-o", obj],
+                                    [cxx, "-Wl,--gc-sections", *crypto_objects, *units, "-o", exe]):
+                        dependencies.subprocess.run([str(part) for part in command], env=env, check=True,
+                                                    capture_output=True, timeout=180)
+                    return exe
+                return build
+            removed = group_nearby_mutants.run(
+                output / "group_nearby_mutants", without_check("group_nearby_tests", nearby_sources, nearby_includes),
+                workers=4, env=env)
+            removed.update(group_nearby_mutants.run(
+                output / "group_nearby_board_mutants",
+                without_check("group_nearby_board_tests", board_sources, board_includes, board_defines),
+                workers=4, mutants=group_nearby_mutants.BOARD_MUTANTS, env=env))
             result["suites"]["group_nearby_mutants"] = {"cases": removed}
-            print(f"PASS {len(removed)} removed security checks each fail the groups nearby suite", flush=True)
+            print(f"PASS {len(removed)} removed security checks each fail the groups nearby suites", flush=True)
             crypto_objects.pop()
             suite("enrollment_possession_proof_tests", [*common, ROOT / "tests/host/enrollment_possession_proof_tests.cpp"],
                   base, (), " enrollment possession:")

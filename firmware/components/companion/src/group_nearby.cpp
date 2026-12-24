@@ -353,7 +353,8 @@ std::optional<WaitingJoin> GroupJoinDesk::waiting(std::size_t index, std::uint64
         after = found->order;
     }
     return WaitingJoin{found->id, found->group, found->request.name, found->code,
-                       static_cast<std::uint32_t>(found->deadline_ms - now_ms), found->removed_before};
+                       static_cast<std::uint32_t>(found->deadline_ms - now_ms), found->removed_before,
+                       {found->probe, found->request.own_salt, found->request.own}};
 }
 
 GroupJoinDesk::Entry* GroupJoinDesk::find(JoinRequestId id, State state) {

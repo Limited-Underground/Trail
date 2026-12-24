@@ -3,6 +3,10 @@
 #include "opentrail/companion_compatibility.hpp"
 #include "opentrail/companion_device_name_owner.hpp"
 #include "opentrail/companion_group_configuration.hpp"
+// Not defined: off. This file must not need the identity component.
+#if OPENTRAIL_GROUPS_NEARBY
+#include "opentrail/companion_group_nearby_configuration.hpp"
+#endif
 #include "opentrail/companion_direct_configuration.hpp"
 #include "opentrail/companion_location_codec.hpp"
 #include "opentrail/companion_region_owner.hpp"
@@ -117,6 +121,11 @@ public:
         device_features_ = features;
         if (oldest_app_step != 0) oldest_app_step_ = oldest_app_step;
     }
+#if OPENTRAIL_GROUPS_NEARBY
+    // Group operations 20 to 28 (groups nearby). Set once by the target before
+    // the first session; without it they answer unavailable.
+    void set_group_nearby(ConfigurationGroupNearbyBackend& backend) { group_nearby_ = &backend; }
+#endif
     // D-353: the app's compatibility for the current session, if it said it.
     [[nodiscard]] bool app_compatibility(CompatibilityRequest& out) const {
         if (!app_known_ || !(app_context_ == authority_.context)) return false;
@@ -151,6 +160,9 @@ private:
     ConfigurationGroupBackend* group_;
     ConfigurationLocationBackend* location_;
     ConfigurationDirectBackend* direct_;
+#if OPENTRAIL_GROUPS_NEARBY
+    ConfigurationGroupNearbyBackend* group_nearby_{nullptr};
+#endif
     NameSource name_source_;
     TimeSource time_source_;
     DeviceNameOwner name_owner_;

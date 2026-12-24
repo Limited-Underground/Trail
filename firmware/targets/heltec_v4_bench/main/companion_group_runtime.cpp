@@ -19,6 +19,9 @@
 #include "board_messaging_runtime.hpp"
 #include "board_direct_runtime.hpp"
 #include "board_pairing_runtime.hpp"
+#if OPENTRAIL_GROUPS_NEARBY
+#include "board_group_nearby_runtime.hpp"
+#endif
 #include "opentrail/companion_location_owner.hpp"
 #endif
 #include "companion_public_profile_storage.hpp"
@@ -120,6 +123,9 @@ gateway::ServerAuthority* g_server_authority = nullptr;
 companion::ConfigurationGroupBackend* g_logged_backend = nullptr;
 #endif
 std::uint64_t g_qr_join_running = 0;  // #579 review: app task only
+#if OPENTRAIL_GROUPS_NEARBY
+bool g_any_join_running = false;
+#endif
 LeaveHandler g_leave_handler = nullptr;
 void* g_leave_context = nullptr;
 JoinCompletedHandler g_join_completed_handler = nullptr;
@@ -217,6 +223,10 @@ public:
         return group != 0 && g_qr_join_running == group;
     }
 
+#if OPENTRAIL_GROUPS_NEARBY
+    bool any_join_running() noexcept override { return g_any_join_running; }
+#endif
+
     bool request_leave(std::uint64_t group) noexcept override {
         return g_leave_handler != nullptr && g_leave_handler(g_leave_context, group);
     }
@@ -227,6 +237,9 @@ public:
 
     void roster_stored(std::uint64_t group) noexcept override {
         if (g_accepted_handler) g_accepted_handler(g_accepted_context, group);
+#if OPENTRAIL_GROUPS_NEARBY
+        group_nearby_groups_changed();
+#endif
 #if OPENTRAIL_GATEWAY
         if (g_gateway_roster_handler) g_gateway_roster_handler();
 #endif
@@ -446,6 +459,9 @@ public:
             ESP_LOGI("group_cmd", "op=%u status=%u group=%08lx", static_cast<unsigned>(command.operation),
                      static_cast<unsigned>(result.status),
                      static_cast<unsigned long>(command.scope.group_id & 0xffffffffU));
+#if OPENTRAIL_GROUPS_NEARBY
+            group_nearby_groups_changed();
+#endif
             break;
         default:
             break;
@@ -524,6 +540,11 @@ int group_leave_kept(std::uint64_t& group, std::uint32_t& version) {
 }
 
 void group_qr_join_running(std::uint64_t group) { g_qr_join_running = group; }
+#if OPENTRAIL_GROUPS_NEARBY
+std::uint64_t group_admin_join_running() { return g_qr_join_running; }
+void group_any_join_running(bool running) { g_any_join_running = running; }
+bool group_any_join_running() { return g_any_join_running; }
+#endif
 
 void group_leave_done(std::uint64_t group) {
     KeptLeave leave{};

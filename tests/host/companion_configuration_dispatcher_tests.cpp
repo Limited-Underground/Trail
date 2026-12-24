@@ -728,6 +728,69 @@ void group_question_prepares_for_the_phone_only() {
     }
 }
 
+#if OPENTRAIL_GROUPS_NEARBY
+// Groups nearby (group operations 20 to 28) travel in the same frames as the
+// other group commands, but go to their own backend.
+struct NearbyBackend final : ConfigurationGroupNearbyBackend {
+    unsigned executions{0};
+    bool wrong{false};
+    GroupNearbyResult execute(const DeviceNameContext&, const GroupNearbyCommand& command) noexcept override {
+        ++executions;
+        GroupNearbyResult out{wrong ? GroupNearbyOperation::deny : command.operation, GroupNearbyStatus::ok};
+        return out;
+    }
+};
+ConfigurationFrame nearby_frame(Harness& h, std::uint32_t exchange, GroupNearbyOperation operation) {
+    auto frame = h.frame(kConfigurationGroupCommandKind, exchange);
+    const auto encoded = encode_group_nearby_command({operation}, frame.payload.data(), frame.payload.size());
+    EXPECT(encoded.encoded());
+    frame.payload_bytes = static_cast<std::uint16_t>(encoded.encoded_bytes);
+    return frame;
+}
+void groups_nearby_have_their_own_backend() {
+    const auto answered = [](const ConfigurationDispatchResult& result) {
+        EXPECT(result.code == Dispatch::responded || result.code == Dispatch::replayed);
+        const auto frame = response(result, kPublicProfileMinor);
+        EXPECT(frame.kind == kConfigurationGroupResultKind);
+        const auto decoded = decode_group_nearby_result(frame.payload.data(), frame.payload_bytes);
+        EXPECT(decoded.decoded() && decoded.value.operation == GroupNearbyOperation::ask_status);
+        return decoded.value.status;
+    };
+    Harness absent(kPublicProfileMinor);
+    absent.ready();
+    EXPECT(absent.submit(nearby_frame(absent, 2, GroupNearbyOperation::ask_status)).code == Dispatch::accepted);
+    EXPECT(answered(absent.owner.execute()) == GroupNearbyStatus::unavailable);
+
+    GroupBackend groups;
+    groups.enabled = false;  // I-515: also then only the phone's discover prepares
+    NearbyBackend nearby;
+    Harness h(kPublicProfileMinor, &groups);
+    h.owner.set_group_nearby(nearby);
+    EXPECT(h.submit(nearby_frame(h, 2, GroupNearbyOperation::ask_status)).code == Dispatch::unauthorized);
+    h.ready();
+    const auto ask = nearby_frame(h, 2, GroupNearbyOperation::ask_status);
+    EXPECT(h.submit(ask).code == Dispatch::accepted && nearby.executions == 0);
+    EXPECT(answered(h.owner.execute()) == GroupNearbyStatus::ok);
+    EXPECT(nearby.executions == 1 && groups.executions == 0 && groups.availability_checks == 0 &&
+           groups.preparations == 0);
+    // Repeated after a lost answer: the kept answer, not a second execution.
+    const auto again = h.submit(ask);
+    EXPECT(again.code == Dispatch::replayed && answered(again) == GroupNearbyStatus::ok && nearby.executions == 1);
+    // An answer to another command is never sent.
+    nearby.wrong = true;
+    EXPECT(h.submit(nearby_frame(h, 3, GroupNearbyOperation::ask_status)).code == Dispatch::accepted);
+    EXPECT(h.owner.execute().code != Dispatch::responded);
+
+    Harness late(kPublicProfileMinor);
+    late.owner.set_group_nearby(nearby);
+    late.ready();
+    nearby.executions = 0;
+    EXPECT(late.submit(nearby_frame(late, 2, GroupNearbyOperation::ask_status)).code == Dispatch::accepted);
+    late.source.state.now_ms += 5000;
+    EXPECT(late.owner.execute().code != Dispatch::responded && nearby.executions == 0);
+}
+#endif
+
 // F8 member messages: answers must name the same group and number, or a text
 // after the phone's last serial; any other answer is dropped.
 void group_member_message_results_correlate() {
@@ -1797,7 +1860,11 @@ void compatibility_exchange_and_window() {
 int main(){compatibility_exchange_and_window();location_configuration_codec_uses_profile_five_and_canonical_bytes();
     location_stays_on_codec_uses_body_version_two();
     protected_location_frames_drive_the_actual_board_lease_owner();
-    parameters_read_requires_confirmed_same_session_continuation();group_roster_readback_requires_canonical_fragment();group_roster_readback_correlates_position_scope_and_lease();unknown_operation_decodes_as_envelope_only();group_backend_availability_is_protected();group_question_prepares_for_the_phone_only();group_member_message_results_correlate();group_locations_codec_and_correlation();group_codec_requires_canonical_version_and_length();group_mutations_correlate_and_replay_once();group_execution_respects_expiry_and_disconnect();direct_backend_absence_is_reported_after_ready();direct_results_correlate_and_replay_once();direct_execution_respects_expiry_and_disconnect();selected_command_gate_admits_direct_chats();chat_and_location_requests_are_wiped();pairing_read_requires_selected_v0_ready_and_matching_response();public_profile_dispatch_composition();protected_snapshot_phone_ready();selected_enrollment_requires_exact_ready_lane();ready_capacity_and_exact_fence();shared_challenge_slot_and_replay();deadline_and_queue_consumption();ambiguity_reconciliation_and_authority_loss();lifecycle_and_malformed_snapshot();challenge_expiry_and_disconnect_clock();exhausted_exchange_and_postcommit_deadline();actual_target_lane_composes_with_dispatcher();region_versions_lane_and_catalog();region_uncertainty_lifecycle_and_queue();
+    parameters_read_requires_confirmed_same_session_continuation();group_roster_readback_requires_canonical_fragment();group_roster_readback_correlates_position_scope_and_lease();unknown_operation_decodes_as_envelope_only();group_backend_availability_is_protected();group_question_prepares_for_the_phone_only();
+#if OPENTRAIL_GROUPS_NEARBY
+    groups_nearby_have_their_own_backend();
+#endif
+    group_member_message_results_correlate();group_locations_codec_and_correlation();group_codec_requires_canonical_version_and_length();group_mutations_correlate_and_replay_once();group_execution_respects_expiry_and_disconnect();direct_backend_absence_is_reported_after_ready();direct_results_correlate_and_replay_once();direct_execution_respects_expiry_and_disconnect();selected_command_gate_admits_direct_chats();chat_and_location_requests_are_wiped();pairing_read_requires_selected_v0_ready_and_matching_response();public_profile_dispatch_composition();protected_snapshot_phone_ready();selected_enrollment_requires_exact_ready_lane();ready_capacity_and_exact_fence();shared_challenge_slot_and_replay();deadline_and_queue_consumption();ambiguity_reconciliation_and_authority_loss();lifecycle_and_malformed_snapshot();challenge_expiry_and_disconnect_clock();exhausted_exchange_and_postcommit_deadline();actual_target_lane_composes_with_dispatcher();region_versions_lane_and_catalog();region_uncertainty_lifecycle_and_queue();
     if(failures) return 1;
     std::cout<<"PASS: composed configuration dispatcher groups, including protected location and direct conversation flows\n";
     return 0;
