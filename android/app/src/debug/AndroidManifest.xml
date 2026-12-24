@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- OT-0664: only the debug build tells the walk logger (tools/walk-logger) how a text goes. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Both apps declare it, so install order does not matter. -->
+    <permission
+        android:name="io.github.nbjelanovic.walklogger.permission.TEXT_EVENT"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="io.github.nbjelanovic.walklogger.permission.TEXT_EVENT" />
+    <queries>
+        <package android:name="io.github.nbjelanovic.walklogger" />
+    </queries>
+</manifest>

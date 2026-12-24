@@ -186,6 +186,8 @@ class V1DirectConversations(
 ) {
     var invite: V1DirectInvite = V1DirectInvite.None
         private set
+    /** OT-0664: test builds follow how each text goes; null in a release. */
+    internal var trace: V1TextTrace? = null
     private val slots = arrayOfNulls<V1DirectConversation>(CompanionDirectConfigurationCodec.CONVERSATIONS)
     private val drafts = HashMap<CompanionDirectBinding, String>()
     private val messages = HashMap<CompanionDirectBinding, MutableList<V1DirectMessage>>()
@@ -394,6 +396,7 @@ class V1DirectConversations(
 
     /** I-236: written only when something kept changed; a failed write is tried again at the next change. */
     private fun save() {
+        trace.tell { directNow(messages.values.asSequence().flatten()) }
         val target = storage ?: return
         // #467 review: never written before the kept file was read (or set aside) on this run.
         if (!loaded && !load()) return
@@ -508,6 +511,7 @@ class V1DirectConversations(
         val now = elapsedMillis()
         messages.getOrPut(binding) { mutableListOf() } += V1DirectMessage(id, true, text, null, nowMillis(),
             conversation.generation, nextAttemptMillis = now + DIRECT_RESEND_FIRST_MILLIS, sentElapsedMillis = now)
+        trace.tell { directSent(id) }
         drafts.remove(binding)
         lastSend = binding to id
         return command
@@ -842,6 +846,7 @@ class V1DirectConversations(
                     if (sender == 0u || known.add(sender)) {
                         messages.getOrPut(binding) { mutableListOf() } +=
                             V1DirectMessage(result.text.messageId, false, result.text.text, null, nowMillis(), senderId = sender)
+                        trace.tell { received(group = false) }
                         while (known.size > DIRECT_SEEN_IDS) known.remove(known.first())
                     }
                     if (sender != 0u) {
