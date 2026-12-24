@@ -6,7 +6,11 @@
 
 #include "opentrail/companion_configuration_dispatcher.hpp"
 #include "opentrail/durable_group_roster.hpp"
+#include "opentrail/group_invite_routes.hpp"
 #include "opentrail/group_join_claims.hpp"
+#if OPENTRAIL_GROUPS_NEARBY
+#include "opentrail/group_nearby.hpp"
+#endif
 #include "opentrail/group_qr_invite.hpp"
 
 namespace opentrail::companion {
@@ -74,6 +78,10 @@ public:
     // started and not finished. A started join may outlive its invite; a new
     // Invite then would take the invite's place and end the running join.
     [[nodiscard]] virtual bool qr_join_running(std::uint64_t /*group*/) noexcept { return false; }
+#if OPENTRAIL_GROUPS_NEARBY
+    // True while any join runs on this board, in any group and on either side.
+    [[nodiscard]] virtual bool any_join_running() noexcept { return false; }
+#endif
     // I-158: this board's roster alias, from its public name (cut to a whole
     // character within the alias limit). False when no usable name is set.
     [[nodiscard]] virtual bool local_alias(std::array<char, identity::roster::kMaximumAliasBytes>& /*out*/,
@@ -159,6 +167,51 @@ public:
                                                    std::array<char, identity::roster::kMaximumAliasBytes>& out,
                                                    std::size_t& size) noexcept;
 
+#if OPENTRAIL_GROUPS_NEARBY
+    // Groups nearby and request to join (docs/security/GROUPS_NEARBY_V1.md).
+    // App task only.
+    struct NearbyGroup {
+        identity::roster::LocationRule rule{identity::roster::LocationRule::off};
+        GroupConfigurationLabel name{};
+        std::uint8_t members{0};
+        [[nodiscard]] bool has_room() const { return members < identity::roster::kMaximumMembers; }
+    };
+    enum class NearbyGroupState : std::uint8_t {
+        active,       // this board administers it; `out` is filled
+        not_ours,     // not held here, another board's, ended or distrusted
+        unavailable,  // storage or identity not readable now
+    };
+    [[nodiscard]] NearbyGroupState nearby_group(std::uint64_t group, NearbyGroup& out) noexcept;
+    // The name under which `joiner` is listed in that group now (a device that
+    // lost the group and asks again keeps its place and name, D-338).
+    [[nodiscard]] bool nearby_member_name(std::uint64_t group, const identity::roster::qr::ApprovedJoiner& joiner,
+                                          GroupConfigurationLabel& out) noexcept;
+    // Approve: signs an invite for that one device, which joins under `name`.
+    // Takes back an unused QR invite of the group. ok, busy (a join runs or an
+    // approved invite waits, in any group), full, not_found (not this board's
+    // active group), invalid (the name is not usable or another member has it)
+    // or unavailable (storage or identity).
+    [[nodiscard]] discovery::ApproveStatus approve_joiner(std::uint64_t group,
+        const identity::roster::qr::ApprovedJoiner& joiner, std::string_view name,
+        identity::roster::qr::DescriptorBytes& out) noexcept;
+    // A join this board accepted waits to start or runs.
+    [[nodiscard]] bool pending_join_now() noexcept { return pending_join(now()) != nullptr; }
+    // Joiner: that join has ended, whatever its result. Its invite is used up,
+    // so nothing waits for it any more.
+    void join_ended(const identity::roster::qr::Nonce& invite_id) noexcept;
+    // Takes back the group's approved invite unless its join has started.
+    void withdraw_approved(std::uint64_t group) noexcept;
+    // Joiner: the invite of an approved request. The same checks as Join, but
+    // of route 2 only and without a phone session: the person asked for it.
+    [[nodiscard]] GroupConfigurationStatus join_approved(const identity::roster::qr::DescriptorBytes& wire) noexcept;
+    // The roster name of the device that joins with this invite: the approved
+    // name for an approved invite, else as qr_join_member_alias.
+    [[nodiscard]] bool join_member_alias(const identity::roster::qr::Descriptor&, const identity::roster::Roster&,
+                                         std::string_view sent,
+                                         std::array<char, identity::roster::kMaximumAliasBytes>& out,
+                                         std::size_t& size) const noexcept;
+#endif
+
     // F8 member messages, app task only, outside any phone command.
     // The signed roster this board holds for `group`, decoded, with its
     // digest; `owned` is true when this board is its admin. An active roster,
@@ -236,6 +289,11 @@ private:
     [[nodiscard]] GroupConfigurationResult read_invite(const GroupConfigurationCommand&);
     [[nodiscard]] GroupConfigurationResult join(const DeviceNameContext&, std::uint64_t admitted_ms,
         const GroupConfigurationCommand&, const identity::roster::RosterSigner&, const Slots&);
+    // The checks and the single-use claim that every accepted invite passes,
+    // then the pending join. `context` is the phone session that pasted it.
+    [[nodiscard]] GroupConfigurationResult accept_invite(const DeviceNameContext* context, std::uint64_t admitted_ms,
+        const identity::roster::qr::DescriptorBytes& wire, identity::roster::qr::Route route,
+        GroupConfigurationResult result, const identity::roster::RosterSigner&, const Slots&);
     [[nodiscard]] GroupConfigurationResult accept_member(const DeviceNameContext&, std::uint64_t admitted_ms,
         const GroupConfigurationCommand&, const identity::roster::RosterSigner&, const Slots&);
     [[nodiscard]] GroupConfigurationResult stored(GroupConfigurationResult result) noexcept;
@@ -272,6 +330,21 @@ private:
     identity::roster::qr::IssuedInvites issued_{};
     JoinUpload upload_{};
     std::optional<GroupPendingJoin> pending_;
+#if OPENTRAIL_GROUPS_NEARBY
+    // The names approved with the latest approved invites. One approval runs at
+    // a time; the earlier ones are for a join that is still being settled.
+    struct ApprovedName {
+        identity::roster::qr::Nonce invite_id{};
+        std::array<char, identity::roster::kMaximumAliasBytes> name{};
+        std::size_t size{0};
+    };
+    std::array<ApprovedName, 4> approved_names_{};
+    std::size_t next_approved_name_{0};
+    [[nodiscard]] const ApprovedName* approved_name(const identity::roster::qr::Nonce& invite_id) const noexcept {
+        for (const auto& kept : approved_names_) if (kept.size != 0 && kept.invite_id == invite_id) return &kept;
+        return nullptr;
+    }
+#endif
 };
 
 } // namespace opentrail::companion

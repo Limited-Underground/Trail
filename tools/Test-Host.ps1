@@ -412,6 +412,57 @@ $builds = @(
         )
     },
     @{
+        Name = 'composed configuration name time and region dispatcher with groups nearby'
+        Output = Join-Path $buildDirectory 'companion_configuration_dispatcher_nearby_tests.exe'
+        Arguments = @('-I', (Join-Path $projectRoot 'firmware\targets\heltec_v4_bench\main'), '-DOPENTRAIL_GROUPS_NEARBY=1')
+        Sources = @(
+            (Join-Path $projectRoot 'firmware\components\companion\src\companion_group_nearby_configuration.cpp'),
+            (Join-Path $projectRoot 'firmware\components\companion\src\companion_protocol.cpp'),
+            (Join-Path $projectRoot 'firmware\components\companion\src\companion_semantics.cpp'),
+            (Join-Path $projectRoot 'firmware\components\companion\src\companion_request_coordinator.cpp'),
+            (Join-Path $projectRoot 'firmware\components\companion\src\companion_configuration_codec.cpp'),
+            (Join-Path $projectRoot 'firmware\components\companion\src\companion_direct_configuration.cpp'),
+            (Join-Path $projectRoot 'firmware\components\companion\src\companion_public_profile_codec.cpp'),
+            (Join-Path $projectRoot 'firmware\components\companion\src\companion_configuration_dispatcher.cpp'),
+            (Join-Path $projectRoot 'firmware\components\companion\src\companion_public_profile_owner.cpp'),
+            (Join-Path $projectRoot 'firmware\components\companion\src\companion_region_owner.cpp'),
+            (Join-Path $projectRoot 'firmware\components\companion\src\companion_device_name_codec.cpp'),
+            (Join-Path $projectRoot 'firmware\components\companion\src\companion_device_name_owner.cpp'),
+            (Join-Path $projectRoot 'firmware\components\time\src\oled_clock.cpp'),
+            (Join-Path $projectRoot 'firmware\components\time\src\oled_time_admission.cpp'),
+            (Join-Path $projectRoot 'firmware\components\companion\src\companion_location_owner.cpp'),
+            (Join-Path $projectRoot 'firmware\components\location\src\v1_location_frame.cpp'),
+            (Join-Path $projectRoot 'firmware\components\location\src\v1_location_sharing.cpp'),
+            (Join-Path $projectRoot 'firmware\components\location\src\v1_location_stays_on.cpp'),
+            (Join-Path $projectRoot 'tests\host\companion_configuration_dispatcher_tests.cpp')
+        )
+    },
+    @{
+        Name = 'protected durable group lifecycle with groups nearby'
+        Output = Join-Path $buildDirectory 'companion_group_owner_nearby_tests.exe'
+        Arguments = @('-DOPENTRAIL_GROUPS_NEARBY=1')
+        Sources = @(
+            (Join-Path $projectRoot 'firmware\components\companion\src\companion_group_nearby_configuration.cpp'),
+            (Join-Path $projectRoot 'firmware\components\companion\src\companion_group_owner.cpp'),
+            (Join-Path $projectRoot 'firmware\components\companion\src\companion_device_name_owner.cpp'),
+            (Join-Path $projectRoot 'firmware\components\companion\src\companion_device_name_codec.cpp'),
+            (Join-Path $projectRoot 'firmware\components\identity\src\durable_group_roster.cpp'),
+            (Join-Path $projectRoot 'firmware\components\identity\src\group_roster.cpp'),
+            (Join-Path $projectRoot 'firmware\components\identity\src\group_pair.cpp'),
+            (Join-Path $projectRoot 'firmware\components\identity\src\group_qr_invite.cpp'),
+            (Join-Path $projectRoot 'firmware\components\persistence\src\group_pair_index.cpp'),
+            (Join-Path $projectRoot 'firmware\components\persistence\src\group_join_claims.cpp'),
+            (Join-Path $projectRoot 'firmware\components\persistence\src\group_qr_receipts.cpp'),
+            (Join-Path $projectRoot 'firmware\components\persistence\src\configuration_store.cpp'),
+            (Join-Path $projectRoot 'firmware\components\companion\src\companion_configuration_codec.cpp'),
+            (Join-Path $projectRoot 'firmware\components\companion\src\companion_direct_configuration.cpp'),
+            (Join-Path $projectRoot 'firmware\components\companion\src\companion_public_profile_codec.cpp'),
+            (Join-Path $projectRoot 'firmware\components\companion\src\companion_confirmation_codec.cpp'),
+            (Join-Path $projectRoot 'firmware\components\delivery\src\group_message_numbers.cpp'),
+            (Join-Path $projectRoot 'tests\host\companion_group_owner_tests.cpp')
+        )
+    },
+    @{
         Name = 'evaluation confirmation profile and dispatcher'
         Output = Join-Path $buildDirectory 'companion_confirmation_dispatcher_tests.exe'
         Arguments = @('-I', (Join-Path $projectRoot 'firmware\targets\heltec_v4_bench\main'))
@@ -2736,7 +2787,7 @@ $builds = @(
 )
 
 foreach ($build in $builds) {
-    $buildArguments = if ($build.ContainsKey('Arguments')) { @($build.Arguments) } else { @() }
+    $buildArguments = @(if ($build.ContainsKey('Arguments')) { $build.Arguments })
     & $compiler @buildArguments @commonArguments @($build.Sources) '-o' $build.Output
     if ($LASTEXITCODE -ne 0) {
         throw "$($build.Name) compilation failed with exit code $LASTEXITCODE."

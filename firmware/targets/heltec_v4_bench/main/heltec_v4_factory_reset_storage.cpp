@@ -2,6 +2,7 @@
 #include "companion_public_profile_storage.hpp"
 #include "companion_location_sharing_storage.hpp"
 #include "group_leave_storage.hpp"
+#include "group_nearby_storage.hpp"
 #include "direct_trust_storage.hpp"
 
 #include <array>
@@ -61,11 +62,13 @@ struct KeyPresence {
 // D-291: the location sharing choices (a Link Test image writes them) too.
 // D-295: the trusted devices and the contacts-only choice too.
 // D-337: a member board's waiting group leave too.
-constexpr std::array<const char*, 11> kConfirmationResetNamespaces{
+// The groups people nearby can find (a groups nearby image writes them) too.
+constexpr std::array<const char*, 12> kConfirmationResetNamespaces{
     kCompanionPublicProfileNvsNamespace,
     "ot216_ia", "ot216_ib", "ot216_ta", "ot216_tb",
     "ot216_ra", "ot216_rb", "ot216_boot",
-    kCompanionLocationSharingNvsNamespace, kDirectTrustNvsNamespace, kGroupLeaveNvsNamespace};
+    kCompanionLocationSharingNvsNamespace, kDirectTrustNvsNamespace, kGroupLeaveNvsNamespace,
+    kGroupNearbyNvsNamespace};
 
 KeyPresence find_key(nvs_handle_t handle, const char* key) {
     nvs_type_t type = NVS_TYPE_ANY;

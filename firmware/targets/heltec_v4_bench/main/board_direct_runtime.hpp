@@ -73,4 +73,9 @@ companion::ConfigurationLocationRequests& direct_location_requests();
 // receipt counters when they change (counts only, never coordinates or ids).
 void log_direct_location();
 
+#if OPENTRAIL_GROUPS_NEARBY
+// Groups nearby asks the chats' blocked list. Null before the chats started.
+companion::DirectConversationOwner* direct_conversation_owner();
+#endif
+
 }  // namespace opentrail::target::heltec_v4_bench

@@ -11,6 +11,9 @@ option(OPENTRAIL_LORA_F6_PHONE_TEST "Exercise bounded phone-to-phone quick statu
 # F12 B12 bench image: hold after every send counter and receive floor write so the
 # operator can cut the power at that exact point. Link Test only; never a product build.
 option(OPENTRAIL_F12_CUT_TEST "Hold after each counter or receive-floor write for the F12 power-cut bench" OFF)
+# Groups nearby and request to join (docs/security/GROUPS_NEARBY_V1.md): not in
+# V1. Off in every normal build and refused in V1 production until it is benched.
+option(OPENTRAIL_GROUPS_NEARBY "Build groups nearby with request to join" OFF)
 # Board-pinned qualification builds keep their existing release-generation path.
 # A V1 tester build must use a qualified product radio and security composition.
 option(OPENTRAIL_V1_PRODUCTION "Request a MeshTrail V1 tester build" OFF)
@@ -23,7 +26,8 @@ if(OPENTRAIL_V1_PRODUCTION)
             OPENTRAIL_LORA_F7_TEXT_TEST
             OPENTRAIL_LORA_F7_PHONE_TEST
             OPENTRAIL_LORA_F6_PHONE_TEST
-            OPENTRAIL_F12_CUT_TEST)
+            OPENTRAIL_F12_CUT_TEST
+            OPENTRAIL_GROUPS_NEARBY)
         if(${bench_switch})
             list(APPEND enabled_bench_switches "${bench_switch}")
         endif()
@@ -55,6 +59,10 @@ if(OPENTRAIL_LORA_LINK_TEST OR OPENTRAIL_V1_PRODUCTION OR OPENTRAIL_GATEWAY)
     set(OPENTRAIL_RADIO_RUNTIME ON CACHE INTERNAL "Radio and messaging runtime built (Link Test or V1 production)" FORCE)
 else()
     set(OPENTRAIL_RADIO_RUNTIME OFF CACHE INTERNAL "Radio and messaging runtime built (Link Test or V1 production)" FORCE)
+endif()
+
+if(OPENTRAIL_GROUPS_NEARBY AND NOT OPENTRAIL_RADIO_RUNTIME)
+    message(FATAL_ERROR "Groups nearby requires the radio runtime (Link Test or the gateway build)")
 endif()
 
 if(NOT OPENTRAIL_CONNECTION_DIAGNOSTICS AND NOT OPENTRAIL_DIAGNOSTIC_SENSOR_DISPLAY)
