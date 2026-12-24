@@ -1457,6 +1457,62 @@ void selected_command_gate_admits_direct_chats() {
 }
 }
 
+// I-523: a command written before the last one is finished is told "busy", never
+// "not authorized"; a link that may not send commands is never told "busy".
+void selected_command_entry_tells_busy_from_refused() {
+    using namespace opentrail::target::heltec_v4_bench;
+    using Entry = SelectedCommandEntry;
+    Harness h;
+    h.ready();
+    const auto& good = h.source.state;
+    ConfigurationLane free{}, occupied{};
+    occupied.occupied = true;
+    EXPECT(selected_command_entry(free, false, good, true, true) == Entry::admit);
+    EXPECT(selected_command_entry(occupied, false, good, true, true) == Entry::busy);
+    EXPECT(selected_command_entry(free, true, good, true, true) == Entry::busy);
+    // Every stage until the reply is confirmed keeps the lane.
+    occupied.executing = true;
+    EXPECT(selected_command_entry(occupied, false, good, true, true) == Entry::busy);
+    occupied.executing = false;
+    occupied.indicated = true;
+    EXPECT(selected_command_entry(occupied, false, good, true, true) == Entry::busy);
+    auto gone = good;
+    gone.phase = DeviceNamePhase::disconnected;
+    for (const auto* lane : {&free, &occupied}) {
+        EXPECT(selected_command_entry(*lane, false, gone, true, true) == Entry::refused);
+        EXPECT(selected_command_entry(*lane, false, good, false, true) == Entry::refused);
+        EXPECT(selected_command_entry(*lane, true, good, true, false) == Entry::refused);
+    }
+}
+
+// I-523: a command told "busy" never reached the dispatcher, so the same bytes
+// with the same exchange number are taken as new once the lane is free.
+void command_told_busy_is_new_when_sent_again() {
+    using namespace opentrail::target::heltec_v4_bench;
+    using Entry = SelectedCommandEntry;
+    Harness h;
+    h.ready();
+    const auto run = [&h](const ConfigurationFrame& frame) {
+        std::array<std::uint8_t, kConfigurationRecordBytes> bytes{};
+        const auto encoded = encode_configuration_frame(frame, bytes.data(), bytes.size());
+        EXPECT(encoded.encoded());
+        EXPECT(h.owner.submit(h.source.state.context, bytes.data(), encoded.encoded_bytes, 148,
+                              h.source.state.now_ms).code == ConfigurationDispatchCode::accepted);
+        EXPECT(h.owner.execute().bytes > 0);
+    };
+    ConfigurationLane lane{};
+    lane.occupied = true;
+    run(h.name(2, true));
+    const auto commits = h.store.commits;
+    const auto again = h.name(3, true);
+    for (int i = 0; i < 3; ++i)
+        EXPECT(selected_command_entry(lane, false, h.source.state, true, true) == Entry::busy);
+    EXPECT(h.store.commits == commits);
+    lane = {};
+    EXPECT(selected_command_entry(lane, false, h.source.state, true, true) == Entry::admit);
+    run(again);
+}
+
 void parameters_read_requires_confirmed_same_session_continuation() {
     using opentrail::target::heltec_v4_bench::ConfigurationLane;
     using opentrail::target::heltec_v4_bench::ConfigurationParametersContinuation;
@@ -1857,7 +1913,7 @@ void compatibility_exchange_and_window() {
     EXPECT(direct.executions == 1);
 }
 
-int main(){compatibility_exchange_and_window();location_configuration_codec_uses_profile_five_and_canonical_bytes();
+int main(){compatibility_exchange_and_window();selected_command_entry_tells_busy_from_refused();command_told_busy_is_new_when_sent_again();location_configuration_codec_uses_profile_five_and_canonical_bytes();
     location_stays_on_codec_uses_body_version_two();
     protected_location_frames_drive_the_actual_board_lease_owner();
     parameters_read_requires_confirmed_same_session_continuation();group_roster_readback_requires_canonical_fragment();group_roster_readback_correlates_position_scope_and_lease();unknown_operation_decodes_as_envelope_only();group_backend_availability_is_protected();group_question_prepares_for_the_phone_only();

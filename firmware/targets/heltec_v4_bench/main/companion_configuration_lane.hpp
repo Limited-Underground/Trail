@@ -82,6 +82,19 @@ struct SelectedCommandGate {
     bool phone_ready{false};         // ConfigurationPhoneStatus::ready for this link
 };
 
+// I-523: what the selected Command callback does with a write before it decodes
+// it. `busy`: the link and its session are good, but the command before this one
+// is not finished; the write changes nothing and may be sent again on the same
+// link (ATT error 0x11). `refused`: this link may not send commands (0x08).
+enum class SelectedCommandEntry : std::uint8_t { admit, busy, refused };
+[[nodiscard]] inline SelectedCommandEntry selected_command_entry(
+    const ConfigurationLane& lane, bool adapter_command_pending,
+    const companion::DeviceNameAuthority& authority, bool tokens_left, bool wire_minor_matches) {
+    if (authority.phase != companion::DeviceNamePhase::connected || !tokens_left || !wire_minor_matches)
+        return SelectedCommandEntry::refused;
+    return lane.occupied || adapter_command_pending ? SelectedCommandEntry::busy : SelectedCommandEntry::admit;
+}
+
 // Pure kind admission for the real selected Command lane after the frame
 // decodes. Every kind the dispatcher serves must be listed here, or the phone
 // gets INSUFFICIENT_AUTHOR with no response (I-245).

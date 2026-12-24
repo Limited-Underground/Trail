@@ -75,9 +75,10 @@ One of them is kept for a feature that no released build has: 18, groups nearby 
 
 **A command the board does not understand.** A board refuses at the GATT write any command it cannot decode, so the app must only send what the board's feature bits say it has. From OT-0632 the refusal tells two cases apart:
 - ATT error **0x06** (request not supported) is for a well-formed command of the current session (right envelope, version and session nonce) whose kind or operation the board does not have, such as a newer group operation. The app should treat it as "this board lacks that feature" and keep the link.
+- ATT error **0x11** (insufficient resources) means "busy": the command before this one is not finished, or the board had no room for its reply (from OT-0667 for an unfinished command). Nothing was done with the write. The app keeps the link, waits, and may send the same command again.
 - ATT error **0x08** stays for everything else.
 
-Boards from before OT-0632 answer 0x08 in both cases, so for them the feature bits are the only guide.
+Boards from before OT-0667 answer 0x08 when busy, too. For a command they do not have, boards from before OT-0632 answer 0x08 as well, so for them the feature bits are the only guide.
 
 ## Board and board, over the radio
 
