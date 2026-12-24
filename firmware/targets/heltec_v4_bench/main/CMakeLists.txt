@@ -126,7 +126,6 @@ endif()
 # D-396: the G3 board check reads the PSRAM size; the app's statics go to PSRAM.
 set(OPENTRAIL_BOARD_LDFRAGMENTS)
 if(OPENTRAIL_BOARD STREQUAL "thinknode_g3")
-    list(APPEND OPENTRAIL_GATEWAY_SOURCES "first_enrollment_identity.cpp")
     list(APPEND OPENTRAIL_GATEWAY_REQUIRES esp_psram)
     list(APPEND OPENTRAIL_BOARD_LDFRAGMENTS "thinknode_g3_extram.lf")
 endif()
@@ -162,6 +161,7 @@ idf_component_register(
         "heltec_v4_factory_reset_storage.cpp"
         "enrollment_identity_nvs_storage.cpp"
         "heltec_enrollment_identity_owner.cpp"
+        "first_enrollment_identity.cpp"
         "heltec_v4_gnss.cpp"
         "heltec_v4_oled.cpp"
         "heltec_oled_presentation.cpp"

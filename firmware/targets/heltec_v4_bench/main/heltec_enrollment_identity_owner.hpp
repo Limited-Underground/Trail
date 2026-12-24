@@ -37,6 +37,8 @@ HeltecEnrollmentIdentityOwner::State load_retained_enrollment_identity();
 // another owner. Stack containment uses terminal retirement instead.
 void hand_off_retained_enrollment_identity();
 void retire_retained_enrollment_identity();
+// True once loaded at start, until containment or a factory reset ends it.
+bool retained_enrollment_identity_open();
 
 // Use only on the serialized app task when neither pairing nor F5 owns the
 // enrollment identity. The caller must also hold the protected command lease.

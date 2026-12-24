@@ -10,6 +10,8 @@
 #include <optional>
 #include <string_view>
 
+#include "companion_nimble_runtime.hpp"
+#include "first_enrollment_identity.hpp"
 #include "heltec_enrollment_identity_owner.hpp"
 #include "heltec_group_roster_identity.hpp"
 #include "opentrail/companion_group_owner.hpp"
@@ -134,6 +136,24 @@ public:
     const identity::roster::RosterSigner* prepare() noexcept override {
         auto& signer = signer_.emplace(HeltecGroupRosterSigner::Source{&inputs_, read_key, sign_roster});
         return signer.ready() && rosters.ready() && catalog.ready() && joins.ready() ? &signer : nullptr;
+    }
+
+    // I-515: a new board gets its identity here, when its owner's phone asks
+    // about groups; before that, groups and joins were "unavailable" until the
+    // first board pairing. Never from prepare(), which background reads use.
+    void ensure_identity() noexcept {
+#if OPENTRAIL_RADIO_RUNTIME
+        const bool held = (inputs_.pairing && inputs_.pairing->owns_enrollment_identity()) ||
+                          (inputs_.messaging && inputs_.messaging->owns_enrollment_identity()) ||
+                          ::opentrail::target::heltec_v4_bench::direct_identity_holder() != nullptr;
+#else
+        constexpr bool held = false;
+#endif
+        if (!rosters.ready()) return;  // keeps ot_state mounted for the check of its records
+        namespace boards = ::opentrail::targets::heltec_v4_bench;
+        const auto result = boards::ensure_owned_enrollment_identity(inputs_.entropy, held);
+        if (result != boards::FirstIdentity::kept)
+            ESP_LOGI("group_cmd", "board identity: %s", boards::first_identity_name(result));
     }
 
     bool random_invite_id(identity::roster::qr::Nonce& out) noexcept override {
@@ -408,6 +428,13 @@ class LoggedGroupBackend final : public companion::ConfigurationGroupBackend {
 public:
     explicit LoggedGroupBackend(companion::ConfigurationGroupOwner& owner) : owner_(owner) {}
     bool available() const noexcept override { return owner_.available(); }
+    void prepare_for_phone(const companion::DeviceNameContext& phone) noexcept override {
+        // Only for the phone that owns this board, and only once that is saved:
+        // an identity on a board without an owner stops its next start.
+        if (phone.owner_generation == 0 || phone.owner_generation != companion_owner_generation() ||
+            companion_app_factory_reset_blocks_protected_access() || g_platform == nullptr) return;
+        g_platform->ensure_identity();
+    }
     companion::GroupConfigurationResult execute(const companion::DeviceNameContext& context,
                                                 const companion::GroupConfigurationCommand& command,
                                                 std::uint64_t admitted_ms) noexcept override {

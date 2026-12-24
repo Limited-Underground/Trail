@@ -15,5 +15,6 @@ esp_err_t nvs_erase_key(nvs_handle_t,const char*); esp_err_t nvs_erase_all(nvs_h
 esp_err_t nvs_commit(nvs_handle_t); esp_err_t nvs_find_key(nvs_handle_t,const char*,nvs_type_t*);
 esp_err_t nvs_get_used_entry_count(nvs_handle_t,std::size_t*);
 esp_err_t nvs_entry_find_in_handle(nvs_handle_t,nvs_type_t,nvs_iterator_t*);
+esp_err_t nvs_entry_find(const char*,const char*,nvs_type_t,nvs_iterator_t*);
 esp_err_t nvs_entry_info(nvs_iterator_t,nvs_entry_info_t*);
 esp_err_t nvs_entry_next(nvs_iterator_t*);void nvs_release_iterator(nvs_iterator_t);

@@ -364,7 +364,15 @@ ConfigurationDispatchResult ConfigurationDispatcher::execute() {
         if (!command.decoded()) return finish(nullptr);
 
         GroupConfigurationResult result{command.value.operation, GroupConfigurationStatus::unavailable};
-        if (group_ && group_->available()) {
+        bool group_available = group_ && group_->available();
+        if (group_ && !group_available && command.value.operation == GroupConfigurationOperation::discover) {
+            if (!refresh() || !ready_ || authority_.context != request_context_ ||
+                authority_.now_ms < request_admitted_ms_ ||
+                authority_.now_ms - request_admitted_ms_ >= 5000) return finish(nullptr);
+            group_->prepare_for_phone(request_context_);
+            group_available = group_->available();
+        }
+        if (group_available) {
             if (command.value.operation == GroupConfigurationOperation::discover) {
                 result.status = GroupConfigurationStatus::ok;
             } else {
