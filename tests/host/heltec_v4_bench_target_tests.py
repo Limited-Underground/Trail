@@ -303,6 +303,12 @@ def admitted_target_sources(cmake: str) -> list[str]:
             ordinary.count("${OPENTRAIL_GATEWAY_SOURCES}") == 1,
             "the gateway link sources must stay exact and gateway build only")
     ordinary = ordinary[:gateway_start] + ordinary[gateway_end:]
+    # A11 step 4: the virtual-eFuse rehearsal adds exactly the software HMAC.
+    rehearsal_start = ordinary.index("if(OPENTRAIL_EFUSE_REHEARSAL)")
+    rehearsal_end = ordinary.index("endif()", rehearsal_start) + len("endif()")
+    require(re.findall(pattern, ordinary[rehearsal_start:rehearsal_end]) == ["efuse_rehearsal_hmac.cpp"],
+            "the rehearsal HMAC must stay exact and rehearsal only")
+    ordinary = ordinary[:rehearsal_start] + ordinary[rehearsal_end:]
     # D-396: the G3 image alone adds the identity made at its first start.
     g3_start = ordinary.index('if(OPENTRAIL_BOARD STREQUAL "thinknode_g3")')
     g3_end = ordinary.index("endif()", g3_start) + len("endif()")
@@ -501,6 +507,10 @@ def test_contract() -> None:
         "main/gateway_link_runtime.hpp",
         "main/gateway_settings.cmake",
         "sdkconfig.gateway.defaults",
+        # A11 step 4: the virtual-eFuse rehearsal of the first production boot.
+        "sdkconfig.efuse-rehearsal.defaults",
+        "partitions.efuse-rehearsal.csv",
+        "main/efuse_rehearsal_hmac.cpp",
         "gateway.settings.example",
         # D-396: the ThinkNode G3 board layer (gateway build only): board kind,
         # its 8 MB table and its flash, PSRAM and console settings.
@@ -4539,6 +4549,55 @@ def test_signed_usb_update_path() -> None:
             "the application starts the update path, reports the self-check both ways and ticks the trial")
 
 
+def test_efuse_rehearsal_build() -> None:
+    # A11 step 4 (docs/firmware/EFUSE_REHEARSAL.md): secure boot and flash
+    # encryption are built only with both virtual eFuse options, so no build of
+    # this target can burn real eFuses for them.
+    cmake = (TARGET / "CMakeLists.txt").read_text(encoding="utf-8")
+    main_cmake = MAIN_CMAKE.read_text(encoding="utf-8")
+    defaults = (TARGET / "sdkconfig.efuse-rehearsal.defaults").read_text(encoding="utf-8")
+    settings = {line.strip() for line in defaults.splitlines() if line.strip() and not line.startswith("#")}
+    require({"CONFIG_EFUSE_VIRTUAL=y", "CONFIG_EFUSE_VIRTUAL_KEEP_IN_FLASH=y",
+             'CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.efuse-rehearsal.csv"',
+             "CONFIG_PARTITION_TABLE_OFFSET=0x10000",
+             "CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES=n"} <= settings,
+            "the rehearsal keeps virtual eFuses in flash and builds unsigned output")
+    for path in sorted(TARGET.glob("sdkconfig*.defaults")):
+        if path.name == "sdkconfig.efuse-rehearsal.defaults":
+            continue
+        text = path.read_text(encoding="utf-8")
+        for setting in ("CONFIG_SECURE_BOOT=y", "CONFIG_SECURE_FLASH_ENC_ENABLED=y", "CONFIG_EFUSE_VIRTUAL=y"):
+            require(setting not in text, f"{path.name} must not carry {setting}")
+    require("option(OPENTRAIL_EFUSE_REHEARSAL " in cmake and
+            cmake.count("sdkconfig.efuse-rehearsal.defaults") == 1 and
+            'message(FATAL_ERROR "The eFuse rehearsal is a V1 production build' in cmake,
+            "the rehearsal is an explicit V1 production option")
+    guard = cmake[cmake.index("if(OPENTRAIL_EFUSE_REHEARSAL)\n    if(NOT CONFIG_EFUSE_VIRTUAL OR"):]
+    guard = guard[:guard.index("\nendif()\n")]
+    require("if(NOT CONFIG_EFUSE_VIRTUAL OR NOT CONFIG_EFUSE_VIRTUAL_KEEP_IN_FLASH)\n        message(FATAL_ERROR" in guard and
+            "elseif(CONFIG_SECURE_BOOT OR CONFIG_SECURE_FLASH_ENC_ENABLED OR CONFIG_EFUSE_VIRTUAL)\n    message(FATAL_ERROR" in guard,
+            "configure refuses a rehearsal without either virtual option, and these settings in every other build")
+
+    def rows(name: str) -> list[str]:
+        return [line for line in (TARGET / name).read_text(encoding="utf-8").splitlines()
+                if line and not line.startswith("#")]
+    rehearsal = rows("partitions.efuse-rehearsal.csv")
+    # The larger bootloader moves the table to 0x10000 and the rows up to factory
+    # after it; the update slots and ot_state stay where every board has them.
+    require(rehearsal[:4] == ["otadata,data,ota,0x11000,0x2000,", "efuse_em,data,efuse,0x13000,0x2000,",
+                              "nvs,data,nvs,0x15000,0x3000,", "factory,app,factory,0x20000,0x4e0000,"] and
+            rehearsal[4:] == rows("partitions.csv")[3:] and len(rehearsal) == 7,
+            "the rehearsal table moves only otadata, nvs and factory, and adds efuse_em")
+    require('if(OPENTRAIL_EFUSE_REHEARSAL)\n    list(APPEND OPENTRAIL_UPDATE_SOURCES "efuse_rehearsal_hmac.cpp")' in main_cmake and
+            main_cmake.count("efuse_rehearsal_hmac.cpp") == 1 and
+            'if(OPENTRAIL_EFUSE_REHEARSAL)\n    target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_hmac_calculate"' in main_cmake,
+            "only the rehearsal replaces the HMAC unit")
+    hmac = (TARGET / "main" / "efuse_rehearsal_hmac.cpp").read_text(encoding="utf-8")
+    require("#if !defined(CONFIG_EFUSE_VIRTUAL) || !defined(CONFIG_EFUSE_VIRTUAL_KEEP_IN_FLASH)\n#error" in hmac and
+            "sodium_memzero(key.data(), key.size());" in hmac and "ESP_LOG" not in hmac,
+            "the software HMAC compiles with virtual eFuses only, wipes the key and logs nothing")
+
+
 def main() -> int:
     tests = (test_contract, test_lora_link_test_filter, test_executed_oled_startup_flash_plan,
              test_physical_flash_plan, test_recovery_partition_layout,
@@ -4565,6 +4624,7 @@ def main() -> int:
              test_radio_hal_spi_never_allocates_per_transfer, test_v1_production_radio_runtime,
              test_v1_production_has_no_board_pair, test_v1_production_quiet_pairing_screens,
              test_v1_production_nvs_encryption, test_signed_usb_update_path,
+             test_efuse_rehearsal_build,
              test_no_pairing_window_without_a_screen, test_first_identity_only_without_a_screen)
     for test in tests:
         test()

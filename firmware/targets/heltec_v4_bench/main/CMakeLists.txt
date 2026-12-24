@@ -33,6 +33,11 @@ if(OPENTRAIL_USB_UPDATE)
     list(APPEND OPENTRAIL_UPDATE_INCLUDES "${OPENTRAIL_COMPONENT_ROOT}/update/include")
     list(APPEND OPENTRAIL_UPDATE_REQUIRES app_update esp_driver_usb_serial_jtag)
 endif()
+# A11 step 4: with virtual eFuses the chip's HMAC unit cannot see the NVS key,
+# so the rehearsal computes the same HMAC in software (never in another build).
+if(OPENTRAIL_EFUSE_REHEARSAL)
+    list(APPEND OPENTRAIL_UPDATE_SOURCES "efuse_rehearsal_hmac.cpp")
+endif()
 # A11 step 1: the radio runtime is built in Link Test and V1 production builds.
 if(OPENTRAIL_RADIO_RUNTIME)
     set(OPENTRAIL_RADIOLIB_HAL "${CMAKE_CURRENT_LIST_DIR}/../../heltec_v4_radio_diag/main")
@@ -291,5 +296,8 @@ if(OPENTRAIL_USB_UPDATE)
     # The generation descriptor sits in .rodata_custom_desc, which the linker
     # script does not KEEP: name it so it is never collected.
     target_link_libraries(${COMPONENT_LIB} INTERFACE "-u lu_generation_descriptor")
+endif()
+if(OPENTRAIL_EFUSE_REHEARSAL)
+    target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_hmac_calculate" "-u __wrap_esp_hmac_calculate")
 endif()
 target_compile_features(${COMPONENT_LIB} PRIVATE cxx_std_17)

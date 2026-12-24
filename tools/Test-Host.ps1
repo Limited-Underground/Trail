@@ -3629,6 +3629,11 @@ if ($LASTEXITCODE -ne 0) {
     throw "Map-package manifest tests failed with exit code $LASTEXITCODE."
 }
 
+& $python.Source (Join-Path $projectRoot 'tests\host\efuse_rehearsal_tests.py')
+if ($LASTEXITCODE -ne 0) {
+    throw "eFuse rehearsal tool tests failed with exit code $LASTEXITCODE."
+}
+
 & $python.Source (Join-Path $projectRoot 'tests\host\publication_safety_tests.py')
 if ($LASTEXITCODE -ne 0) {
     throw "Publication-safety scanner tests failed with exit code $LASTEXITCODE."

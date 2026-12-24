@@ -1,0 +1,24 @@
+# A11 step 4 (docs/firmware/EFUSE_REHEARSAL.md): the rehearsal of the first
+# production boot with VIRTUAL eFuses. Only with OPENTRAIL_EFUSE_REHEARSAL, on
+# top of the V1 production settings. CMakeLists.txt refuses this file's secure
+# boot and flash encryption settings in every build that lacks either virtual
+# eFuse option: without them, the first boot would burn real eFuses.
+CONFIG_EFUSE_VIRTUAL=y
+CONFIG_EFUSE_VIRTUAL_KEEP_IN_FLASH=y
+CONFIG_EFUSE_VIRTUAL_LOG_ALL_WRITES=y
+# Virtual eFuses need the `efuse_em` partition to survive a restart.
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.efuse-rehearsal.csv"
+# The bootloader with secure boot and flash encryption is larger than 32 KB.
+CONFIG_PARTITION_TABLE_OFFSET=0x10000
+# Hardware secure boot v2, RSA-3072. The images are signed after the build.
+CONFIG_SECURE_BOOT=y
+CONFIG_SECURE_BOOT_V2_ENABLED=y
+CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME=y
+CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES=n
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+# Flash encryption, AES-256. ESP-IDF allows only development mode with virtual
+# eFuses, so release mode is first seen in step 5.
+CONFIG_SECURE_FLASH_ENC_ENABLED=y
+CONFIG_SECURE_FLASH_ENCRYPTION_AES256=y
+CONFIG_SECURE_FLASH_ENCRYPTION_MODE_DEVELOPMENT=y
+CONFIG_SECURE_ENABLE_SECURE_ROM_DL_MODE=y
