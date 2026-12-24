@@ -58,6 +58,83 @@ class AndroidGattCommandQueueTest {
         assertFalse(AndroidUnsupportedCommandPolicy.refused(ANDROID_GATT_REQUEST_NOT_SUPPORTED_STATUS, true, true, false), "the version check has its own path")
     }
 
+    // I-523: the board refused a command with ATT 0x11 while it worked on the one before. The same bytes go again and
+    // the next command keeps waiting its turn.
+    @Test fun aBusyBoardGetsTheSameCommandAgainBeforeTheNextOne() {
+        val f = Fixture()
+        assertFalse(f.queue.retry(f.write), "nothing out")
+        assertTrue(f.queue.submit(byteArrayOf(1, 7), f.write))
+        assertTrue(f.queue.submit(byteArrayOf(2), f.write))
+        assertTrue(f.queue.retry(f.write))
+        assertTrue(f.queue.retry(f.write))
+        assertEquals(AndroidGattStage.COMMAND_WRITE_PENDING, f.gate.stage)
+        assertFalse(f.queue.canWriteImmediately)
+        assertEquals(listOf(listOf<Byte>(1, 7), listOf<Byte>(1, 7), listOf<Byte>(1, 7)), f.sent.map { it.toList() })
+        assertTrue(f.queue.acknowledge(f.write))
+        assertContentEquals(byteArrayOf(2), f.sent.last())
+        assertTrue(f.queue.acknowledge(f.write))
+        assertFalse(f.queue.retry(f.write), "a taken command never goes again")
+        assertEquals(4, f.sent.size)
+    }
+
+    // The board takes the second page of its readings only within 5 s of the first; later it answers 0x08.
+    @Test fun theSecondPageOfReadingsStopsRetryingBeforeTheBoardRefusesIt() {
+        val pages = io.github.nbjelanovic.otprotocol.CompanionDeviceParameterPages
+        fun frame(firstExchange: UInt) = checkNotNull(io.github.nbjelanovic.otprotocol.CompanionConfigurationCodec.encodeFrame(
+            io.github.nbjelanovic.otprotocol.CompanionConfigurationFrame(pages.REQUEST, 17u, 9u, pages.request(firstExchange),
+                io.github.nbjelanovic.otprotocol.CompanionPublicProfileCodec.PROFILE)))
+        val gate = Fixture().gate
+        val queue = AndroidGattCommandQueue(gate)
+        val write: (ByteArray) -> Boolean = { true }
+        assertTrue(queue.submit(frame(0u), write))
+        assertFalse(queue.inFlightSecondPage)
+        assertTrue(queue.acknowledge(write))
+        assertTrue(queue.submit(frame(8u), write))
+        assertTrue(queue.inFlightSecondPage)
+        assertTrue(queue.acknowledge(write))
+        val limit = AndroidBusyCommandRetry.SECOND_PAGE_GIVE_UP_MILLIS
+        val retry = AndroidBusyCommandRetry()
+        assertNotNull(retry.refused(0, limit))
+        assertNotNull(retry.refused(limit - 1, limit))
+        assertNull(retry.refused(limit, limit))
+        // The latest first write, the last retry and half a second on the way stay under the board's 5 s.
+        assertTrue(pages.DEADLINE_MILLIS - PARAMETER_SECOND_PAGE_MILLIS + limit + AndroidBusyCommandRetry.RETRY_MILLIS +
+            500 < pages.DEADLINE_MILLIS)
+    }
+
+    @Test fun aClosedLinkOrARefusedWriteEndsTheRetry() {
+        val closed = Fixture()
+        assertTrue(closed.queue.submit(byteArrayOf(1), closed.write))
+        closed.queue.close()
+        assertFalse(closed.queue.retry(closed.write))
+        assertEquals(1, closed.sent.size)
+        val refused = Fixture()
+        assertTrue(refused.queue.submit(byteArrayOf(1), refused.write))
+        refused.accepted = false
+        assertFalse(refused.queue.retry(refused.write))
+        assertEquals(AndroidGattStage.CLOSED, refused.gate.stage)
+    }
+
+    @Test fun onlyInsufficientResourcesMeansBusyAndTheRetryEndsAfterSixSeconds() {
+        assertTrue(AndroidBusyCommandRetry.busy(ANDROID_GATT_BUSY_STATUS, true, false))
+        assertFalse(AndroidBusyCommandRetry.busy(ANDROID_GATT_BUSY_STATUS, false, false))
+        assertFalse(AndroidBusyCommandRetry.busy(ANDROID_GATT_BUSY_STATUS, true, true))
+        // 0x08 stays a lost authorization, whatever board sent it: the link ends.
+        assertFalse(AndroidBusyCommandRetry.busy(ANDROID_GATT_INSUFFICIENT_AUTHORIZATION_STATUS, true, false))
+        assertEquals(BleGattFailure.AUTHORIZATION_REJECTED,
+            AndroidGattStatusPolicy.failure(ANDROID_GATT_INSUFFICIENT_AUTHORIZATION_STATUS))
+        // A busy board is not an older one: the version check is asked again too.
+        assertFalse(AndroidVersionCheckRefusalPolicy.refused(ANDROID_GATT_BUSY_STATUS, true, true, false))
+
+        val retry = AndroidBusyCommandRetry()
+        assertEquals(AndroidBusyCommandRetry.RETRY_MILLIS, retry.refused(1_000))
+        assertEquals(AndroidBusyCommandRetry.RETRY_MILLIS, retry.refused(6_999))
+        assertNull(retry.refused(7_000))
+        assertEquals(AndroidBusyCommandRetry.RETRY_MILLIS, retry.refused(7_100), "the next command starts over")
+        retry.clear()
+        assertEquals(AndroidBusyCommandRetry.RETRY_MILLIS, retry.refused(20_000))
+    }
+
     @Test fun indicationBeforeWriteCallbackQueuesOneOwnedSuccessorAndDrainsOnce() {
         val f = Fixture()
         assertTrue(f.queue.submit(byteArrayOf(1), f.write))

@@ -391,6 +391,17 @@ internal class BleConfigurationSession(
     }
 
     /**
+     * I-523: a busy board never took the version check. It says nothing about the board's age, so the runtime asks
+     * again. True when the version check was the command out.
+     */
+    fun compatibilityNotTaken(): Boolean {
+        if (closed || !isCurrent() || compatibilityExchange == null) return false
+        compatibilityExchange = null
+        update(state.copy(busy = busy))
+        return true
+    }
+
+    /**
      * OT-0632 (firmware #644): the board refused the command now out with ATT 0x06: it lacks that kind or operation.
      * The feature behind it is off for this connection (its controls say "Update your device to use this"), and the
      * command ends as unanswered at once. True when a command of ours was out.
