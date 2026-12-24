@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "board_kind.hpp"
 #include "driver/gpio.h"
 #include "esp_err.h"
 #include "esp_lcd_panel_ssd1306.h"
@@ -160,6 +161,8 @@ bool HeltecV4Oled::admit_display_time(std::uint64_t& now_ms) {
 bool HeltecV4Oled::initialize() {
     if (attempted_) return initialized_;
     attempted_ = true;
+    // D-396: the G3 has no screen; its GPIO21 and GPIO36 are radio and PSRAM pins.
+    if constexpr (!board_has_display(kBuiltBoard)) return record_failure("no-display-on-board", 0);
 
     gpio_config_t power_config{};
     power_config.pin_bit_mask = 1ULL << kHeltecV4VextControlGpio;
@@ -312,6 +315,10 @@ bool HeltecV4Oled::render_enrollment_review(
 }
 
 bool HeltecV4Oled::conceal() {
+    if constexpr (!board_has_display(kBuiltBoard)) {
+        initialized_ = false;
+        return true;  // nothing to conceal, and no pin is touched
+    }
     bool concealed = false;
     if (panel_ != nullptr) {
         static constexpr std::array<std::uint8_t, kTrailStartupLogoBytes> blank{};

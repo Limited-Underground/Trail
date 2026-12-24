@@ -54,6 +54,10 @@ enum class GroupConfigurationOperation : std::uint8_t {
     // "gone" by that member's board). Group in; the Group Pairs layout out,
     // each entry's byte the count (at most 255) instead of the pair state.
     group_coming = 18,
+    // I-501: whether this board is the group's administrator. Group in; the
+    // same group and one byte (0 or 1) out, in any roster state (active,
+    // distrusted or ended). Read-only.
+    group_admin = 19,
 };
 inline constexpr std::size_t kConfigurationGroupTextBytes = 80;
 inline constexpr std::size_t kConfigurationSenderAliasBytes = 8;
@@ -231,8 +235,9 @@ struct GroupConfigurationPairs {
         bool operator==(const Entry& o) const { return member == o.member && state == o.state && coming == o.coming; }
     };
     std::array<Entry, kConfigurationGroupPairEntries> entries{};
+    bool admin{false};  // Group Admin only (I-501): this board administers the group
     bool operator==(const GroupConfigurationPairs& o) const {
-        return group_id == o.group_id && count == o.count && entries == o.entries;
+        return group_id == o.group_id && count == o.count && entries == o.entries && admin == o.admin;
     }
 };
 
