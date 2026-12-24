@@ -2787,7 +2787,7 @@ $builds = @(
 )
 
 foreach ($build in $builds) {
-    $buildArguments = if ($build.ContainsKey('Arguments')) { @($build.Arguments) } else { @() }
+    $buildArguments = @(if ($build.ContainsKey('Arguments')) { $build.Arguments })
     & $compiler @buildArguments @commonArguments @($build.Sources) '-o' $build.Output
     if ($LASTEXITCODE -ne 0) {
         throw "$($build.Name) compilation failed with exit code $LASTEXITCODE."
