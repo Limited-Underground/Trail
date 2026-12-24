@@ -106,7 +106,7 @@ class MeshTrailLogShareTest {
 
     @Test fun oversizeUtf8IsRejectedBeforePreparingAnAttachment() = withHostProvider {
         val host = CaptureContext(context)
-        assertFalse(shareMeshTrailLog(host, "é".repeat(65 * 1024)))
+        assertFalse(shareMeshTrailLog(host, "é".repeat(OPERATION_LOG_ATTACHMENT_MAX_BYTES / 2 + 1)))
         assertTrue(host.launches.isEmpty())
         assertTrue(requireNotNull(directory.listFiles()).isEmpty())
     }

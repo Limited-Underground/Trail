@@ -124,8 +124,16 @@ struct GroupBackend : ConfigurationGroupBackend {
     GroupConfigurationCommand command{};
     GroupConfigurationResult result{};
     std::function<void()> hook;
+    int preparations{0};
+    DeviceNameContext prepared_for{};
+    bool prepares{false};
 
     bool available() const noexcept override { ++availability_checks; return enabled; }
+    void prepare_for_phone(const DeviceNameContext& phone) noexcept override {
+        ++preparations;
+        prepared_for = phone;
+        if (prepares) enabled = true;
+    }
 
     GroupConfigurationResult execute(const DeviceNameContext& active,
                                      const GroupConfigurationCommand& request,
@@ -668,7 +676,56 @@ void group_backend_availability_is_protected() {
     EXPECT(h.submit(retry).code == Dispatch::accepted);
     const auto available = group_result(h.owner.execute(), retry, 8);
     EXPECT(available.operation == GroupOp::discover && available.status == GroupStatus::ok);
-    EXPECT(backend.executions == 0 && backend.availability_checks == 2);
+    EXPECT(backend.executions == 0 && backend.availability_checks == 3 && backend.preparations == 1);
+}
+
+// I-515: only the owner's phone asking whether groups work may make the board
+// ready for them, once per question and only while the answer would be no.
+void group_question_prepares_for_the_phone_only() {
+    GroupBackend backend;
+    backend.enabled = false;
+    Harness h(kPublicProfileMinor, &backend);
+    const auto early = group_frame(h, 2, GroupOp::discover);
+    EXPECT(h.submit(early).code == Dispatch::unauthorized && backend.preparations == 0);
+    h.ready();
+    // Any other group command on a board without groups prepares nothing.
+    auto other = h.frame(kConfigurationGroupCommandKind, 2);
+    GroupConfigurationCommand send{GroupOp::send_group_text};
+    send.text.group_id = 77;
+    send.text.size = 1;
+    send.text.bytes[0] = 'x';
+    const auto encoded = encode_group_configuration_command(send, other.payload.data(), other.payload.size());
+    EXPECT(encoded.encoded());
+    other.payload_bytes = static_cast<std::uint16_t>(encoded.encoded_bytes);
+    EXPECT(h.submit(other).code == Dispatch::accepted);
+    (void)h.owner.execute();
+    EXPECT(backend.preparations == 0 && backend.executions == 0);
+    // It could not be made: unavailable, and the next question tries again.
+    auto ask = group_frame(h, 3, GroupOp::discover);
+    EXPECT(h.submit(ask).code == Dispatch::accepted);
+    EXPECT(group_result(h.owner.execute(), ask, 8).status == GroupStatus::unavailable);
+    EXPECT(backend.preparations == 1 && backend.prepared_for == h.source.state.context);
+    // Made: the same question already gets a yes, and later ones ask no more.
+    backend.prepares = true;
+    ask = group_frame(h, 4, GroupOp::discover);
+    EXPECT(h.submit(ask).code == Dispatch::accepted);
+    EXPECT(group_result(h.owner.execute(), ask, 8).status == GroupStatus::ok && backend.preparations == 2);
+    ask = group_frame(h, 5, GroupOp::discover);
+    EXPECT(h.submit(ask).code == Dispatch::accepted);
+    EXPECT(group_result(h.owner.execute(), ask, 8).status == GroupStatus::ok && backend.preparations == 2);
+    // The phone left, or the question is too old: nothing is prepared.
+    for (const bool gone : {true, false}) {
+        GroupBackend late;
+        late.enabled = false;
+        late.prepares = true;
+        Harness other_phone(kPublicProfileMinor, &late);
+        other_phone.ready();
+        ask = group_frame(other_phone, 2, GroupOp::discover);
+        EXPECT(other_phone.submit(ask).code == Dispatch::accepted);
+        if (gone) other_phone.source.state.phase = DeviceNamePhase::disconnected;
+        else other_phone.source.state.now_ms += 5000;
+        EXPECT(other_phone.owner.execute().bytes == 0 && late.preparations == 0);
+    }
 }
 
 #if OPENTRAIL_GROUPS_NEARBY
@@ -705,6 +762,7 @@ void groups_nearby_have_their_own_backend() {
     EXPECT(answered(absent.owner.execute()) == GroupNearbyStatus::unavailable);
 
     GroupBackend groups;
+    groups.enabled = false;  // I-515: also then only the phone's discover prepares
     NearbyBackend nearby;
     Harness h(kPublicProfileMinor, &groups);
     h.owner.set_group_nearby(nearby);
@@ -713,7 +771,8 @@ void groups_nearby_have_their_own_backend() {
     const auto ask = nearby_frame(h, 2, GroupNearbyOperation::ask_status);
     EXPECT(h.submit(ask).code == Dispatch::accepted && nearby.executions == 0);
     EXPECT(answered(h.owner.execute()) == GroupNearbyStatus::ok);
-    EXPECT(nearby.executions == 1 && groups.executions == 0 && groups.availability_checks == 0);
+    EXPECT(nearby.executions == 1 && groups.executions == 0 && groups.availability_checks == 0 &&
+           groups.preparations == 0);
     // Repeated after a lost answer: the kept answer, not a second execution.
     const auto again = h.submit(ask);
     EXPECT(again.code == Dispatch::replayed && answered(again) == GroupNearbyStatus::ok && nearby.executions == 1);
@@ -1801,7 +1860,7 @@ void compatibility_exchange_and_window() {
 int main(){compatibility_exchange_and_window();location_configuration_codec_uses_profile_five_and_canonical_bytes();
     location_stays_on_codec_uses_body_version_two();
     protected_location_frames_drive_the_actual_board_lease_owner();
-    parameters_read_requires_confirmed_same_session_continuation();group_roster_readback_requires_canonical_fragment();group_roster_readback_correlates_position_scope_and_lease();unknown_operation_decodes_as_envelope_only();group_backend_availability_is_protected();
+    parameters_read_requires_confirmed_same_session_continuation();group_roster_readback_requires_canonical_fragment();group_roster_readback_correlates_position_scope_and_lease();unknown_operation_decodes_as_envelope_only();group_backend_availability_is_protected();group_question_prepares_for_the_phone_only();
 #if OPENTRAIL_GROUPS_NEARBY
     groups_nearby_have_their_own_backend();
 #endif

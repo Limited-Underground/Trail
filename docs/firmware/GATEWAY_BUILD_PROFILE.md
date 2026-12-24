@@ -71,7 +71,7 @@ Build the gateway image with a settings file whose `server_host` is the PC's LAN
 
 Devices: the gateway board (Heltec V4.3, gateway image), a phone with its own board, the PC with the client, and the server. Before step 1, both boards run images that can be restored.
 
-**Each board needs its own identity first.** A Heltec creates it when it starts its first pairing with another board or a chat contact, not when a phone connects over Bluetooth. Until then `create` answers `unavailable`, and the phone's board cannot join. A board that has been in a group already has one; clearing only `ot_state` keeps it, a factory reset or a full erase removes it. If either board is new or was erased, pair the two boards once from the app before step 2. A ThinkNode G3 makes its identity itself (`THINKNODE_G3_TARGET.md`).
+**Each board needs its own identity first.** A Heltec makes it when its paired phone asks about groups, which the app does right after it connects (OT-0663). So connect a paired phone once to each new or erased Heltec before step 2; the serial log then says `board identity: created`. Pairing the two boards with each other is no longer needed. Without an identity `create` answers `unavailable`, and a server command never makes one. A board that has one keeps it; clearing only `ot_state` keeps it too, a factory reset or a full erase removes it. A ThinkNode G3 makes its identity itself (`THINKNODE_G3_TARGET.md`).
 
 | Step | Device | Action | Info |
 |---|---|---|---|

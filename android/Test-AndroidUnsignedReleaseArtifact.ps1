@@ -163,7 +163,10 @@ $forbiddenDiagnostics = @(
     'V1ScreenGalleryActivity',
     'V1TestConnectionCategory',
     'V1TestLogShare',
-    'shareV1TestConnectionLog'
+    'shareV1TestConnectionLog',
+    # OT-0664: only the debug build tells the walk logger how a text goes; the tracer is in test builds.
+    'walklogger',
+    'V1TextTracer'
 )
 foreach ($forbidden in $forbiddenDiagnostics) {
     Assert-Condition ($manifest -notmatch [regex]::Escape($forbidden)) 'Packaged manifest contains an OT-177 test-only diagnostic component.'

@@ -346,12 +346,6 @@ def admitted_target_sources(cmake: str) -> list[str]:
     require(re.findall(pattern, ordinary[rehearsal_start:rehearsal_end]) == ["efuse_rehearsal_hmac.cpp"],
             "the rehearsal HMAC must stay exact and rehearsal only")
     ordinary = ordinary[:rehearsal_start] + ordinary[rehearsal_end:]
-    # D-396: the G3 image alone adds the identity made at its first start.
-    g3_start = ordinary.index('if(OPENTRAIL_BOARD STREQUAL "thinknode_g3")')
-    g3_end = ordinary.index("endif()", g3_start) + len("endif()")
-    require(re.findall(pattern, ordinary[g3_start:g3_end]) == ["first_enrollment_identity.cpp"],
-            "the ThinkNode G3 sources must stay exact")
-    ordinary = ordinary[:g3_start] + ordinary[g3_end:]
     ordinary_tokens = re.findall(pattern, ordinary)
     require("if(OPENTRAIL_CONFIRMATION_EVALUATION)" in evaluation and
             set(evaluation_tokens) == expected_evaluation and len(evaluation_tokens) == 7,
@@ -374,7 +368,9 @@ def admitted_target_sources(cmake: str) -> list[str]:
     }
     # D-371: + heltec_board_check.cpp (V4.3 radio hold and the board check, every build).
     # A11 step 3: + usb_update_runtime.cpp and the shared usb_update.cpp (USB update builds).
-    require(len(ordinary_tokens) == 72 and len(set(ordinary_tokens)) == 72 and
+    # I-515: + first_enrollment_identity.cpp (every build).
+    require(len(ordinary_tokens) == 73 and len(set(ordinary_tokens)) == 73 and
+            "first_enrollment_identity.cpp" in ordinary_tokens and
             "heltec_board_check.cpp" in ordinary_tokens and
             group_sources.issubset(ordinary_tokens) and
             "enrollment_identity_nvs_storage.cpp" in ordinary_tokens and
@@ -1552,7 +1548,7 @@ def test_protected_root_key_roster_adapter_surface() -> None:
             path = TARGET / "main" / token
         require(path.is_file(), f"linked source is missing: {token}")
         other_linked_sources.append(path)
-    require(len(other_linked_sources) == 78,  # D-371: + heltec_board_check.cpp; A11 step 3: + 2
+    require(len(other_linked_sources) == 79,  # D-371: + heltec_board_check.cpp; A11 step 3: + 2; I-515: + 1
             "non-injection gate must scan every other linked source")
     runtime_sources = "\n".join(
         path.read_text(encoding="utf-8") for path in other_linked_sources)
@@ -1627,7 +1623,7 @@ def test_protected_root_configuration_security_adapter_surface() -> None:
             path = TARGET / "main" / token
         require(path.is_file(), f"linked source is missing: {token}")
         other_linked_sources.append(path)
-    require(len(other_linked_sources) == 78,  # D-371: + heltec_board_check.cpp; A11 step 3: + 2
+    require(len(other_linked_sources) == 79,  # D-371: + heltec_board_check.cpp; A11 step 3: + 2; I-515: + 1
             "configuration/security gate must scan every other linked source")
     runtime_sources = "\n".join(
         path.read_text(encoding="utf-8") for path in other_linked_sources)
@@ -2625,8 +2621,8 @@ def test_application_surface() -> None:
     ):
         require(required in cmake,
                 f"target must link accepted companion surface: {required}")
-    require(len(admitted_target_sources(cmake)) == 79,  # D-371: + heltec_board_check.cpp; A11 step 3: + 2
-            "target must admit 72 ordinary and seven evaluation source units")
+    require(len(admitted_target_sources(cmake)) == 80,  # D-371: + heltec_board_check.cpp; A11 step 3: + 2; I-515: + 1
+            "target must admit 73 ordinary and seven evaluation source units")
     require("REQUIRES" in cmake and all(
         dependency in cmake for dependency in (
             "bt", "bootloader_support", "efuse", "esp_partition", "esp_security",
@@ -4471,15 +4467,12 @@ def test_no_pairing_window_without_a_screen() -> None:
 
 def test_first_identity_only_without_a_screen() -> None:
     # D-396: a board without a screen cannot pair, so its first start makes its
-    # identity. No other board and no phone build contains that code.
+    # identity. No other board and no phone build calls that.
     main = TARGET / "main"
     text = lambda name: (main / name).read_text(encoding="utf-8").replace("\r\n", "\n")
     runtime, cmake, first = text("companion_nimble_runtime.cpp"), text("CMakeLists.txt"), text("first_enrollment_identity.cpp")
     guard = "#if OPENTRAIL_GATEWAY && OPENTRAIL_BOARD_THINKNODE_G3\n"
-    board = cmake[cmake.index('if(OPENTRAIL_BOARD STREQUAL "thinknode_g3")'):]
-    require(cmake.count("first_enrollment_identity.cpp") == 1 and
-            "first_enrollment_identity.cpp" in board[:board.index("endif()")],
-            "only the G3 image compiles the first-start identity")
+    require(cmake.count("first_enrollment_identity.cpp") == 1, "one source for both ways to a first identity")
     require(guard + '#include "first_enrollment_identity.hpp"\n#endif\n' in runtime and
             runtime.count("ensure_first_enrollment_identity(") == 1, "one guarded call only")
     configure = runtime[runtime.index("const auto owner_restored ="):runtime.index("bool register_protected_service()")]
@@ -4495,10 +4488,55 @@ def test_first_identity_only_without_a_screen() -> None:
             "bonds.verified_absent;" in configure and
             "!(owner_unowned && server_run_board())" in configure, "every other board keeps the strict start check")
     # Load first; create only on a blank board whose identity store was never used.
-    require(first.index("stored.load()") < first.index("EnrollmentIdentityNvsStorage::never_used()") <
+    start = first[first.index("FirstIdentity ensure(security::"):first.index("}  // namespace\n")]
+    require(start.index("stored_identity()") < start.index("return stored;") <
+            start.index("EnrollmentIdentityNvsStorage::never_used()") < start.index("return create(random);") and
             first.index("random.state()") < first.index("identity.initialize()") and
             first.count("initialize()") - first.count("// initialize()") == 1 and "erase" not in first,
             "a stored, damaged or lost identity is never replaced")
+
+
+def test_first_identity_for_the_owners_phone() -> None:
+    # I-515: a board with a screen makes its identity when its owner's phone
+    # asks about groups, never in a read that background work also uses.
+    main = TARGET / "main"
+    text = lambda path: path.read_text(encoding="utf-8").replace("\r\n", "\n")
+    runtime, first = text(main / "companion_group_runtime.cpp"), text(main / "first_enrollment_identity.cpp")
+    callers = [path.name for path in main.glob("*.[ch]pp") if "ensure_owned_enrollment_identity(" in text(path)]
+    require(sorted(callers) == ["companion_group_runtime.cpp", "first_enrollment_identity.cpp",
+                                "first_enrollment_identity.hpp"] and
+            runtime.count("ensure_owned_enrollment_identity(") == 1 and runtime.count("ensure_identity()") == 2,
+            "one caller only")
+    step = runtime[runtime.index("void ensure_identity() noexcept {"):]
+    step = step[:step.index("\n    }\n")]
+    for holder in ("inputs_.pairing->owns_enrollment_identity()", "inputs_.messaging->owns_enrollment_identity()",
+                   "direct_identity_holder() != nullptr"):
+        require(holder in step, "whoever holds the identity is asked first")
+    require(step.index("if (!rosters.ready()) return;") < step.index("ensure_owned_enrollment_identity(inputs_.entropy, held)"),
+            "the group storage must be readable first")
+    phone = runtime[runtime.index("void prepare_for_phone("):]
+    phone = phone[:phone.index("\n    }\n")]
+    require(phone.index("phone.owner_generation == 0 || phone.owner_generation != companion_owner_generation()") <
+            phone.index("companion_app_factory_reset_blocks_protected_access()") < phone.index("ensure_identity()"),
+            "only the phone that owns the board, and not during a factory reset")
+    components = ROOT / "firmware/components"
+    users = sorted(path.name for path in [*components.rglob("*.cpp"), *main.glob("*.cpp")]
+                   if "prepare_for_phone(" in text(path))
+    require(users == ["companion_configuration_dispatcher.cpp", "companion_group_runtime.cpp"],
+            "no server command and no poll reaches the step")
+    # A record in ot_state means an earlier identity, so nothing else may write
+    # there: one file opens it (groups, pairings, chats; the other opener has
+    # its own partition), and the update generation stays in default NVS.
+    openers = sorted(path.name for path in main.glob("*.cpp") if "nvs_open_from_partition(" in text(path))
+    require(openers == ["companion_authorization_nvs_context.cpp", "pairing_nvs_storage.cpp"] and
+            'kAuthorizationPartition[] = "ot_auth"' in text(main / openers[0]) and
+            "nvs_open(kFloorNamespace, NVS_READWRITE" in text(main / "usb_update_runtime.cpp"),
+            "a new writer of ot_state needs a look at state_records()")
+    owned = first[first.index("FirstIdentity ensure_owned_enrollment_identity("):]
+    order = ["if (held)", "retained_enrollment_identity_open()", "stored_identity()", "state_records()",
+             "contact_records()", "random.state()", "hand_off_retained_enrollment_identity()", "return create(random);"]
+    require([owned.index(item) for item in order] == sorted(owned.index(item) for item in order),
+            "every check comes before the first write")
 
 
 def test_v1_production_quiet_pairing_screens() -> None:
@@ -4717,7 +4755,8 @@ def main() -> int:
              test_v1_production_has_no_board_pair, test_v1_production_quiet_pairing_screens,
              test_v1_production_nvs_encryption, test_signed_usb_update_path,
              test_efuse_rehearsal_build,
-             test_no_pairing_window_without_a_screen, test_first_identity_only_without_a_screen)
+             test_no_pairing_window_without_a_screen, test_first_identity_only_without_a_screen,
+             test_first_identity_for_the_owners_phone)
     for test in tests:
         test()
         print(f"PASS: {test.__name__}")

@@ -563,14 +563,31 @@ def test_ot088_source_privacy_boundary_is_explicit() -> None:
     history_owner_path = package / "MeshTrailOperationLogging.kt"
     history = production_by_path[history_path]
     history_owner = production_by_path[history_owner_path]
-    assert 'SEGMENT_BYTES = 32 * 1024' in history
+    # OT-0664: the size comes from the build variant; a release keeps 32 KiB segments and a 128 KiB attachment.
+    assert 'SEGMENT_BYTES = OPERATION_LOG_SEGMENT_BYTES' in history
+    variant = Path("kotlin/io/github/nbjelanovic/otclient/V1TextTraceVariant.kt")
+    release_trace = (main.parent / "release" / variant).read_text(encoding="utf-8")
+    assert "OPERATION_LOG_SEGMENT_BYTES = 32 * 1024\n" in release_trace
+    assert "OPERATION_LOG_ATTACHMENT_MAX_BYTES = 128 * 1024\n" in release_trace
+    # A release has no text trace, so it never writes a text's states to the log or tells another app.
+    assert release_trace.rstrip().endswith("openTextTrace(log: (String) -> Unit): V1TextTrace? = null")
+    assert history_owner.count("MeshTrailLogKind.TEXT_STATE") == 1
+    # Nothing outside src/debug names the walk logger (the V1-Test build doesn't either).
+    source_root = main.parent
+    named = {
+        path.relative_to(source_root).parts[0]
+        for path in source_root.rglob("*")
+        if path.suffix in {".kt", ".java", ".xml"} and "walklogger" in path.read_text(encoding="utf-8").lower()
+    }
+    assert named <= {"debug", "testDebug"}, named
+    assert "debug" in named
     assert 'require(segmentBytes in 128..SEGMENT_BYTES)' in history
     assert 'ByteArray(segmentBytes + 1)' in history
     assert re.findall(r'File\(directory, "([^"]+)"\)', history) == [
         "previous.log", "current.log", "readings-previous.log", "readings-current.log",
     ]
     # I-504: board readings have two smaller files of their own beside the events, in the same private folder.
-    assert 'READING_SEGMENT_BYTES = SEGMENT_BYTES / 2' in history
+    assert 'readingSegmentBytes = (segmentBytes / 2).coerceAtLeast(128)' in history
     assert 'shape.matches(value)' in history and 'checksum(row.substringBeforeLast' in history
     assert 'ArrayBlockingQueue(128)' in history_owner
     assert 'context.noBackupFilesDir.resolve("meshtrail-operation-log")' in history_owner

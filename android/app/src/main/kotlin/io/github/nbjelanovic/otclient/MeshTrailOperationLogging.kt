@@ -53,6 +53,9 @@ internal class MeshTrailOperationLogging private constructor(context: Context) {
     /** I-373: a step of a chat started again, by name only. */
     fun recordChatRestart(step: V1RestartStep) = record(MeshTrailLogKind.CHAT_RESTART, step.name)
 
+    /** OT-0664: how a text goes; only test builds report it (no text, no ID). */
+    fun recordTextState(row: String) = record(MeshTrailLogKind.TEXT_STATE, row)
+
     fun serviceObservation(variant: ConnectedDeviceSessionLifecycleObserver?) =
         object : ConnectedDeviceSessionLifecycleObserver {
             private val transitions = MeshTrailLogTransitions(::record)

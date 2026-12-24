@@ -4,6 +4,7 @@ import io.github.nbjelanovic.otprotocol.CompanionActionRejectReason
 import io.github.nbjelanovic.otprotocol.CompanionPairingReason
 import io.github.nbjelanovic.otprotocol.CompanionPairingState
 import io.github.nbjelanovic.otprotocol.CompanionDeviceParametersCodec
+import io.github.nbjelanovic.otprotocol.CompanionDirectDelivery
 import io.github.nbjelanovic.otprotocol.DeviceParameterGnssState
 import io.github.nbjelanovic.otprotocol.DeviceParameterPowerSource
 import io.github.nbjelanovic.otprotocol.DeviceParameterResetReason
@@ -14,9 +15,7 @@ import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.util.zip.CRC32
 
-private const val SEGMENT_BYTES = 32 * 1024
-/** I-504: the board's readings have segments of their own, half the size, so they never push an event out. */
-private const val READING_SEGMENT_BYTES = SEGMENT_BYTES / 2
+private const val SEGMENT_BYTES = OPERATION_LOG_SEGMENT_BYTES
 /** The app reads the board every few seconds; the log keeps one set of readings per this long. */
 private const val READING_INTERVAL_SECONDS = 30L
 private const val MAX_VALUE_CHARS = 320
@@ -89,6 +88,13 @@ internal enum class MeshTrailLogKind(val label: String, private val shape: Regex
     ACTION_REFUSED("Device action refused", enumChoices(V1ActionGuard.entries)),
     /** I-373: the steps of a chat started again, by name only (no key, name or code). */
     CHAT_RESTART("Chat restart", enumChoices(V1RestartStep.entries)),
+    /**
+     * OT-0664, test builds only: how a text goes, by its running number since the app started and the phone's clock.
+     * Never the text, who it is for or any ID.
+     */
+    TEXT_STATE("Text", Regex("(DIRECT|GROUP) n=$UNSIGNED utc_ms=(0|[1-9][0-9]{0,15}) " +
+        "(SENT|NOT_SENT|RECEIVED|REMOVED|GAVE_UP|${enumChoices(CompanionDirectDelivery.entries).pattern}|" +
+        "(QUEUED|WAITING|FINAL) delivered=$UNSIGNED failed=$UNSIGNED total=$UNSIGNED no_pair=$UNSIGNED)")),
     /** Board readings from here on ([reading]): a new event kind goes above this line. */
     PARAMETERS("Device parameters", Regex(
         "invalid record|sequence=$UNSIGNED age_ms=$UNSIGNED uptime_ms=(0|[1-9][0-9]{0,19})",
@@ -131,7 +137,8 @@ internal class MeshTrailOperationLog(
     private val current = File(directory, "current.log")
     private val previousReadings = File(directory, "readings-previous.log")
     private val currentReadings = File(directory, "readings-current.log")
-    private val readingSegmentBytes = minOf(segmentBytes, READING_SEGMENT_BYTES)
+    /** I-504: the board's readings have segments of their own, half the size, so they never push an event out. */
+    private val readingSegmentBytes = (segmentBytes / 2).coerceAtLeast(128)
     private var readingsAt: Long? = null
 
     init {

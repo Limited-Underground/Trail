@@ -45,6 +45,11 @@ class ConfigurationGroupBackend {
 public:
     virtual ~ConfigurationGroupBackend() = default;
     [[nodiscard]] virtual bool available() const noexcept = 0;
+    // I-515: the owner's phone asked whether this board can manage groups and
+    // available() said no. The one place where the backend may make what a new
+    // board still lacks (its identity); available() is asked again afterwards.
+    // Never called for a server command, a poll or any other group command.
+    virtual void prepare_for_phone(const DeviceNameContext&) noexcept {}
     [[nodiscard]] virtual GroupConfigurationResult execute(
         const DeviceNameContext&, const GroupConfigurationCommand&, std::uint64_t admitted_ms) noexcept = 0;
 };

@@ -43,6 +43,17 @@ class MeshTrailOperationLogTest {
         assertFalse(log.exportText().contains("secret"))
     }
 
+    @Test fun aTextIsLoggedOnlyByNumberTimeAndState() {
+        val log = MeshTrailOperationLog(temp.newFolder())
+        val kind = MeshTrailLogKind.TEXT_STATE
+        val rows = listOf("DIRECT n=1 utc_ms=1798000000000 SENT", "DIRECT n=1 utc_ms=1798000000000 COLLECTED",
+            "GROUP n=2 utc_ms=1798000000000 WAITING delivered=1 failed=0 total=2 no_pair=0")
+        rows.forEach { assertTrue(it, log.append(1, kind, it)) }
+        for (other in listOf("DIRECT n=1 utc_ms=1 SENT hello", "DIRECT n=1 utc_ms=1 hello", "DIRECT n=1 SENT",
+            "GROUP n=1 utc_ms=1 WAITING", "GROUP n=1 id=7 utc_ms=1 SENT")) assertFalse(other, log.append(1, kind, other))
+        assertEquals(rows.map { "+1s  Text: $it" }, log.exportText().lines().filter { it.startsWith("+") })
+    }
+
     @Test fun protectedReadFailureExportsOnlyTheTypedReason() {
         val directory = temp.newFolder()
         val log = MeshTrailOperationLog(directory)
@@ -170,7 +181,7 @@ class MeshTrailOperationLogTest {
     @Test fun aDayOfBoardReadingsNeverPushesOutAnEvent() {
         // I-504: on 2026-12-23 the log held about 4 minutes, all of it board readings.
         val directory = temp.newFolder()
-        val log = MeshTrailOperationLog(directory)
+        val log = MeshTrailOperationLog(directory, 32 * 1024)
         assertTrue(log.append(0, MeshTrailLogKind.GROUP_READ, "SHOWN serial=1 number=2"))
         val readings = listOf(
             MeshTrailLogKind.PARAMETERS to "sequence=1 age_ms=300 uptime_ms=900",
@@ -178,7 +189,7 @@ class MeshTrailOperationLogTest {
             MeshTrailLogKind.FIRMWARE to "age_ms=600 release_generation=7 partition_offset=65536",
         )
         for (second in 1L..86_400L step 3) log.recordReadings(second, readings)
-        val text = MeshTrailOperationLog(directory).exportText()
+        val text = MeshTrailOperationLog(directory, 32 * 1024).exportText()
         assertTrue(text.contains("+0s  Group text read: SHOWN serial=1 number=2\n"))
         // Newest readings kept, one set per half minute, within the size limits.
         assertTrue(text.contains("+86371s  Board battery:"))
@@ -189,10 +200,19 @@ class MeshTrailOperationLogTest {
 
     @Test fun aFullLogStillFitsTheSupportReportsAttachment() {
         val log = MeshTrailOperationLog(temp.newFolder())
-        repeat(2_000) { log.append(it.toLong(), MeshTrailLogKind.GROUP_READ, "SHOWN serial=$it number=$it") }
-        repeat(1_000) { log.append(it.toLong(), MeshTrailLogKind.PACKET,
-            "age_ms=1 rssi_dbm=-90 snr_quarter_db=8 frequency_hz=915000000") }
-        assertTrue(meshTrailLogAttachment(log.exportText()) != null)
+        // Many rows at a time: a test build's log takes a hundred thousand of them.
+        val event = List(100) { MeshTrailLogKind.GROUP_READ to "SHOWN serial=$it number=$it" }
+        val reading = List(100) { MeshTrailLogKind.PACKET to
+            "age_ms=1 rssi_dbm=-90 snr_quarter_db=8 frequency_hz=915000000" }
+        repeat(OPERATION_LOG_SEGMENT_BYTES / 1_600) {
+            assertTrue(log.appendBatch(it.toLong(), event))
+            assertTrue(log.appendBatch(it.toLong(), reading))
+        }
+        val text = log.exportText()
+        // Older rows were pushed out, so the log is full.
+        assertFalse(text.contains("+0s  "))
+        assertTrue(text.length > OPERATION_LOG_SEGMENT_BYTES)
+        assertTrue(meshTrailLogAttachment(text) != null)
     }
 
     @Test fun decodedRecordAddsOnlyApprovedParametersWithAgesAndKnownZero() {

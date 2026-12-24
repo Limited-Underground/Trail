@@ -287,6 +287,8 @@ internal object V1GroupChatRules {
  */
 class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = System::currentTimeMillis) {
     var available: Boolean? = null
+    /** OT-0664: test builds follow how each text goes; null in a release. */
+    internal var trace: V1TextTrace? = null
     /**
      * 2026-12-22 night bench: one "unavailable" answer (the device's group records or key briefly busy, as right after
      * a join) turned group chat off for the rest of the app run: no group in Messages, no Open group chat, and texts
@@ -420,6 +422,7 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
      * ([readNoneLeft]). False when the phone does not have the current state saved.
      */
     internal fun save(): Boolean = write().also { done ->
+        trace.tell { groupNow(messages) }
         if (!done) return@also
         missedSaves = 0
         if (notKept) {
@@ -552,6 +555,7 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
         val message = V1GroupChatMessage(nextId++, groupId, true, sender, text, nowMillis(), number,
             missingBefore = missingBefore, conflict = conflict)
         add(message)
+        trace.tell { received(group = true) }
         step(if (catchingUp) V1GroupReadStep.SHOWN_QUIETLY else V1GroupReadStep.SHOWN, serial, number)
         readPast(serial, number)
         return message
@@ -592,7 +596,9 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
         released()
     }
 
-    fun sent(groupId: ULong, text: String, delivery: CompanionGroupDelivery): V1GroupChatMessage {
+    /** [traced]: its number in the [trace], 0 without one. */
+    fun sent(groupId: ULong, text: String, delivery: CompanionGroupDelivery, traced: Int = 0): V1GroupChatMessage {
+        if (traced > 0) trace.tell { groupAccepted(traced, groupId, delivery.number) }
         val message = V1GroupChatMessage(nextId++, groupId, false, "", text, nowMillis(), delivery.number,
             delivery, deliveryFinal = delivery.total == 0)
         add(message)
@@ -662,10 +668,12 @@ internal class BleGroupMessageSession(
     private val comingGroups: () -> List<ULong> = { emptyList() },
 ) {
     private class Pending(val exchange: UInt, val operation: CompanionGroupOperation, val groupId: ULong = 0uL,
-        val number: UInt = 0u, val text: String = "", val waited: Boolean = false)
+        val number: UInt = 0u, val text: String = "", val waited: Boolean = false,
+        /** OT-0664: its number in the store's trace, 0 without one. */
+        val traced: Int = 0)
     private var pending: Pending? = null
     /** I-331: a text the person tapped while it couldn't go at once; it left the box and goes before any poll. */
-    private class Waiting(val groupId: ULong, val text: String, val payload: ByteArray)
+    private class Waiting(val groupId: ULong, val text: String, val payload: ByteArray, var traced: Int = 0)
     /**
      * I-331: the person's texts waiting for the shared lane, in tap order. I-334: up to [V1_TEXTS_WAITING_MAX] wait,
      * also behind a text still on its way, so Send never greys out while the app is busy.
@@ -732,12 +740,14 @@ internal class BleGroupMessageSession(
             if (V1SendPause.alwaysSent(text)) statusNext.addLast(send)
             else if (textNext.size < V1_TEXTS_WAITING_MAX) textNext.addLast(send)
             else return refuse(groupId, V1GroupSendGuard.REQUEST_OUT)
+            store.trace.tell { send.traced = groupSent() }
             // #450 review: the text was taken, so an older notice of this group (say, one listing it as not sent)
             // goes, as it does when a text goes at once.
             store.notify(groupId, null)
             changed()
             return true
         }
+        store.trace.tell { send.traced = groupSent() }
         store.notify(groupId, null)
         // Statuses keep their tap order in statusNext; a typed text never goes ahead of statuses still waiting.
         if (busy || !laneFree || statusNext.isNotEmpty()) {
@@ -745,7 +755,8 @@ internal class BleGroupMessageSession(
             changed()
             return true
         }
-        return request(Pending(0u, CompanionGroupOperation.SEND_GROUP_TEXT, groupId, text = text), payload)
+        return request(Pending(0u, CompanionGroupOperation.SEND_GROUP_TEXT, groupId, text = text,
+            traced = send.traced), payload)
     }
 
     /**
@@ -758,7 +769,7 @@ internal class BleGroupMessageSession(
         if (closed || busy || !isCurrent()) return false
         val next = statusNext.removeFirstOrNull() ?: nextTypedText() ?: return false
         return request(Pending(0u, CompanionGroupOperation.SEND_GROUP_TEXT, next.groupId, text = next.text,
-            waited = true), next.payload)
+            waited = true, traced = next.traced), next.payload)
     }
 
     /** One question to the board: the person's waiting text first, a delivery still under way, then the next text. */
@@ -797,6 +808,7 @@ internal class BleGroupMessageSession(
         }
         if (result.status == CompanionGroupStatus.UNAVAILABLE) {
             store.markUnavailable()
+            notSent(request.traced)
             changed()
             return true
         }
@@ -804,9 +816,11 @@ internal class BleGroupMessageSession(
         when (request.operation) {
             CompanionGroupOperation.SEND_GROUP_TEXT -> {
                 val delivery = result.delivery
+                val taken = result.status == CompanionGroupStatus.OK && delivery != null && delivery.groupId == request.groupId
+                if (!taken) notSent(request.traced)
                 when {
-                    result.status == CompanionGroupStatus.OK && delivery != null && delivery.groupId == request.groupId ->
-                        store.sent(request.groupId, request.text, delivery)
+                    taken && delivery != null ->
+                        store.sent(request.groupId, request.text, delivery, request.traced)
                     result.status == CompanionGroupStatus.MISSING -> setNotice(request.groupId,
                         "Not sent: your device doesn't have this group's member list yet. Try again in a minute.")
                     result.status == CompanionGroupStatus.REFUSED -> setNotice(request.groupId,
@@ -861,6 +875,7 @@ internal class BleGroupMessageSession(
 
     fun close() {
         closed = true
+        pending?.let { notSent(it.traced) }
         pending = null
         dropWaiting(V1GroupSendGuard.LINK_CLOSED)
     }
@@ -873,6 +888,7 @@ internal class BleGroupMessageSession(
         val lost = statusNext.toList() + textNext
         statusNext.clear()
         textNext.clear()
+        lost.forEach { notSent(it.traced) }
         // #450 review: one notice per group, listing only the texts meant for it.
         lost.groupBy { it.groupId }.forEach { (groupId, texts) ->
             store.refuse(guard, groupId, V1GroupChatRules.unsent(guard.notice, texts.map { it.text }))
@@ -892,6 +908,7 @@ internal class BleGroupMessageSession(
             val goes = group.firstOrNull { it.text == retry }
             val held = group.filter { it !== goes }
             textNext.removeAll { it.groupId == next.groupId && it !== goes }
+            held.forEach { notSent(it.traced) }
             if (held.isNotEmpty()) refuse(next.groupId, V1GroupSendGuard.PAUSED,
                 V1GroupChatRules.unsent(V1GroupSendGuard.PAUSED.notice, held.map { it.text }))
             if (goes != null) {
@@ -901,7 +918,12 @@ internal class BleGroupMessageSession(
         }
     }
 
+    private fun notSent(traced: Int) {
+        if (traced > 0) store.trace.tell { groupNotSent(traced) }
+    }
+
     private fun finish(request: Pending) {
+        notSent(request.traced)
         if (request.operation == CompanionGroupOperation.SEND_GROUP_TEXT) {
             // It may have reached the board: never send it again by itself.
             setNotice(request.groupId, "Your device didn't confirm this message. Check the conversation before sending it again.")
@@ -914,7 +936,8 @@ internal class BleGroupMessageSession(
     private fun request(template: Pending, payload: ByteArray): Boolean {
         val isSend = template.operation == CompanionGroupOperation.SEND_GROUP_TEXT
         val exchange = allocate() ?: run { if (isSend) notWritten(template); return false }
-        val request = Pending(exchange, template.operation, template.groupId, template.number, template.text)
+        val request = Pending(exchange, template.operation, template.groupId, template.number, template.text,
+            traced = template.traced)
         pending = request
         if (isSend) changed()
         val written = try { send(exchange, payload) } catch (_: Exception) { false }
@@ -927,6 +950,7 @@ internal class BleGroupMessageSession(
 
     /** The text never reached the device. A text that waited is no longer in the box (I-331), so the notice repeats it. */
     private fun notWritten(template: Pending) {
+        notSent(template.traced)
         refuse(template.groupId, V1GroupSendGuard.WRITE_FAILED, if (!template.waited) V1GroupSendGuard.WRITE_FAILED.notice
             else V1GroupChatRules.unsent("Not sent: your device didn't take it.", listOf(template.text)))
     }

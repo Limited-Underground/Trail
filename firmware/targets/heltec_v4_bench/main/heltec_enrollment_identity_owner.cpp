@@ -120,6 +120,7 @@ void hand_off_retained_enrollment_identity() {
     owner->retire();
 }
 void retire_retained_enrollment_identity() { retired=true; handed_off=false; if(owner) owner->retire(); }
+bool retained_enrollment_identity_open() { return boot_restored && !retired; }
 
 bool read_retained_group_roster_key(identity::roster::PublicKey& output) {
     return with_retained_identity([&](auto& identity_owner) { return identity_owner.read_group_roster_key(output); });

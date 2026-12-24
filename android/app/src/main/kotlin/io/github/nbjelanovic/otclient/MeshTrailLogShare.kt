@@ -2,7 +2,7 @@ package io.github.nbjelanovic.otclient
 
 import android.content.Context
 
-private const val MESH_TRAIL_LOG_ATTACHMENT_MAX_BYTES = 128 * 1024
+private const val MESH_TRAIL_LOG_ATTACHMENT_MAX_BYTES = OPERATION_LOG_ATTACHMENT_MAX_BYTES
 private const val MESH_TRAIL_LOG_ATTACHMENT_NAME = "MeshTrail-operation-log.txt"
 
 /** Prepare only text rendered from the closed operation-log schema. */
