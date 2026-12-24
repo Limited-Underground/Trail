@@ -590,6 +590,41 @@ bool BoardGroupMessagesRuntime::pair_at(std::size_t group_slot, std::size_t peer
     return keys && keys->at(group_slot, peer_slot, group, out);
 }
 
+bool BoardGroupMessagesRuntime::pairs_readable() {
+    Timed timed(*this, Step::pairs);
+    auto* keys = companion_group_pair_keys();
+    if (keys && !keys->loaded()) {
+        // A failed read or write dropped them: read the records again.
+        companion_group_pair_keys_reopen();
+        keys = companion_group_pair_keys();
+    }
+    const bool readable = keys && keys->loaded();
+    if (readable != pairs_readable_) {
+        pairs_readable_ = readable;
+        ESP_LOGI(kTag, "pair records readable=%u", static_cast<unsigned>(readable));
+    }
+    return readable;
+}
+
+// I-518: every waiting text given up says why. Group and number only, never
+// the text.
+void BoardGroupMessagesRuntime::text_dropped(std::uint64_t group, std::uint32_t number, unsigned members,
+                                             TextDrop reason) {
+    const char* why = "unknown";
+    switch (reason) {
+    case TextDrop::pair_ended: why = "pair ended"; break;
+    case TextDrop::left_group: why = "member left the group"; break;
+    case TextDrop::group_ended: why = "group ended"; break;
+    case TextDrop::added_again: why = "member added again since"; break;
+    case TextDrop::expired: why = "waited 24 h"; break;
+    case TextDrop::expired_unreadable: why = "waited 24 h, pair records unreadable"; break;
+    case TextDrop::evicted: why = "newer texts took its place"; break;
+    case TextDrop::cleared: why = "group cleared"; break;
+    }
+    ESP_LOGW(kTag, "waiting text dropped group=%016llx number=%lu members=%u reason=%s",
+             static_cast<unsigned long long>(group), static_cast<unsigned long>(number), members, why);
+}
+
 bool BoardGroupMessagesRuntime::mark_lanes_started(std::size_t group_slot, std::size_t peer_slot,
                                                    const roster::Digest& transaction) {
     auto* keys = companion_group_pair_keys();

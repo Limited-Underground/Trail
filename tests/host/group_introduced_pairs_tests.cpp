@@ -183,6 +183,8 @@ struct Node final : public companion::IntroducedPairsPort, public companion::Gro
     bool mark_lanes_started(std::size_t g, std::size_t p, const roster::Digest& t) override {
         return qr->mark_lanes_started(g, p, t) == persistence::GroupQrPairKeyError::none;
     }
+    std::vector<TextDrop> drops;
+    void text_dropped(std::uint64_t, std::uint32_t, unsigned, TextDrop reason) override { drops.push_back(reason); }
     bool owns_group(std::uint64_t group) override { return admin && group == kGroup; }
     bool view(std::uint64_t group, companion::GroupMemberView& out) override {
         roster::Roster r{};
@@ -195,7 +197,10 @@ struct Node final : public companion::IntroducedPairsPort, public companion::Gro
         expect(g_crypto.digest(roster_bytes.data(), roster_bytes.size(), out.digest), "view digest");
         out.rule = r.location_rule;
         out.member_count = r.member_count;
-        for (std::size_t i = 0; i < r.member_count; ++i) out.members[i] = r.members[i].key;
+        for (std::size_t i = 0; i < r.member_count; ++i) {
+            out.members[i] = r.members[i].key;
+            out.added_in[i] = r.members[i].added_in;
+        }
         return true;
     }
     std::size_t signed_roster(std::uint64_t group, std::uint8_t* out, std::size_t capacity) override {
@@ -531,6 +536,47 @@ void test_rekey_after_restart() {
     std::fprintf(stderr, "  rekey after restart: ok\n");
 }
 
+// I-518: B's text waits for C; C's board restarts, so their pair goes away and
+// is made again. The text still reaches C. A member removed from the group ends
+// the wait, with the reason.
+void test_waiting_text_outlives_a_rekey() {
+    Three t;
+    accept(t.b, t.c, t.a.key);
+    expect(t.world.run_until(1500, [&] { return connected(t.b, t.c); }), "paired");
+    t.world.run(100);
+    const auto away = [](std::size_t from, std::size_t to, const std::vector<std::uint8_t>&) {
+        return from != 2 && to != 2;  // C out of range
+    };
+    t.world.filter = away;
+    const auto sent = say(t.b, "walk test 1", t.world.now);
+    expect(sent.recipients == 2, "goes to the admin and C");
+    t.world.run(600);
+    auto d = t.b.messenger->delivery(kGroup, sent.number);
+    expect(d && d->delivered == 1 && d->failed == 0, "the admin has it, C is waited for");
+    const auto first = link_of(t.b);
+    t.c.boot();
+    t.c.roster_bytes = t.group.bytes;
+    t.world.filter = nullptr;
+    expect(t.world.run_until(3000, [&] { return connected(t.b, t.c) && link_of(t.b).epoch > first.epoch; }),
+           "rekeyed after C's restart");
+    t.world.run(600);
+    d = t.b.messenger->delivery(kGroup, sent.number);
+    expect(inbox_has(t.c, "walk test 1") && d && d->delivered == 2 && d->failed == 0, "C gets the text after all");
+    expect(t.b.drops.empty(), "nothing dropped");
+
+    t.world.filter = away;
+    const auto last = say(t.b, "too late", t.world.now);
+    t.world.run(600);
+    t.group.members.pop_back();
+    t.group.remove(t.c);
+    t.world.run(50);
+    d = t.b.messenger->delivery(kGroup, last.number);
+    expect(d && d->delivered == 1 && d->failed == 1 &&
+               t.b.drops == std::vector{companion::GroupMessengerPort::TextDrop::left_group},
+           "a removed member is waited for no longer");
+    std::fprintf(stderr, "  a waiting text outlives a rekey: ok\n");
+}
+
 // A lost confirm and a lost activation tag are repeated, never resumed wrongly.
 void test_lost_messages() {
     Three t;
@@ -730,12 +776,13 @@ int main() {
     test_fan_out();
     test_stranger_refused();
     test_rekey_after_restart();
+    test_waiting_text_outlives_a_rekey();
     test_lost_messages();
     test_removal_ends_pair();
     test_new_member_keeps_existing_pair();
     test_no_identity_no_handshake();
     test_start_backoff();
     test_replay_after_commit();
-    std::printf("PASS 10 I-159 introduced pair groups\n");
+    std::printf("PASS 11 I-159 introduced pair groups\n");
     return 0;
 }

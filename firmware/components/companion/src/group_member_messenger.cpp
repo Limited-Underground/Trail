@@ -65,21 +65,32 @@ void GroupMemberMessenger::forget_pair(std::size_t index) {
     // The pair ended or was replaced: its link and work end too.
     for (std::size_t i = 0; i < live_.size(); ++i)
         if (live_[i] && live_[i]->pair == index) drop_live(i);
-    const auto bit = bit_of(index);
-    // D-377 part 2: a member whose pair ended (removed, or the pair replaced)
-    // stops counting: its waiting texts are not delivered.
-    for (std::size_t i = 0; i < sent_.size(); ++i) {
-        auto& sent = sent_[i];
-        if (!sent.used || !(sent.recipients & bit) || ((sent.delivered | sent.failed) & bit)) continue;
-        sent.failed |= bit;
-        persist(i);
-    }
+    // D-377 part 2: a member whose QR pair ended (removed, or the pair
+    // replaced) stops counting: its waiting texts are not delivered. I-518: an
+    // introduced pair also goes away for a while each time either board
+    // restarts and they rekey; settle_sent() decides about its texts.
+    if (!pair.introduced)
+        for (std::size_t i = 0; i < sent_.size(); ++i)
+            if (sent_[i].used) drop_text(i, bit_of(index), GroupMessengerPort::TextDrop::pair_ended);
     pair = {};
 }
 
 void GroupMemberMessenger::refresh(std::uint64_t now_ms) {
     if (refresh_at_ != 0 && now_ms < refresh_at_) return;
     refresh_at_ = now_ms + kRefreshMs;
+    // I-518: the board identity cannot be read while a pairing holds it (up to
+    // minutes). Once known it stays known: the pairs and their waiting texts
+    // did not end.
+    roster::PublicKey local{};
+    const bool readable = port_.local(local);
+    if (readable) {
+        if (views_blind_) views_at_ = 0;  // views read without it are empty
+        views_blind_ = false;
+        local_ = local;
+        have_local_ = true;
+    }
+    local_readable_ = readable;
+    pairs_readable_ = have_local_ && port_.pairs_readable();
     // Roster views are read again every kViewMs, or at once after a roster
     // arrives (invalidate()).
     if (views_at_ == 0 || now_ms >= views_at_) {
@@ -87,7 +98,6 @@ void GroupMemberMessenger::refresh(std::uint64_t now_ms) {
         owned_ = {};
         views_at_ = now_ms + kViewMs;
     }
-    have_local_ = port_.local(local_);
     // D-377 part 2: the texts kept before a restart come back once.
     if (!sent_restored_) restore_sent(now_ms);
     expire_sent(now_ms);
@@ -95,17 +105,18 @@ void GroupMemberMessenger::refresh(std::uint64_t now_ms) {
     // Whether this board administers each group: once per group, not per pair,
     // and (I-418) kept with the views between their readings.
     auto& owned = owned_;
-    for (std::size_t g = 0; g < Pairs::kGroups; ++g) {
+    for (std::size_t g = 0; pairs_readable_ && g < Pairs::kGroups; ++g) {
         for (std::size_t p = 0; p < Pairs::kPeers; ++p) {
             const auto index = g * Pairs::kPeers + p;
             auto& pair = pairs_[index];
             std::uint64_t group = 0;
             Pairs::Entry entry{};
-            const bool kept = have_local_ && port_.pair_at(g, p, group, entry) && entry.peer != local_;
+            const bool kept = port_.pair_at(g, p, group, entry) && entry.peer != local_;
             const bool same = kept && pair.used && pair.group == group && pair.peer == entry.peer &&
                               pair.transaction == entry.transaction;
             if (!same) forget_pair(index);
-            if (kept && !same) {
+            // Without the identity its admin cannot be told: taken later.
+            if (kept && !same && local_readable_) {
                 pair.used = true;
                 pair.group = group;
                 pair.peer = entry.peer;
@@ -113,7 +124,7 @@ void GroupMemberMessenger::refresh(std::uint64_t now_ms) {
                 // The silent-member clock (I-212) starts when the pair is seen.
                 pair.heard_at = now_ms;
             }
-            if (kept) {
+            if (kept && local_readable_) {
                 auto slot = std::find_if(owned.begin(), owned.end(),
                                          [&](const auto& o) { return o.first == group; });
                 if (slot == owned.end()) {
@@ -148,6 +159,7 @@ void GroupMemberMessenger::refresh(std::uint64_t now_ms) {
         }
         sodium_memzero(&link, sizeof link);
     }
+    settle_sent();
 }
 
 bool GroupMemberMessenger::cached_view(std::uint64_t group, GroupMemberView& out) {
@@ -162,6 +174,7 @@ bool GroupMemberMessenger::cached_view(std::uint64_t group, GroupMemberView& out
     const bool held = port_.view(group, view) && view.version != 0 && view.member_count != 0 &&
                       view.member_count <= roster::kMaximumMembers;
     if (slot != views_.end()) *slot = {group, held, view};
+    if (!held && !local_readable_) views_blind_ = true;
     out = view;
     return held;
 }
@@ -679,7 +692,7 @@ bool GroupMemberMessenger::leave_body(std::uint64_t group, const roster::PublicK
 
 bool GroupMemberMessenger::request_leave(std::uint64_t group) {
     refresh(now_ms_);
-    if (group == 0 || !have_local_) return false;
+    if (group == 0 || !local_readable_) return false;
     if (leave_.state == LeaveState::waiting && leave_.group != group) return false;
     GroupMemberView view{};
     if (!cached_view(group, view) || view.admin == local_ || !listed(view, local_)) return false;
@@ -969,16 +982,12 @@ void GroupMemberMessenger::pump(std::size_t pair, std::uint64_t now_ms) {
             continue;
         // A kept text names the peer of each recipient position: a pair at
         // that position with another peer (replaced while the board was off)
-        // is not its recipient.
+        // is not its recipient (settle_sent() decides about it).
         bool same = false;
         for (std::size_t r = 0; r < sent.count; ++r)
             if (sent.positions[r] == pair)
                 same = std::equal(sent.peers[r].begin(), sent.peers[r].end(), state.peer.begin());
-        if (!same) {
-            sent.failed |= bit;
-            persist(i);
-            continue;
-        }
+        if (!same) continue;
         if (!text || sent.order < text->order) text = &sent;
     }
     // D-377 part 3: then "gone" answers and asks for missing numbers.
@@ -1079,7 +1088,10 @@ void GroupMemberMessenger::take_want(std::size_t pair, std::uint32_t number) {
         for (std::size_t r = 0; r < sent->count; ++r)
             if (sent->positions[r] == pair)
                 same = std::equal(sent->peers[r].begin(), sent->peers[r].end(), state.peer.begin());
-        if (same) {
+        // I-518: not for a member removed since, nor in an ended group.
+        GroupMemberView view{};
+        const bool gone = cached_view(state.group, view) && (view.ended || !listed(view, state.peer));
+        if (same && !gone) {
             // Still kept for this member: it goes again (a failed recipient,
             // its pair since made again with the same member, counts again).
             sent->failed &= ~bit;
@@ -1194,7 +1206,6 @@ std::size_t GroupMemberMessenger::claim_sent(std::uint64_t group) {
         if (oldest == kSent || s.order < sent_[oldest].order) oldest = i;
     }
     const auto index = oldest_complete != kSent ? oldest_complete : oldest;
-    if (index != oldest_complete) ++counters_.texts_evicted;  // members still waiting lose it
     return index < kSent ? index : 0;
 }
 
@@ -1230,6 +1241,10 @@ void GroupMemberMessenger::restore_sent(std::uint64_t now_ms) {
         s.no_pair = e.no_pair;
         s.size = e.size;
         std::copy_n(e.plain.begin(), e.size, s.plain.begin());
+        delivery::DecodedGroupFrame frame{};
+        if (e.size > 1 && delivery::decode_group_frame(delivery::GroupContent::text, s.plain.data() + 1, e.size - 1U,
+                                                       frame) == delivery::GroupFrameError::none)
+            s.version = frame.header.roster_version;
         s.count = e.count;
         for (std::size_t r = 0; r < e.count; ++r) {
             const auto& who = e.recipients[r];
@@ -1287,10 +1302,81 @@ void GroupMemberMessenger::expire_sent(std::uint64_t now_ms) {
         const auto ran = now_ms >= s.kept_at ? now_ms - s.kept_at : 0;
         if (s.age_ms + ran < kSentLifetimeMs) continue;
         // 24 h of running time: the members still waiting are not delivered.
-        s.failed |= waiting;
-        counters_.failed += bits(waiting);
         ++counters_.texts_expired;
-        persist(i);
+        drop_text(i, waiting,
+                  local_readable_ && pairs_readable_ ? GroupMessengerPort::TextDrop::expired
+                                                     : GroupMessengerPort::TextDrop::expired_unreadable);
+    }
+}
+
+void GroupMemberMessenger::drop_text(std::size_t index, std::uint64_t recipients,
+                                     GroupMessengerPort::TextDrop reason) {
+    auto& s = sent_[index];
+    const auto lost = recipients & s.recipients & ~(s.delivered | s.failed);
+    if (!s.used || lost == 0) return;
+    s.failed |= lost;
+    counters_.failed += bits(lost);
+    persist(index);
+    port_.text_dropped(s.group, s.number, bits(lost), reason);
+}
+
+void GroupMemberMessenger::settle_sent() {
+    if (!have_local_) return;
+    for (std::size_t i = 0; i < sent_.size(); ++i) {
+        auto& s = sent_[i];
+        if (!s.used) continue;
+        bool moved = false;
+        for (std::size_t r = 0; r < s.count; ++r) {
+            const auto bit = bit_of(s.positions[r]);
+            if (!(s.recipients & ~(s.delivered | s.failed) & bit)) continue;
+            const auto& who = s.peers[r];
+            const auto is_member = [&](const roster::PublicKey& key) {
+                return std::equal(who.begin(), who.end(), key.begin());
+            };
+            const auto is_pair = [&](const Pair& p) { return p.used && p.group == s.group && is_member(p.peer); };
+            // The signed roster says who is waited for. The admin keeps its QR
+            // pair with a member it removed, so the pair alone does not tell.
+            GroupMemberView view{};
+            if (cached_view(s.group, view)) {
+                const auto end = view.members.begin() + view.member_count;
+                const auto at = std::find_if(view.members.begin(), end, is_member);
+                if (view.ended) {
+                    drop_text(i, bit, GroupMessengerPort::TextDrop::group_ended);
+                    continue;
+                }
+                if (at == end) {
+                    drop_text(i, bit, GroupMessengerPort::TextDrop::left_group);
+                    continue;
+                }
+                if (view.added_in[static_cast<std::size_t>(at - view.members.begin())] > s.version) {
+                    drop_text(i, bit, GroupMessengerPort::TextDrop::added_again);
+                    continue;
+                }
+            }
+            if (s.positions[r] < kQrPairs) {
+                // Its pair ended while the board was off or could not look.
+                if (local_readable_ && pairs_readable_ && !is_pair(pairs_[s.positions[r]]))
+                    drop_text(i, bit, GroupMessengerPort::TextDrop::pair_ended);
+                continue;
+            }
+            // Two members: no pair now means a rekey is under way.
+            const auto found = std::find_if(pairs_.begin() + kQrPairs, pairs_.end(), is_pair);
+            if (found == pairs_.end()) continue;
+            const auto position = static_cast<std::uint8_t>(found - pairs_.begin());
+            if (position == s.positions[r]) continue;
+            // The pair table was read again in another order: this member and
+            // whichever recipient held that position change places.
+            const auto other = bit_of(position);
+            for (auto* set : {&s.recipients, &s.delivered, &s.failed}) {
+                const bool a = (*set & bit) != 0, b = (*set & other) != 0;
+                *set = (*set & ~(bit | other)) | (a ? other : 0) | (b ? bit : 0);
+            }
+            for (std::size_t o = 0; o < s.count; ++o)
+                if (s.positions[o] == position) s.positions[o] = s.positions[r];
+            s.positions[r] = position;
+            moved = true;
+        }
+        if (moved) persist(i);
     }
 }
 
@@ -1300,6 +1386,9 @@ bool GroupMemberMessenger::forget_outbound(std::uint64_t group) {
     if (port_.outbox_storage() && !kept) ok = false;
     for (std::size_t i = 0; i < sent_.size(); ++i) {
         if (!sent_[i].used || sent_[i].group != group) continue;
+        const auto waiting = sent_[i].recipients & ~(sent_[i].delivered | sent_[i].failed);
+        if (waiting != 0)
+            port_.text_dropped(group, sent_[i].number, bits(waiting), GroupMessengerPort::TextDrop::cleared);
         sodium_memzero(&sent_[i], sizeof sent_[i]);
         sent_[i] = {};
         if (kept && kept->erase(i) != delivery::GroupKeptOutboxError::none) ok = false;
@@ -1316,7 +1405,7 @@ GroupMemberMessenger::SendResult GroupMemberMessenger::send_text(std::uint64_t g
                                                                  std::size_t size, std::uint64_t now_ms) {
     now_ms_ = now_ms;
     refresh(now_ms);
-    if (!have_local_) return {Status::unavailable};
+    if (!local_readable_) return {Status::unavailable};
     if (!text || size == 0 || size > delivery::kGroupBodyMaxBytes || !delivery::strict_utf8(text, size))
         return {Status::refused};
     GroupMemberView view{};
@@ -1331,6 +1420,7 @@ GroupMemberMessenger::SendResult GroupMemberMessenger::send_text(std::uint64_t g
     staged.used = true;
     staged.group = group;
     staged.number = *number;
+    staged.version = view.version;
     staged.order = ++sent_clock_;
     staged.plain[0] = wire::kText;
     delivery::GroupFrameError error{};
@@ -1373,6 +1463,11 @@ GroupMemberMessenger::SendResult GroupMemberMessenger::send_text(std::uint64_t g
             sent_[index] = replaced;
             return {Status::uncertain};
         }
+    }
+    const auto evicted = replaced.recipients & ~(replaced.delivered | replaced.failed);
+    if (replaced.used && evicted != 0) {
+        ++counters_.texts_evicted;  // members still waiting lose it
+        port_.text_dropped(replaced.group, replaced.number, bits(evicted), GroupMessengerPort::TextDrop::evicted);
     }
     ++counters_.sent;
     return {Status::ok, *number, static_cast<std::uint8_t>(bits(staged.recipients)), staged.no_pair};
@@ -1619,6 +1714,7 @@ void GroupMemberMessenger::reset() {
     for (auto& live : live_) live.reset();
     pairs_ = {};
     sent_ = {};
+    have_local_ = local_readable_ = pairs_readable_ = false;
     // D-377 part 2: read the kept sent texts again (a factory reset erased them).
     kept_out_.reset();
     sent_restored_ = false;
