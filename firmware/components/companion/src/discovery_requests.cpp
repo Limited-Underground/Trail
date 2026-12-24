@@ -260,6 +260,27 @@ std::optional<wire::Answer> PeerRequestOwner::stored_answer(const wire::Request&
     return t->answer;
 }
 
+bool PeerRequestOwner::again_open(const wire::Request& request, std::uint64_t now_ms) const {
+    now_ms = seen(now_ms);
+    return request.kind == wire::RequestKind::again &&
+           std::any_of(again_seen_.begin(), again_seen_.end(), [&](const AgainSeen& s) {
+               return s.until_ms > now_ms && s.own == request.own && s.nonce == request.nonce;
+           });
+}
+
+void PeerRequestOwner::withdraw_answer(const wire::Nonce& answer_nonce) {
+    for (auto& t : tombstones_)
+        if (t.answered && t.answer.answer_nonce == answer_nonce) t = {};
+}
+
+void PeerRequestOwner::give_up(const PairingStart& start, std::uint64_t now_ms) {
+    now_ms = observe(now_ms);
+    if (start.role != PairingRole::initiator || !outgoing_ || outgoing_->paired ||
+        start.peer_token != outgoing_->target_token) return;
+    outgoing_->deadline_ms = std::min(outgoing_->deadline_ms, now_ms);
+    drop_starts(PairingRole::initiator);
+}
+
 std::size_t PeerRequestOwner::waiting_count(std::uint64_t now_ms) const {
     now_ms = seen(now_ms);
     std::size_t n = 0;

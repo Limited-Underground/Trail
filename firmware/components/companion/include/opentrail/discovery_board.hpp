@@ -60,6 +60,18 @@ public:
     // The other device of the chat this board holds, while that chat works
     // (the other board was heard on its keys lately); none otherwise.
     [[nodiscard]] virtual std::optional<IdentityKey> live_peer(std::uint64_t now_ms) const = 0;
+    // I-511: the same for each chat in turn, also one that waits while another
+    // holds the radio: the other device of chat number index, while it works.
+    static constexpr std::size_t kChats = 8;
+    [[nodiscard]] virtual std::optional<IdentityKey> working_peer(std::size_t index, std::uint64_t now_ms) const {
+        return index == 0 ? live_peer(now_ms) : std::nullopt;
+    }
+    // I-511: that device asked to start the working chat again. It is not
+    // answered; the chat may renew its keys instead.
+    virtual void asked_again(const IdentityKey& peer, std::uint64_t now_ms) {
+        (void)peer;
+        (void)now_ms;
+    }
 };
 
 class BoardDiscovery final : public DirectDiscoveryPort {
@@ -91,7 +103,7 @@ public:
         requests_.set_policy(policy);
     }
     // I-411: the working chat, if any (none: every start stands).
-    void set_live_chat(const LiveChatPort* chat) { live_chat_ = chat; }
+    void set_live_chat(LiveChatPort* chat) { live_chat_ = chat; }
     // D-295: the phone is linked now (it can run a pairing). phone_gone clears it.
     void set_phone_linked(bool linked) { phone_linked_ = linked; }
 
@@ -122,6 +134,13 @@ public:
     [[nodiscard]] bool start_waiting(bool initiator, std::uint32_t code, std::uint64_t now_ms) override;
     // The pairing from a claimed start reached its key and committed.
     bool confirm(const PairingStart& start, std::uint64_t now_ms) { return requests_.confirm_paired(start, now_ms); }
+    // I-511: nobody answered the pairing of this start again, so its request
+    // ends too (the phone reads no answer) instead of starting it once more.
+    void unanswered(const PairingStart& start, std::uint64_t now_ms) {
+        requests_.give_up(start, now_ms);
+        // The answering side: its answer named a pairing that is over.
+        if (start.again && start.role == PairingRole::responder) requests_.withdraw_answer(start.answer_nonce);
+    }
     // Restart, factory reset: forget everything.
     void reset();
     void phone_gone();
@@ -204,7 +223,10 @@ private:
     void expire_starts(std::uint64_t now_ms);
     // I-411: drops each start again with the other device of the working chat.
     void drop_live_starts(std::uint64_t now_ms);
-    const LiveChatPort* live_chat_{nullptr};
+    // I-511: the working chat's device whose key pred accepts, if any.
+    template <class Pred>
+    std::optional<IdentityKey> working(std::uint64_t now_ms, Pred pred) const;
+    LiveChatPort* live_chat_{nullptr};
     StartCounters start_counters_{};
     ProbeCounters probe_counters_{};
     std::array<bool, kPendingStarts + 1> start_read_{};

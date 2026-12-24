@@ -147,7 +147,7 @@ bool BoardPairingRuntime::start_direct(const companion::SelectedEnrollmentReques
     direct_failed_.reset();
     direct_declined_.reset();
     peer_declined_ = false;
-    discovery_.begin(direct_source_ != nullptr ? direct_source_->discovery_start(phone) : std::nullopt);
+    discovery_.begin(direct_source_ != nullptr ? direct_source_->discovery_start(phone) : std::nullopt, now_ms);
     if (discovery_.active()) ESP_LOGI(kTag, "direct start from people nearby: candidates checked against the picked key");
     successful_start_ = false;
     saw_peer_ = false;
@@ -415,6 +415,17 @@ void BoardPairingRuntime::service(std::uint64_t now_ms, bool radio_ready,
             end(Phase::failed);
             busy_ = false;
             return;
+        }
+        // I-511: nobody answers this start again: the chat radio opens again.
+        if (direct_) {
+            if (const auto start = discovery_.gave_up(saw_peer_, now_ms)) {
+                ESP_LOGW(kTag, "start again: the other board did not answer; attempt ended");
+                failure_reason_ = companion::CompanionPairingReason::no_reply;
+                if (direct_source_ != nullptr) direct_source_->discovery_unanswered(*start, now_ms);
+                end(Phase::failed);
+                busy_ = false;
+                return;
+            }
         }
         const auto step_before = coordinator_->step();
         const auto started_us = esp_timer_get_time();

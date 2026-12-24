@@ -723,6 +723,9 @@ extern "C" void app_main() {
                  static_cast<unsigned long>(board_check.flash_bytes),
                  static_cast<unsigned long>(board_check.psram_bytes), board_check.g3_memory ? "g3" : "not-g3");
         ESP_LOGI(kLogTag, "no screen for a pairing PIN: Bluetooth pairing stays closed");
+        // kept, created, unreadable, missing or failed; never the key itself.
+        ESP_LOGI(kLogTag, "board identity: %s",
+                 opentrail::target::heltec_v4_bench::companion_first_identity_result());
     }
     g_lora.set_board_check(board_check.identity, board_check.g3_memory);
     g_lora.measure_noise(kLinkTestBeacons);
