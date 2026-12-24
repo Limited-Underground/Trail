@@ -99,11 +99,11 @@ public:
     // The kept QR pair at a fixed position (GroupQrPairKeys::at).
     [[nodiscard]] virtual bool pair_at(std::size_t group_slot, std::size_t peer_slot, std::uint64_t& group,
                                        persistence::GroupQrPairKeys::Entry& out) = 0;
-    // I-517: whether the QR pair records can be read now. While false, a pair
+    // I-518: whether the QR pair records can be read now. While false, a pair
     // `pair_at` does not find has not ended: it and its waiting texts stay, and
     // the next refresh asks again.
     [[nodiscard]] virtual bool pairs_readable() { return true; }
-    // I-517: a waiting text will not reach `members` more members, and why
+    // I-518: a waiting text will not reach `members` more members, and why
     // (for the board's log; never the text itself).
     enum class TextDrop : std::uint8_t {
         pair_ended,          // the pair with that member ended or was replaced
@@ -544,9 +544,9 @@ private:
     void restore_sent(std::uint64_t now_ms);
     void persist(std::size_t index);
     void expire_sent(std::uint64_t now_ms);
-    // I-517: these recipients (bits) will not get it; stored and logged.
+    // I-518: these recipients (bits) will not get it; stored and logged.
     void drop_text(std::size_t index, std::uint64_t recipients, GroupMessengerPort::TextDrop reason);
-    // I-517: finds each waiting text's members among the current pairs, and
+    // I-518: finds each waiting text's members among the current pairs, and
     // drops it only for members confirmed gone.
     void settle_sent();
     [[nodiscard]] bool texts_wait(const Pair& state) const { return state.texts_held && state.heard_at == state.held_heard; }

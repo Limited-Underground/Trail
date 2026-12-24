@@ -216,7 +216,7 @@ private:
     // I-504: the last phone read logged, so an idle phone's repeated empty reads log once.
     std::uint32_t logged_read_after_{0xffffffffU};
     bool may_send_{false}, queued_{false}, closed_{false};
-    bool pairs_readable_{true};  // I-517: as last logged
+    bool pairs_readable_{true};  // I-518: as last logged
 };
 
 }  // namespace opentrail::target::heltec_v4_bench

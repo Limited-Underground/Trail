@@ -66,7 +66,7 @@ void GroupMemberMessenger::forget_pair(std::size_t index) {
     for (std::size_t i = 0; i < live_.size(); ++i)
         if (live_[i] && live_[i]->pair == index) drop_live(i);
     // D-377 part 2: a member whose QR pair ended (removed, or the pair
-    // replaced) stops counting: its waiting texts are not delivered. I-517: an
+    // replaced) stops counting: its waiting texts are not delivered. I-518: an
     // introduced pair also goes away for a while each time either board
     // restarts and they rekey; settle_sent() decides about its texts.
     if (!pair.introduced)
@@ -78,7 +78,7 @@ void GroupMemberMessenger::forget_pair(std::size_t index) {
 void GroupMemberMessenger::refresh(std::uint64_t now_ms) {
     if (refresh_at_ != 0 && now_ms < refresh_at_) return;
     refresh_at_ = now_ms + kRefreshMs;
-    // I-517: the board identity cannot be read while a pairing holds it (up to
+    // I-518: the board identity cannot be read while a pairing holds it (up to
     // minutes). Once known it stays known: the pairs and their waiting texts
     // did not end.
     roster::PublicKey local{};

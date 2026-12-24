@@ -536,7 +536,7 @@ void test_rekey_after_restart() {
     std::fprintf(stderr, "  rekey after restart: ok\n");
 }
 
-// I-517: B's text waits for C; C's board restarts, so their pair goes away and
+// I-518: B's text waits for C; C's board restarts, so their pair goes away and
 // is made again. The text still reaches C. A member removed from the group ends
 // the wait, with the reason.
 void test_waiting_text_outlives_a_rekey() {

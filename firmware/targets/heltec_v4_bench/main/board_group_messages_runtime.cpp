@@ -606,7 +606,7 @@ bool BoardGroupMessagesRuntime::pairs_readable() {
     return readable;
 }
 
-// I-517: every waiting text given up says why. Group and number only, never
+// I-518: every waiting text given up says why. Group and number only, never
 // the text.
 void BoardGroupMessagesRuntime::text_dropped(std::uint64_t group, std::uint32_t number, unsigned members,
                                              TextDrop reason) {

@@ -114,7 +114,7 @@ public:
     }
     void wipe_pairs() { expect(keys_.wipe_group(kGroup) == persistence::GroupQrPairKeyError::none, "wipe"); }
 
-    bool lose_local{false};  // I-517: a pairing holds the identity
+    bool lose_local{false};  // I-518: a pairing holds the identity
     bool local(roster::PublicKey& out) override {
         out = lose_local ? roster::PublicKey{} : self_;
         return !lose_local;
@@ -127,7 +127,7 @@ public:
         if (hide_pairs || unreadable) return false;
         return keys_.at(g, p, group, out);
     }
-    bool unreadable{false};  // I-517: the kept pairs cannot be read now
+    bool unreadable{false};  // I-518: the kept pairs cannot be read now
     bool pairs_readable() override { return !unreadable; }
     std::vector<TextDrop> drops;
     void text_dropped(std::uint64_t, std::uint32_t, unsigned, TextDrop reason) override { drops.push_back(reason); }
@@ -646,7 +646,7 @@ void test_kept_sent_texts_survive_a_restart() {
 
 // D-377 part 2: at most kSentPerGroup texts of one group are kept; the next
 // one replaces the oldest whose recipients all answered, else the oldest.
-// I-517: a text waits for a member while this board's identity (a pairing
+// I-518: a text waits for a member while this board's identity (a pairing
 // holds it) or its pair records cannot be read for minutes. Neither ends the
 // pair, so the text stays, and arrives once the member is reachable.
 void test_waiting_text_outlives_unreadable_records() {
