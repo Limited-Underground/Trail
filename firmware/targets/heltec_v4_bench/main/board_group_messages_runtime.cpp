@@ -3,10 +3,13 @@
 #include <algorithm>
 #include <cstring>
 #include <new>
+#include <string_view>
 
 #include "companion_group_runtime.hpp"
+#include "group_ended_storage.hpp"
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
+#include "nvs.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -221,6 +224,47 @@ void BoardGroupMessagesRuntime::log_introduced(const Introducer::Counters& befor
              static_cast<unsigned>(after.storage_errors), stack);
 }
 
+// The factory reset erases this namespace by the target's own name for it.
+static_assert(std::string_view(targets::heltec_v4_bench::kGroupEndedNvsNamespace) == delivery::kGroupEndedNvsNamespace &&
+              std::string_view(targets::heltec_v4_bench::kGroupEndedNvsKey) == delivery::kGroupEndedNvsKey);
+// I-499: the write is committed with its own handle, so commit() has nothing left.
+BoardGroupMessagesRuntime::EndedStorage::Error BoardGroupMessagesRuntime::EndedStorage::read_blob(
+    const char*, const char* space, const char* key, std::uint8_t* out, std::size_t capacity, std::size_t& size) {
+    nvs_handle_t handle = 0;
+    const auto opened = nvs_open(space, NVS_READONLY, &handle);
+    if (opened == ESP_ERR_NVS_NOT_FOUND) return Error::not_found;
+    if (opened != ESP_OK) return Error::io_failure;
+    size = capacity;
+    const auto read = nvs_get_blob(handle, key, out, &size);
+    nvs_close(handle);
+    if (read == ESP_ERR_NVS_NOT_FOUND) return Error::not_found;
+    if (read == ESP_ERR_NVS_INVALID_LENGTH) {
+        size = 0;  // another shape: not a record this board kept
+        return Error::none;
+    }
+    return read == ESP_OK ? Error::none : Error::io_failure;
+}
+
+BoardGroupMessagesRuntime::EndedStorage::Error BoardGroupMessagesRuntime::EndedStorage::write_blob(
+    const char*, const char* space, const char* key, const std::uint8_t* data, std::size_t size) {
+    nvs_handle_t handle = 0;
+    if (nvs_open(space, NVS_READWRITE, &handle) != ESP_OK) return Error::io_failure;
+    const auto written = nvs_set_blob(handle, key, data, size);
+    const auto committed = written == ESP_OK ? nvs_commit(handle) : written;
+    nvs_close(handle);
+    return committed == ESP_OK ? Error::none : Error::io_failure;
+}
+
+BoardGroupMessagesRuntime::EndedStorage::Error BoardGroupMessagesRuntime::EndedStorage::erase_key(
+    const char*, const char*, const char*) {
+    return Error::invalid_argument;  // never erased alone: factory reset takes the namespace
+}
+
+BoardGroupMessagesRuntime::EndedStorage::Error BoardGroupMessagesRuntime::EndedStorage::commit(const char*,
+                                                                                              const char*) {
+    return Error::none;
+}
+
 companion::GroupRecordsRoom BoardGroupMessagesRuntime::records_room(const identity::roster::GroupName* groups,
                                                                     std::size_t count,
                                                                     const identity::roster::Fingerprint& local) {
@@ -255,6 +299,7 @@ bool BoardGroupMessagesRuntime::forget_records(const identity::roster::GroupName
         for (std::size_t i = 0; gone && i < delivery::GroupKeptOutbox::kSlots; ++i)
             if (sent.used(i) && sent.entry(i).group == group.group_id)
                 gone = sent.erase(i) == delivery::GroupKeptOutboxError::none;
+        gone = delivery::GroupEndedProgress(ended_).forget(group.group_id) && gone;
         inbox = inbox && gone;
     }
     const auto histories = delivery::GroupReceiveState::forget(receive_, local, group);
