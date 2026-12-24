@@ -470,7 +470,80 @@ class BleGroupRosterSessionTest {
         assertFalse(h.session.state.busy)
     }
 
-    private class Harness {
+    /** I-501: without this phone's own record, only the device knows whether it is the group's administrator. */
+    @Test
+    fun theDeviceIsAskedWhetherItIsTheAdministratorWhenThePhoneHasNoRecord() {
+        val asked = wire.message(wire.GROUP_ADMIN) + wire.groupIdBytes()
+        val h = Harness(asksAdministrator = { it == wire.GROUP_ID })
+        h.refresh()
+        h.roster(0)
+        (1..3).forEach(h::missing)
+        h.expect(asked)
+        assertFalse(h.session.state.busy)  // the groups stay usable
+        // A device that no longer holds the group, or answers for another one, says nothing.
+        h.deliver(wire.message(wire.GROUP_ADMIN, wire.MISSING))
+        assertTrue(h.session.state.administers.isEmpty())
+        h.refresh()
+        h.roster(0)
+        (1..3).forEach(h::missing)
+        h.expect(asked)
+        h.deliver(wire.message(wire.GROUP_ADMIN) + ByteArray(8) { 9 } + 1)
+        assertTrue(h.session.state.administers.isEmpty())
+        // So the next read asks again; its answer is kept and not asked for again.
+        h.refresh()
+        h.roster(0)
+        (1..3).forEach(h::missing)
+        h.expect(asked)
+        h.deliver(asked + 1)
+        assertEquals(mapOf(wire.GROUP_ID to true), h.session.state.administers)
+        h.refresh()
+        h.roster(0)
+        (1..3).forEach(h::missing)
+        assertEquals(wire.READ_ROSTER.toByte(), h.last.payload[5])
+        assertEquals(mapOf(wire.GROUP_ID to true), h.session.state.administers)
+        // It goes with the group.
+        h.emptyRoster()
+        assertTrue(h.session.state.administers.isEmpty())
+    }
+
+    @Test
+    fun aMembersDeviceSaysNoAndAKnownGroupIsNeverAsked() {
+        val asked = wire.message(wire.GROUP_ADMIN) + wire.groupIdBytes()
+        val bytes = wire.threeMemberRoster()
+        val h = Harness(asksAdministrator = { true })
+        h.refresh()
+        h.roster(0, bytes = bytes, scope = wire.scopeFor(bytes))
+        (1..3).forEach(h::missing)
+        // The members' pair states first, then the administrator.
+        h.expect(wire.message(wire.GROUP_PAIRS) + wire.groupIdBytes())
+        h.deliver(wire.message(wire.GROUP_PAIRS, 1))
+        h.expect(asked)
+        h.deliver(asked + 0)
+        assertEquals(mapOf(wire.GROUP_ID to false), h.session.state.administers)
+
+        val known = Harness()
+        known.refresh()
+        known.roster(0)
+        (1..3).forEach(known::missing)
+        assertTrue(known.sent.none { it.payload[5] == wire.GROUP_ADMIN.toByte() })
+        assertTrue(known.session.state.administers.isEmpty())
+    }
+
+    @Test
+    fun aLostAdministratorAnswerChangesNothing() {
+        val h = Harness(asksAdministrator = { true })
+        h.refresh()
+        h.roster(0)
+        (1..3).forEach(h::missing)
+        assertEquals(io.github.nbjelanovic.otprotocol.CompanionFeature.GROUP_ADMIN, h.session.pendingFeature)
+        h.session.lost(h.last.exchange)
+        assertFalse(h.session.busy)
+        assertNull(h.session.state.notice)
+        assertEquals(1, h.session.state.groups.size)
+        assertTrue(h.session.state.administers.isEmpty())
+    }
+
+    private class Harness(asksAdministrator: (ULong) -> Boolean = { false }) {
         data class Sent(val exchange: UInt, val payload: ByteArray)
         private var nextExchange = 1u
         var current = true
@@ -481,6 +554,7 @@ class BleGroupRosterSessionTest {
             allocate = { nextExchange++ },
             send = { exchange, payload -> sent.add(Sent(exchange, payload)) },
             changed = {},
+            asksAdministrator = asksAdministrator,
             onCleared = { cleared += it },
         )
         /** I-504: the groups whose texts are no longer kept. */
@@ -562,6 +636,8 @@ internal object GroupRosterResponseFixture {
     // I-159: Accept Member and Group Pairs.
     const val ACCEPT_MEMBER = 14
     const val GROUP_PAIRS = 15
+    // I-501: Group Admin.
+    const val GROUP_ADMIN = 19
 
     fun groupIdBytes(): ByteArray = hex("08070605040302f1")
 
