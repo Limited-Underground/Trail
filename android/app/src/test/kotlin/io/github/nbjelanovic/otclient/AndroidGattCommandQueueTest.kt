@@ -58,6 +58,58 @@ class AndroidGattCommandQueueTest {
         assertFalse(AndroidUnsupportedCommandPolicy.refused(ANDROID_GATT_REQUEST_NOT_SUPPORTED_STATUS, true, true, false), "the version check has its own path")
     }
 
+    // I-523: the board refused a command with ATT 0x11 while it worked on the one before. The same bytes go again and
+    // the next command keeps waiting its turn.
+    @Test fun aBusyBoardGetsTheSameCommandAgainBeforeTheNextOne() {
+        val f = Fixture()
+        assertFalse(f.queue.retry(f.write), "nothing out")
+        assertTrue(f.queue.submit(byteArrayOf(1, 7), f.write))
+        assertTrue(f.queue.submit(byteArrayOf(2), f.write))
+        assertTrue(f.queue.retry(f.write))
+        assertTrue(f.queue.retry(f.write))
+        assertEquals(AndroidGattStage.COMMAND_WRITE_PENDING, f.gate.stage)
+        assertFalse(f.queue.canWriteImmediately)
+        assertEquals(listOf(listOf<Byte>(1, 7), listOf<Byte>(1, 7), listOf<Byte>(1, 7)), f.sent.map { it.toList() })
+        assertTrue(f.queue.acknowledge(f.write))
+        assertContentEquals(byteArrayOf(2), f.sent.last())
+        assertTrue(f.queue.acknowledge(f.write))
+        assertFalse(f.queue.retry(f.write), "a taken command never goes again")
+        assertEquals(4, f.sent.size)
+    }
+
+    @Test fun aClosedLinkOrARefusedWriteEndsTheRetry() {
+        val closed = Fixture()
+        assertTrue(closed.queue.submit(byteArrayOf(1), closed.write))
+        closed.queue.close()
+        assertFalse(closed.queue.retry(closed.write))
+        assertEquals(1, closed.sent.size)
+        val refused = Fixture()
+        assertTrue(refused.queue.submit(byteArrayOf(1), refused.write))
+        refused.accepted = false
+        assertFalse(refused.queue.retry(refused.write))
+        assertEquals(AndroidGattStage.CLOSED, refused.gate.stage)
+    }
+
+    @Test fun onlyInsufficientResourcesMeansBusyAndTheRetryEndsAfterFourSeconds() {
+        assertTrue(AndroidBusyCommandRetry.busy(ANDROID_GATT_BUSY_STATUS, true, false))
+        assertFalse(AndroidBusyCommandRetry.busy(ANDROID_GATT_BUSY_STATUS, false, false))
+        assertFalse(AndroidBusyCommandRetry.busy(ANDROID_GATT_BUSY_STATUS, true, true))
+        // 0x08 stays a lost authorization, whatever board sent it: the link ends.
+        assertFalse(AndroidBusyCommandRetry.busy(ANDROID_GATT_INSUFFICIENT_AUTHORIZATION_STATUS, true, false))
+        assertEquals(BleGattFailure.AUTHORIZATION_REJECTED,
+            AndroidGattStatusPolicy.failure(ANDROID_GATT_INSUFFICIENT_AUTHORIZATION_STATUS))
+        // A busy board is not an older one: the version check is asked again too.
+        assertFalse(AndroidVersionCheckRefusalPolicy.refused(ANDROID_GATT_BUSY_STATUS, true, true, false))
+
+        val retry = AndroidBusyCommandRetry()
+        assertEquals(AndroidBusyCommandRetry.RETRY_MILLIS, retry.refused(1_000))
+        assertEquals(AndroidBusyCommandRetry.RETRY_MILLIS, retry.refused(4_999))
+        assertNull(retry.refused(5_000))
+        assertEquals(AndroidBusyCommandRetry.RETRY_MILLIS, retry.refused(5_100), "the next command starts over")
+        retry.clear()
+        assertEquals(AndroidBusyCommandRetry.RETRY_MILLIS, retry.refused(9_500))
+    }
+
     @Test fun indicationBeforeWriteCallbackQueuesOneOwnedSuccessorAndDrainsOnce() {
         val f = Fixture()
         assertTrue(f.queue.submit(byteArrayOf(1), f.write))

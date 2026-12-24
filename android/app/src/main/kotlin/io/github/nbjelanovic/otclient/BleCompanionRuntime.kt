@@ -71,6 +71,10 @@ internal val SAVED_BOARD_RETRY_DELAYS_MILLIS = longArrayOf(5_000L, 10_000L, 20_0
 internal const val INITIAL_GATT_PROFILE_TIMEOUT_MILLIS = 45_000L
 internal const val NEGOTIATION_STEP_TIMEOUT_MILLIS = 15_000L
 internal const val ACTION_RESULT_TIMEOUT_MILLIS = 10_000L
+/** The board works on one request for at most 5 s; the next one waits for its answer, or this long. */
+internal const val BOARD_REQUEST_TIMEOUT_MILLIS = 6_000L
+/** I-523: the second page of the device's readings is asked only with this much of their 5 s left. */
+internal const val PARAMETER_SECOND_PAGE_MILLIS = 2_000L
 /**
  * D-309 (I-270): after the board drops a slow request it refuses the rest of that connection. The app
  * reconnects quietly once on a new connection; a second refusal within this time shows the error.
@@ -246,6 +250,13 @@ sealed interface BleGattEvent {
      * kind or operation. The command gets no answer; the link goes on.
      */
     data object CommandNotSupported : BleGattEvent
+    /**
+     * I-523: the board is busy and took nothing from the command now out (ATT 0x11). The same command goes again on
+     * this link, so the wait for its answer starts over.
+     */
+    data object CommandDelayed : BleGattEvent
+    /** I-523: the board stayed busy and never took the command. It gets no answer; the link goes on. */
+    data object CommandNotTaken : BleGattEvent
     data class Failed(val failure: BleGattFailure) : BleGattEvent
     data object Disconnected : BleGattEvent
 }
@@ -1670,7 +1681,7 @@ class BleCompanionRuntime(
             ACTION_RESULT_TIMEOUT_MILLIS)
     }
 
-    private fun writeStatusRefresh(pending: PendingStatusRefresh, encoded: ByteArray, remainingMillis: Long) {
+    private fun writeStatusRefresh(pending: PendingStatusRefresh, encoded: ByteArray, answerMillis: Long) {
         val lease = gattLease ?: return finishStatusRefresh()
         val callbackGeneration = generation
         nextRequestId++
@@ -1678,8 +1689,15 @@ class BleCompanionRuntime(
         val written = runCatching { lease.writeCommandWithResponse(encoded) }.getOrDefault(false)
         if (!accepts(callbackGeneration) || pendingStatusRefresh !== pending) return
         if (!written) return finishStatusRefresh()
-        // Retain the shared command slot until the reply or the original request deadline.
-        val timeout = scheduler.schedule(remainingMillis) {
+        armStatusRefreshTimeout(pending, answerMillis)
+    }
+
+    /** Retain the shared command slot until the reply, or until the board can no longer be working on the request. */
+    private fun armStatusRefreshTimeout(pending: PendingStatusRefresh, answerMillis: Long) {
+        val callbackGeneration = generation
+        operationTimeoutLease?.close()
+        operationTimeoutLease = null
+        val timeout = scheduler.schedule(answerMillis) {
             requireOwnerThread()
             if (accepts(callbackGeneration) && pendingStatusRefresh === pending) {
                 // A cached feature descriptor can outlive a firmware change. A missing optional
@@ -1704,6 +1722,8 @@ class BleCompanionRuntime(
         val profile = configurationInfo?.minorVersion ?: return finishStatusRefresh()
         if (!canRefreshStatus() || gattLease?.deviceParametersSupported != true ||
             exchange !in 1..0xffff_ffffL || now < startedAt || remaining <= 0 ||
+            // I-523: a slow first page leaves the board no time for the second; the next reading asks again.
+            (read.firstPage != null && remaining < PARAMETER_SECOND_PAGE_MILLIS) ||
             (profile == CompanionAuthorityCodec.PROFILE && !currentPacketAuthority())
         ) return finishStatusRefresh()
         val encoded = CompanionConfigurationCodec.encodeFrame(CompanionConfigurationFrame(
@@ -1712,7 +1732,10 @@ class BleCompanionRuntime(
         ), allowProfile06 = packetV1Enabled) ?: return finishStatusRefresh()
         operationTimeoutLease?.close()
         operationTimeoutLease = null
-        writeStatusRefresh(PendingStatusRefresh(exchange, startedAt, parameters = read), encoded, remaining)
+        // I-523: each page is waited for on its own. The board works on a request for up to 5 s; giving the slot away
+        // sooner sent the next request to a busy board, which refused it.
+        writeStatusRefresh(PendingStatusRefresh(exchange, startedAt, parameters = read), encoded,
+            BOARD_REQUEST_TIMEOUT_MILLIS)
     }
 
     private fun acceptDeviceParameterPage(frame: CompanionConfigurationFrame) {
@@ -1723,7 +1746,7 @@ class BleCompanionRuntime(
         val now = confirmationClockMillis()
         if (now < pending.startedAtMillis ||
             now - pending.startedAtMillis >= CompanionDeviceParameterPages.DEADLINE_MILLIS
-        ) return
+        ) return finishStatusRefresh() // Too old to show, but answered: the slot is free.
         if (!canRefreshStatus()) return finishStatusRefresh()
         val firstPage = read.firstPage
         val page = CompanionDeviceParameterPages.responsePage(frame.payload, if (firstPage == null) 0 else 1)
@@ -1742,6 +1765,28 @@ class BleCompanionRuntime(
             runCatching { deviceParameterObserver(record) }
         }
         if (pendingStatusRefresh === pending) finishStatusRefresh()
+    }
+
+    /** I-523: the command now out goes to a busy board again; its answer gets the full time from here. */
+    private fun restartAnswerTimeout() {
+        val refresh = pendingStatusRefresh
+        if (refresh != null) {
+            armStatusRefreshTimeout(refresh,
+                if (refresh.parameters != null) BOARD_REQUEST_TIMEOUT_MILLIS else ACTION_RESULT_TIMEOUT_MILLIS)
+        } else if (pendingAction == null && configurationSession?.pendingExchange() != null) armConfigurationTimeout()
+    }
+
+    /** I-523: a board that stayed busy never took the command now out. It ends as unanswered; the link stays. */
+    private fun commandNotTaken() {
+        if (pendingStatusRefresh != null) {
+            finishStatusRefresh()
+            return
+        }
+        val session = configurationSession ?: return
+        if (session.compatibilityNotTaken()) automaticCompatibilityPending = true
+        else session.lost(session.pendingExchange() ?: return)
+        armConfigurationTimeout()
+        pumpAutomaticConfiguration()
     }
 
     private fun finishStatusRefresh() {
@@ -2519,6 +2564,15 @@ class BleCompanionRuntime(
             }
             return
         }
+        if (event is BleGattEvent.CommandDelayed) {
+            if (state is BleRuntimeState.Ready) restartAnswerTimeout()
+            return
+        }
+        if (event is BleGattEvent.CommandNotTaken) {
+            // An action the person made (pendingAction) keeps its own time limit.
+            if (state is BleRuntimeState.Ready && pendingAction == null) commandNotTaken()
+            return
+        }
         if (deliveringAuthorizationObserver) {
             failAndRelease(BleRuntimeFailure.PROTOCOL_VIOLATION)
             return
@@ -2549,7 +2603,8 @@ class BleCompanionRuntime(
             is BleGattEvent.ProtectedProtocolInfoRead -> onProtectedProtocolInfo(companion, purpose, event.value)
             BleGattEvent.StreamIndicationsSubscribed -> onStreamSubscribed(companion)
             is BleGattEvent.StreamIndication -> onStreamValue(companion, event.value)
-            is BleGattEvent.RemoteSignalRead, BleGattEvent.VersionCheckRefused, BleGattEvent.CommandNotSupported -> Unit
+            is BleGattEvent.RemoteSignalRead, BleGattEvent.VersionCheckRefused, BleGattEvent.CommandNotSupported,
+            BleGattEvent.CommandDelayed, BleGattEvent.CommandNotTaken -> Unit
             is BleGattEvent.Failed -> {
                 val claimOwnsFailure = authorizationClaimOwnsFailure()
                 val quietReconnect = !claimOwnsFailure && event.failure == BleGattFailure.AUTHORIZATION_REJECTED &&
@@ -3239,7 +3294,7 @@ class BleCompanionRuntime(
         val session=configurationSession ?: return
         val exchange=session.pendingExchange() ?: return
         val callbackGeneration=generation
-        configurationTimeout=scheduler.schedule(6000) {
+        configurationTimeout=scheduler.schedule(BOARD_REQUEST_TIMEOUT_MILLIS) {
             requireOwnerThread()
             if(accepts(callbackGeneration) && configurationSession===session) {
                 if(configurationInfo?.minorVersion==6 && !currentPacketAuthority()) {

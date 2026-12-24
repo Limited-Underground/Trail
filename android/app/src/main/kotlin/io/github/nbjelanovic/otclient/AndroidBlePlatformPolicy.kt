@@ -419,6 +419,8 @@ internal const val ANDROID_GATT_REQUEST_NOT_SUPPORTED_STATUS = 6
 internal const val ANDROID_GATT_INSUFFICIENT_AUTHENTICATION_STATUS = 5
 internal const val ANDROID_GATT_INSUFFICIENT_AUTHORIZATION_STATUS = 8
 internal const val ANDROID_GATT_INSUFFICIENT_ENCRYPTION_STATUS = 15
+/** ATT error 0x11, Insufficient Resources: the board is busy and took nothing from the command (I-523). */
+internal const val ANDROID_GATT_BUSY_STATUS = 17
 
 /** Allowed details for the stock operation log. No attribute, endpoint or payload data. */
 internal enum class AndroidProtocolInfoCallbackFailure(val stackError: Boolean = false) {
@@ -487,11 +489,12 @@ internal object AndroidProtectedProtocolInfoReadPolicy {
 /**
  * #581 bench (2026-12-21, firmware 6e44e85f): a device from before the version check refuses its unknown kind 0x0d
  * ("selected command refused kind=0x0d reason=3") with an ATT error on the write. Only that write is refused; any
- * error status on the version check's own write means "an older device", never a failed link.
+ * error status on the version check's own write, except "busy" (I-523), means "an older device", never a failed link.
  */
 internal object AndroidVersionCheckRefusalPolicy {
     fun refused(status: Int, inFlightVersionCheck: Boolean, ownsCharacteristic: Boolean, deadlinePassed: Boolean): Boolean =
-        status != ANDROID_GATT_SUCCESS_STATUS && inFlightVersionCheck && ownsCharacteristic && !deadlinePassed
+        status != ANDROID_GATT_SUCCESS_STATUS && status != ANDROID_GATT_BUSY_STATUS && inFlightVersionCheck &&
+            ownsCharacteristic && !deadlinePassed
 }
 
 /**
@@ -502,6 +505,35 @@ internal object AndroidVersionCheckRefusalPolicy {
 internal object AndroidUnsupportedCommandPolicy {
     fun refused(status: Int, inFlightVersionCheck: Boolean, ownsCharacteristic: Boolean, deadlinePassed: Boolean): Boolean =
         status == ANDROID_GATT_REQUEST_NOT_SUPPORTED_STATUS && !inFlightVersionCheck && ownsCharacteristic && !deadlinePassed
+}
+
+/**
+ * I-523: a board still working on the request before (or sending a text of its own) refuses a command with ATT 0x11.
+ * It took nothing, so the same bytes go again on the same link, [RETRY_MILLIS] later, until [GIVE_UP_MILLIS] after the
+ * first refusal; then the command counts as unanswered. 0x08 is never read as "busy", also not from an older board
+ * that uses it for both: a lost authorization must end the link.
+ */
+internal class AndroidBusyCommandRetry {
+    private var firstRefusalAt: Long? = null
+
+    /** The wait before the same command goes again, or null once it has been refused for too long. */
+    fun refused(now: Long): Long? {
+        val first = firstRefusalAt ?: now.also { firstRefusalAt = it }
+        if (now >= first && now - first < GIVE_UP_MILLIS) return RETRY_MILLIS
+        firstRefusalAt = null
+        return null
+    }
+
+    /** The command was taken, or ended another way. */
+    fun clear() { firstRefusalAt = null }
+
+    companion object {
+        const val RETRY_MILLIS = 400L
+        const val GIVE_UP_MILLIS = 4_000L
+
+        fun busy(status: Int, ownsCharacteristic: Boolean, deadlinePassed: Boolean): Boolean =
+            status == ANDROID_GATT_BUSY_STATUS && ownsCharacteristic && !deadlinePassed
+    }
 }
 
 internal object AndroidGattCharacteristicOwnershipPolicy {

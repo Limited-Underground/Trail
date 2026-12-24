@@ -1769,23 +1769,99 @@ class BleCompanionRuntimeTest {
         owner.close()
     }
 
-    @Test fun protectedDeviceParametersTimeoutUsesOriginalDeadlineAndKeepsStatusAvailable() {
+    // I-523 (bench 2026-12-23): the first page took 4 s, the second got the 1 s left, and the next request went to a
+    // board still working on it. The board refused it and the app hung up.
+    @Test fun aSlowFirstPageOfReadingsLeavesOutTheSecondAndFreesTheSlot() {
+        val f = ConfigurationFixture(profile = 5, parameterSupport = true)
+        f.name(); f.clock()
+        f.runtime.setStatusRefreshForeground(true)
+        f.scheduler.advanceBy(0)
+        f.statusReply(f.readySession().snapshot)
+        f.now += 4_000L
+        f.scheduler.advanceBy(4_000L)
+        val sent = f.gatt.commands.size
+        f.respond(0x8b, parameterPage(parameterRecord(), 0))
+        assertEquals(sent, f.gatt.commands.size, "no second page")
+        assertNull(f.readySession().deviceParameters)
+        assertTrue(f.runtime.readRadioRegion())
+        f.runtime.close()
+    }
+
+    @Test fun theNextRequestWaitsWhileTheBoardMayStillWorkOnThePageOfReadings() {
         val f = ConfigurationFixture(profile = 5, parameterSupport = true)
         f.name(); f.clock()
         f.runtime.setStatusRefreshForeground(true)
         f.scheduler.advanceBy(0)
         f.statusReply(f.readySession().snapshot)
         val record = parameterRecord()
-        val partialDelay = 4_000L
-        f.now += partialDelay
-        f.scheduler.advanceBy(partialDelay)
+        f.now += 2_500L
+        f.scheduler.advanceBy(2_500L)
         f.respond(0x8b, parameterPage(record, 0))
-        val continuation = f.last().exchangeId
-        f.now += 1_000L
-        f.scheduler.advanceBy(1_000L)
-        f.respond(0x8b, parameterPage(record, 1), continuation)
+        val second = f.last()
+        assertEquals(0x09, second.kind)
+        val sent = f.gatt.commands.size
+        // Past the 5 s both pages share: the board can still be on the second one.
+        f.now += BOARD_REQUEST_TIMEOUT_MILLIS - 1
+        f.scheduler.advanceBy(BOARD_REQUEST_TIMEOUT_MILLIS - 1)
+        assertFalse(f.runtime.readRadioRegion())
+        assertEquals(sent, f.gatt.commands.size)
+        // Its late answer is too old to show, but the slot is free at once.
+        f.respond(0x8b, parameterPage(record, 1), second.exchangeId)
         assertNull(f.readySession().deviceParameters)
         assertTrue(f.runtime.readRadioRegion())
+        f.runtime.close()
+    }
+
+    @Test fun aPageOfReadingsThatIsNeverAnsweredFreesTheSlot() {
+        val f = ConfigurationFixture(profile = 5, parameterSupport = true)
+        f.name(); f.clock()
+        f.runtime.setStatusRefreshForeground(true)
+        f.scheduler.advanceBy(0)
+        f.statusReply(f.readySession().snapshot)
+        assertEquals(0x09, f.last().kind)
+        f.now += BOARD_REQUEST_TIMEOUT_MILLIS
+        f.scheduler.advanceBy(BOARD_REQUEST_TIMEOUT_MILLIS - 1)
+        assertFalse(f.runtime.readRadioRegion())
+        f.scheduler.advanceBy(1)
+        assertTrue(f.runtime.readRadioRegion())
+        f.runtime.close()
+    }
+
+    @Test fun aBusyBoardKeepsTheLinkAndTheAnswerGetsItsFullTimeAgain() {
+        val f = ConfigurationFixture(profile = 5)
+        f.name(); f.clock()
+        assertTrue(f.runtime.readRadioRegion())
+        val asked = f.last().exchangeId
+        f.scheduler.advanceBy(3_900)
+        f.gatt.emit(BleGattEvent.CommandDelayed)
+        f.scheduler.advanceBy(BOARD_REQUEST_TIMEOUT_MILLIS - 1)
+        assertIs<BleRuntimeState.Ready>(f.runtime.state)
+        assertEquals(asked, f.last().exchangeId, "nothing else goes while it waits")
+        assertFalse(f.runtime.readRadioRegion())
+        f.scheduler.advanceBy(1)
+        assertTrue(f.runtime.readRadioRegion())
+        // The board stayed busy for as long as the app tries: this command ends, the link and the next one go on.
+        val refused = f.last().exchangeId
+        f.gatt.emit(BleGattEvent.CommandNotTaken)
+        assertIs<BleRuntimeState.Ready>(f.runtime.state)
+        assertFalse(f.gatt.closed)
+        assertTrue(f.runtime.readRadioRegion())
+        assertNotEquals(refused, f.last().exchangeId)
+        f.runtime.close()
+    }
+
+    @Test fun aBusyBoardIsAskedForItsVersionAgainAndIsNotTakenForAnOlderOne() {
+        val check = io.github.nbjelanovic.otprotocol.CompanionCompatibilityCodec.REQUEST_KIND
+        val f = ConfigurationFixture(profile = 5, answerCompatibility = false)
+        assertEquals(check, f.last().kind)
+        val first = f.last().exchangeId
+        f.gatt.emit(BleGattEvent.CommandNotTaken)
+        assertEquals(check, f.last().kind)
+        assertNotEquals(first, f.last().exchangeId)
+        assertEquals(V1CompatibilityVerdict.CHECKING, f.readySession().configuration?.compatibility?.verdict)
+        f.compatible()
+        assertEquals(V1CompatibilityVerdict.COMPATIBLE, f.readySession().configuration?.compatibility?.verdict)
+        f.name(); f.clock()
         f.runtime.close()
     }
 
