@@ -129,6 +129,7 @@ endif()
 # D-396: the G3 board check reads the PSRAM size; the app's statics go to PSRAM.
 set(OPENTRAIL_BOARD_LDFRAGMENTS)
 if(OPENTRAIL_BOARD STREQUAL "thinknode_g3")
+    list(APPEND OPENTRAIL_GATEWAY_SOURCES "first_enrollment_identity.cpp")
     list(APPEND OPENTRAIL_GATEWAY_REQUIRES esp_psram)
     list(APPEND OPENTRAIL_BOARD_LDFRAGMENTS "thinknode_g3_extram.lf")
 endif()

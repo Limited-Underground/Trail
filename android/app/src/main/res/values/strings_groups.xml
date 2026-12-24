@@ -43,6 +43,7 @@
     <string name="group_row_removed">Removed from this device</string>
     <string name="group_row_leaving">Leaving</string>
     <!-- D-377 part 3: texts the device still expects from a member (shown only above 0). -->
+    <string name="group_chat_not_kept">New messages may not be kept after MeshTrail closes. Check that this phone has free storage.</string>
     <plurals name="group_texts_coming">
         <item quantity="one">%1$d text from %2$s still coming</item>
         <item quantity="other">%1$d texts from %2$s still coming</item>

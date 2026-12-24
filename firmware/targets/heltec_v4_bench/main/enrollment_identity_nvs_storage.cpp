@@ -65,6 +65,12 @@ bool load(Bytes& output) {
 EnrollmentIdentityNvsStorage::EnrollmentIdentityNvsStorage()
     : generation_(reset_generation.load(std::memory_order_acquire)) {}
 EnrollmentIdentityNvsStorage::~EnrollmentIdentityNvsStorage() { wipe(before_); wipe(staged_); wipe(cached_); }
+bool EnrollmentIdentityNvsStorage::never_used() {
+    if(!reset_absent()) return false;
+    Handle handle;
+    return nvs_open(kEnrollmentIdentityStorageNamespace, NVS_READONLY, &handle.value) == ESP_ERR_NVS_NOT_FOUND &&
+           reset_absent();
+}
 void EnrollmentIdentityNvsStorage::drop_cache() { cached_valid_ = false; wipe(cached_); }
 void EnrollmentIdentityNvsStorage::retire_cache() { cache_retired_ = true; drop_cache(); }
 StorageError EnrollmentIdentityNvsStorage::fault() {
