@@ -552,17 +552,25 @@ def run(output, cached_component=None, part="all"):
                      ("companion", "identity", "radio", "protocol", "location", "time")]],
                   (), " actual retained identity owner groups", cases=("boot-and-sign", "roster-handoff", "roster-early-handoff"))
             # D-396: the identity a board without a screen makes at its first start.
-            suite("first_enrollment_identity_tests", [*common, pairing_reset_stub,
+            # I-515: with the board's real ot_state storage and its readers.
+            suite("first_enrollment_identity_tests", [*common,
                   ROOT / "tests/host/first_enrollment_identity_tests.cpp",
+                  ROOT / "firmware/targets/heltec_v4_bench/main/pairing_nvs_storage.cpp",
+                  ROOT / "firmware/components/companion/src/direct_conversation_owner.cpp",
+                  ROOT / "firmware/components/persistence/src/configuration_store.cpp",
+                  *[ROOT / "firmware/components/delivery/src" / name for name in
+                    ("group_message_numbers.cpp", "group_receive_state.cpp", "group_kept_inbox.cpp",
+                     "group_kept_outbox.cpp", "group_inbox.cpp", "group_frame.cpp")],
                   ROOT / "firmware/components/identity/src/group_roster.cpp",
                   ROOT / "firmware/components/companion/src/device_factory_reset_executor.cpp",
                   *[ROOT / "firmware/targets/heltec_v4_bench/main" / name for name in
                     ("first_enrollment_identity.cpp", "heltec_enrollment_identity_owner.cpp",
                      "heltec_group_roster_identity.cpp", "enrollment_identity_nvs_storage.cpp",
                      "heltec_v4_factory_reset_storage.cpp")]],
-                  [*base, ROOT / "tests/host/fixtures/identity_nvs", ROOT / "firmware/targets/heltec_v4_bench/main",
+                  [*base, ROOT / "tests/host/fixtures/identity_nvs", ROOT / "tests/host/f5_pairing_nvs_stubs",
+                   ROOT / "firmware/targets/heltec_v4_bench/main",
                    *[ROOT / "firmware/components" / name / "include" for name in
-                     ("companion", "identity", "radio", "protocol", "location", "time")]],
+                     ("companion", "identity", "radio", "protocol", "location", "time", "delivery")]],
                   (), " first-start identity groups")
             # I-397: the QR group join over the radio (Noise XK, admission,
             # confirmation, receipts, staged pair keys), real pinned libsodium

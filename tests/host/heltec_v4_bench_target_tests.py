@@ -4432,6 +4432,14 @@ def test_first_identity_for_the_owners_phone() -> None:
                    if "prepare_for_phone(" in text(path))
     require(users == ["companion_configuration_dispatcher.cpp", "companion_group_runtime.cpp"],
             "no server command and no poll reaches the step")
+    # A record in ot_state means an earlier identity, so nothing else may write
+    # there: one file opens it (groups, pairings, chats; the other opener has
+    # its own partition), and the update generation stays in default NVS.
+    openers = sorted(path.name for path in main.glob("*.cpp") if "nvs_open_from_partition(" in text(path))
+    require(openers == ["companion_authorization_nvs_context.cpp", "pairing_nvs_storage.cpp"] and
+            'kAuthorizationPartition[] = "ot_auth"' in text(main / openers[0]) and
+            "nvs_open(kFloorNamespace, NVS_READWRITE" in text(main / "usb_update_runtime.cpp"),
+            "a new writer of ot_state needs a look at state_records()")
     owned = first[first.index("FirstIdentity ensure_owned_enrollment_identity("):]
     order = ["if (held)", "retained_enrollment_identity_open()", "stored_identity()", "state_records()",
              "contact_records()", "random.state()", "hand_off_retained_enrollment_identity()", "return create(random);"]
