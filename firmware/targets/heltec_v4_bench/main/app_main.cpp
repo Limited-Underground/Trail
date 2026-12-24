@@ -738,6 +738,9 @@ extern "C" void app_main() {
         // kept, created, unreadable, missing or failed; never the key itself.
         ESP_LOGI(kLogTag, "board identity: %s",
                  opentrail::target::heltec_v4_bench::companion_first_identity_result());
+        // kept, stored, not-set, no-identity, unreadable or failed.
+        ESP_LOGI(kLogTag, "saved region: %s",
+                 opentrail::target::heltec_v4_bench::companion_first_region_result());
     }
     g_lora.set_board_check(board_check.identity, board_check.g3_memory);
     g_lora.measure_noise(kLinkTestBeacons);

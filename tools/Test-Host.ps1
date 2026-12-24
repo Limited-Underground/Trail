@@ -131,6 +131,7 @@ $fastStructuralTests = @(
     @{ File = 'heltec_v43_radio_off_target_tests.py'; Failure = 'Heltec V4.3 radio-off target admission tests failed.' },
     @{ File = 'heltec_v43_radio_check_target_tests.py'; Failure = 'Heltec V4.3 radio check target admission tests failed.' },
     @{ File = 'heltec_v4_ble_stack_config_tests.py'; Failure = 'Heltec V4 BLE stack configuration admission tests failed.' },
+    @{ File = 'gateway_settings_tests.py'; Failure = 'Gateway settings tests failed.' },
     @{ File = 'heltec_v4_factory_reset_storage_tests.py'; Failure = 'Heltec V4 factory-reset storage admission tests failed.' },
     @{ File = 'enrollment_identity_nvs_tests.py'; Failure = 'Identity NVS and factory-reset behavioral tests failed.' },
     @{ File = 'public_profile_settings_tests.py'; Failure = 'Public profile settings behavioral tests failed.' },
@@ -503,6 +504,7 @@ $builds = @(
         Arguments = @('-I', (Join-Path $projectRoot 'firmware\targets\heltec_v4_bench\main'), '-I', (Join-Path $projectRoot 'tests\host\fixtures\name_nvs'))
         Sources = @(
             (Join-Path $projectRoot 'firmware\targets\heltec_v4_bench\main\companion_region_storage.cpp'),
+            (Join-Path $projectRoot 'firmware\targets\heltec_v4_bench\main\first_region.cpp'),
             (Join-Path $projectRoot 'firmware\components\companion\src\companion_configuration_codec.cpp'),
             (Join-Path $projectRoot 'firmware\components\companion\src\companion_direct_configuration.cpp'),
             (Join-Path $projectRoot 'firmware\components\companion\src\companion_public_profile_codec.cpp'),

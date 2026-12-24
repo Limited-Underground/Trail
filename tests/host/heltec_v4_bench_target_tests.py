@@ -340,6 +340,12 @@ def admitted_target_sources(cmake: str) -> list[str]:
             ordinary.count("${OPENTRAIL_GATEWAY_SOURCES}") == 1,
             "the gateway link sources must stay exact and gateway build only")
     ordinary = ordinary[:gateway_start] + ordinary[gateway_end:]
+    # OT-0665: the G3 alone adds the region from its settings file.
+    g3_start = ordinary.index('if(OPENTRAIL_BOARD STREQUAL "thinknode_g3")')
+    g3_end = ordinary.index("endif()", g3_start) + len("endif()")
+    require(re.findall(pattern, ordinary[g3_start:g3_end]) == ["first_region.cpp"],
+            "the G3 sources must stay exact and G3 only")
+    ordinary = ordinary[:g3_start] + ordinary[g3_end:]
     # A11 step 4: the virtual-eFuse rehearsal adds exactly the software HMAC.
     rehearsal_start = ordinary.index("if(OPENTRAIL_EFUSE_REHEARSAL)")
     rehearsal_end = ordinary.index("endif()", rehearsal_start) + len("endif()")
@@ -554,6 +560,8 @@ def test_contract() -> None:
         "main/board_kind.hpp",
         "main/first_enrollment_identity.cpp",
         "main/first_enrollment_identity.hpp",
+        "main/first_region.cpp",
+        "main/first_region.hpp",
         "main/thinknode_g3_extram.lf",
         "partitions.thinknode-g3.csv",
         "sdkconfig.thinknode-g3.defaults",
@@ -4471,7 +4479,8 @@ def test_first_identity_only_without_a_screen() -> None:
     runtime, cmake, first = text("companion_nimble_runtime.cpp"), text("CMakeLists.txt"), text("first_enrollment_identity.cpp")
     guard = "#if OPENTRAIL_GATEWAY && OPENTRAIL_BOARD_THINKNODE_G3\n"
     require(cmake.count("first_enrollment_identity.cpp") == 1, "one source for both ways to a first identity")
-    require(guard + '#include "first_enrollment_identity.hpp"\n#endif\n' in runtime and
+    require(guard + '#include "first_enrollment_identity.hpp"\n#include "first_region.hpp"\n'
+            '#include "gateway_settings.h"\n#endif\n' in runtime and
             runtime.count("ensure_first_enrollment_identity(") == 1, "one guarded call only")
     configure = runtime[runtime.index("const auto owner_restored ="):runtime.index("bool register_protected_service()")]
     call = configure.index("ensure_first_enrollment_identity(")
@@ -4492,6 +4501,33 @@ def test_first_identity_only_without_a_screen() -> None:
             first.index("random.state()") < first.index("identity.initialize()") and
             first.count("initialize()") - first.count("// initialize()") == 1 and "erase" not in first,
             "a stored, damaged or lost identity is never replaced")
+
+
+def test_region_from_the_settings_file() -> None:
+    # OT-0665: only the G3 takes its region from the gateway settings file, once
+    # its identity exists: a stored region makes a board count as used, and a
+    # used board never makes its first identity.
+    main = TARGET / "main"
+    text = lambda path: path.read_text(encoding="utf-8").replace("\r\n", "\n")
+    runtime, region = text(main / "companion_nimble_runtime.cpp"), text(main / "first_region.cpp")
+    guard = "#if OPENTRAIL_GATEWAY && OPENTRAIL_BOARD_THINKNODE_G3\n"
+    callers = sorted(path.name for path in main.glob("*.[ch]pp") if "ensure_first_region(" in text(path))
+    require(callers == ["companion_nimble_runtime.cpp", "first_region.cpp", "first_region.hpp"] and
+            runtime.count("ensure_first_region(") == 1, "one caller only")
+    users = sorted(path.name for path in main.glob("*.[ch]pp") if "OPENTRAIL_GATEWAY_REGION_ID" in text(path))
+    require(users == ["companion_nimble_runtime.cpp"], "the setting is read in one place")
+    call = runtime.index("ensure_first_region(")
+    require("#endif" not in runtime[runtime.rindex(guard, 0, call):call] and
+            runtime.index("ensure_first_enrollment_identity(") < call <
+            runtime.index("load_retained_enrollment_identity();", call) and
+            "identity == FirstIdentity::created || identity == FirstIdentity::kept" in runtime[call:call + 300],
+            "G3 gateway only, and after the identity")
+    order = ["storage.load()", "FirstRegion::kept", "FirstRegion::unreadable", "selection == 0", "!has_identity",
+             "storage.commit(", "FirstRegion::stored"]
+    body = region[region.index("FirstRegion ensure_first_region("):]
+    require([body.index(item) for item in order] == sorted(body.index(item) for item in order) and
+            region.count("storage.commit(") == 1 and "nvs_" not in region,
+            "a stored region is never replaced, and only the phone's record is written")
 
 
 def test_first_identity_for_the_owners_phone() -> None:
@@ -4754,6 +4790,7 @@ def main() -> int:
              test_v1_production_nvs_encryption, test_signed_usb_update_path,
              test_efuse_rehearsal_build,
              test_no_pairing_window_without_a_screen, test_first_identity_only_without_a_screen,
+             test_region_from_the_settings_file,
              test_first_identity_for_the_owners_phone)
     for test in tests:
         test()
