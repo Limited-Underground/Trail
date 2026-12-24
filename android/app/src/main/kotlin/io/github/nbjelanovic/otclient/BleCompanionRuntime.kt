@@ -1773,7 +1773,11 @@ class BleCompanionRuntime(
         if (refresh != null) {
             armStatusRefreshTimeout(refresh,
                 if (refresh.parameters != null) BOARD_REQUEST_TIMEOUT_MILLIS else ACTION_RESULT_TIMEOUT_MILLIS)
-        } else if (pendingAction == null && configurationSession?.pendingExchange() != null) armConfigurationTimeout()
+            return
+        }
+        val action = pendingAction
+        if (action != null) armActionTimeout(generation, action.exchangeId)
+        else if (configurationSession?.pendingExchange() != null) armConfigurationTimeout()
     }
 
     /** I-523: a board that stayed busy never took the command now out. It ends as unanswered; the link stays. */
@@ -2565,7 +2569,7 @@ class BleCompanionRuntime(
             return
         }
         if (event is BleGattEvent.CommandDelayed) {
-            if (state is BleRuntimeState.Ready) restartAnswerTimeout()
+            if (state is BleRuntimeState.Ready || state is BleRuntimeState.FactoryResetRequesting) restartAnswerTimeout()
             return
         }
         if (event is BleGattEvent.CommandNotTaken) {

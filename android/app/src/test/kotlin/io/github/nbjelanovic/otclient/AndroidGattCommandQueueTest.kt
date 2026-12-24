@@ -90,7 +90,7 @@ class AndroidGattCommandQueueTest {
         assertEquals(AndroidGattStage.CLOSED, refused.gate.stage)
     }
 
-    @Test fun onlyInsufficientResourcesMeansBusyAndTheRetryEndsAfterFourSeconds() {
+    @Test fun onlyInsufficientResourcesMeansBusyAndTheRetryEndsAfterSixSeconds() {
         assertTrue(AndroidBusyCommandRetry.busy(ANDROID_GATT_BUSY_STATUS, true, false))
         assertFalse(AndroidBusyCommandRetry.busy(ANDROID_GATT_BUSY_STATUS, false, false))
         assertFalse(AndroidBusyCommandRetry.busy(ANDROID_GATT_BUSY_STATUS, true, true))
@@ -103,11 +103,11 @@ class AndroidGattCommandQueueTest {
 
         val retry = AndroidBusyCommandRetry()
         assertEquals(AndroidBusyCommandRetry.RETRY_MILLIS, retry.refused(1_000))
-        assertEquals(AndroidBusyCommandRetry.RETRY_MILLIS, retry.refused(4_999))
-        assertNull(retry.refused(5_000))
-        assertEquals(AndroidBusyCommandRetry.RETRY_MILLIS, retry.refused(5_100), "the next command starts over")
+        assertEquals(AndroidBusyCommandRetry.RETRY_MILLIS, retry.refused(6_999))
+        assertNull(retry.refused(7_000))
+        assertEquals(AndroidBusyCommandRetry.RETRY_MILLIS, retry.refused(7_100), "the next command starts over")
         retry.clear()
-        assertEquals(AndroidBusyCommandRetry.RETRY_MILLIS, retry.refused(9_500))
+        assertEquals(AndroidBusyCommandRetry.RETRY_MILLIS, retry.refused(20_000))
     }
 
     @Test fun indicationBeforeWriteCallbackQueuesOneOwnedSuccessorAndDrainsOnce() {

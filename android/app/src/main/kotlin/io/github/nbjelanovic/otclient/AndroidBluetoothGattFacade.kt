@@ -1009,6 +1009,11 @@ class AndroidBluetoothGattFacade(
                         queuedWriteDeadline?.let { SystemClock.elapsedRealtime() >= it } == true)
                     val busyRetryDelay = if (busy) busyRetry.refused(SystemClock.elapsedRealtime()) else null
                     if (busyRetryDelay != null) {
+                        // The board answered, so a command waiting behind this one gets its full time again.
+                        queuedWriteDeadline = null
+                        mainHandler.removeCallbacks(queuedWriteTimeout)
+                        updateQueuedWriteTimeout()
+                        if (leaseClosed) return@postToMain
                         if (mainHandler.postDelayed(busyRetryRunnable, busyRetryDelay)) observer(BleGattEvent.CommandDelayed)
                         else fail(BleGattFailure.TRANSIENT_LINK)
                         return@postToMain

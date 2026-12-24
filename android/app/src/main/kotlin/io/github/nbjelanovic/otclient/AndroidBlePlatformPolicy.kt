@@ -529,7 +529,8 @@ internal class AndroidBusyCommandRetry {
 
     companion object {
         const val RETRY_MILLIS = 400L
-        const val GIVE_UP_MILLIS = 4_000L
+        /** Longer than the 5 s a board may hold one request, plus the time it needs to let go of it. */
+        const val GIVE_UP_MILLIS = 6_000L
 
         fun busy(status: Int, ownsCharacteristic: Boolean, deadlinePassed: Boolean): Boolean =
             status == ANDROID_GATT_BUSY_STATUS && ownsCharacteristic && !deadlinePassed
