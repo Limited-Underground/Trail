@@ -548,7 +548,9 @@ StorageError GroupPairRecords::LaneStorage::sync_slot(StorageDomain domain, std:
     std::copy(working.bytes.begin(), working.bytes.end(), image.data() + slot * kPersistentSlotBytes);
     if (!owner_.save(lane_, image)) return StorageError::io_failure;
     working.dirty = false;
-    f12_cut_point(*this, domain, CutPath::group_introduced, static_cast<unsigned>(lane_), slot, owner_.epoch_);
+    // The pair's place too: links to one peer in several groups can share an epoch.
+    f12_cut_point(*this, domain, CutPath::group_introduced, static_cast<unsigned>(lane_), slot,
+                  static_cast<unsigned>(owner_.scope_->location.slot * 100000 + owner_.epoch_));
     return StorageError::none;
 }
 

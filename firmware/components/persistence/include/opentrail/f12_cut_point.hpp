@@ -40,7 +40,8 @@ struct CutPoint {
     unsigned lane{0};  // the store's own lane index or store number
     std::size_t slot{0};
     // Which lane set: packet_lane the packet claim slot; group_qr_pair
-    // group slot * 16 + peer slot; group_introduced the pair epoch;
+    // group slot * 16 + peer slot; group_introduced
+    // pair slot * 100000 + pair epoch;
     // direct_chat scope slot * 1000 + generation.
     unsigned owner{0};
     CutKind kind{CutKind::send_counter};
