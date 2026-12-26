@@ -104,10 +104,13 @@ public:
     Phase phase() const { return phase_; }
     // True while frames may flow: running, or lingering after a local commit.
     bool active() const { return phase_ == Phase::running || lingering_; }
-    // I-463: an attempt that has heard no other board yet only repeats its
-    // offer; group texts may go between its copies (app_main), so a chat start
-    // nobody answers no longer silences the board's groups for five minutes.
-    bool unanswered() const { return phase_ == Phase::running && !lingering_ && !saw_peer_; }
+    // I-463: an attempt no other board answered, or one that waits for a
+    // person or for a board that is gone, leaves the radio free between its
+    // copies; group texts may go then (app_main), so a chat start nobody
+    // finishes no longer silences the board's groups for five minutes.
+    bool leaves_room(std::uint64_t now_ms) const {
+        return phase_ == Phase::running && !lingering_ && coordinator_ && coordinator_->leaves_room(now_ms);
+    }
     // I-418 (bench 2026-12-18): an attempt ended during the last service()
     // call. The main loop then opens no chat in that pass: ending the attempt
     // and opening the chat (about 750 ms) shared one pass of 1.3 to 2.3 s.

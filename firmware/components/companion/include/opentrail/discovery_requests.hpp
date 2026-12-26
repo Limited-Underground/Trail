@@ -51,6 +51,10 @@
 // copy played later is answered once (a pairing that cannot reach the asker's
 // key); any later request it hears from that contact makes it worthless.
 //
+// D-328, I-415: a request to start again from a device the person removed is
+// held for the person. At most one of the 3 waiting is such a card, it takes
+// only a free place, and a first-time request takes its place before any other.
+//
 // Time: a monotonic millisecond clock; if it steps back, the owner keeps the
 // latest time it saw, so no deadline, mute or limit restarts (as the
 // discovery owners).
@@ -162,7 +166,7 @@ struct IncomingRequest {
     wire::Request frame{};
     wire::ProbeId probe{};              // of our reply the request names
     std::uint64_t received_ms{0}, deadline_ms{0};
-    std::uint32_t order{0};             // arrival order: a new request replaces the oldest waiting
+    std::uint32_t order{0};             // arrival order: a first-time request replaces the oldest waiting
 };
 
 struct OutgoingRequest {
