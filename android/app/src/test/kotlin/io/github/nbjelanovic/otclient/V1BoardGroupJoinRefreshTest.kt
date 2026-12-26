@@ -91,7 +91,7 @@ class V1BoardGroupJoinRefreshTest {
         joinFinishes()
         compose.mainClock.advanceTimeBy(200_000)
         val asked = refreshesAfterJoin
-        assertTrue("asked $asked times", asked in 2..30)
+        assertTrue("asked $asked times", asked in 2..45)
         // After the limit the tab says what the device reports; Refresh groups still works.
         compose.onNodeWithText("Reading the new group from your device.").assertDoesNotExist()
         compose.mainClock.advanceTimeBy(60_000)

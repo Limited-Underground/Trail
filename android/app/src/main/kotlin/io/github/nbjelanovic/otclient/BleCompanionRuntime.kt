@@ -90,6 +90,8 @@ internal const val GROUP_CHAT_POLL_MILLIS = 5_000L
 internal const val LOCATION_TICK_MILLIS = 5_000L
 /** I-212: members' positions are read every second group chat poll (10 s; they change once a minute). */
 internal const val GROUP_LOCATION_POLL_TICKS = 2
+/** I-550: how many group ticks a join may hold back the members' positions and the group check (a minute). */
+internal const val GROUP_JOIN_QUIET_TICKS = 12
 /** I-551: the live groups are checked for a change every other group tick. */
 internal const val GROUP_CHECK_TICKS = 2
 private const val F7_TEXT_DELIVERY_TIMEOUT_MILLIS = 30_000L
@@ -618,6 +620,9 @@ class BleCompanionRuntime(
     private var groupLocationDue = false
     private var groupChatTicks = 0
     private var groupCheckDue = false
+    private var groupJoinTicks = 0
+    private fun joinGoesFirst(session: BleConfigurationSession) =
+        session.groupJoinRunning && groupJoinTicks < GROUP_JOIN_QUIET_TICKS
     // Task 6: off until the service turns it on; asks the board about chats outside a group.
     private var directChatEnabled = false
     private var onDirectChatReceived: (V1DirectChatEntry, V1DirectMessage) -> Unit = { _, _ -> }
@@ -845,6 +850,7 @@ class BleCompanionRuntime(
             groupChatTimer = null
             if (accepts(callbackGeneration) && configurationSession === session && state is BleRuntimeState.Ready) {
                 groupChatDue = true
+                groupJoinTicks = if (session.groupJoinRunning) groupJoinTicks + 1 else 0
                 if (++groupChatTicks % GROUP_LOCATION_POLL_TICKS == 0) groupLocationDue = true
                 if (groupChatTicks % GROUP_CHECK_TICKS == 0) groupCheckDue = true
                 pumpAutomaticConfiguration()
@@ -2873,6 +2879,7 @@ class BleCompanionRuntime(
         requireOwnerThread()
         val session = configurationSession?.takeIf { state is BleRuntimeState.Ready && !deliveringObserver }
             ?: return false
+        if (action is V1BoardGroupAction.Join) groupJoinTicks = 0
         val laneHeld = pendingAction != null || pendingStatusRefresh != null || groupConfirmationSession?.busy == true
         if (!laneHeld) return configurationOperation { it.submitBoardGroupAction(action) }
         return session.submitBoardGroupAction(action, laneFree = false)
@@ -3169,8 +3176,8 @@ class BleCompanionRuntime(
                 !session.groupSendWaiting && !session.groupActionWaiting &&
                 !automaticNameReadPending && !automaticTimeSyncPending &&
                 !automaticGroupReadPending && !groupChatDue && !session.groupMessagesWaiting &&
-                !session.groupReadHeld && !session.groupRereadDue && !groupCheckDue && !(directChatEnabled && session.directGoesFirst(false)) &&
-                !(session.groupLocationsPollable && (groupLocationDue || session.groupLocationsWaiting)) &&
+                !session.groupReadHeld && !session.groupRereadDue && !(groupCheckDue && !joinGoesFirst(session)) && !(directChatEnabled && session.directGoesFirst(false)) &&
+                !(session.groupLocationsPollable && !joinGoesFirst(session) && (groupLocationDue || session.groupLocationsWaiting)) &&
                 !(directChatEnabled && (directChatDue || session.directWaiting)))) {
             scheduleGroupChat()
             scheduleDirectChat()
@@ -3212,10 +3219,10 @@ class BleCompanionRuntime(
                     }
                     session.groupRereadDue -> if (!session.rereadGroups() && !session.busy) continue
                     groupChatDue || session.groupMessagesWaiting -> { groupChatDue=false;session.pollGroupMessages() }
-                    session.groupLocationsPollable && (groupLocationDue || session.groupLocationsWaiting) -> {
+                    session.groupLocationsPollable && !joinGoesFirst(session) && (groupLocationDue || session.groupLocationsWaiting) -> {
                         groupLocationDue=false;session.pollGroupLocations()
                     }
-                    groupCheckDue -> { groupCheckDue=false;session.checkGroups() }
+                    groupCheckDue && !joinGoesFirst(session) -> { groupCheckDue=false;session.checkGroups() }
                     directChatEnabled && (directChatDue || session.directWaiting) -> {
                         directChatDue=false
                         if (!session.pollDirect() && !session.busy) break
@@ -4751,6 +4758,7 @@ class BleCompanionRuntime(
         groupChatDue=false
         groupLocationDue=false
         groupCheckDue=false
+        groupJoinTicks=0
         groupChatTimer?.close()
         groupChatTimer=null
         directChatDue=false

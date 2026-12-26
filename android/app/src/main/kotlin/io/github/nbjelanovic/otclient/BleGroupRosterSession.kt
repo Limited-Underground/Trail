@@ -12,6 +12,8 @@ import io.github.nbjelanovic.otprotocol.CompanionGroupScope
 import io.github.nbjelanovic.otprotocol.CompanionGroupStatus
 
 private const val MAX_MEMBERS = 6
+/** I-550: while a joined group is awaited, every fifth read is of all groups, should it take another place. */
+private const val JOINED_FULL_READ = 5
 /** Shown when a kept group action no longer fits once its turn comes (I-202); the same words as a refused tap. */
 internal const val GROUP_ACTION_NOT_STARTED = "The group request could not start. Try refreshing again."
 /** D-354: a group action tapped while the version check was out, when it found an update is needed. */
@@ -74,6 +76,17 @@ internal class BleGroupRosterSession(
     private var rereadWanted = false
     /** I-551: the live groups still to be checked. */
     private val checkQueue = ArrayDeque<Group>()
+    /**
+     * I-550 (2026-12-26 bench): a join is under way, or done and its group not listed yet. The joined device lists the
+     * group only once the administrator's device has sent it the roster, 13 s after "Joined" on the bench; meanwhile
+     * the phone kept asking about every group while the two devices were talking.
+     */
+    var joinRunning = false
+        private set
+    private var joinedReads = 0
+    /** The one place being read: where a joined group will be. Null for all of them. */
+    private var onlySlot: Int? = null
+    private var beforeJoin = emptyList<Group>()
     // F8 Invite readback and Join upload, one at a time.
     private class InviteBytes(val id: ByteArray?, val bytes: ByteArray, var used: Int = 0)
     private var inviteRead: InviteBytes? = null
@@ -168,6 +181,7 @@ internal class BleGroupRosterSession(
         if (action is V1BoardGroupAction.Join) {
             joinUpload = InviteBytes(null, action.invite)
             joinReview = review
+            beforeJoin = confirmed
         }
         held = null
         rereadWanted = false
@@ -236,8 +250,28 @@ internal class BleGroupRosterSession(
         if (!rereadDue) return false
         rereadWanted = false
         intent = V1BoardGroupAction.Reread
+        onlySlot = joinedSlot()
+        slot = onlySlot ?: 0
         readSlot()
         return pending != null
+    }
+
+    /** Where a joined group that isn't listed yet will be: the place it had before, else the first free one. */
+    private fun joinedSlot(): Int? {
+        if (!joinRunning || !joinedGroupMissing(state) || ++joinedReads % JOINED_FULL_READ == 0) return null
+        val group = state.joinProgress?.groupId
+        return confirmed.firstOrNull { it.summary.groupId == group }?.summary?.slot
+            ?: (0 until CompanionGroupConfigurationCodec.SLOT_COUNT).firstOrNull { free -> confirmed.none { it.summary.slot == free } }
+    }
+
+    private fun followJoin() {
+        val progress = state.joinProgress
+        joinRunning = when {
+            progress == null -> false
+            // The administrator's device may wait minutes for someone to scan the invitation.
+            progress.active -> !progress.admin || progress.step != CompanionGroupJoinStep.WAITING
+            else -> joinRunning && joinedGroupMissing(state)
+        }
     }
 
     private fun dropReread() {
@@ -488,17 +522,20 @@ internal class BleGroupRosterSession(
         if (ended) joinNotice = null
         if (shown != state.joinProgress || notice != state.notice) {
             state = state.copy(joinProgress = shown, notice = notice)
+            followJoin()
             changed()
-        }
+        } else followJoin()
     }
 
     // I-159: after each roster read, a read-only question per group with at
     // least three members (only then can two members pair with each other):
     // which other members this device has a pair with now. A refusal or an
     // older device that doesn't know the question leaves the states unknown.
-    private fun startPairs() {
+    private fun startPairs(only: Int? = null) {
         pairsQueue.clear()
-        confirmed.filter { it.summary.active && it.summary.members.size >= 3 }
+        // I-550: they wait until the join is over.
+        if (joinRunning) return
+        confirmed.filter { (only == null || it.summary.slot == only) && it.summary.active && it.summary.members.size >= 3 }
             .forEach { pairsQueue.addLast(it.summary.groupId) }
         askPairs()
     }
@@ -591,6 +628,7 @@ internal class BleGroupRosterSession(
         pairsQueue.clear()
         administratorQueue.clear()
         waiting = null
+        joinRunning = false
         clearTransaction()
         confirmed = emptyList()
         state = V1BoardGroupState()
@@ -646,7 +684,12 @@ internal class BleGroupRosterSession(
             page.inviteId?.contentEquals(review.inviteId) != true
         ) return fail()
         joinUpload = null
-        readSlot()
+        // I-550: an accepted invitation changes no group yet, so the ones read before still hold; reading them all again
+        // took the device's time just as it met the other one.
+        discovered += beforeJoin
+        joinRunning = true
+        joinedReads = 0
+        finish()
     }
 
     private fun readSlot() {
@@ -718,14 +761,22 @@ internal class BleGroupRosterSession(
         when {
             // The tapped action goes now, and reads the groups after it.
             intent == V1BoardGroupAction.Reread && waiting != null -> dropReread()
-            slot >= CompanionGroupConfigurationCodec.SLOT_COUNT -> finish()
+            onlySlot != null || slot >= CompanionGroupConfigurationCodec.SLOT_COUNT -> finish()
             intent == V1BoardGroupAction.Refresh || intent == V1BoardGroupAction.Reread -> orHold { readSlot() }
             else -> readSlot()
         }
     }
 
     /** The app's own read is done: only the groups change. A group still as shown stays the same one. */
-    private fun reread(groups: List<Group>) {
+    private fun reread(found: List<Group>) {
+        val only = onlySlot
+        val groups = if (only == null) found else (confirmed.filter { it.summary.slot != only } + found).sortedBy { it.summary.slot }
+        if (only != null && groups.distinctBy { it.summary.groupId }.size != groups.size) {
+            // It moved: only a read of all groups tells.
+            dropReread()
+            rereadWanted = true
+            return
+        }
         confirmed = groups.map { group ->
             val shown = confirmed.firstOrNull { it.summary.slot == group.summary.slot && it.scope == group.scope }
             val pairs = shown?.summary?.members.orEmpty().associate { it.senderTag to it.pairState }
@@ -739,10 +790,11 @@ internal class BleGroupRosterSession(
         state = state.copy(canCreate = confirmed.size < CompanionGroupConfigurationCodec.SLOT_COUNT,
             groups = confirmed.map { it.summary }, leaving = stillLeaving(), administers = administers,
             invite = state.invite?.takeIf { invite -> confirmed.any { it.summary.groupId == invite.groupId && it.summary.active } })
+        if (joinRunning) followJoin()
         administratorQueue.clear()
         confirmed.map { it.summary.groupId }.filterTo(administratorQueue) { it !in administers && asksAdministrator(it) }
         changed()
-        startPairs()
+        startPairs(only)
     }
 
     private fun finish() {
@@ -788,7 +840,8 @@ internal class BleGroupRosterSession(
         confirmed = discovered.toList()
         rosters.keys.retainAll(confirmed.map { it.scope }.toSet())
         confirmed.forEach { onMembers(it.summary.groupId, it.summary.members) }
-        if (intent is V1BoardGroupAction.Join) joinNotice = message
+        val startsJoin = intent is V1BoardGroupAction.Join
+        if (startsJoin) joinNotice = message
         val invite = issued.takeIf { intent is V1BoardGroupAction.Invite }
         val created = match?.groupId?.takeIf { intent is V1BoardGroupAction.Create }
         clearTransaction()
@@ -802,13 +855,15 @@ internal class BleGroupRosterSession(
             groups = confirmed.map { it.summary },
             notice = message,
             invite = invite,
-            joinProgress = state.joinProgress,
+            // An earlier join's result says nothing about the one that starts now.
+            joinProgress = state.joinProgress?.takeUnless { startsJoin && it.finished },
             createdGroup = created,
             leaving = stillLeaving(),
             administers = administers,
         )
         administratorQueue.clear()
         confirmed.map { it.summary.groupId }.filterTo(administratorQueue) { it !in administers && asksAdministrator(it) }
+        if (state.joinProgress != null) followJoin()
         changed()
         startPairs()
     }
@@ -824,7 +879,7 @@ internal class BleGroupRosterSession(
             readAgainUsed = true
             pending = null
             discovered.clear()
-            slot = 0
+            slot = onlySlot ?: 0
             readback = null
             readSlot()
             return
@@ -867,6 +922,7 @@ internal class BleGroupRosterSession(
             else -> "Couldn't read groups from your device. Try refreshing."
         }
         clearTransaction()
+        joinRunning = false
         confirmed = emptyList()
         state = V1BoardGroupState(supported = true, notice = notice, administers = state.administers)
         changed()
@@ -890,6 +946,8 @@ internal class BleGroupRosterSession(
         inviteRead = null
         joinUpload = null
         joinReview = null
+        beforeJoin = emptyList()
+        onlySlot = null
         issued = null
     }
 
