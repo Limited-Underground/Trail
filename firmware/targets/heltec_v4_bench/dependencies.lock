@@ -17,5 +17,5 @@ direct_dependencies:
 - idf
 - jgromes/radiolib
 manifest_hash: 514ae4b41cd3fc682a64c29a362a9bf682dee9bae0bd8306efaf059fc01e1a18
-target: esp32
+target: esp32s3
 version: 3.0.0
