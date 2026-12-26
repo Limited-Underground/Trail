@@ -220,6 +220,11 @@ struct Limits {
     // and the board's main task also answers the phone. Splitting the steps over
     // calls lets it answer between them. The script and frames are unchanged.
     bool one_step_per_service{false};
+    // I-463: other traffic may use the radio between this board's repeats once
+    // the exchange has stood still this long: nothing heard from the peer and
+    // no new frame sent. Longer than three of the peer's repeat intervals, so
+    // a lost frame is repeated and answered first.
+    std::uint64_t room_after_ms{10000};
 };
 
 enum class Outcome : std::uint8_t { running, paired, failed };
@@ -321,6 +326,7 @@ public:
         auto& o = sent_[offered - 1];
         last_accepted_ = {offered, o.last_ms, o.wait_ms, now_ms,
                           static_cast<std::uint8_t>(o.sends + 1), offered_budget_};
+        if (o.sends == 0) new_frame_ms_ = now_ms;
         ++o.sends;
         o.last_ms = now_ms;
         o.wait_ms = interval(o);
@@ -378,6 +384,18 @@ public:
         if (peer_needs_nothing()) return true;
         const auto last = heard_any_ && heard_ms_ > paired_ms_ ? heard_ms_ : paired_ms_;
         return now_ms >= last && now_ms - last >= limits_.linger_quiet_ms;
+    }
+    // I-463: true while other traffic may go between this board's repeats: no
+    // peer heard yet (only the hello repeats), or the exchange stands still,
+    // because a person is reviewing or the other board is gone. False again
+    // with the next frame from the peer or the next new frame to it.
+    bool leaves_room(std::uint64_t now_ms) const {
+        if (outcome_ != Outcome::running || !begun_) return false;
+        if (heard_) return false;
+        if (!heard_any_) return true;
+        if (declining_ || unsent_pending()) return false;
+        const auto last = heard_ms_ > new_frame_ms_ ? heard_ms_ : new_frame_ms_;
+        return now_ms >= last && now_ms - last >= limits_.room_after_ms;
     }
     FailReason reason() const { return reason_; }
     std::size_t step() const { return step_; }
@@ -769,6 +787,7 @@ private:
     bool heard_{false}, heard_any_{false};
     std::uint64_t now_ms_{0};  // of the current service()
     std::uint64_t heard_ms_{0};
+    std::uint64_t new_frame_ms_{0};  // I-463: first copy of our newest frame
     bool begun_{false};
     bool direct_consent_passed_{};
     std::uint64_t paired_ms_{0};  // I-419

@@ -1078,10 +1078,11 @@ extern "C" void app_main() {
                 }
             }
             // F8 member messages: one frame at a time into an empty queue,
-            // never during a QR join, and during a pairing only while it has
-            // heard no other board (I-463: it only repeats its offer then).
+            // never during a QR join, and during a pairing only while its
+            // exchange stands still (I-463: nobody answered, or a person has
+            // yet to approve it).
             const bool group_may_send = pairing_size == 0 && tx_allowed &&
-                (!g_board_pairing.active() || g_board_pairing.unanswered()) &&
+                (!g_board_pairing.active() || g_board_pairing.leaves_room(elapsed_ms)) &&
                 !g_pairing_frame_queued && !g_group_join.active() && !g_join_frame_queued &&
                 g_lora.status().transmit_queue_depth == 0 &&
                 g_lora.status().state != opentrail::radio::RadioState::transmitting;
