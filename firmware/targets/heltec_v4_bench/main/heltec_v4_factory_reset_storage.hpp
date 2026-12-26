@@ -6,6 +6,7 @@
 
 #include "nvs.h"
 
+#include "board_kind.hpp"
 #include "opentrail/device_factory_reset_executor.hpp"
 
 namespace opentrail::targets::heltec_v4_bench {
@@ -22,10 +23,11 @@ inline constexpr std::uint8_t kHeltecV4FactoryResetReceiptPendingValue = 0x5a;
 inline constexpr char kHeltecV4FactoryResetStatePartitionLabel[] = "ot_state";
 inline constexpr std::uint8_t kHeltecV4FactoryResetStatePartitionType = 0x40;
 inline constexpr std::uint8_t kHeltecV4FactoryResetStatePartitionSubtype = 0x00;
+// The board description says where it is on each board (OT-0695).
 inline constexpr std::size_t kHeltecV4FactoryResetStatePartitionAddress =
-    0x00f00000;
+    target::heltec_v4_bench::state_partition(target::heltec_v4_bench::kBuiltBoard).address;
 inline constexpr std::size_t kHeltecV4FactoryResetStatePartitionBytes =
-    0x00100000;
+    target::heltec_v4_bench::state_partition(target::heltec_v4_bench::kBuiltBoard).bytes;
 
 // The current Heltec V4 target has no active on-device map-package storage.
 // User-associated map selectors and metadata are inside ot_state and are
