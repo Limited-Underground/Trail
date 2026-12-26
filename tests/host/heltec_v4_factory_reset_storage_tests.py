@@ -54,7 +54,8 @@ require('kHeltecV4FactoryResetStatePartitionLabel[] = "ot_state"' in header,
         "user-domain adapter must bind exact raw ot_state partition")
 require("kHeltecV4FactoryResetStatePartitionType = 0x40" in header and
         "kHeltecV4FactoryResetStatePartitionSubtype = 0x00" in header and
-        "0x00f00000" in header and "0x00100000" in header,
+        "state_partition(target::heltec_v4_bench::kBuiltBoard).address" in header and
+        "state_partition(target::heltec_v4_bench::kBuiltBoard).bytes" in header,
         "adapter must fail closed on any unexpected partition layout")
 require("kHeltecV4FactoryResetHasActiveMapPackageStorage = false" in header,
         "current absence of active map-package storage must be explicit")
