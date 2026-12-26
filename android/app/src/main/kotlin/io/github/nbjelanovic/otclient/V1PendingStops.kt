@@ -141,6 +141,17 @@ internal object V1PendingStops {
         save()
     }
 
+    /** I-538: a Stop for a person whose chat this phone does not know now: it goes to any chat with their device. */
+    @Synchronized
+    fun addPeer(peer: ByteArray) {
+        if (peer.size != 32) return
+        val stop = Stop(LocationAudienceKind.DIRECT, hex(peer), 0L)
+        if (stop.id in stops) return
+        stops[stop.id] = stop
+        while (stops.size > MAX_STOPS) stops.remove(stops.keys.first())
+        save()
+    }
+
     /** A group's Stop (or a chat's, by its key alone, when the chat is not known). */
     @Synchronized
     fun addScope(key: V1LocationKey) {
@@ -153,7 +164,10 @@ internal object V1PendingStops {
 
     /** A Stop waits for this chat's device. */
     @Synchronized
-    fun waitingFor(chat: CompanionDirectBinding): Boolean = "DIRECT:${hex(chat.peer)}" in stops
+    fun waitingFor(chat: CompanionDirectBinding): Boolean = waitingFor(chat.peer)
+
+    @Synchronized
+    fun waitingFor(peer: ByteArray): Boolean = "DIRECT:${hex(peer)}" in stops
 
     @Synchronized
     fun waitingFor(key: V1LocationKey): Boolean = stops.values.any { it.peer == null && it.kind == key.kind && it.scopeId == key.scopeId }

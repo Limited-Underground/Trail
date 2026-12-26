@@ -113,7 +113,7 @@ internal object V1DirectChatRules {
         CompanionDirectState.ACCEPTED -> "Setting up a secure connection. This can take up to 2 minutes."
         CompanionDirectState.WAITING_FOR_PEER -> "Waiting for the other device."
         CompanionDirectState.ENDING -> "Ending this chat."
-        CompanionDirectState.EMPTY -> "Ended"
+        CompanionDirectState.EMPTY, CompanionDirectState.ENDED -> "Ended"
     }
 
     /** D-324 (I-394): a chat whose other device has not answered this phone's text for two minutes. */
@@ -189,12 +189,19 @@ internal object V1DirectChatRules {
         }
     }
 
+    private const val FULL = "Your device already has 8 chats. End one before starting another."
+
+    /** I-538: people whose ended chats still share location take places too; [sharing]: their names. */
+    fun fullText(sharing: List<String>): String = if (sharing.isEmpty()) FULL else
+        "All 8 places on your device are in use, by chats and by location sharing with ${sharing.joinToString(", ")}. " +
+            "End a chat or stop sharing before starting another."
+
     fun outcomeText(outcome: V1DirectOutcome): String = when (outcome) {
         V1DirectOutcome.CONNECTED -> "Chat started. It opens for typing once both devices have a secure connection."
         V1DirectOutcome.DECLINED -> "No chat was started."
         V1DirectOutcome.THEY_DECLINED -> "They declined. No chat was started."
         V1DirectOutcome.BLOCKED -> "No chat was started. That device is blocked."
-        V1DirectOutcome.FULL -> "Your device already has 8 chats. End one before starting another."
+        V1DirectOutcome.FULL -> FULL
         V1DirectOutcome.EXPIRED -> "The code ran out of time. Start again with a new code."
         V1DirectOutcome.STALE -> "The other device changed. Start again with a new code."
         V1DirectOutcome.REFUSED ->
@@ -305,7 +312,11 @@ data class V1DirectChatState(
     val restarting: List<V1DirectChatEntry> = emptyList(),
     /** D-271 request cards (I-415): chat requests the device holds for this person. */
     val requests: List<V1ChatRequestCard> = emptyList(),
+    /** I-538: people whose chat has ended and with whom location is still shared, by either side. Not chats. */
+    val endedSharing: List<V1DirectChatEntry> = emptyList(),
 ) {
+    /** I-538: the ended chat with this device whose location sharing goes on, if any. */
+    fun endedWith(peer: ByteArray): V1DirectChatEntry? = endedSharing.firstOrNull { it.binding.peer.contentEquals(peer) }
     fun chat(key: String): V1DirectChatEntry? = chats.firstOrNull { it.key.key == key }
 
     /** I-419: the chat to keep on screen for [key]: the listed one, or the same device's chat being started again. */
@@ -508,11 +519,9 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
     fun state(busy: Boolean = false) = V1DirectChatState(
         available = available,
         invite = model.invite,
-        chats = model.conversations.map {
+        chats = model.conversations.filterNot { model.heldBack(it.binding) }.map {
             V1DirectChatEntry(it, model.messages(it.binding).takeLast(V1DirectChatRules.HISTORY_LIMIT),
-                peerLocations[it.binding]?.takeIf { pin ->
-                    it.composerEnabled && pin.generation == it.generation && !pin.gone(nowMillis())
-                },
+                pin(it),
                 it.binding in shareWhenReady,
                 model.pause(it.binding),
                 peerName(it),
@@ -537,7 +546,16 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
                 peerName = V1DirectChatRules.peerName(binding, null, contacts.all()), restarting = true)
         },
         requests = requests.cards(),
+        // I-538: a held back one is shown as it was, ended, until its first text says otherwise.
+        endedSharing = (model.endedSharing + model.conversations.filter { model.heldBack(it.binding) }
+            .map { it.copy(state = CompanionDirectState.ENDED) }).map {
+            V1DirectChatEntry(it, emptyList(), pin(it), peerName = peerName(it))
+        },
     )
+
+    private fun pin(row: V1DirectConversation) = peerLocations[row.binding]?.takeIf { pin ->
+        row.locationReady && pin.generation == row.generation && !pin.gone(nowMillis())
+    }
 
     companion object {
         val process: V1DirectChatStore by lazy { V1DirectChatStore() }
@@ -595,18 +613,24 @@ internal class BleDirectSession(
     private val changed: () -> Unit,
     private val onReceived: (V1DirectChatEntry, V1DirectMessage) -> Unit = { _, _ -> },
     private val newCode: () -> Int = { SecureRandom().nextInt(V1DirectChatRules.CODE_MAX - V1DirectChatRules.CODE_MIN + 1) + V1DirectChatRules.CODE_MIN },
+    /** Whether the device said it has a feature; false until its version answer came. */
+    private val deviceHas: (CompanionFeature) -> Boolean = { false },
 ) {
     private class Pending(val exchange: UInt, val command: CompanionDirectCommand, val user: Boolean)
     private var pending: Pending? = null
     /** OT-0632: the feature behind the command now out, should the board say it doesn't have it; null for the basics. */
-    internal val pendingFeature: CompanionFeature? get() = when (pending?.command) {
+    internal val pendingFeature: CompanionFeature? get() = when (val command = pending?.command) {
         is CompanionDirectCommand.BlockKey, is CompanionDirectCommand.ContactsOnly -> CompanionFeature.CONTACTS_ONLY_BLOCKED
         is CompanionDirectCommand.Again, CompanionDirectCommand.ReadStart -> CompanionFeature.START_CHAT_AGAIN
+        is CompanionDirectCommand.Reopen -> CompanionFeature.LOCATION_AFTER_END
+        is CompanionDirectCommand.End -> CompanionFeature.LOCATION_AFTER_END.takeIf { command.keepLocation }
         is CompanionDirectCommand.Search, is CompanionDirectCommand.ReadHeard, is CompanionDirectCommand.Ask,
         CompanionDirectCommand.ReadOutgoing, is CompanionDirectCommand.ReadRequest, is CompanionDirectCommand.Answer ->
             CompanionFeature.PEOPLE_NEARBY
         else -> null
     }
+    /** I-538: the contact whose ended chat is being opened again; asked for as a new chat if the device has none. */
+    private var reopening: V1DirectAction.StartAgain? = null
     /** A request the person made while the shared lane was busy; it goes out before any poll. */
     private var userNext: CompanionDirectCommand? = null
     /** I-332: the approval card a waiting Approve or Reject answers; it goes only while that card is still open. */
@@ -736,7 +760,7 @@ internal class BleDirectSession(
         // I-511: so does a text that is due to go again.
         if (store.model.resendReady()) return DIRECT_POLL_FAST_MILLIS
         return when {
-            store.model.conversations.isNotEmpty() -> DIRECT_POLL_MILLIS
+            store.model.rows.isNotEmpty() -> DIRECT_POLL_MILLIS
             // D-295: a chat may be started again from the other side.
             store.available == true && store.startReads -> DIRECT_IDLE_POLL_MILLIS
             else -> null
@@ -866,7 +890,12 @@ internal class BleDirectSession(
                 // D-306 review: a tap takes over a restart this phone runs by itself: the same contact's shows
                 // from now on; another contact's quiet one gives way.
                 if (store.people.takeOver(action.contact)) { changed(); return true }
-                if (store.available != true) null else store.people.startAgain(action.contact, action.name)
+                // I-538: a chat that ended while location is still shared only needs opening; no pairing.
+                if (model.showHeld(action.contact.key)) { changed(); return true }
+                val ended = model.endedWith(action.contact.key)
+                if (store.available != true) null
+                else if (ended != null) { reopening = action; CompanionDirectCommand.Reopen(ended.binding) }
+                else store.people.startAgain(action.contact, action.name)
             }
             V1DirectAction.DismissStartAgain -> { store.people.dismissAgain(); changed(); return true }
             is V1DirectAction.RemoveContact -> CompanionDirectCommand.Forget(action.peer)
@@ -927,10 +956,11 @@ internal class BleDirectSession(
         // I-415: after an Accept on a request card the device's start for this phone is asked for at once.
         if (idle && store.requests.accepted) return request(CompanionDirectCommand.ReadStart, user = false)
         val chats = model.conversations
+        val ended = model.endedSharing
         // D-271: Add a person's reads take turns with the chats' (every poll when there is no chat).
         if (chats.isEmpty() || peopleTurn++ % 2 == 0) store.people.poll()?.let { return request(it, user = false) }
         // D-271 request cards (I-415): the device's waiting requests are read in turn with its start.
-        if (chats.isEmpty()) return if (idle && store.startReads) request(
+        if (chats.isEmpty() && ended.isEmpty()) return if (idle && store.startReads) request(
             if (requestTurn++ % 2 == 0) store.requests.poll() else CompanionDirectCommand.ReadStart, user = false) else false
         // I-511 (2026-12-23 walk): several texts waited for a device that is back. The routine reads below took most
         // turns, so they went about 30 seconds apart. A text due goes first, and the one on its way is asked about
@@ -945,7 +975,9 @@ internal class BleDirectSession(
         if (ticks % DIRECT_START_EVERY_POLLS == 0) startDue = true
         val ready = chats.filter { it.composerEnabled }
         // I-419: while a chat just set up is not Ready yet, the chats not Ready are read on every routine turn.
-        val unready = chats.filter { !it.composerEnabled }
+        // I-538: so is an ended one: it is a chat again as soon as the other person writes.
+        val unready = chats.filter { !it.composerEnabled } + ended
+        val located = ready + ended.filter { it.locationReady }
         if (settling() || ticks % 2 == 0) unreadyDue = true
         // I-527 (2026-12-23 bench): "Delivered" came about a minute late, because the routine reads took most polls and
         // texts got what was left. Now they take at most every other poll, all that are due together (I-393: none waits
@@ -961,9 +993,9 @@ internal class BleDirectSession(
                 queue.addLast(store.requests.poll())
             }
             // Requirement 7: the other person's position, now and then (the board keeps the latest only).
-            if (locationDue && locationSupported && ready.isNotEmpty()) {
+            if (locationDue && locationSupported && located.isNotEmpty()) {
                 locationDue = false
-                val chat = ready[locationTurn++ % ready.size]
+                val chat = located[locationTurn++ % located.size]
                 turnNext.addLast(CompanionDirectCommand.PollLocation(chat.slot, chat.generation))
             }
             nextOfTurn()?.let { routineLast = true; return request(it, user = false) }
@@ -1130,6 +1162,7 @@ internal class BleDirectSession(
                     V1PendingStops.cancelPeer(command.peer)
                     // D-346: a removed person is not shared with again by itself in a later chat.
                     V1RememberedSharing.forget(command.peer)
+                    store.model.endedGone(command.peer)  // I-538: the device deleted the location link too
                     store.contacts.remove(command.peer)
                     V1ContactsRevision.bump()
                     runCatching { store.contactRemoved(command.peer) }
@@ -1163,7 +1196,7 @@ internal class BleDirectSession(
                 if (result.slot == CompanionDirectConfigurationCodec.BLOCKED - 1) store.blockedKnown = true
             }
             result is CompanionDirectResult.Location -> {
-                val chat = model.conversations.firstOrNull { it.slot == result.slot && it.generation == result.generation }
+                val chat = model.rows.firstOrNull { it.slot == result.slot && it.generation == result.generation }
                 locationFailures = 0
                 if (chat != null) {
                     store.peerLocations[chat.binding] = V1DirectPeerLocation(result.latitudeE4,
@@ -1173,7 +1206,7 @@ internal class BleDirectSession(
                 }
             }
             result is CompanionDirectResult.Plain && command is CompanionDirectCommand.PollLocation -> {
-                val chat = model.conversations.firstOrNull { it.slot == command.slot }
+                val chat = model.rows.firstOrNull { it.slot == command.slot }
                 when (result.status) {
                     CompanionDirectStatus.BUSY -> { locationFailures = 0; chat?.let { store.peerLocations.remove(it.binding) } }
                     CompanionDirectStatus.STALE -> { locationFailures = 0; readAgain(command.slot) }
@@ -1182,6 +1215,7 @@ internal class BleDirectSession(
             }
             result is CompanionDirectResult.Plain && command is CompanionDirectCommand.PollReceived -> {
                 if (result.status == CompanionDirectStatus.STALE) readAgain(command.slot)
+                if (result.status == CompanionDirectStatus.BUSY) model.endAgain(command.slot)?.let { queue.addFirst(it) }
             }
             result is CompanionDirectResult.Plain && command is CompanionDirectCommand.Collected -> {
                 val chat = model.conversations.firstOrNull { it.slot == command.slot }
@@ -1232,8 +1266,15 @@ internal class BleDirectSession(
                 }
             }
             else -> {
+                val endedBefore = (result as? CompanionDirectResult.Conversation)
+                    ?.let { read -> model.endedSharing.firstOrNull { it.slot == read.slot } }
                 val follow = model.onResult(result)
                 if (follow != null) queue.addFirst(follow)
+                // I-538: nobody shares there any more, so the device let the link go: no Stop has to wait for it.
+                endedBefore?.takeIf { gone -> model.rows.none { it.binding.peer.contentEquals(gone.binding.peer) } }?.let {
+                    V1PendingStops.cancel(it.binding)
+                    store.peerLocations.remove(it.binding)
+                }
                 // I-527: the other phone has this text; ask about the next one it may have collected with it.
                 if (result is CompanionDirectResult.Delivery && result.phase == CompanionDirectDelivery.COLLECTED)
                     model.conversations.firstOrNull { it.slot == result.slot && it.generation == result.generation }
@@ -1290,10 +1331,23 @@ internal class BleDirectSession(
             is CompanionDirectCommand.End -> if (ok) {
                 // Closing a chat clears its pin and any sharing choice (V1_LOCATION_SHARING.md). D-335 (I-431): End
                 // leaves this phone's sharing as it was, so a Stop still waiting for that device stays and goes.
-                store.peerLocations.remove(command.binding)
+                // I-538: a device that keeps the location link keeps the other person's position too.
+                if (command.keepLocation) store.model.chatEnded(command.binding) else store.peerLocations.remove(command.binding)
                 store.shareWhenReady.remove(command.binding)
                 readAll()
             } else store.model.endUndone(command.binding)  // I-388: the device kept the chat
+            is CompanionDirectCommand.Reopen -> {
+                val asked = reopening
+                reopening = null
+                when (status) {
+                    CompanionDirectStatus.OK -> store.model.reopened(command.binding)
+                    // The link is gone (nobody shares any more): the chat is started as with any contact.
+                    CompanionDirectStatus.STALE -> asked?.let { store.people.startAgain(it.contact, it.name) }
+                        ?.let { queue.addFirst(it) }
+                    else -> notify("Your device didn't open the chat. Try again.", peer = command.binding.peer)
+                }
+                readAll()
+            }
             is CompanionDirectCommand.Block -> {
                 if (ok) {
                     V1PendingStops.cancel(command.binding)
@@ -1314,6 +1368,7 @@ internal class BleDirectSession(
                     V1PendingStops.cancelPeer(command.peer)
                     // D-346: as Block in a chat (Stop sharing), a device blocked from Contacts is forgotten too.
                     V1RememberedSharing.forget(command.peer)
+                    store.model.endedGone(command.peer)
                     // D-295: one tap each to hide from people nearby and to take only contacts' requests.
                     store.afterBlock = true
                     readAll()
@@ -1345,13 +1400,16 @@ internal class BleDirectSession(
         }
     }
 
-    /** A Ready chat by its binding, for its location audience. */
+    /** A Ready chat, or an ended one with live keys (I-538), by its binding, for its location audience. */
     fun readyConversation(binding: CompanionDirectBinding): V1DirectConversation? =
-        store.model.conversation(binding)?.takeIf { it.composerEnabled }
+        store.model.row(binding)?.takeIf { it.locationReady }
 
-    /** I-380: every chat the device lists, Ready or not; its sharing can be read and turned off by its ID (D-286). */
-    fun listedBindings(): List<CompanionDirectBinding> = store.model.conversations.map { it.binding }
-    fun listed(binding: CompanionDirectBinding): Boolean = store.model.conversation(binding) != null
+    /**
+     * I-380: every chat the device lists, Ready or not, and the ended ones it keeps for location (I-538); its sharing
+     * can be read and turned off by its ID (D-286).
+     */
+    fun listedBindings(): List<CompanionDirectBinding> = store.model.rows.map { it.binding }
+    fun listed(binding: CompanionDirectBinding): Boolean = store.model.row(binding) != null
 
     fun lost(exchange: UInt) {
         val request = pending ?: return
@@ -1470,6 +1528,7 @@ internal class BleDirectSession(
 
     private fun notEnded(binding: CompanionDirectBinding, notice: String) {
         store.model.endUndone(binding)
+        if (store.model.openedByOldText(binding)) return  // I-538: not the person's End; it goes again by itself
         notify(notice, binding.takeIf { store.model.conversation(it) != null })
     }
 
@@ -1512,7 +1571,10 @@ internal class BleDirectSession(
         repeat(CompanionDirectConfigurationCodec.BLOCKED) { queue.addLast(CompanionDirectCommand.ReadBlocked(it)) }
     }
 
-    private fun request(command: CompanionDirectCommand, user: Boolean): Boolean {
+    private fun request(asked: CompanionDirectCommand, user: Boolean): Boolean {
+        // I-538: chosen as it goes, so an End that waited for the device's version answer still keeps sharing on.
+        val command = if (asked is CompanionDirectCommand.End && deviceHas(CompanionFeature.LOCATION_AFTER_END))
+            asked.copy(keepLocation = true) else asked
         val exchange = CompanionDirectConfigurationCodec.encode(command)?.let { payload -> allocate()?.let { it to payload } }
         if (exchange == null) {
             if (user) { abandon(command); notify("Your device didn't take this. Try again.", chatOf(command)); changed() }
@@ -1543,7 +1605,9 @@ internal class BleDirectSession(
         CompanionDirectCommand.Decline -> CompanionDirectOperation.DECLINE
         is CompanionDirectCommand.Finish -> CompanionDirectOperation.FINISH
         is CompanionDirectCommand.Read -> CompanionDirectOperation.READ
-        is CompanionDirectCommand.End -> CompanionDirectOperation.END
+        is CompanionDirectCommand.End ->
+            if (command.keepLocation) CompanionDirectOperation.END_CHAT else CompanionDirectOperation.END
+        is CompanionDirectCommand.Reopen -> CompanionDirectOperation.REOPEN
         is CompanionDirectCommand.Block -> CompanionDirectOperation.BLOCK
         is CompanionDirectCommand.BlockKey -> CompanionDirectOperation.BLOCK_KEY
         is CompanionDirectCommand.Unblock -> CompanionDirectOperation.UNBLOCK
