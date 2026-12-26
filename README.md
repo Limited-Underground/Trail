@@ -3,38 +3,39 @@
 ## About MeshTrail
 
 MeshTrail is an open-source project for sharing messages, location, and status between
-people exploring, working, or traveling together. The intended system pairs a
+people exploring, working, or traveling together. It pairs a
 phone with a portable radio device and carries compact traffic over direct LoRa.
 
 ```text
 Phone ← BLE → MeshTrail device ← direct LoRa → MeshTrail device ← BLE → Phone
 ```
 
-This is the planned product topology. An internet service is not required by the
+An internet service is not required by the
 V1 design; optional maps and later repeater work have separate scope.
 
 ## Current status
 
-**Development is active.** On 2026-11-11 I ended the November 2 product
-freeze and its exceptions. Device sessions, pushing, merging, signing and
-releases each need my approval first; see the
-[working contract](CONTRIBUTING.md#working-contract).
+**Development is active.** Device sessions, signing and releases each need my
+approval first; see the [working contract](CONTRIBUTING.md#working-contract).
 
-MeshTrail is an experimental project, not a production release. Android and Heltec
-bench work demonstrates bounded secure pairing, saved-owner reconnection,
-protected device configuration, and display-clock synchronization. Each result
-applies only to the setup and limitations in its evidence record.
+MeshTrail is an experimental project, not a production release. On the bench, with
+Heltec V4 boards and two Android phones, these work: pairing a phone with its board,
+one-to-one chats, groups of up to six people joined by QR code (tried with three
+boards), typed texts, quick messages and location sharing. Chats and group messages
+are encrypted and authenticated between boards.
 
-The November 2 fixed-status diagnostic run demonstrated both phone-to-phone
-directions through BLE/direct LoRa/BLE, matching diagnostic ACKs and verified
-closure. Its RF was unauthenticated. Coherent protected product messaging,
-supported hardware, field range/endurance and release acceptance remain open.
-Earlier secure-radio experiments retain their exact evidence limits. An iPhone app is not yet
-implemented. MeshTrail is a supplemental communication aid, not a guaranteed rescue
-system.
+Still open before a first limited release: the field test (range and endurance),
+the boards' production security (secure boot and encrypted storage are not switched
+on yet), acceptance on two phones with the signed app, and the tester package.
+An iPhone app is not yet implemented. MeshTrail is a supplemental communication aid,
+not a guaranteed rescue system.
+
+The first exchange, on November 2, 2026, was a fixed status in both directions
+between two phones over BLE and direct LoRa. It was a diagnostic run with
+unauthenticated radio; later bench runs use the protected link.
 
 See [current project status](docs/PROJECT_STATUS.md), the
-[V1 progress record](docs/V1_PROGRESS.json), and the
+[V1 progress figures](docs/v1-progress.json), and the
 [engineering backlog](tasks/BACKLOG.md) for accepted evidence and next gates.
 
 ## Resume work
@@ -79,7 +80,7 @@ equivalence, authorize substitution, or satisfy protected product/release accept
 ## Contribute
 
 We welcome focused contributions to clients, firmware, testing, and documentation.
-When ordinary development resumes, a contribution opportunity is the
+One contribution opportunity is the
 [iPhone companion app contributor brief](docs/community/IOS_CONTRIBUTOR_BRIEF.md).
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md), reconcile the current Project item with

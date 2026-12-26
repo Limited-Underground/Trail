@@ -11,9 +11,10 @@
 //   first 4 bytes of that roster's digest (4) | sender's group message number (4) | body
 //
 // The digest prefix only detects roster disagreement; it is not used for authentication.
-// The plaintext is 94 bytes (Heltec V4 154-byte radio MTU minus 60 bytes of Packet-v1), so
-// the body is at most 80 bytes. Group frames are never split; if the radio settings change
-// the MTU, these limits must be recomputed.
+// This frame is at most 94 bytes, so the body is at most 80 bytes. With the kind byte in
+// front it takes 95 of the 103 plaintext bytes a pair's DATA has (163-byte frame minus 60
+// bytes of Packet-v1). Group frames are never split; if the frame limit changes, these
+// limits must be recomputed.
 
 #include <array>
 #include <cstddef>
@@ -30,8 +31,9 @@ static_assert(kGroupFrameHeaderBytes == 14 && kGroupBodyMaxBytes == 80);
 
 using GroupDigestPrefix = std::array<std::uint8_t, kGroupDigestPrefixBytes>;
 
-// Packet-v1 type values for group content (proposed in the design; carried by Packet-v1,
-// not by this header).
+// Kinds of group content: the first byte of a pair's DATA plaintext, in front of this
+// header. The other kinds (roster, leave, want, gone; 10 is reserved for a relayed text)
+// are listed in GROUP_PAIRWISE_V1.md. quick_status is not used.
 enum class GroupContent : std::uint8_t { text = 3, quick_status = 4, position = 5 };
 
 struct GroupFrameHeader {

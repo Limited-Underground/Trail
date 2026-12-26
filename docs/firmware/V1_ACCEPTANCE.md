@@ -1,14 +1,23 @@
 # Existing firmware V1 criteria and remaining work
 
-This is a reading map of existing criteria, not a new plan or acceptance decision. The [current handoff](../PROJECT_STATUS.md#current-recovery-handoff) controls pickup. Production admission/source selection still gates OT-0005i. Each device session needs the owner's approval first under the [working contract](../../CONTRIBUTING.md#working-contract). [Firmware Project #1](https://github.com/orgs/Limited-Underground/projects/1) and [Android App Project #8](https://github.com/orgs/Limited-Underground/projects/8) own live task status; the [backlog](../../tasks/BACKLOG.md), [remaining-work plan](../../tasks/V1_REMAINING_PLAN.md) and original criteria retain scope. Table entries below identify unfinished boundaries, not newly polled board statuses or permission to execute.
+This is a reading map of existing criteria, not a new plan or acceptance decision. The [current handoff](../PROJECT_STATUS.md#current-recovery-handoff) controls pickup. Each device session needs my approval first under the [working contract](../../CONTRIBUTING.md#working-contract). [Firmware Project #1](https://github.com/orgs/Limited-Underground/projects/1) and [Android App Project #8](https://github.com/orgs/Limited-Underground/projects/8) own live task status; the [backlog](../../tasks/BACKLOG.md), [remaining-work plan](../../tasks/V1_REMAINING_PLAN.md) and original criteria retain scope. Table entries below are not permission to execute.
+
+## Where it stands (December 26, 2026)
+
+- **Works on real boards:** the radio and phone links, reset, protected one-to-one texts and quick statuses, groups, chats, location sharing, board readings, and the security checks with power cuts.
+- **Not started:** the field test with two boards and two phones, [production security](PRODUCTION_SECURITY_PLAN.md) on a real board, and acceptance with the exact signed release.
+
+The published figures are in [v1-progress.json](../v1-progress.json).
 
 ## Definition to retain
 
-[Decision 0033](../decisions/0033-permanent-v1-v1-5-scope-and-security-boundary.md) and [V1/V1.5 acceptance scope](../testing/V1_V1_5_ACCEPTANCE_SCOPE_V0.md) require a coherent, candidate-bound protected path across exactly two phone/Heltec pairs. [Decision 0103](../decisions/0103-adopt-ot168-v1-factory-reset-and-boot-pairing.md) supersedes pairing/replacement clauses; [Decision 0104](../decisions/0104-freeze-ot169-v1-user-experience-profile.md) retains the user-experience contract. Optional products and V1.5 do not become V1 prerequisites.
+[Decision 0033](../decisions/0033-permanent-v1-v1-5-scope-and-security-boundary.md) and [V1/V1.5 acceptance scope](../testing/V1_V1_5_ACCEPTANCE_SCOPE_V0.md) require a coherent, candidate-bound protected path across two phone/Heltec pairs. V1 has since grown to include [groups of up to six](../security/GROUP_PAIRWISE_V1.md) and [chats outside a group](../security/DIRECT_CONVERSATIONS_V1.md). [Decision 0103](../decisions/0103-adopt-ot168-v1-factory-reset-and-boot-pairing.md) supersedes pairing/replacement clauses; [Decision 0104](../decisions/0104-freeze-ot169-v1-user-experience-profile.md) retains the user-experience contract. Optional products and V1.5 do not become V1 prerequisites.
 
-The diagnostic run demonstrates fixed-status transport with unauthenticated RF. Native tests and the qualified source rebuild supplement it without completing protected delivery, physical acceptance, signed release, field performance or recovery equality.
+The November 2 diagnostic run demonstrates fixed-status transport with unauthenticated RF. Native tests and the qualified source rebuild supplement it without completing protected delivery, physical acceptance, signed release, field performance or recovery equality.
 
-## Existing task route
+## Earlier task route (November 2026)
+
+This section keeps the route as it stood before the protected chats and groups were built. Read it as history, not as the list of open work.
 
 The preserved backlog already accepts OT-0247c's host correction and OT-0247d's corrected physical trial, OT-0238b's revision-2 isolated evaluation host candidate, OT-0168b's computer reset composition and OT-0101c's experimental configuration audit. Reuse those results within their exact boundaries. Their presence in the older remaining-work plan does not reopen them or turn them into production acceptance. The October 29 progress record also accepts OT-0237b's later bounded entropy/restart source binding; its earlier backlog wording is a dated snapshot.
 
@@ -25,6 +34,6 @@ The remaining-work plan's dependency graph is retained; no table order here chan
 
 ## Next action and decisions
 
-Use the [current handoff](../PROJECT_STATUS.md#current-recovery-handoff), owning Project and working contract to select authorized work. Dated publication outcomes belong in the progress history; main adoption retains separate owner authority. Product resumption requires explicit owner direction. If resumed, select the live existing task, its exact source/recipe/criteria and prerequisites before any implementation or physical action. Do not invent a new wire, security selection, supported target or release commitment to fill a documentation gap.
+Use the owning Project and the working contract to select authorized work. Dated publication outcomes belong in the progress history; merging follows the working contract. Select the live existing task, its exact source/recipe/criteria and prerequisites before any implementation or physical action. Do not invent a new wire, security selection, supported target or release commitment to fill a documentation gap.
 
-The [V1 progress record](../V1_PROGRESS.json) contains separate historical standalone and current Companion tracks. Its dated scores are not a fresh readiness measurement; this documentation does not change them. Keep task completion, source/build proof, device observations, owner acceptance and release claims separate.
+The [V1 progress record](../V1_PROGRESS.json) contains separate historical standalone and current Companion tracks. Its dated scores are older than the published figures above. Keep task completion, source/build proof, device observations, owner acceptance and release claims separate.

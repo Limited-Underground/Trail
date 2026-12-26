@@ -1,8 +1,8 @@
 # MeshTrail Repeater relay over protected frames (relay envelope v1)
 
-Status: host candidate, 2026-12-01. Not a selected wire format. The owner's
-decision on the relay security authority is pending (the question is at the
-end). No board builds, sends or relays this; the P1-Pro image keeps refusing
+Status: host candidate, 2026-12-01. Not a selected wire format. I chose
+option A, the sender's signature, as the relay authority on 2026-12-10 (D-277;
+the options are at the end). No board builds, sends or relays this; the P1-Pro image keeps refusing
 (`verify_frame` refuses, transmit is stubbed, D-134). Part of issue #281.
 
 ## What it solves
@@ -123,7 +123,6 @@ Repeater is on hold by the owner's order (2026-12-01). The Repeater needs:
 
 ## Still open
 
-- Owner decision on the relay authority (below).
 - A real Ed25519 verifier on the nRF52840 and its time per frame.
 - Sender side: which frames go in an envelope and when (all group traffic
   once a Repeater is in the roster, or only after a direct failure).
@@ -132,7 +131,7 @@ Repeater is on hold by the owner's order (2026-12-01). The Repeater needs:
 - Persistence and wiring: replay coordinator, P2/P3 budgets, a receive path
   on the P1-Pro, the radio profile above. Transmit stays refused.
 
-## Owner question: who authorizes a relay?
+## Decided: the sender authorizes a relay (D-277)
 
 | Option | Repeater holds | Cost per frame | Proves |
 | --- | --- | --- | --- |
@@ -140,6 +139,6 @@ Repeater is on hold by the owner's order (2026-12-01). The Repeater needs:
 | B. Group relay key (shared MAC) | One secret relay key per group | +21 bytes, about +31 ms | Some group member sent it; any member can pose as another, and a stolen Repeater can forge relay tags |
 | C. Relay anything well-formed from roster aliases | Nothing secret | None | Nothing; anyone who hears an alias can spend the Repeater's airtime. Breaks D-026 (D4) |
 
-Recommendation: A. It needs no new key, keeps the Repeater free of secrets,
+I chose A on 2026-12-10. It needs no new key, keeps the Repeater free of secrets,
 matches D-026 (D4/D5), and the envelope still fits one frame within the
 400 ms dwell.

@@ -46,7 +46,7 @@ When the app's step is below the board's oldest app step, the board answers grou
 
 ## Feature registry
 
-The firmware advertises a bit only when its build serves that feature. Today the radio runtime is in Link Test builds only, so a build without it advertises bits 8, 9 and 10.
+The firmware advertises a bit only when its build serves that feature. The radio runtime is in Link Test, V1 production and gateway builds. A build without it advertises only bits 8, 9 and 10.
 
 | Bit | Feature |
 |---|---|
