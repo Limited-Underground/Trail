@@ -3961,6 +3961,11 @@ def test_join_pace_in_the_main_loop():
             "group messages wait for a join, not for its answers to repeats (I-550)")
     require("if (g_group_join.exchanging(elapsed_ms)) g_group_messages.skip_pass(elapsed_ms);" in group,
             "slow group work waits while join frames come and go (I-550)")
+    runtime = (TARGET / "main/board_group_join_runtime.cpp").read_text(encoding="utf-8")
+    after = runtime[runtime.index("if (finished && linger_until_ == 0 &&"):]
+    require(after.index("!pace_.last_receipt_first(conversation.owes_last_receipt(), now_ms)") <
+            after.index("activate_pair(parts, transmit, receive);") < after.index("add_member(*group, parts);"),
+            "the last receipt goes out before the slow work after a join (I-550)")
     # Chats, people nearby, groups nearby and beacons still wait for the whole join.
     require(app.count("!g_group_join.active() && !g_join_frame_queued") == 4,
             "every other sender still waits for the whole join (I-550)")

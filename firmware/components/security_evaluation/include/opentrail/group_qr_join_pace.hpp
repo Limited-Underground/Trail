@@ -21,6 +21,10 @@ public:
     // last receipt.
     static constexpr std::uint64_t kQuietAfterMs = 1500;
 
+    // Work after a finished join (keys into place, roster N+1: seconds) waits
+    // this long at most for the last receipt to go out first.
+    static constexpr std::uint64_t kLastReceiptMs = 2000;
+
     void received(std::uint64_t now) { note(now); }
     void launched(std::uint64_t now) {
         note(now);
@@ -32,6 +36,17 @@ public:
         finished_ = true;
     }
     void reset() { *this = {}; }
+
+    // True while the work after a finished join lets the last receipt go first.
+    // `owes`: that receipt has not been sent yet.
+    [[nodiscard]] bool last_receipt_first(bool owes, std::uint64_t now) {
+        if (!owes) return false;
+        if (!owing_) {
+            owing_ = true;
+            owing_since_ = now;
+        }
+        return since(now, owing_since_) < kLastReceiptMs;
+    }
 
     // A join frame may go to the radio.
     [[nodiscard]] bool may_launch(std::uint64_t now) const {
@@ -54,8 +69,8 @@ private:
         frame_at_ = now;
         any_frame_ = true;
     }
-    std::uint64_t frame_at_{0}, launched_at_{0}, finished_at_{0};
-    bool any_frame_{false}, any_launched_{false}, finished_{false};
+    std::uint64_t frame_at_{0}, launched_at_{0}, finished_at_{0}, owing_since_{0};
+    bool any_frame_{false}, any_launched_{false}, finished_{false}, owing_{false};
 };
 
 }  // namespace opentrail::security_evaluation

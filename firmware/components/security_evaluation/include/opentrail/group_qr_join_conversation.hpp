@@ -381,6 +381,12 @@ public:
         finish_abort();
     }
 
+    // I-550: this board is done, but its last receipt has not gone out once;
+    // the other board waits for exactly that frame.
+    [[nodiscard]] bool owes_last_receipt() const {
+        return phase_ == Phase::committed && !sent_once_[index(Kind::committed)];
+    }
+
     // The Noise pair keys, once, after both boards committed. The caller keeps
     // them only with the durable committed receipt (step 2d).
     bool pair_keys(Key& transmit, Key& receive) {

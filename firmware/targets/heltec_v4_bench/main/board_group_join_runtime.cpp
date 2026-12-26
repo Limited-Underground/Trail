@@ -382,7 +382,11 @@ void BoardGroupJoinRuntime::advance(std::uint64_t now_ms) {
             running_group_ = 0;
         }
         group_qr_join_running(running_group_);
-        if (finished && linger_until_ == 0) {
+        // I-550 (bench 2026-12-26): the last receipt waited 4 s in the radio
+        // queue behind this work, and the other board with it. The receipt and
+        // the staged keys are stored already; a restart here is recovered.
+        if (finished && linger_until_ == 0 &&
+            !pace_.last_receipt_first(conversation.owes_last_receipt(), now_ms)) {
             linger_until_ = now_ms + kLingerMs;
             pace_.finished(now_ms);
             GroupQrJoinConversation::Key transmit{}, receive{};

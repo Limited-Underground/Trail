@@ -1031,6 +1031,37 @@ void join_pace() {
     CHECK(pace.lets_groups_send(5100 + Pace::kQuietAfterMs));
     pace.reset();
     CHECK(pace.may_launch(0) && !pace.lets_groups_send(1000000));
+
+    // The work after a join waits for the last receipt, but not for long.
+    CHECK(!pace.last_receipt_first(false, 100));
+    CHECK(pace.last_receipt_first(true, 100) && pace.last_receipt_first(true, 100 + Pace::kLastReceiptMs - 1));
+    CHECK(!pace.last_receipt_first(true, 100 + Pace::kLastReceiptMs) && !pace.last_receipt_first(false, 200));
+
+    // The board that commits second in one step still owes its last receipt.
+    Link link;
+    CHECK(link.open());
+    bool owed = false;
+    while (!(Link::finished(link.admin_side) && Link::finished(link.joiner_side))) {
+        link.run(100);
+        for (const auto* side : {&link.admin_side, &link.joiner_side}) {
+            const auto sent = link.seen.count({side->side(), static_cast<int>(Kind::committed)}) != 0;
+            CHECK(side->owes_last_receipt() == (side->phase() == Phase::committed && !sent));
+        }
+    }
+    link.joiner_side.service();
+    // Both boards committed; a receipt that never went out is offered next.
+    for (auto* side : {&link.admin_side, &link.joiner_side}) {
+        if (!side->owes_last_receipt()) continue;
+        owed = true;
+        qr::RadioFrame last{};
+        CHECK(side->next(last) && label(last) == static_cast<int>(Kind::committed));
+        side->sent(false);
+        CHECK(side->owes_last_receipt());
+        CHECK(side->next(last));
+        side->sent(true);
+        CHECK(!side->owes_last_receipt());
+    }
+    std::cout << "a last receipt was owed at the end: " << owed << '\n';
 }
 
 // Bench 2026-12-21 (owner rule): the invite's 3 minutes bound only the start
