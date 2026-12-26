@@ -75,6 +75,11 @@ public:
     GroupPairChannel(const GroupPairChannel&) = delete;
     GroupPairChannel& operator=(const GroupPairChannel&) = delete;
 
+    // I-524: whether `frame` is an authentic Packet-v1 frame from the peer under
+    // these keys. Reads and writes no lane, so it says nothing about replays:
+    // only open() and receive() take a frame.
+    [[nodiscard]] static bool authentic(const Keys& keys, View frame);
+
     // Derives the bindings and starts the four lanes. False leaves it closed.
     [[nodiscard]] bool open();
     [[nodiscard]] bool usable() const { return open_ && node_.has_value(); }
@@ -109,6 +114,8 @@ private:
 
     static bool valid(void* context, std::uint64_t lease, std::uint64_t now);
     static void closed(void* context, std::uint64_t lease);
+    [[nodiscard]] static bool derive_keys(const Keys& keys, Binding& out, const Key& split, bool from_local,
+                                          protocol::v1::Type purpose);
     [[nodiscard]] bool derive(Binding& out, const Key& split, bool from_local, protocol::v1::Type purpose);
     [[nodiscard]] bool start_replay(security_eval::EvaluationReplayStore& store, const Binding& binding,
                                     bool blank);

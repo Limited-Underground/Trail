@@ -463,6 +463,61 @@ void test_replay() {
     std::fprintf(stderr, "  replay and tamper: ok\n");
 }
 
+// I-524 (bench 2026-12-23): a direct chat frame has the same sender and
+// recipient as the group frames of two boards that share groups. Closed links
+// do not open for it, nor for an ACK; one opens for its own DATA.
+void test_foreign_frame_opens_no_link() {
+    Board a(11), b(21);
+    a.port->admin = true;
+    a.port->hold(make_roster(2, {a.key, b.key}));
+    pair_up(a, b, random_digest());
+    World w{{&a, &b}};
+    w.run(40);
+    expect(b.port->held && b.messenger->counters().links_opened == 1, "one link opened for the roster");
+    expect(say(a, "hello", w.now).status == Messenger::Status::ok, "queued");
+    std::vector<std::uint8_t> data, ack;
+    for (unsigned i = 0; i < 20 && ack.empty(); ++i) {
+        w.now += 100;
+        a.messenger->service(w.now);
+        for (auto& f : a.air.take())
+            if (f[3] == 1) {
+                data = f;
+                expect(b.messenger->on_receive(f.data(), f.size(), w.now), "taken");
+            }
+        b.messenger->service(w.now);
+        for (auto& f : b.air.take())
+            if (f[3] == 2) ack = f;
+    }
+    expect(!data.empty() && !ack.empty(), "captured a DATA and its ACK");
+    // Another text the restarted board has not seen.
+    a.messenger->on_receive(ack.data(), ack.size(), w.now);
+    expect(say(a, "again", w.now).status == Messenger::Status::ok, "queued");
+    std::vector<std::uint8_t> next;
+    for (unsigned i = 0; i < 20 && next.empty(); ++i) {
+        w.now += 100;
+        a.messenger->service(w.now);
+        for (auto& f : a.air.take())
+            if (f[3] == 1 && f != data) next = f;
+    }
+    expect(!next.empty(), "captured the next DATA");
+    b.save();
+    b.restart();
+    a.save();
+    a.restart();
+    auto foreign = next;  // the same header under other keys
+    foreign[foreign.size() - 1] ^= 1;
+    const auto stored = b.kv.committed;
+    for (unsigned i = 0; i < 5; ++i)
+        expect(!b.messenger->on_receive(foreign.data(), foreign.size(), w.now), "no pair's frame");
+    expect(b.messenger->counters().links_opened == 0 && b.kv.committed == stored, "no link opened, nothing written");
+    expect(!a.messenger->on_receive(ack.data(), ack.size(), w.now) && a.messenger->counters().links_opened == 0,
+           "an ACK opens no link");
+    expect(b.messenger->on_receive(next.data(), next.size(), w.now) && b.messenger->counters().links_opened == 1,
+           "its own DATA opens the link and is taken");
+    expect(inbox_has(b, "again"), "and the text is there");
+    std::fprintf(stderr, "  I-524 a foreign frame opens no link: ok\n");
+}
+
 // Restarts keep counters ahead: after the sender restarts, its next frame is
 // still above the receiver's floor; after the receiver restarts, it still
 // takes new frames.
@@ -2099,6 +2154,7 @@ int main() {
     test_lanes_mark();
     test_roster_then_texts();
     test_replay();
+    test_foreign_frame_opens_no_link();
     test_restarts();
     test_kept_texts_survive_a_restart();
     test_kept_texts_full_refuses();
@@ -2134,6 +2190,6 @@ int main() {
     test_member_leave_unseen_removal_then_readded();
     test_member_leave_removal_fails_then_works();
     test_member_leave_ends_on_own_rejoin();
-    std::printf("PASS 41 F8 member message groups\n");
+    std::printf("PASS 42 F8 member message groups\n");
     return 0;
 }

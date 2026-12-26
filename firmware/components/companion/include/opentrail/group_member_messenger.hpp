@@ -318,6 +318,8 @@ public:
         // D-377 part 3: "want" asks sent and taken, texts sent again for one,
         // and "gone" answers sent and taken.
         std::uint32_t wants_sent{0}, wants_received{0}, resent_on_want{0}, gone_sent{0}, gone_received{0};
+        // I-524: pair links opened (flash: about 700 ms each on the board).
+        std::uint32_t links_opened{0};
     };
     // A member's last received position (I-212).
     struct Pin {
@@ -532,6 +534,11 @@ private:
     [[nodiscard]] bool cached_view(std::uint64_t group, GroupMemberView& out);
     [[nodiscard]] bool group_name(std::uint64_t group, const GroupMemberView& view, identity::roster::GroupName& out);
     [[nodiscard]] Live* live_for(std::size_t pair, std::uint64_t now_ms, bool evict);
+    [[nodiscard]] GroupPairChannel::Keys link_keys(const persistence::GroupQrPairKeys::Entry& entry,
+                                                   std::uint64_t group, bool local_is_admin) const;
+    [[nodiscard]] GroupPairChannel::Keys link_keys(const GroupIntroducedPairs::Link& link) const;
+    // I-524: whether a closed link's kept keys authenticate this frame.
+    [[nodiscard]] bool frame_is_from(std::size_t pair, protocol::v1::View frame);
     [[nodiscard]] bool open_qr(Live& live, Pair& state, std::size_t pair);
     [[nodiscard]] bool open_introduced(Live& live, Pair& state, std::size_t pair);
     void drop_live(std::size_t index);

@@ -382,7 +382,35 @@ bool BoardGroupMessagesRuntime::begin() {
 bool BoardGroupMessagesRuntime::on_receive(const std::uint8_t* frame, std::size_t size, std::uint64_t now_ms) {
     now_ms_ = now_ms;
     if (!begin()) return false;
+    // I-524: a frame that takes long here says which step did.
+    struct SlowFrame {
+        BoardGroupMessagesRuntime& owner;
+        const std::size_t size;
+        const std::uint32_t opened;
+        const std::int64_t started{esp_timer_get_time()};
+        SlowFrame(BoardGroupMessagesRuntime& o, std::size_t bytes)
+            : owner(o), size(bytes), opened(o.messenger_->counters().links_opened) {
+            owner.step_pass_ = {};
+            owner.in_service_ = true;
+        }
+        ~SlowFrame() {
+            owner.in_service_ = false;
+            const auto took = esp_timer_get_time() - started;
+            if (took < 200000) return;
+            const auto at = [&](Step step) {
+                return static_cast<unsigned long>(owner.step_pass_[static_cast<std::size_t>(step)] / 1000);
+            };
+            ESP_LOGI(kTag,
+                     "rx slow bytes=%u ms=%lu introduced=%lu local=%lu pairs=%lu owns=%lu views=%lu rosters=%lu "
+                     "links=%lu opened=%u",
+                     static_cast<unsigned>(size), static_cast<unsigned long>(took / 1000), at(Step::introduced),
+                     at(Step::local), at(Step::pairs), at(Step::owns), at(Step::views), at(Step::rosters),
+                     at(Step::links),
+                     static_cast<unsigned>(owner.messenger_->counters().links_opened - opened));
+        }
+    } slow(*this, size);
     {
+        Timed timed(*this, Step::introduced);
         const auto before = introduced_->counters();
         if (introduced_->on_receive(frame, size, now_ms)) {
             log_introduced(before);

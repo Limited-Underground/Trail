@@ -62,6 +62,8 @@ public:
  }
  // True while a DATA waits for its ACK (or, best effort, its single attempt).
  bool pending()const{return !closed_&&pending_;}
+ // GroupPairChannel::authentic() (group_pair_channel.cpp) repeats the checks
+ // from decode_frame to the decryption without a lane (I-524): change both.
  Outcome receive(View frame,Type expected,Frame& ack,std::uint64_t now) {
   ack={};if(!ready(now))return Outcome::rejected;if(expected!=Type::data&&expected!=Type::ack)return Outcome::rejected;Binding& b=expected==Type::data?dr_:ar_;
   if(!b.active||b.purpose!=expected)return Outcome::rejected;
