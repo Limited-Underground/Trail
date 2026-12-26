@@ -74,9 +74,14 @@ So an acknowledged text could be lost. The same probably happened to "gA from A"
 **Sending**
 - A text is stored before its first copy goes. A text the board cannot store is not sent (the phone gets "uncertain" and may try again). A restart reads the kept texts back, and each waiting one goes once.
 - A text round a member leaves unanswered (the pair channel's own retries ran out) no longer marks it failed. That member's texts wait until it is heard again: any authentic frame or ACK from it (`heard_at`). Then its waiting texts go again, oldest first, one in flight per pair, as before. A new text to that member is one more try at once.
+- **Timed tries (I-533, OT-0676).** A member that is near but has nothing to send is never heard, so waiting for that alone could take hours. The oldest waiting text therefore also goes again on a timer:
+  - 1, 2 and 5 minutes after each unanswered round, then every 10 minutes, or every 30 minutes once the member has been silent for 10 minutes (the D-313 rate for positions);
+  - one text per round, at most 4 frames in about 20 s. Its ACK counts as hearing the member, and the other waiting texts follow;
+  - one timed round at a time on the whole board, and none for 30 s after an unanswered one. So silent members use at most one of the three open links;
+  - being heard, or a new text to that member, starts the short waits again. A restart does too: each waiting text's member gets one try at once.
 - Each resend is a new Packet-v1 DATA over the pair. The group message number is unchanged, so the receiver's window de-duplicates it.
 - A recipient stops counting (failed) when its pair ends or is replaced, or when the pair at its position names another peer after a restart. Clear and Stop Trust drop the group's kept texts (`forget_outbound`).
-- A text waiting only for members not heard since their last unanswered round is not "work" (`has_work`).
+- A text waiting only for members not heard since their last unanswered round is not "work" (`has_work`) until its next timed try is due.
 
 **Delivery line:** "delivered n of m". A member that has not confirmed shows as waiting (not delivered, not failed) until 24 h of running time pass; then it shows as failed. An evicted text is no longer known to the board: the delivery answer for its number is "missing", which the app shows as not delivered.
 
@@ -119,6 +124,7 @@ A relayed text needs to prove who wrote it, because the relay re-encrypts it for
 - **Flooding.**
   - A member can fill the 16 kept slots only with texts the owner has not collected; further texts are refused and retried, never dropped silently.
   - The sender bounds (24 texts, 8 per group, 24 h) cap what one board can make another hold.
+  - Timed tries to a member that never answers settle at one round (at most 4 frames) per 30 minutes, however many texts wait for it, and end after 24 h with the texts.
   - "want" is limited to once per number per 10 minutes and to members heard recently. A sender queues at most 4 "gone" answers per pair and drops further ones (the member asks again later).
 - **Replay.** Resends are new Packet-v1 frames with fresh counters. The group number de-duplicates them, and the conflict rule still flags reuse of a number with different content.
 - **Removed members.** A removed member's texts are refused by the roster check. The sender stops keeping copies for them.
