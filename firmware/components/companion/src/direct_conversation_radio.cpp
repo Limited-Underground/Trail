@@ -233,6 +233,7 @@ void DirectConversationRadio::close_live() {
     live_.reset();
     heard_ms_.reset();
     renew_ = false;
+    paired_until_ms_ = 0;
 }
 
 void DirectConversationRadio::rest_live(std::uint64_t now) {
@@ -268,7 +269,29 @@ void DirectConversationRadio::close() {
     allowed_ = false;
 }
 
+// I-511: an accepted chat that never had keys and has not had its first turn.
+std::optional<std::size_t> DirectConversationRadio::just_paired(std::uint64_t now) const {
+    if (now < next_paired_turn_ms_) return std::nullopt;
+    for (std::size_t slot = 0; slot < DirectConversationOwner::kConversations; ++slot) {
+        const auto entry = owner_->entry(slot);
+        if (entry.state == DirectEntryState::accepted && owner_->held_generation(entry.binding) == 0 &&
+            !(paired_turn_[slot] && *paired_turn_[slot] == entry.binding)) return slot;
+    }
+    return std::nullopt;
+}
+
 void DirectConversationRadio::pick(std::uint64_t now) {
+    // A rest left by the slot's earlier chat does not count for a new one.
+    if (const auto slot = just_paired(now)) {
+        const auto binding = owner_->entry(*slot).binding;
+        paired_turn_[*slot] = binding;
+        next_paired_turn_ms_ = now + kPairedTurnEveryMs;
+        if (open(*slot, binding)) {
+            paired_until_ms_ = now + kPairedTurnMs;
+            return;
+        }
+        rest_until_[*slot] = now + kSlotRestMs;
+    }
     for (std::size_t step = 0; step < DirectConversationOwner::kConversations; ++step) {
         const auto slot = (next_pick_ + step) % DirectConversationOwner::kConversations;
         if (now < rest_until_[slot]) continue;
@@ -327,6 +350,8 @@ void DirectConversationRadio::route_start(const std::uint8_t* frame, std::uint64
 
 bool DirectConversationRadio::may_switch(std::uint64_t now) const {
     if (!live_) return true;
+    // I-511: the first turn of a chat just paired, until its keys are ready.
+    if (!text_ && now < paired_until_ms_) return false;
     // A START nobody has answered gives way; an answered handshake, a text, a
     // receipt or a name in flight does not.
     if (busy() && !only_unanswered_start()) return false;

@@ -29,6 +29,8 @@
 #include "heltec_enrollment_identity_owner.hpp"
 #if OPENTRAIL_GATEWAY && OPENTRAIL_BOARD_THINKNODE_G3
 #include "first_enrollment_identity.hpp"
+#include "first_region.hpp"
+#include "gateway_settings.h"
 #endif
 #include "heltec_v4_factory_reset_storage.hpp"
 #include "esp_err.h"
@@ -208,6 +210,9 @@ bool g_boot_pairing_attempted{false};
 std::atomic<bool> g_pairable_advertising{false};
 ui::BootSetupLabel g_setup_label;
 security::SecureRandomSource* g_setup_random{nullptr};
+#if OPENTRAIL_GATEWAY && OPENTRAIL_BOARD_THINKNODE_G3
+opentrail::targets::heltec_v4_bench::FirstRegion g_first_region{};
+#endif
 std::atomic<std::uint64_t> g_boot_reset_receipt{0};
 std::atomic<bool> g_suppress_next_adv_complete{false};
 
@@ -701,6 +706,14 @@ public:
         if (g_setup_random != nullptr) {
             (void)opentrail::targets::heltec_v4_bench::ensure_first_enrollment_identity(
                 *g_setup_random, board_blank);
+        }
+        // Nor can a phone choose its region: the settings file does (OT-0665).
+        {
+            using namespace opentrail::targets::heltec_v4_bench;
+            const auto identity = first_enrollment_identity_result();
+            g_first_region = ensure_first_region(
+                companion_region_storage(), OPENTRAIL_GATEWAY_REGION_ID,
+                identity == FirstIdentity::created || identity == FirstIdentity::kept);
         }
 #endif
         (void)opentrail::targets::heltec_v4_bench::load_retained_enrollment_identity();
@@ -1858,6 +1871,14 @@ const char* companion_first_identity_result() {
 #if OPENTRAIL_GATEWAY && OPENTRAIL_BOARD_THINKNODE_G3
     using namespace opentrail::targets::heltec_v4_bench;
     return first_identity_name(first_enrollment_identity_result());
+#else
+    return "not-run";
+#endif
+}
+
+const char* companion_first_region_result() {
+#if OPENTRAIL_GATEWAY && OPENTRAIL_BOARD_THINKNODE_G3
+    return opentrail::targets::heltec_v4_bench::first_region_name(g_first_region);
 #else
     return "not-run";
 #endif

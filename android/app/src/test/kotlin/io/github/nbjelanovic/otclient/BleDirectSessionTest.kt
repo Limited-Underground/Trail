@@ -460,7 +460,21 @@ class BleDirectSessionTest {
         // Each comes after the newer text's question, and that one keeps its pace.
         asked.indices.filter { question(asked[it].second) in old }.forEach { assertEquals(new, question(asked[it - 1].second)) }
         val times = listOf(start) + asked.filter { question(it.second) == new }.map { it.first }
-        assertTrue(times.zipWithNext { a, b -> b - a }.max() <= 8_000L, "$times")
+        // The late questions are all out within half a minute, and the newer text's wait is as short as ever then.
+        val lastLate = asked.last { question(it.second) in old }.first
+        assertTrue(lastLate - start <= 30_000L, "the last after ${lastLate - start} ms")
+        assertTrue(times.filter { it <= lastLate + 8_000L }.zipWithNext { a, b -> b - a }.max() <= 5_000L, "$times")
+        // Over the four minutes it is no worse than without old texts, whichever turn its own copy takes after a minute.
+        fun longest(t: List<Long>) = t.zipWithNext { a, b -> b - a }.max()
+        val alone = (0L..9_000L step 1_000L).maxOf { offset ->
+            val q = Paced()
+            q.runUntil(q.h.now + offset)
+            assertTrue(q.h.session.submit(V1DirectAction.Send(binding, "new"))); q.answer()
+            val sentAt = q.h.now
+            q.runUntil(sentAt + 4 * 60_000L)
+            longest(listOf(sentAt) + q.asked.filter { it.second is CompanionDirectCommand.PollDelivery }.map { it.first })
+        }
+        assertTrue(longest(times) <= alone + 200L, "${longest(times)} ms, alone $alone ms; last late question after ${lastLate - start} ms")
         // Then every five minutes.
         val later = p.asked.size
         p.runUntil(start + 9 * 60_000L)
