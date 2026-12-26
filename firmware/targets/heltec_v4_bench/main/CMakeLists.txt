@@ -104,6 +104,7 @@ if(OPENTRAIL_RADIO_RUNTIME AND OPENTRAIL_GROUPS_NEARBY)
         "${OPENTRAIL_COMPONENT_ROOT}/companion/src/group_nearby.cpp"
         "${OPENTRAIL_COMPONENT_ROOT}/companion/src/group_nearby_crypto.cpp"
         "${OPENTRAIL_COMPONENT_ROOT}/companion/src/group_nearby_board.cpp"
+        "${OPENTRAIL_COMPONENT_ROOT}/companion/src/group_nearby_removed.cpp"
         "${OPENTRAIL_COMPONENT_ROOT}/companion/src/companion_group_nearby_configuration.cpp")
 endif()
 # F12 B12 power-cut hold: a Link Test bench image only (the top-level CMakeLists

@@ -199,8 +199,14 @@ Code OwnerGroupPort::remove(std::uint64_t group, const MemberKey& member) {
     if (!links_.local(local)) return Code::unavailable;
     if (member == local) return Code::refused;
     // The admin's side of a member's Leave (D-337), without the member asking.
-    if (owner_.messaging_remove_member(group, member)) return Code::ok;
     using Step = companion::ConfigurationGroupOwner::RemoveStep;
+    if (owner_.messaging_remove_member(group, member)) {
+#if OPENTRAIL_GROUPS_NEARBY
+        // Not for someone already off the roster: they may have left themselves.
+        if (owner_.last_remove_step() == Step::removed) links_.removed_by_admin(group, member);
+#endif
+        return Code::ok;
+    }
     switch (owner_.last_remove_step()) {
     case Step::no_signer:
     case Step::not_signed: return Code::unavailable;

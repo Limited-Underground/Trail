@@ -6,6 +6,7 @@
 // is companion::discovery::GroupNearbyBoard; this file gives it the board:
 // identity, random numbers, group owner, blocked list, storage. App task only.
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 
@@ -34,5 +35,8 @@ bool group_nearby_next_frame(std::uint64_t now_ms, std::uint8_t (&out)[kGroupNea
 bool group_nearby_launch_allowed();
 // A roster on this board changed (joined, left, ended, forgotten).
 void group_nearby_groups_changed();
+// This board's admin removed that member (never for a member's own Leave), so
+// a later request from it can say so (D-400).
+void group_nearby_removed_by_admin(std::uint64_t group, const std::array<std::uint8_t, 32>& member);
 
 }  // namespace opentrail::target::heltec_v4_bench

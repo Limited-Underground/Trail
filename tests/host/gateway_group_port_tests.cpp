@@ -152,6 +152,10 @@ struct Links final : MemberLinks {
     std::optional<Signal> signal(const MemberKey& m) override {
         return m[0] == 50 ? std::optional<Signal>(Signal{-90, 12, 4}) : std::nullopt;
     }
+#if OPENTRAIL_GROUPS_NEARBY
+    void removed_by_admin(std::uint64_t group, const MemberKey& m) override { removed.push_back({group, m}); }
+#endif
+    std::vector<std::pair<std::uint64_t, MemberKey>> removed;
 };
 
 struct Bench {
@@ -272,6 +276,17 @@ void remove_member() {
     CHECK(b.port.remove(g, {1, 2, 3}) == Code::refused && b.port.remove(999, bo) == Code::not_found);
     b.rosters.fail = true;
     CHECK(b.port.remove(g, bo) == Code::uncertain);
+#if OPENTRAIL_GROUPS_NEARBY
+    // D-400: told once, for the removal that was stored. Not for the repeat,
+    // the refusals or the failure; and not for a member's own Leave.
+    CHECK(b.links.removed.size() == 1 && b.links.removed[0].first == g && b.links.removed[0].second == ana);
+    b.rosters.fail = false;
+    Bench c;
+    const auto h = c.create();
+    const auto cy = c.join(h, 52);
+    CHECK(c.owner.messaging_remove_member(h, cy) && c.links.removed.empty());
+    CHECK(c.port.remove(h, cy) == Code::ok && c.links.removed.empty());
+#endif
 }
 
 // A member the gateway has no connection with and has not heard is removed all

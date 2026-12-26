@@ -51,9 +51,9 @@ std::array<GroupId, kNearbyGroups> decode(const DiscoverableRecord& record) {
 GroupNearbyBoard::GroupNearbyBoard(security::SecureRandomSource& random, const IdentityKey& identity,
                                    NearbyPolicy& policy, const identity::roster::RosterCrypto& crypto,
                                    GroupNearbyPorts& ports, GroupNearbyTiming timing)
-    : random_(random), identity_(identity), policy_(policy), crypto_(crypto), ports_(ports), timing_(timing),
-      responder_(random, identity, policy), desk_(random, responder_, policy, *this), prober_(random),
-      search_(prober_), asker_(random, identity, policy, crypto) {}
+    : random_(random), identity_(identity), removed_(ports), policy_(policy, removed_), crypto_(crypto), ports_(ports),
+      timing_(timing), responder_(random, identity, policy_), desk_(random, responder_, policy_, *this),
+      prober_(random), search_(prober_), asker_(random, identity, policy_, crypto) {}
 
 GroupNearbyBoard::~GroupNearbyBoard() = default;
 
@@ -146,6 +146,18 @@ void GroupNearbyBoard::refresh() {
     }
     // If this fails, the next start checks the group again.
     if (gone) (void)save(choices_);
+    // Who was removed from a group is kept as long as the group.
+    for (std::size_t place = 0; place < kRemovedGroups; ++place) {
+        const auto id = removed_.group_at(place);
+        if (id == 0) continue;
+        GroupNearbyPorts::Group group{};
+        const auto state = ports_.group(id, group);
+        if (state == State::not_ours) removed_.forget_group(id);
+        if (state == State::unavailable) {
+            refresh_ = true;
+            refresh_at_ms_ = latest_ms_ + timing_.retry_ms;
+        }
+    }
 }
 
 // ---- the phone's session ----
@@ -183,7 +195,13 @@ void GroupNearbyBoard::observe_phone(const DeviceNameAuthority& phone) {
 void GroupNearbyBoard::service(const DeviceNameAuthority& phone) {
     (void)seen(phone.now_ms);
     observe_phone(phone);
+    // The lists read just now: their groups are checked at once.
+    if (!removed_read_ && removed_.service(latest_ms_)) {
+        removed_read_ = true;
+        groups_changed();
+    }
     refresh();
+    if (removed_read_) (void)removed_.service(latest_ms_);
     if (const auto group = ports_.admin_join(); group != 0) desk_.join_started(group);
     if (latest_ms_ >= blocked_at_ms_) {
         blocked_at_ms_ = latest_ms_ + timing_.blocked_check_ms;

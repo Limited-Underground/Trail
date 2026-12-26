@@ -317,6 +317,7 @@ def admitted_target_sources(cmake: str) -> list[str]:
             {"board_group_nearby_runtime.cpp", "${OPENTRAIL_COMPONENT_ROOT}/companion/src/group_nearby.cpp",
              "${OPENTRAIL_COMPONENT_ROOT}/companion/src/group_nearby_crypto.cpp",
              "${OPENTRAIL_COMPONENT_ROOT}/companion/src/group_nearby_board.cpp",
+             "${OPENTRAIL_COMPONENT_ROOT}/companion/src/group_nearby_removed.cpp",
              "${OPENTRAIL_COMPONENT_ROOT}/companion/src/companion_group_nearby_configuration.cpp"} and
             "list(APPEND OPENTRAIL_LORA_SOURCES" in ordinary[nearby_start:nearby_end],
             "the groups nearby sources must stay exact and behind their switch")
@@ -4343,7 +4344,7 @@ def test_groups_nearby_switch() -> None:
             "groups nearby needs the radio runtime and one define for the whole target")
     guard = re.compile(r"#\s*(if|ifdef|ifndef|else|elif|endif)\b(.*)")
     for name in ("app_main.cpp", "board_group_join_runtime.cpp", "companion_group_runtime.cpp",
-                 "companion_nimble_gatt.cpp", "board_device_features.hpp"):
+                 "companion_nimble_gatt.cpp", "board_device_features.hpp", "gateway_link_runtime.cpp"):
         stack: list[bool] = []
         for line in (TARGET / "main" / name).read_text(encoding="utf-8").splitlines():
             directive = guard.match(line.strip())
@@ -4371,12 +4372,18 @@ def test_groups_nearby_switch() -> None:
             ended.count("group->revoke_qr_join_invite(d)") == 2 and "group->join_ended(*last_opened_)" in ended and
             "parts_->recovery->pending()" in join,
             "an ended join uses up its approval")
+    # D-400: only the server admin's removal is remembered, never a Leave.
+    port = (TARGET.parents[1] / "components/gateway/src/gateway_group_port.cpp").read_text(encoding="utf-8")
+    messages = (TARGET / "main/board_group_messages_runtime.cpp").read_text(encoding="utf-8")
+    require("if (owner_.last_remove_step() == Step::removed) links_.removed_by_admin(group, member);" in port and
+            "removed_by_admin" not in messages, "a member's own Leave is not a removal by the admin")
     # Factory reset erases the kept choice in every build, also one that no
     # longer has the feature.
     reset = (TARGET / "main/heltec_v4_factory_reset_storage.cpp").read_text(encoding="utf-8")
     storage = (TARGET / "main/group_nearby_storage.hpp").read_text(encoding="utf-8")
     require("kGroupNearbyNvsNamespace" in reset and "OPENTRAIL_GROUPS_NEARBY" not in reset and
-            'kGroupNearbyNvsNamespace[] = "ot_grpnear_v1"' in storage,
+            'kGroupNearbyNvsNamespace[] = "ot_grpnear_v1"' in storage and
+            "ot_state" not in (TARGET / "main/board_group_nearby_runtime.cpp").read_text(encoding="utf-8"),
             "factory reset must erase the discoverable choice in every build")
 
 

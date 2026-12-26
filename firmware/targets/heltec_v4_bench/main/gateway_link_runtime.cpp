@@ -8,6 +8,9 @@
 #include <new>
 
 #include "board_group_messages_runtime.hpp"
+#if OPENTRAIL_GROUPS_NEARBY
+#include "board_group_nearby_runtime.hpp"
+#endif
 #include "companion_group_runtime.hpp"
 #include "companion_nimble_runtime.hpp"
 #include "esp_event.h"
@@ -426,6 +429,11 @@ public:
     std::optional<gw::Signal> signal(const gw::MemberKey& member) override {
         return g_commands->signals.find(member, now);
     }
+#if OPENTRAIL_GROUPS_NEARBY
+    void removed_by_admin(std::uint64_t group, const gw::MemberKey& member) override {
+        group_nearby_removed_by_admin(group, member);
+    }
+#endif
 };
 BoardLinks g_links_view;
 

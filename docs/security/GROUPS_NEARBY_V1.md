@@ -149,7 +149,7 @@ An invite that came by radio enters through `ConfigurationGroupOwner::join_appro
 - A group's Discoverable is separate from the person's own. An admin can hide themselves and still run a group people can find, and the other way round. "Only my contacts can ask to chat" is about chats and does not affect joining.
 - There is no Mute on this card. A request carries a new token each time, so muting one hides nothing from someone who keeps asking. Turning Discoverable off is the tool that works, and the card points to it after the third request in 10 minutes.
 - A member still on the roster whose device lost the group can rejoin a full group by QR, as today. A full group does not answer searches, so this route is not for that case.
-- **Removed members.** The board keeps the keys of the last 8 people removed from each group. Their request still shows, marked "You removed this device before", and the admin decides. The D-271 design refused them on every route. That suited PIN joins, where nobody looks; here it would only stop an admin from undoing a mistake (D-400).
+- **Removed members.** The board keeps the keys of the last 8 devices its admin removed from each group, never of someone who left. Their request still shows, marked "You removed this device before", and the admin decides. The D-271 design refused them on every route. That suited PIN joins, where nobody looks; here it would only stop an admin from undoing a mistake (D-400).
 
 ## Security review
 
@@ -254,7 +254,7 @@ A tracker's first group could otherwise be a stranger's who approved faster. The
 
 ## Storage and memory
 
-- **Flash:** only which groups are Discoverable: one 44-byte record (up to four group IDs and a checksum) in its own namespace `ot_grpnear_v1`, key `record_v1`, in the default NVS partition. That is 5 NVS entries with the namespace's own. A change needs 4 more for a moment. **That partition is small:** about 120 entries were free on a bench board on 2026-12-16, and a full contact list can take about 108 of them ([OT-0582](../progress/2026-12-21-OT-0582.md)). So this fits with about 3 to spare, and the bench has to read the free count again. If there is no room, the setting is not changed and the phone is told so. The group and message records in `ot_state` are not touched, so their budget does not change. It is written only when an admin changes the setting, or when a group in it has ended.
+- **Flash:** only which groups are Discoverable: one 44-byte record (up to four group IDs and a checksum) in its own namespace `ot_grpnear_v1`, key `record_v1`, in the default NVS partition. That is 5 NVS entries with the namespace's own. A change needs 4 more for a moment. **That partition is small:** about 120 entries were free on a bench board on 2026-12-16, and a full contact list can take about 108 of them ([OT-0582](../progress/2026-12-21-OT-0582.md)). The record of ended groups (I-499) now takes 5 more there. So with a full contact list and an ended group, this setting may find no room; the bench has to read the free count again. If there is no room, the setting is not changed and the phone is told so. The group and message records in `ot_state` are not touched, so their budget does not change. It is written only when an admin changes the setting, or when a group in it has ended.
 
   | When | What happens to it |
   |---|---|
@@ -264,7 +264,12 @@ A tracker's first group could otherwise be a stranger's who approved faster. The
   | End Group, Forget Group, leaving | The group is taken out of the record. |
   | A record that cannot be read | Damaged or unknown content counts as nothing discoverable. A read error is tried again, and until then no group is shown. If a write fails, the phone is told, and sending the setting again writes it again. |
 
-- **Removed devices:** not kept yet. No phone command removes a member today, so "You removed this device before" never shows. The list comes with the step that gives the admin such a removal.
+- **Removed devices** (OT-0677): one record per group in the same namespace, keys `removed_0` to `removed_3`: the group ID, the public keys of the last 8 devices the admin removed, and a checksum. 52 bytes for one device, 276 for eight.
+  - **What counts.** Only a removal by the admin that changed the roster. Today that is the gateway's `group.remove`; no phone command removes a member. A member's own Leave, a repeated or refused removal and one that could not be stored are not recorded. A device let in again stays on the list until 8 others follow it.
+  - **When it goes.** With the group (End Group, Forget Group), also when that happened in a build without the feature: the next start with it checks every group on the list. Factory reset erases the namespace, as above. A damaged record counts as no list.
+  - **A power cut** between the new roster and this record, or while a write waits to be tried again, loses that mark. The member is still removed, and still gets in only by Approve; the card just does not say so.
+  - **Not in `ot_state`,** where the groups are. A build that finds a namespace it does not know there refuses the whole partition, so going back to an older version would lose access to the groups and chats.
+  - **Room.** 4 NVS entries for one device in a group, 11 for eight, so 44 at most. It writes only while 40 entries stay free after the new copy. Otherwise the list works from memory, is lost at a restart, and is tried again every minute. **Limit:** a board with a long contact list and full removed lists may have no room left for more contacts, because a full contact list alone can need about 108. Only a gateway's admin board writes these lists today. The bench has to read the free count there.
 - **RAM:** requests, group tokens, keys and codes are only in RAM: about 10 KB in one block, measured on a PC build. Every image with the feature keeps it in PSRAM; without free PSRAM the feature stays off. An image without the feature uses none of it.
 - **While the board's identity or storage cannot be read** (a chat pairing holds the identity for a moment), searches get no answer. Waiting requests and an approval on its way stay.
 
@@ -284,7 +289,7 @@ From the second review, checked against the code of 2026-12-23.
 
 - **Names are kept only in memory**, for the last 4 approvals. If the admin's board restarts in the short time between the end of the join and the new roster, the device joins as "Member 2" (or the next number), as with QR.
 - **A restart of the joiner's board** between the approval and the join uses the invite up. The admin's board then answers `busy` until that invite ends, up to 3 minutes. The card has to say so.
-- **"You removed this device before"** is for removals by the admin only. A member's own Leave must not be recorded as one.
+- **"You removed this device before"** is for removals by the admin only (OT-0677). A phone command that removes a member, when there is one, has to report it to the same list. A member's own Leave must not.
 
 **App**
 
