@@ -984,7 +984,6 @@ void invite_signature_checked_once() {
     CHECK(whole.joiner_side.open(whole.invite, whole.joiner_timing, 1));
     whole.run();
     CHECK(whole.admin_side.phase() == Phase::committed && whole.joiner_side.phase() == Phase::committed);
-    std::cout << "signature checks in one join on both boards: " << crypto.verifies - before << '\n';
     CHECK(crypto.verifies - before <= 40);
 }
 
@@ -1005,8 +1004,6 @@ void noise_three_goes_again_only_when_needed() {
         bad.run();
         CHECK(bad.admin_side.phase() == Phase::committed && bad.joiner_side.phase() == Phase::committed);
         const auto copies = bad.seen[{Side::joiner, 103}];
-        std::cout << "Noise 3 lost " << lost << " times: " << copies << " copies, joined after "
-                  << bad.clock - started << " ms\n";
         CHECK(copies > lost && copies <= lost + 2);
         CHECK(bad.clock - started < 4000u * lost + 2000u);
     }
