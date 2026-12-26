@@ -54,8 +54,8 @@ struct RadioPins {
 // Heltec V4.2 and V4.3 (both schematics, PINMAP.md).
 inline constexpr RadioPins kHeltecRadioPins{9, 11, 10, 8, 14, 12, 13};
 // ThinkNode G3. Sources and what is still unproven: THINKNODE_G3_TARGET.md
-// ("Pin map"). SPI, reset and BUSY answered the September 2026 SPI probes;
-// DIO1 15 is from two community reports and the stock boot log only.
+// ("Pin map"). SPI, reset and BUSY answered the September 2026 SPI probes; all
+// seven are in the factory firmware's own pin table.
 inline constexpr RadioPins kG3RadioPins{42, 41, 40, 39, 15, 21, 47};
 // G3: LR1262 pad 16 VDD_SW (RF switch supply, high = on), GPIO45 by the same
 // reports; pad 15 TX/RX_EN driven from DIO2 (RadioLib's default). GPIO45 is
@@ -64,6 +64,13 @@ inline constexpr int kG3RfSwitchSupplyGpio = 45;
 
 [[nodiscard]] constexpr const RadioPins& radio_pins(HeltecBoard board) {
     return board == HeltecBoard::thinknode_g3 ? kG3RadioPins : kHeltecRadioPins;
+}
+
+// The voltage the radio puts on DIO3 for its crystal oscillator (TCXO). Heltec
+// V4.2 and V4.3: 1.8 V, as in the OT-234 driver. G3: 3.0 V, the setting in its
+// factory firmware (OT-0694).
+[[nodiscard]] constexpr float tcxo_voltage(HeltecBoard board) {
+    return board == HeltecBoard::thinknode_g3 ? 3.0F : 1.8F;
 }
 
 // The `ot_state` partition (pairing, groups, counters). The G3 has 8 MB of

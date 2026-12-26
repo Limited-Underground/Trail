@@ -134,10 +134,11 @@ if(OPENTRAIL_GATEWAY)
 endif()
 # D-396: the G3 board check reads the PSRAM size; the app's statics go to PSRAM.
 # OT-0665: its region comes from the settings file.
+# OT-0693: a serial line restarts it into download mode.
 set(OPENTRAIL_BOARD_LDFRAGMENTS)
 if(OPENTRAIL_BOARD STREQUAL "thinknode_g3")
     list(APPEND OPENTRAIL_GATEWAY_REQUIRES esp_psram)
-    list(APPEND OPENTRAIL_GATEWAY_SOURCES "first_region.cpp")
+    list(APPEND OPENTRAIL_GATEWAY_SOURCES "first_region.cpp" "serial_download_mode.cpp")
     list(APPEND OPENTRAIL_BOARD_LDFRAGMENTS "thinknode_g3_extram.lf")
 endif()
 

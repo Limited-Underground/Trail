@@ -102,7 +102,8 @@ void test_active_bench_profile() {
     EXPECT(config.frequency_mhz == 925.1F && config.bandwidth_khz == 500.0F);
     EXPECT(config.sf == 7 && config.cr == 5 && config.sync_word == 0x12);
     EXPECT(config.power_dbm == (kV43 ? -5 : 2) && config.preamble == 8);
-    EXPECT(config.tcxo_voltage == 1.8F && !config.use_regulator_ldo);
+    EXPECT(config.tcxo_voltage == (kBuiltBoard == HeltecBoard::thinknode_g3 ? 3.0F : 1.8F) &&
+           !config.use_regulator_ldo);
     EXPECT(mock::count("header") == 1 && mock::crc_bytes == 2 && !mock::ldro_enabled);
 
     // A legacy board and the configured receiver have disjoint nominal passbands.
@@ -500,7 +501,7 @@ void test_g3_pins_and_switch() {
     EXPECT((mock::module_pins == std::array<std::uint32_t, 4>{39, 15, 21, 47}));
     EXPECT(mock::count("table") == 1 && mock::table_first_pin == 45);
     EXPECT((mock::table_first_levels == std::array<int, 3>{0, 1, 1}));
-    EXPECT(mock::begin_settings.tcxo_voltage == 1.8F);  // the September TCXO probe setting
+    EXPECT(mock::begin_settings.tcxo_voltage == 3.0F);  // the factory firmware's setting (OT-0694)
     for (const auto& w : mock::gpio_writes) EXPECT(w.pin == 45);
     d.stop();
     EXPECT(mock::gpio[45] == 0);

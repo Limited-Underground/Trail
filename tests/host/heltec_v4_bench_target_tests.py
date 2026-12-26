@@ -341,10 +341,11 @@ def admitted_target_sources(cmake: str) -> list[str]:
             ordinary.count("${OPENTRAIL_GATEWAY_SOURCES}") == 1,
             "the gateway link sources must stay exact and gateway build only")
     ordinary = ordinary[:gateway_start] + ordinary[gateway_end:]
-    # OT-0665: the G3 alone adds the region from its settings file.
+    # OT-0665, OT-0693: the G3 alone adds the region from its settings file and
+    # the serial command into download mode.
     g3_start = ordinary.index('if(OPENTRAIL_BOARD STREQUAL "thinknode_g3")')
     g3_end = ordinary.index("endif()", g3_start) + len("endif()")
-    require(re.findall(pattern, ordinary[g3_start:g3_end]) == ["first_region.cpp"],
+    require(re.findall(pattern, ordinary[g3_start:g3_end]) == ["first_region.cpp", "serial_download_mode.cpp"],
             "the G3 sources must stay exact and G3 only")
     ordinary = ordinary[:g3_start] + ordinary[g3_end:]
     # A11 step 4: the virtual-eFuse rehearsal adds exactly the software HMAC.
@@ -564,6 +565,8 @@ def test_contract() -> None:
         "main/first_enrollment_identity.hpp",
         "main/first_region.cpp",
         "main/first_region.hpp",
+        "main/serial_download_mode.cpp",
+        "main/serial_download_mode.hpp",
         "main/thinknode_g3_extram.lf",
         "partitions.thinknode-g3.csv",
         "sdkconfig.thinknode-g3.defaults",
@@ -4561,6 +4564,47 @@ def test_region_from_the_settings_file() -> None:
             "a stored region is never replaced, and only the phone's record is written")
 
 
+def test_serial_download_mode_is_g3_and_serial_only() -> None:
+    # OT-0693: the G3's USB lines do not reset it, so one exact serial line
+    # restarts it into download mode. No other board has it, and nothing that
+    # arrives over the gateway link, the radio or Bluetooth can reach it.
+    main = TARGET / "main"
+    text = lambda path: path.read_text(encoding="utf-8").replace("\r\n", "\n")
+    application, source = text(SOURCE), text(main / "serial_download_mode.cpp")
+    sources = [path for folder in (main, ROOT / "firmware/components") for path in folder.rglob("*.[ch]pp")]
+    using = lambda word: sorted(path.name for path in sources if word in text(path))
+    own = ["serial_download_mode.cpp", "serial_download_mode.hpp"]
+    require(using("start_serial_download_mode") == ["app_main.cpp", *own] and
+            using("FORCE_DOWNLOAD_BOOT") == own[:1] and using("SerialDownloadCommand") == own and
+            using("kSerialDownloadCommand") == own[1:] and using("RESTART INTO DOWNLOAD MODE") == own[1:],
+            "one caller, and the line and the register bit in one place each")
+    require('extern "C" void app_main() {\n#if OPENTRAIL_BOARD_THINKNODE_G3\n' in application and
+            application.count("start_serial_download_mode()") == 1 and
+            application.index("start_serial_download_mode();\n#endif\n") <
+            application.index("apply_board_radio_hold();"),
+            "G3 only, and before everything else in app_main")
+    require("#if !OPENTRAIL_BOARD_THINKNODE_G3\n#error" in source and
+            source.count("uart_read_bytes(kConsole,") == 1 and "CONFIG_ESP_CONSOLE_UART_NUM" in source and
+            not re.search(r"gateway|nimble|lora\.|socket|esp_wifi", source), "it reads the console UART only")
+    restart = source[source.index("void restart_into_download_mode()"):source.index("void reader_task(")]
+    order = ["g_requested = true;", "esp_rom_printf(", "REG_SET_BIT(RTC_CNTL_OPTION1_REG, RTC_CNTL_FORCE_DOWNLOAD_BOOT);",
+             "esp_restart();"]
+    require([restart.index(item) for item in order] == sorted(restart.index(item) for item in order) and
+            "ESP_LOG" not in restart and source.count("REG_SET_BIT(") == 1,
+            "it says so without the log's lock, sets the bit, then restarts")
+    start = source[source.index("void start_serial_download_mode() {"):]
+    order = ["REG_CLR_BIT(RTC_CNTL_OPTION1_REG, RTC_CNTL_FORCE_DOWNLOAD_BOOT);", "ESP_EFUSE_DIS_FORCE_DOWNLOAD",
+             "ESP_EFUSE_DIS_DOWNLOAD_MODE", "esp_register_shutdown_handler(&before_restart)", "uart_driver_install(",
+             "xTaskCreate(", "started_after_trouble()", "vTaskDelay("]
+    require([start.index(item) for item in order] == sorted(start.index(item) for item in order),
+            "every start clears the bit, listens, and only then waits after a crash")
+    # GPIO45 also selects the flash voltage at reset: low before download mode.
+    require("if (g_requested) (void)gpio_set_level(static_cast<gpio_num_t>(kG3RfSwitchSupplyGpio), 0);" in source,
+            "the RF switch supply goes low")
+    g3 = text(TARGET / "sdkconfig.thinknode-g3.defaults")
+    require("CONFIG_ESP_CONSOLE_UART_DEFAULT=y" in g3, "the G3 console is UART0, behind the CH340")
+
+
 def test_first_identity_for_the_owners_phone() -> None:
     # I-515: a board with a screen makes its identity when its owner's phone
     # asks about groups, never in a read that background work also uses.
@@ -4823,6 +4867,7 @@ def main() -> int:
              test_efuse_rehearsal_build,
              test_no_pairing_window_without_a_screen, test_first_identity_only_without_a_screen,
              test_region_from_the_settings_file,
+             test_serial_download_mode_is_g3_and_serial_only,
              test_first_identity_for_the_owners_phone)
     for test in tests:
         test()

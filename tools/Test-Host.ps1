@@ -513,6 +513,12 @@ $builds = @(
         )
     },
     @{
+        Name = 'ThinkNode G3 serial download command'
+        Output = Join-Path $buildDirectory 'serial_download_mode_tests.exe'
+        Arguments = @('-I', (Join-Path $projectRoot 'firmware\targets\heltec_v4_bench\main'))
+        Sources = @((Join-Path $projectRoot 'tests\host\serial_download_mode_tests.cpp'))
+    },
+    @{
         Name = 'target name storage with deterministic NVS seam'
         Output = Join-Path $buildDirectory 'companion_name_storage_tests.exe'
         Arguments = @(
