@@ -1566,6 +1566,9 @@ struct GroupRoom {
                 longest_wait_ms = std::max(longest_wait_ms, now - last_room);
                 last_room = now;
             }
+            // Just approved: the pairing has the radio to itself again.
+            if (from_a && a.consent_at_ms != 0 && now >= a.consent_at_ms + 1500 && now < a.consent_at_ms + 8000)
+                EXPECT(!room);
             if (!groups || !room || s.on_air || now < s.next_group) return;
             s.n = 0;  // not a pairing frame
             launch(163);
