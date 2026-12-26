@@ -69,6 +69,7 @@ new one.
 | L-43 | - | Log free internal and DMA memory in every heartbeat; soak a chat for 15 minutes before a feature bench | I-347 |
 | L-44 | - | Save a board's whole app region with `--no-stub`; never assume which image a board holds | 2026-12-17 bench of main 22f89dec |
 | L-45 | - | Never write an old storage copy back onto a board that still has its groups | D-366, I-316 |
+| L-46 | - | Test storage code once per board, and each flow once without a display | I-547, I-552 |
 
 ## L-01: Freeze the board identity first
 
@@ -435,3 +436,13 @@ Before writing a bench image, the flash script checks that the board holds the i
 QR group pair keys are kept across restarts, together with their send-counter leases in `ot_state`. Writing an older `ot_state` copy back (esptool `write-flash 0xf00000` from a backup) brings back older send counters under the same keys, so the board reuses counters: nonce reuse. Board pairing, direct chats and introduced pairs rekey at every restart, so they are not affected.
 
 The prevention: flash with state kept (app region only) as the bench script does. Restore a saved `ot_state` only after clearing the board's groups on both sides, or erase it instead. A restore marker that makes the board jump its counters forward is planned after V1 (D-366); production mode closes it for released boards (A11).
+
+## L-46: Test storage code once per board, and each flow once without a display (ThinkNode G3, I-547, I-552)
+
+- device: ELECROW ThinkNode G3 (ESP32-S3, 8 MB flash, no display)
+- date: 2026-12-26
+- source: I-547, I-552; OT-0695, OT-0699
+
+The ThinkNode G3 reuses the Heltec V4 firmware with its own partition table and without a display. Its first start stopped because the factory-reset storage still had the Heltec address of `ot_state`; the host tests had run that storage as a Heltec build only. Once it started, the first group join stopped without an error, because a review page waited for a display the board does not have; the host tests of the join always had one.
+
+The prevention, for a board that differs from the one the code was written for: run the storage code in the host tests once per board, against that board's own partition table. List what the new board lacks (display, button use, GNSS, battery input, a phone) and run each user flow once in the host tests without it, from start to end. Something that waits for a missing part must say so in the log.
