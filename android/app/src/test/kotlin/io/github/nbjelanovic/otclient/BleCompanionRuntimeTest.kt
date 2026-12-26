@@ -4060,6 +4060,9 @@ class BleCompanionRuntimeTest {
         // I-212: the group shares location, so every second poll also reads the members' positions.
         assertEquals(13, f.last().payload[5].toInt())
         f.respond(0x8f, byteArrayOf(0x4f, 0x54, 0x47, 0x43, 1, 13, 5, 0))
+        // I-551: and whether the group is still as shown.
+        assertContentEquals(wire.readRequest(0), f.last().payload)
+        f.respond(0x8f, wire.rosterResult(0, 0))
         // Texts the board kept before the app reached it are shown but not notified.
         assertTrue(received.isEmpty())
         assertEquals(listOf("Hi"), owner.state.groupChat.messages.map { it.text })
@@ -4072,6 +4075,51 @@ class BleCompanionRuntimeTest {
         assertEquals(sends, f.gatt.commands.count { groupFrameCodec.decodeFrame(it, 5)?.payload?.getOrNull(5) == 10.toByte() })
         assertTrue(owner.state.groupChat.notice.orEmpty().contains("didn't confirm"))
         assertTrue(owner.state.groupChat.messages.none { !it.incoming })
+        owner.close()
+    }
+
+    @Test
+    fun aGroupThatEndsOnTheBoardShowsAsEndedWithinSecondsAndNothingIsTapped() {
+        // I-551 (2026-12-26 bench): the board knew; the open page showed the group as live until Refresh.
+        val wire = GroupRosterResponseFixture
+        val f = ConfigurationFixture(profile = 5, withSessionOwner = true, groupChat = {})
+        f.name(); f.clock()
+        val owner = assertNotNull(f.owner)
+        val old = wire.rosterBytes()
+        val ended = wire.endedRoster()
+        var over = false
+        var rosterReads = 0
+        var served: UInt? = null
+        fun runFor(millis: Long) = repeat((millis / 250).toInt()) {
+            f.scheduler.advanceBy(250)
+            val frame = f.last()
+            if (frame.kind != CompanionGroupConfigurationCodec.REQUEST_KIND || served == frame.exchangeId) return@repeat
+            served = frame.exchangeId
+            val payload = frame.payload
+            f.respond(0x8f, when (val op = payload[5].toInt()) {
+                wire.DISCOVER -> wire.message(wire.DISCOVER)
+                wire.READ_ROSTER -> {
+                    rosterReads++
+                    val offset = (payload[10].toInt() and 0xff) or (payload[11].toInt() and 0xff shl 8)
+                    when {
+                        payload[8].toInt() != 0 -> wire.message(wire.READ_ROSTER, wire.MISSING)
+                        over -> wire.rosterResult(0, offset, state = wire.ENDED, bytes = ended, scope = wire.scopeFor(ended))
+                        else -> wire.rosterResult(0, offset, bytes = old)
+                    }
+                }
+                else -> wire.message(op, wire.MISSING)
+            })
+        }
+        runFor(20_000)
+        assertTrue(owner.state.groupRoster.groups.single().active)
+        // A group that stays as it is costs one short question every 10 seconds.
+        rosterReads = 0
+        runFor(60_000)
+        assertTrue(rosterReads in 5..7, "$rosterReads")
+        over = true
+        runFor(15_000)
+        assertTrue(owner.state.groupRoster.groups.single().ended)
+        assertFalse(owner.state.groupRoster.busy)
         owner.close()
     }
 
@@ -4134,7 +4182,8 @@ class BleCompanionRuntimeTest {
             if (f.gatt.commands.size > answered) {
                 val asked = checkNotNull(op(f.gatt.commands.last()))
                 answered = f.gatt.commands.size
-                f.respond(0x8f, byteArrayOf(0x4f, 0x54, 0x47, 0x43, 1, asked.toByte(), 5, 0))
+                f.respond(0x8f, if (asked == wire.READ_ROSTER) wire.rosterAnswer(f.last().payload)
+                    else byteArrayOf(0x4f, 0x54, 0x47, 0x43, 1, asked.toByte(), 5, 0))
             }
             if (op(f.gatt.commands.last()) != 18) f.scheduler.advanceBy(GROUP_CHAT_POLL_MILLIS)
         }
@@ -4151,7 +4200,8 @@ class BleCompanionRuntimeTest {
             if (f.gatt.commands.size > answered) {
                 val asked = checkNotNull(op(f.gatt.commands.last()))
                 answered = f.gatt.commands.size
-                f.respond(0x8f, byteArrayOf(0x4f, 0x54, 0x47, 0x43, 1, asked.toByte(), 5, 0))
+                f.respond(0x8f, if (asked == wire.READ_ROSTER) wire.rosterAnswer(f.last().payload)
+                    else byteArrayOf(0x4f, 0x54, 0x47, 0x43, 1, asked.toByte(), 5, 0))
             }
             f.scheduler.advanceBy(GROUP_CHAT_POLL_MILLIS)
         }
@@ -4193,7 +4243,8 @@ class BleCompanionRuntimeTest {
                 served = frame.exchangeId
                 when (frame.kind) {
                     CompanionGroupConfigurationCodec.REQUEST_KIND ->
-                        f.respond(0x8f, byteArrayOf(0x4f, 0x54, 0x47, 0x43, 1, frame.payload[5], 5, 0))
+                        f.respond(0x8f, if (frame.payload[5].toInt() == wire.READ_ROSTER) wire.rosterAnswer(frame.payload)
+                            else byteArrayOf(0x4f, 0x54, 0x47, 0x43, 1, frame.payload[5], 5, 0))
                     CompanionLocationCodec.REQUEST_KIND -> {
                         locationFrames += frame.payload
                         val reply = java.nio.ByteBuffer.allocate(28).put(2).put(frame.payload[1]).put(1)
@@ -4270,7 +4321,8 @@ class BleCompanionRuntimeTest {
                 served = frame.exchangeId
                 when (frame.kind) {
                     CompanionGroupConfigurationCodec.REQUEST_KIND ->
-                        f.respond(0x8f, byteArrayOf(0x4f, 0x54, 0x47, 0x43, 1, frame.payload[5], 5, 0))
+                        f.respond(0x8f, if (frame.payload[5].toInt() == wire.READ_ROSTER) wire.rosterAnswer(frame.payload)
+                            else byteArrayOf(0x4f, 0x54, 0x47, 0x43, 1, frame.payload[5], 5, 0))
                     CompanionLocationCodec.REQUEST_KIND -> {
                         locationFrames += frame.payload
                         val reply = java.nio.ByteBuffer.allocate(28).put(2).put(frame.payload[1])
@@ -4406,6 +4458,7 @@ class BleCompanionRuntimeTest {
                 le(24, 12).putLong(wire.GROUP_ID.toLong()).putInt(number).put(1).put(0).put(1).put(0).array()
             }
             11, 13, 18 -> header(operation, 5)
+            wire.READ_ROSTER -> wire.rosterAnswer(payload)
             else -> error("unexpected group request $operation")
         }
         var served: Pair<Any, UInt>? = null

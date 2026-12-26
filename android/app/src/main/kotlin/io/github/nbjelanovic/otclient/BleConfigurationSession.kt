@@ -213,6 +213,12 @@ internal class BleConfigurationSession(
     fun submitBoardGroupAction(action: V1BoardGroupAction, laneFree: Boolean = true): Boolean =
         !closed && groups?.submit(action, laneFree = laneFree && !busy) == true
 
+    /** I-550: the groups wait to be read again, with the ones shown kept meanwhile. */
+    val groupRereadDue: Boolean get() = !closed && groups?.rereadDue == true
+    fun rereadGroups(): Boolean = !closed && !busy && groups?.reread() == true
+    /** I-551: asks whether the live groups are still as shown. */
+    fun checkGroups(): Boolean = !closed && !busy && groups?.check() == true
+
     /** I-202: a tapped group action waits for the lane; the runtime sends it as soon as the lane is free. */
     val groupActionWaiting: Boolean get() = !closed && groups?.actionWaiting == true
     fun sendWaitingGroupAction(): Boolean = !closed && !busy && groups?.sendWaiting() == true
