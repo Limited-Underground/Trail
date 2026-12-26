@@ -11,6 +11,7 @@ import io.github.nbjelanovic.otprotocol.CompanionDirectState
 import io.github.nbjelanovic.otprotocol.CompanionDirectStatus
 import io.github.nbjelanovic.otprotocol.CompanionDirectText
 import io.github.nbjelanovic.otprotocol.MeshTrailPublicName
+import io.github.nbjelanovic.otprotocol.MeshTrailReplyToken
 
 /** Where an invitation to talk outside a group stands (A6). The board owns consent; this only mirrors it. */
 sealed interface V1DirectInvite {
@@ -18,13 +19,15 @@ sealed interface V1DirectInvite {
     /**
      * [again] (D-295): a chat started again with a contact, run without asking the person. [expected]: the hex of
      * the contact's full key this phone asked (the one who starts); null on the side the device answered by itself
-     * (its device trusts the other one and keeps the pairing to exactly that key).
+     * (its device trusts the other one and keeps the pairing to exactly that key). [asked] (I-549): the person
+     * nearby this phone asked; the device reached must be the one behind that entry.
      */
     data class Waiting(
         val role: CompanionDirectRole,
         val code: Int,
         val again: Boolean = false,
         val expected: String? = null,
+        val asked: CompanionDirectResult.Heard? = null,
     ) : V1DirectInvite {
         override fun toString() = "Waiting(role=$role, again=$again, code=redacted)"
     }
@@ -481,10 +484,11 @@ class V1DirectConversations(
      * D-295: the device's start of a chat started again (people nearby), run without asking. [expected]: the
      * contact's key this phone asked, when it is the one who starts; the review must reach exactly that key.
      */
-    fun startAgain(role: CompanionDirectRole, code: Int, expected: ByteArray?): CompanionDirectCommand? {
+    fun startAgain(role: CompanionDirectRole, code: Int, expected: ByteArray?,
+        asked: CompanionDirectResult.Heard? = null): CompanionDirectCommand? {
         if (invite is V1DirectInvite.Waiting || invite is V1DirectInvite.Review || invite is V1DirectInvite.Finishing) return null
         if (code !in CompanionDirectConfigurationCodec.CODE_MIN..CompanionDirectConfigurationCodec.CODE_MAX) return null
-        invite = V1DirectInvite.Waiting(role, code, again = true, expected = expected?.let(::hex))
+        invite = V1DirectInvite.Waiting(role, code, again = true, expected = expected?.let(::hex), asked = asked)
         return CompanionDirectCommand.Begin(role, code, peopleNearby = true)
     }
 
@@ -927,7 +931,8 @@ class V1DirectConversations(
                 waiting == null -> null
                 // D-295: a chat started again is accepted without asking, only for the device asked (the board
                 // keeps the pairing to the trusted key on the side it answered by itself).
-                waiting.again && waiting.expected != null && hex(result.binding.peer) != waiting.expected -> {
+                waiting.again && (waiting.expected != null && hex(result.binding.peer) != waiting.expected ||
+                    waiting.asked?.let { !MeshTrailReplyToken.matches(result.binding.peer, it.probe, it.salt, it.token) } == true) -> {
                     invite = V1DirectInvite.Ended(V1DirectOutcome.NOT_CONNECTED)
                     CompanionDirectCommand.Decline
                 }

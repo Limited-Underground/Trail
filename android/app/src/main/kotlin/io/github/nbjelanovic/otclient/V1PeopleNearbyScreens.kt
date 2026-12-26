@@ -130,6 +130,11 @@ internal fun V1AddPersonScreen(
             !connected -> Text("Connect your device first. Chats go through your device.")
             state.available == false -> Text("Chats outside a group aren't available on your device.")
             else -> {
+                // I-549: two people often have this page open together, so a request shows here as on Messages.
+                state.requests.forEach { card ->
+                    V1ChatRequestCardView(card, state.busy) { c, answer -> onAction(V1DirectAction.AnswerRequest(c, answer)) }
+                }
+                state.generalNotice?.takeIf { it in V1ChatRequestText.NOTICES }?.let { Text(it) }
                 people.ask?.let { AskCard(it, state, onAction) }
                 val shown = picked
                 if (shown != null && people.ask == null) {

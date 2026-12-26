@@ -256,7 +256,7 @@ class BleConfigurationSessionTest {
         repeat(4) { index ->
             if (index == slot) {
                 val roster = wire.rosterBytes()
-                for (offset in roster.indices step 42) receive(wire.rosterResult(slot, offset, bytes = roster))
+                for (offset in if (kept) listOf(0) else roster.indices.step(42).toList()) receive(wire.rosterResult(slot, offset, bytes = roster))
             } else {
                 receive(wire.message(wire.READ_ROSTER, wire.MISSING))
             }

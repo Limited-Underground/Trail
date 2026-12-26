@@ -154,7 +154,9 @@ internal fun rememberV1SharedPeople(
     fun read() = V1SharingRules.people(state, contacts, prefs, connected, { chat ->
         runCatching { authority?.invoke(chat)?.takeIf { it.isCurrent() }?.board?.status() }.getOrNull()
     })
-    val latest by rememberUpdatedState(::read)
+    // I-548: a lambda, not ::read. References to a local function are equal whatever they captured, so the first one,
+    // with the chats as they were then, was kept.
+    val latest by rememberUpdatedState({ read() })
     var people by remember { mutableStateOf(read()) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle) {

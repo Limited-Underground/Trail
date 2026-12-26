@@ -90,7 +90,7 @@ class V1BoardGroupPanelUiTest {
         val state = mutableStateOf(V1BoardGroupState())
         val actions = mutableListOf<V1BoardGroupAction>()
         show(state, actions)
-        ui.runOnIdle { assertEquals(listOf(V1BoardGroupAction.Refresh), actions) }
+        ui.runOnIdle { assertEquals(listOf(V1BoardGroupAction.Reread), actions) }
         ui.onNodeWithText("Create group").assertDoesNotExist()
         ui.runOnIdle { state.value = V1BoardGroupState(supported = true, available = true, canCreate = true) }
         ui.onNodeWithText("You're not in a group yet. Join one or create one.").assertExists()
@@ -375,13 +375,13 @@ class V1BoardGroupPanelUiTest {
         ui.onNodeWithText("Leaving").assertExists()
         ui.runOnIdle { actions.clear() }
         ui.mainClock.advanceTimeBy(LEAVE_POLL_MS + 500)
-        ui.runOnIdle { assertTrue(V1BoardGroupAction.Refresh in actions) }
+        ui.runOnIdle { assertTrue(V1BoardGroupAction.Reread in actions) }
         // The administrator's device took this one off: the read shows the group as removed, and the reads stop.
         ui.runOnIdle { state.value = readState(sampleRoster(distrusted = true)); actions.clear() }
         ui.onNodeWithText("Removed from this device").assertExists()
         ui.onNodeWithText("Leaving").assertDoesNotExist()
         ui.mainClock.advanceTimeBy(3 * LEAVE_POLL_MS)
-        ui.runOnIdle { assertTrue(V1BoardGroupAction.Refresh !in actions) }
+        ui.runOnIdle { assertTrue(V1BoardGroupAction.Reread !in actions) }
         openGroup("Crew")
         ui.onNodeWithText("Clear").performScrollTo().assertExists()
         ui.onNodeWithContentDescription("Back to groups").performClick()
@@ -478,7 +478,7 @@ class V1BoardGroupPanelUiTest {
         openGroup("Crew")
         ui.onNodeWithText("Invitation to Crew").assertExists()
         // Coming back to the tab doesn't read the groups again: that would drop the live invitation.
-        ui.runOnIdle { assertTrue(actions.none { it == V1BoardGroupAction.Refresh }) }
+        ui.runOnIdle { assertTrue(actions.none { it == V1BoardGroupAction.Reread }) }
         ui.onNodeWithText("Works once, while your device stays on.", substring = true).assertExists()
         ui.onNodeWithText("left", substring = true).assertExists()
         ui.onNodeWithText("MESHTRAIL-INVITE-1:AAAA").assertExists()
@@ -516,7 +516,7 @@ class V1BoardGroupPanelUiTest {
             assertEquals(V1BoardGroupAction.Join(bytes), actions.first { it is V1BoardGroupAction.Join })
             // After the Join, only read-only Join Progress questions follow (F8 step 2e).
             assertTrue(actions.dropWhile { it !is V1BoardGroupAction.Join }.drop(1)
-                .all { it == V1BoardGroupAction.JoinProgress || it == V1BoardGroupAction.Refresh })
+                .all { it == V1BoardGroupAction.JoinProgress || it == V1BoardGroupAction.Reread })
             // The joined group shows. With no device link yet the share choice waits (D-286: the device keeps it).
             val id = assertNotNullGroup(bytes)
             reviewState.value = readState(sampleRoster().copy(groupId = id)).copy(canCreate = true)
@@ -719,7 +719,7 @@ class V1BoardGroupPanelUiTest {
         }
         ui.onNodeWithText("Adding a member").assertExists()
         ui.onNodeWithText("The new member was added to the group. Check who joined in the member list.").assertExists()
-        ui.runOnIdle { assertTrue(actions.contains(V1BoardGroupAction.Refresh)) }
+        ui.runOnIdle { assertTrue(actions.contains(V1BoardGroupAction.Reread)) }
     }
     /**
      * 2026-12-21 bench: Invite emptied the groups while the device answered, which closed the group's page; the person
