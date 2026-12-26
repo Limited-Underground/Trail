@@ -151,6 +151,15 @@ class Link(Rig):
         self.assertEqual(sum('member.joined' in line for line in self.said), 1)
         board.link.send_json({'type': 'position', 'id': 'p-1', 'member': KEY, 'name': 'Ana', 'lat': 1.5, 'lon': 2.5})
         self.assertEqual(board.read(), {'type': 'ack', 'id': 'p-1'})
+        self.assertEqual(self.said[-1], 'position: Ana at 1.5, 2.5')  # an image before positions had a group
+        board.link.send_json({'type': 'position', 'id': 'p-2', 'member': KEY, 'name': 'Ana', 'lat': 1.5, 'lon': 2.5,
+                              'group': GROUP, 'heardAgo': 35})
+        self.assertEqual(board.read(), {'type': 'ack', 'id': 'p-2'})
+        self.assertTrue(self.said[-1].startswith('position: Ana at 1.5, 2.5 in '), self.said[-1])
+        self.assertTrue(self.said[-1].endswith(', heard 35 s ago'), self.said[-1])
+        board.link.send_json({'type': 'position_gone', 'id': 'p-3', 'member': KEY, 'group': GROUP, 'heardAgo': 2})
+        self.assertEqual(board.read(), {'type': 'ack', 'id': 'p-3'})
+        self.assertTrue(self.said[-1].startswith(f'stopped sharing: {KEY[:8]} in '), self.said[-1])
         board.link.send_json({'type': 'ping'})
         self.assertEqual(board.read(), {'type': 'pong'})
 
@@ -208,6 +217,11 @@ class Relaying(Rig):
         self.assertEqual(json.loads(up.receive()), text)
         up.send_json({'type': 'ack', 'id': 't-1'})
         self.assertEqual(board.read(), {'type': 'ack', 'id': 't-1'})
+        gone = {'type': 'position_gone', 'id': 'p-1', 'member': KEY, 'group': GROUP, 'heardAgo': 2}
+        board.link.send_json(gone)
+        self.assertEqual(json.loads(up.receive()), gone)
+        up.send_json({'type': 'ack', 'id': 'p-1'})
+        self.assertEqual(board.read(), {'type': 'ack', 'id': 'p-1'})
         # The server goes away: no ack is made up, and the link comes back by itself.
         up.close()
         until(lambda: any('not reachable' in line for line in self.said))

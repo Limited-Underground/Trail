@@ -1620,24 +1620,38 @@ void test_position_stop_and_age() {
     a.port->sharing = a.port->frame_here(100, 200);
     w.run(20);
     expect(pins(b, w.now) == 1, "shared");
+    // D-414: what the gateway build tells the server.
+    Messenger::Pin held{};
+    Messenger::Stop stop{};
+    expect(b.messenger->any_pin_at(0, w.now, held) && held.group == kGroup && held.heard_at != 0 &&
+               held.heard_at <= w.now && w.now - held.heard_at < 2000,
+           "the pin says when it was heard");
+    expect(!b.messenger->any_stop_at(0, w.now, stop), "no stop yet");
     // Sharing ends: one "stopped" clears it on the member.
     a.port->sharing.reset();
     w.run(20);
     expect(a.messenger->counters().positions_sent == 2, "stop sent once");
     expect(pins(b, w.now) == 0, "member dropped the position");
+    expect(b.messenger->any_stop_at(0, w.now, stop) && stop.group == kGroup && stop.member == a.key &&
+               stop.heard_at > held.heard_at && stop.heard_at <= w.now && !b.messenger->any_stop_at(1, w.now, stop),
+           "its last word is a stop");
+    const auto stopped_at = stop.heard_at;
     w.run(400);
     expect(a.messenger->counters().positions_sent == 2, "no more frames after the stop");
+    expect(b.messenger->any_stop_at(0, w.now, stop) && stop.heard_at == stopped_at, "the stop stays, with its time");
 
     // A position that stops arriving turns stale, then goes.
     a.port->sharing = a.port->frame_here(100, 200);
     w.run(20);
     expect(pins(b, w.now) == 1, "shared again at once");
+    expect(!b.messenger->any_stop_at(0, w.now, stop), "sharing again ends the stop");
     a.port->sharing.reset();
     w.drop_to_second = true;  // the stop never arrives
     w.run(400);
     Messenger::Pin pin{};
     expect(b.messenger->pin_at(kGroup, 0, w.now + Messenger::kStalePinMs, pin) && pin.stale, "stale later");
     expect(pins(b, w.now + Messenger::kRemovePinMs) == 0, "removed after the limit");
+    expect(!b.messenger->any_stop_at(0, w.now + Messenger::kRemovePinMs, stop), "getting old is not a stop");
     std::fprintf(stderr, "  position stop and age: ok\n");
 }
 

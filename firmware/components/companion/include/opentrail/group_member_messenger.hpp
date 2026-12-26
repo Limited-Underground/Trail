@@ -350,6 +350,7 @@ public:
         identity::roster::PublicKey member{};
         location::v1::Coordinates position{};
         std::uint32_t age_ms{0};  // fix age when sent plus time since received
+        std::uint64_t heard_at{0};  // when this board received it
         bool stale{false};
     };
 
@@ -387,6 +388,15 @@ public:
     // Gateway build (D-374): the index-th position this board holds in any
     // group, under the same rules.
     [[nodiscard]] bool any_pin_at(std::size_t index, std::uint64_t now_ms, Pin& out);
+    // Gateway build (D-414): the index-th member and group whose last word was
+    // "stopped", until it shares there again or the pair ends. A position that
+    // only got old or was dropped at its age limit is not one.
+    struct Stop {
+        std::uint64_t group{0};
+        identity::roster::PublicKey member{};
+        std::uint64_t heard_at{0};
+    };
+    [[nodiscard]] bool any_stop_at(std::size_t index, std::uint64_t now_ms, Stop& out);
 
     // Radio: true when a group pair link took the frame.
     bool on_receive(const std::uint8_t* frame, std::size_t size, std::uint64_t now_ms);
@@ -502,6 +512,8 @@ private:
         location::v1::Coordinates pin_position{};
         std::uint32_t pin_age_ms{0};
         std::uint64_t pin_at{0};
+        // Its last word was "stopped", received at pin_at.
+        bool pin_stopped{false};
     };
     struct Live {
         Live(GroupMemberMessenger& messenger, std::size_t pair_index) : owner(messenger), pair(pair_index) {}

@@ -443,7 +443,7 @@ void names() {
     const std::uint8_t text[] = {'h', 'i'};
     auto n = encode_group_text(json, sizeof json, "t-1", 5, key(3), watch.name_of(5, key(3)), text, sizeof text);
     CHECK(std::string(json, n).find(R"("name":"Bo","group":"5","text":"hi"})") != std::string::npos);
-    n = encode_position(json, sizeof json, "p-1", key(3), watch.name_of(5, key(3)), 363000, -847005);
+    n = encode_position(json, sizeof json, "p-1", key(3), watch.name_of(5, key(3)), 363000, -847005, 5);
     CHECK(std::string(json, n).find(R"("name":"Bo","lat":36.3000)") != std::string::npos);
     // A member that stays gets its new name, without an event.
     port.held[0].members[2] = person(3, "Bob");
@@ -463,6 +463,9 @@ void hello() {
     char buf[kMessageBytes];
     const auto n = encode_hello(buf, sizeof buf, "g", "f", "00c0ffee");
     CHECK(std::string(buf, n) == R"({"type":"hello","gateway":"g","firmware":"f","protocol":"dev-1","boot":"00c0ffee"})");
+    const auto with_groups = encode_hello(buf, sizeof buf, "Barn", "x", "0a1b2c3d", true);
+    CHECK(std::string(buf, with_groups) ==
+          R"({"type":"hello","gateway":"Barn","firmware":"x","protocol":"dev-1","boot":"0a1b2c3d","positionGroups":true})");
     ServerMessage m{};
     const auto dev1 = [&](const std::string& s) { return decode_server(s.data(), s.size(), m) && m.dev1; };
     CHECK(dev1(R"({"type":"welcome","server":"TS","protocol":"dev-1"})"));
