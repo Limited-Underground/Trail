@@ -417,6 +417,47 @@ class V1BoardGroupPanelUiTest {
         }
     }
 
+    @Test fun aNoticeStaysOnItsPageAndGoesWhenThePersonLeaves() {
+        // I-543 (2026-12-26 bench): "Cleared..." still showed 15 minutes later on another group's page, on Join a group
+        // and on Create a group.
+        names.save(GROUP, "Crew", administrator = false)
+        names.save(GROUP + 1uL, "Home", administrator = false)
+        val crew = sampleRoster(distrusted = true)
+        val home = sampleRoster().copy(slot = 1, groupId = GROUP + 1uL)
+        val both = readState(crew).copy(groups = listOf(crew, home), canCreate = true)
+        val state = mutableStateOf(both)
+        val cleared = "Cleared. Its place on this device is free for another group."
+        show(state, mutableListOf())
+        fun clear() {
+            openGroup("Crew")
+            ui.onNodeWithText("Clear").performScrollTo().performClick()
+            ui.onNode(hasText("Clear") and hasAnyAncestor(isDialog())).performClick()
+            ui.runOnIdle { state.value = both.copy(busy = true, groups = emptyList()) }
+            ui.waitForIdle()
+        }
+        val after = both.copy(groups = listOf(home), notice = cleared)
+        clear()
+        ui.runOnIdle { state.value = after }
+        // The app went back to the list by itself, and says it there.
+        ui.onNodeWithText(cleared).assertExists()
+        openGroup("Home")
+        ui.onNodeWithText(cleared).assertDoesNotExist()
+        ui.onNodeWithContentDescription("Back to groups").performClick()
+        ui.onNodeWithText(cleared).assertDoesNotExist()
+        ui.onNodeWithText("Join group").performClick()
+        ui.onNodeWithText(cleared).assertDoesNotExist()
+        ui.onNodeWithContentDescription("Back to groups").performClick()
+        // The next one shows again; one that comes after the person went elsewhere does not follow them.
+        ui.runOnIdle { state.value = both }
+        clear()
+        ui.onNodeWithContentDescription("Back to groups").performClick()
+        ui.runOnIdle { state.value = after }
+        ui.onNodeWithText(cleared).assertDoesNotExist()
+        // Why the groups cannot be read shows everywhere.
+        ui.runOnIdle { state.value = after.copy(available = false, groups = emptyList(), notice = "Couldn't read") }
+        ui.onNodeWithText("Couldn't read").assertExists()
+    }
+
     @Test fun busyRosterBlocksChanges() {
         names.save(GROUP, "Crew", administrator = true)
         val state = mutableStateOf(readState(sampleRoster(), busy = true))
