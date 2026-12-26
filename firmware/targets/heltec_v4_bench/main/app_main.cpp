@@ -27,6 +27,9 @@
 #if OPENTRAIL_USB_UPDATE
 #include "usb_update_runtime.hpp"
 #endif
+#if OPENTRAIL_BOARD_THINKNODE_G3
+#include "serial_download_mode.hpp"
+#endif
 #include "heltec_v4_battery.hpp"
 #include "heltec_v4_gnss.hpp"
 #include "heltec_v4_oled.hpp"
@@ -576,6 +579,10 @@ opentrail::target::heltec_v4_bench::companion_group_inputs() {
 }
 
 extern "C" void app_main() {
+#if OPENTRAIL_BOARD_THINKNODE_G3
+    // OT-0693: first of all, so a fault in anything below leaves a way in.
+    opentrail::target::heltec_v4_bench::start_serial_download_mode();
+#endif
     // D-371: on a V4.3 build, the radio-off hold again first (the bootloader
     // hook applied it already); nothing on a V4.2 build.
     opentrail::target::heltec_v4_bench::apply_board_radio_hold();

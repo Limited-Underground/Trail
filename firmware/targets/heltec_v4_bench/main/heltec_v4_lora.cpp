@@ -190,13 +190,13 @@ bool HeltecV4Lora::start() {
         fem_off();
         module_.setRfSwitchTable(kFemPins, kFemModes);
     }
-    // TCXO 1.8 V, regulator LDO off (DC-DC), as in the OT-234 driver.
+    // TCXO voltage of the board, regulator LDO off (DC-DC), as in the OT-234 driver.
     constexpr auto& profile = kBenchProfile;
     constexpr float frequency_mhz = static_cast<float>(profile.frequency_hz / 1'000'000.0);
     if (!ok(radio_.begin(frequency_mhz, static_cast<float>(profile.bandwidth_khz),
                          profile.spreading_factor, profile.coding_rate_denominator,
                          profile.sync_word, profile.power_dbm, profile.preamble_symbols,
-                         1.8F, false)) ||
+                         tcxo_voltage(kBuiltBoard), false)) ||
         !ok(radio_.explicitHeader()) || !ok(radio_.setCRC(profile.crc_bytes)) ||
         !ok(radio_.forceLDRO(profile.ldro_enabled))) {
         return false;

@@ -1,6 +1,6 @@
 # ThinkNode G3 target for the gateway build (design note)
 
-**Status:** board layer built and host-tested 2026-12-23 (OT-0640); never run on the G3. With D-396 (2026-12-23) I started the ELECROW ThinkNode G3 as the real gateway hardware, in parallel with the Heltec V4 gateway (`GATEWAY_BUILD_PROFILE.md`). Nothing in this note has been tried on the device. It makes its own board identity at first start (OT-0660) and takes its region from the build's settings file (OT-0665; see [Set-up without a phone](#set-up-without-a-phone)), so it has what a group needs.
+**Status:** board layer built and host-tested 2026-12-23 (OT-0640); never run on the G3. With D-396 (2026-12-23) I started the ELECROW ThinkNode G3 as the real gateway hardware, in parallel with the Heltec V4 gateway (`GATEWAY_BUILD_PROFILE.md`). Nothing in this note has been tried on the device. It makes its own board identity at first start (OT-0660) and takes its region from the build's settings file (OT-0665; see [Set-up without a phone](#set-up-without-a-phone)), so it has what a group needs. One serial line restarts it into download mode, so the cover has to come off only once (OT-0693; see [Download mode](#download-mode-without-opening-the-case-ot-0693)).
 
 The G3 (ELECROW SKU ILM13103D, PCB `ThinkNode-G3-V1.0`) is a single-channel LoRaWAN gateway: ESP32-S3-WROOM-1 N8R8 module, ELECROW LR1262 radio module (SX1262 family), Ethernet, a CH340 USB-to-serial bridge, separate BOOT and RESET buttons, 5 V 1 A input. It has no screen, no GNSS and no battery input. One unit is on the bench.
 
@@ -17,7 +17,7 @@ idf.py -B <build dir outside the checkout> -DSDKCONFIG=<build dir>/sdkconfig \
 - **Gateway profile only.** The build refuses a G3 image without `OPENTRAIL_GATEWAY=ON`, with V1 production, the USB update path, Link Test, the confirmation evaluation or connection diagnostics, and with any release generation other than 0.
 - **Band.** This unit's LR1262 is the US915 (902-928 MHz) variant: I confirmed that when I got it. The G3 uses the same bench radio profile as the Heltec boards (925.1 MHz, 500 kHz, SF7, D-135), at 2 dBm, and transmits like any board.
 - **Board check.** The Heltec board probe drives GPIO7 and reads GPIO2; those are unknown nets on the G3, so a G3 image never runs it. Its check reads the flash and PSRAM sizes: the radio starts only with 8 MB of flash and 8 MB of PSRAM. A G3 image on a Heltec V4 (16 MB flash, 2 MB quad PSRAM) stops at PSRAM start-up anyway (octal mode, `CONFIG_SPIRAM_IGNORE_NOTFOUND=n`); the size check is the second guard. Boot log: `board_check g3 flash_bytes=… psram_bytes=… -> g3`, and `lu_ident … board=thinknode-g3 profile=gateway`.
-- **What the files are.** `main/board_kind.hpp` (which board, what it carries, its radio pins, where `ot_state` is), `main/heltec_board_selection.hpp` (transmit settings and the radio check), `sdkconfig.thinknode-g3.defaults` (applied last), `partitions.thinknode-g3.csv`, `main/thinknode_g3_extram.lf` (statics in PSRAM). The driver (`heltec_v4_lora.cpp`) takes its pins from `radio_pins()`.
+- **What the files are.** `main/board_kind.hpp` (which board, what it carries, its radio pins, where `ot_state` is), `main/heltec_board_selection.hpp` (transmit settings and the radio check), `sdkconfig.thinknode-g3.defaults` (applied last), `partitions.thinknode-g3.csv`, `main/thinknode_g3_extram.lf` (statics in PSRAM), `main/serial_download_mode.cpp` (the serial command). The driver (`heltec_v4_lora.cpp`) takes its pins from `radio_pins()`.
 
 ## Pin map
 
@@ -28,16 +28,18 @@ idf.py -B <build dir outside the checkout> -DSDKCONFIG=<build dir>/sdkconfig \
 | Radio SPI MOSI | 40 | Community reports; September SPI probes | **Checked** |
 | Radio SPI MISO | 41 | Community reports; September SPI probes | **Checked** |
 | Radio reset (active low) | 21 | Community reports; stock boot log; LR1262 datasheet (reset active low) | **Checked** (probes reset the radio) |
-| Radio BUSY | 47 | Second community report; stock boot log; September probes (BUSY about 13.9 ms) | **Checked** |
-| Radio DIO1 (interrupt) | 15 | Second community report and the stock boot log only; the first report could not find it | **Unconfirmed.** The driver polls it for receive done, transmit done and channel scan. If it is wrong, nothing is ever received; the first bench step that would show it is the radio check (step 7). |
-| RF switch supply (LR1262 pad 16 VDD_SW, high = on) | 45 | Both community reports; stock boot log; datasheet for the pad | **Unconfirmed** routing. Driven high in receive and transmit, low in standby and at boot. GPIO45 is an ESP32-S3 strapping pin (flash voltage), read only at reset; the firmware drives it only after boot, as the stock firmware does. |
-| RF switch TX/RX select (pad 15 TX/RX_EN) | from radio DIO2 | Datasheet: pad 15 high = transmit; DIO2 may drive it | **Unconfirmed** routing. RadioLib sets DIO2 as the RF switch, as on the Heltec V4.3. |
-| TCXO supply (DIO3) | radio | Datasheet: 1.8 to 3.3 V; 1.8 V / 10 ms accepted and the oscillator started (2026-09-17, v0.4.0 and v0.5.0) | **Checked** for start-up at 1.8 V; the exact TCXO voltage on the PCB is not known. The driver uses 1.8 V, as on the Heltec. |
-| LEDs | 5, 6 | Community reports; stock boot log sets up 5 and 6 at 479 ms | Unconfirmed; not used |
-| External button | 4 | Community report | Unconfirmed; not used |
+| Radio BUSY | 47 | Factory image; second community report; stock boot log; September probes (BUSY about 13.9 ms) | **Checked** |
+| Radio DIO1 (interrupt) | 15 | Factory image; second community report; stock boot log | **Confirmed from the factory image**, not yet used on the board. The driver polls it for receive done, transmit done and channel scan; the radio check (step 8) is the first use. |
+| RF switch supply (LR1262 pad 16 VDD_SW, high = on) | 45 | Factory image (antenna switch pin); community reports, which drive it high once at start; datasheet for the pad | **Confirmed from the factory image**, not yet used on the board. This firmware drives it high in receive and transmit, low in standby and at boot. GPIO45 is an ESP32-S3 strapping pin (flash voltage), read only at reset; the firmware drives it only after boot, as the stock firmware does. |
+| RF switch TX/RX select (pad 15 TX/RX_EN) | from radio DIO2 | Datasheet: pad 15 high = transmit; DIO2 may drive it. The community builds use DIO2 and were heard on air | **Reported working by others**, not yet used on this unit. RadioLib sets DIO2 as the RF switch, as on the Heltec V4.3. |
+| TCXO supply (DIO3) | radio | Factory image: TCXO on, setting 6 (3.0 V), start-up 300 ticks (about 4.7 ms); community reports | **3.0 V, confirmed from the factory image** (OT-0694). The September test at 1.8 V (2026-09-17, v0.4.0 and v0.5.0) only showed that the oscillator starts, not that the radio sends. By community reports a G3 at 1.8 V often starts but does not transmit, and one at 3.0 V was heard on air. The driver uses 3.0 V on the G3 and 1.8 V on the Heltec boards (`tcxo_voltage()` in `board_kind.hpp`). |
+| LEDs | 5 (LINK), 6 (LoRa), both active low | Community reports; stock boot log sets up 5 and 6 at 479 ms | Reported by others; not used |
+| External button (Reload) | 4 | Community reports | Reported by others; not used |
 | BOOT button | 0 | ESP32-S3 (every module) | Bootloader entry only. The factory-reset hold asks for confirmation on the screen, so without one it cancels itself; the reset on a G3 is `erase-flash`. |
 | Console | UART0 (43, 44) through the CH340 | Unplug/replug check (2026-09-16); September serial logs | Checked |
 | Ethernet | unknown | Back label lists an Ethernet MAC (2026-12-23 photo) | Present; pins unknown. **Not used**: the community definitions overlap radio pins. |
+
+**Sources for the pins and the TCXO.** The factory image is my own unit's flash, read on 2026-09-16. Its constant table holds, in this order: NSS 39, SCK 42, MOSI 40, MISO 41, reset 21, BUSY 47, DIO1 15, antenna switch 45, then the TCXO settings. The community reports are [Meshtastic discussion 9434](https://github.com/meshtastic/firmware/discussions/9434) and [pull request 12325](https://github.com/meshtastic/firmware/pull/12325), and MeshCore pull requests [3570](https://github.com/meshcore-dev/MeshCore/pull/3570) and [3786](https://github.com/meshcore-dev/MeshCore/pull/3786), all three still open on 2026-12-26. I used them for facts about the hardware only; no code comes from those projects.
 
 Pins never touched on a G3 build because they are something else there: Heltec OLED reset 21 (radio reset), GNSS RX 39 (radio NSS), GNSS reset 42 (radio SCK), Vext 36 and battery ADC control 37 (octal PSRAM lines), GPIO2 and GPIO7 (Heltec board probe). The screen, GNSS and battery drivers return "unavailable" on a G3 build before any pin is set, and the board check reads no pin.
 
@@ -57,7 +59,7 @@ The Heltec layout needs 16 MB (`ot_state` at 0xF00000). The G3 has 8 MB, and the
 
 `ot_state` keeps its type, subtype and size; only its address moves (`state_partition()` in `board_kind.hpp`, which the storage code checks against the partition it finds).
 
-This is not the stock layout (NVS 0x9000, factory 0x10000 of 0x240000, two update slots, a data partition at 0x6E0000). The September trials wrote only the stock app slot and kept the stock bootloader, table and NVS. That does not work here: the Trail firmware needs `ot_state`. So the first Trail write erases the chip and writes the bootloader, table and app built together, and the way back is a write of the whole verified 8 MB factory image (bench plan, steps 3 and 9). A full-image restore has not been tried on the G3 yet; step 3 tries it before anything changes.
+This is not the stock layout (NVS 0x9000, factory 0x10000 of 0x240000, two update slots, a data partition at 0x6E0000). The September trials wrote only the stock app slot and kept the stock bootloader, table and NVS. That does not work here: the Trail firmware needs `ot_state`. So the first Trail write erases the chip and writes the bootloader, table and app built together, and the way back is a write of the whole verified 8 MB factory image (bench plan, steps 3 and 10). A full-image restore has not been tried on the G3 yet; step 3 tries it before anything changes.
 
 Flash runs in DIO mode at 40 MHz and PSRAM in octal mode at 40 MHz: the settings the September diagnostic ran with on this unit. The module allows faster; a gateway does not need it.
 
@@ -68,7 +70,7 @@ Flash runs in DIO mode at 40 MHz and PSRAM in octal mode at 40 MHz: the settings
 - **Battery reading:** no battery and no divider on the board (5 V supply).
 - **Ethernet:** present but unused; Wi-Fi only, as on the Heltec gateway. Pins unknown.
 - **USB update path, V1 production, Link Test, evaluations:** refused by the build.
-- **LEDs and the external button:** unused until confirmed.
+- **LEDs and the Reload button:** not used.
 
 - **Bluetooth pairing:** closed, always (next section).
 
@@ -129,6 +131,54 @@ Neither opens a new way in: the identity is made on the board and the region com
 
 **Could Bluetooth be off?** Yes on this route, since nothing uses it, but not by a setting alone: the start-up that brings up Bluetooth also opens NVS, finishes an interrupted factory reset and builds the group owner, so it has to be split first. It would free about 23 KB of static internal RAM (Bluetooth libraries in the map file) plus the 8 KB host task stack and the controller's own heap, which only a board can show. The G3 has 233 KB of static room, so this is a later clean-up, not a condition for the bench.
 
+## Download mode without opening the case (OT-0693)
+
+Writing firmware needs the chip's download mode. On the G3 that means BOOT and RESET, which are under the cover: on 2026-12-26 six different DTR/RTS sequences on the CH340 gave no restart and no answer, and MeshCore pull request 3786 also reports that the CH340 has no reset wiring. ELECROW's wiki, product page and manual describe no other way. So the G3 image listens on the USB serial console (UART0, 115200) for one exact line, ended by CR or LF:
+
+```
+MESHTRAIL-G3 RESTART INTO DOWNLOAD MODE
+```
+
+It answers `serial_dl: restarting into download mode; …` and restarts into the ROM's download mode, where esptool can connect. The ROM then prints `DOWNLOAD(USB/UART0)` and `waiting for download`.
+
+- **Serial only, G3 only.** The gateway link, the radio and Bluetooth cannot reach it, because the link has no sign-in. Whoever has the USB cable could already rewrite the board with the two buttons.
+- **It works early.** Listening starts first in `app_main`, before the self-checks, Bluetooth, the radio and Wi-Fi, in a task of its own. A main loop that hangs, or a start that stopped on an error, does not stop it.
+- **It works in a crash loop.** After a crash, a watchdog reset or a brown-out, the next start waits 3 seconds for the line before it goes on.
+- **Normal starts stay normal.** RESET and a power cycle clear the request in hardware, and every start of the app clears it as well.
+
+**What it cannot save:** an image that fails before `app_main` (a damaged bootloader or table, PSRAM not found, a crash in a static constructor), a crash with interrupts off that does not restart the board, and any firmware without this command, the factory firmware included. Those still need the cover off.
+
+This sends the line until the ROM answers. Run it with esptool's Python (it needs pyserial), with nothing else holding the port. For a crash loop or a stuck board, start it first and then plug the G3 in, or power it off and on.
+
+```python
+import serial, sys, time
+port = serial.Serial(sys.argv[1], 115200, timeout=0.05)
+end, seen = time.time() + 60, b""
+while time.time() < end and b"waiting for download" not in seen:
+    port.write(b"\nMESHTRAIL-G3 RESTART INTO DOWNLOAD MODE\n")
+    seen = (seen + port.read(4096))[-4096:]
+print(seen.decode("ascii", "replace"))
+```
+
+**To leave download mode without RESET,** clear the request first, then use the watchdog reset: `write-mem 0x6000812C 0` with `--after watchdog-reset`. In esptool 5.3.1 the watchdog reset does not clear it, and the board could come back in download mode. Unplugging the power works too.
+
+**To open the case** (needed once): take the foam feet off, undo the screws under them and unclip the base.
+
+### Why it should work, and what only the board can show
+
+MeshCore pull request 3786 reports a software command with the same register bit for this board, so the method has a precedent.
+
+| Point | Source | State |
+|---|---|---|
+| Setting `RTC_CNTL_FORCE_DOWNLOAD_BOOT` and then resetting the CPU leads to Joint Download Boot; the hardware overrides the BOOT pin | ESP32-S3 Technical Reference Manual 1.8, section 8.2 | Documented |
+| Joint Download Boot serves UART0 as well as USB, and prints its messages on UART0 | Same manual, sections 8.2 and 8.3; the ROM code (`main`, `detect_uart_usb_spi_boot_mode`) checks UART0 first | Documented, and read in the ROM |
+| `esp_restart()` is such a CPU reset, and the ROM looks at the boot mode after it | ESP-IDF 6.0.2 `system_internal.c`; ROM code. ESP-IDF's own USB console uses the same bit with the same restart | Read in the code |
+| The request survives the restart; RESET and a power cycle clear it | Manual section 7.1: a CPU reset leaves the RTC registers alone, a system or chip reset does not; the bit's reset value is 0 | Documented |
+| The eFuses that would forbid it are not set | The app reads both at every start: `download mode: serial command ready`, or `blocked by this chip's eFuses` | **Shown at the first start** |
+| The line arrives over the CH340, the restart happens, esptool connects | | **Unproven until the bench** |
+| The chip stays in download mode. `esp_restart()` arms a watchdog for the next start from flash; the manual describes it for flash boot only | Manual section 13.2.2.4 | **Unproven.** If the app comes back by itself within a few seconds, this is why |
+| GPIO45 is low when download mode ends. It feeds the radio's RF switch and also selects the flash voltage at reset, so the firmware drives it low before the restart | Manual section 8.4 | **Unproven** |
+
 ## Memory
 
 RAM, not flash, is what failed on the first Heltec gateway image (I-507: `ESP_ERR_NO_MEM` in the radio's SPI bus set-up, with Wi-Fi and Bluetooth both on). OT-0641 fixed it for the gateway profile, and the G3 inherits those settings (`sdkconfig.gateway.defaults`: Wi-Fi and lwIP code in flash, fewer receive buffers). The G3 has 8 MB of PSRAM and no screen or GNSS, and its own configuration goes further:
@@ -152,25 +202,28 @@ The heap numbers come only from the device: the bench reads `heap internal_free`
 
 ## Band
 
-The LR1262 comes in EU868 and US915 variants that look alike, and the label shows no band. I confirmed this unit is a 915 MHz unit when I got it, so the G3 build uses the US915 bench profile with no extra build flag. The radio check in the bench plan (step 7) shows both directions at a few metres.
+The LR1262 comes in EU868 and US915 variants that look alike, and the label shows no band. I confirmed this unit is a 915 MHz unit when I got it, so the G3 build uses the US915 bench profile with no extra build flag. The radio check in the bench plan (step 8) shows both directions at a few metres.
 
 ## Bench plan for the first G3 session
 
-I am present and have approved the session; the G3 is marked in use for it. esptool 5.3.1 at 460800 baud with its RAM helper (proven on this unit); BOOT and RESET by hand every time: automatic entry failed in September, and on 2026-12-23 a reset pulse on RTS gave no start-up messages. Enumerate the CH340 port fresh; record no port, MAC or address here.
+I am present and have approved the session; the G3 is marked in use for it. esptool 5.3.1 at 460800 baud with its RAM helper (proven on this unit); automatic entry over the CH340 does not work. Enumerate the CH340 port fresh; record no port, MAC or address here.
+
+**The cover comes off once.** One BOOT + RESET in step 1 starts download mode, and the board then stays in esptool's RAM helper through step 4: every call uses the same `-b 460800` and ends with `--after no-reset-stub`, and from the second call on each starts with `--before no-reset-no-sync`. Keep the power on between the calls. The cover goes back on only after step 5 has shown that the serial command works.
 
 | Step | Device | Action | Info |
 |---|---|---|---|
-| 1 | G3 | Hold BOOT, press and release RESET, release BOOT. `esptool --chip esp32s3 -b 460800 --before no-reset --after no-reset get-security-info` and `flash-id`. | Expect secure boot and flash encryption off, 8 MB flash, 8 MB PSRAM (as 2026-09-16). Stop if anything differs. |
+| 1 | G3 | Antenna on, cover off. Hold BOOT, press and release RESET, release BOOT. `esptool --chip esp32s3 -b 460800 --before no-reset --after no-reset-stub flash-id`, then `get-security-info` in the same helper. | Expect secure boot and flash encryption off, 8 MB flash, 8 MB PSRAM (as 2026-09-16). Stop if anything differs. |
 | 2 | G3 | Full read-only read, twice: `read-flash 0 0x800000` to two files in the G3 backup folder. SHA-256 both. | Both must match each other. Compare with the verified factory image of 2026-09-16 (SHA-256 `cc9a404c…eb86ba23`). Expected: equal outside NVS (0x9000-0xD000), since stock NVS changes in normal use; the same ranges check as 2026-09-20. Both reads hold the Wi-Fi settings saved on the factory page: private, never published. |
-| 3 | G3 | Restore rehearsal: write the whole factory image `stock-read-1.bin` at 0x0 (`write-flash 0 …`), read 8 MB back, SHA-256. Then `watchdog_reset()` and 30 s of serial. | Readback must equal `cc9a404c…`. Stock `lorahub` Wi-Fi logging must come back. This proves the full-image restore (never tried) before any change. If it fails, stop: the G3 stays on stock. |
-| 4 | G3 | Manual BOOT/RESET. `erase-flash`, then write the G3 gateway image: bootloader 0x0, table 0x8000, app 0x10000, from one build folder. Read back the three ranges and compare. Reset. | Image built from the PR's merge commit with the bench's own settings file; never committed or backed up (it holds the Wi-Fi password). Boot log: `lu_ident … board=thinknode-g3 profile=gateway`, `board_check g3 … -> g3`, `lora_link … board=thinknode-g3 radio=lr1262 tx_setpoint_dbm=2`, `lora_link start ok`, `board identity: created`, `saved region: stored`, `lora_link transmit allowed region=1`. The settings file needs the `region=us915` line, and the antenna is on before power. Press RESET once: the board starts again and says `kept` for both. Stop on a panic or boot loop, or on any other identity or region line. |
-| 5 | G3 | Memory: read the heartbeat for 15 minutes idle with Wi-Fi joined. | `internal_minimum` ≥ 16 KB, `dma_largest` ≥ 8 KB, `spi_failed=0`, no panic or `Failed to allocate`. |
-| 6 | PC + G3 | Start `tools/gateway_link_client.py --port 8090 --server <TS-002>` on the PC (the image's `server_host` is the PC, port 8090). `list`, then `create "G3 bench" optional`, then `invite "G3 bench"`. No phone has touched the G3. | The client shows the board connected as dev-1; `create` answers OK, version 1; a QR code opens. `unavailable` means no identity. Serial: `lora_link transmit allowed region=1`; `held` means no saved region (see `saved region:` at start). |
-| 7 | Phone + its Heltec board, G3 | Scan the QR code within 3 minutes and join, with sharing on, the Heltec board a few metres from the G3. Then `roster`, and `send "G3 bench" Hello`. This is the radio check in both directions: a join needs both. | `member.joined` in the client, `connected` in the roster, the text on the phone, `delivery` 1 of 1. G3 heartbeat: `rx` rising, `tx` completed equal to attempts. On a failure, use the table below. |
-| 8 | Phone, TS-002 | Send a group text from the phone; wait for a position with a GPS fix. | Both show in the client and on TS-002. |
-| 9 | G3 | Restore: manual BOOT/RESET, `erase-flash`, write the whole factory image at 0x0, read back 8 MB, SHA-256 `cc9a404c…`; `watchdog_reset()`, 30 s serial. Unless I decide to leave the Trail image on it. | Stock Wi-Fi logging back. Delete the gateway image and its build folder. Mark the boards free. Record the session in the device record. |
+| 3 | G3 | Restore rehearsal: write the whole factory image `stock-read-1.bin` at 0x0 (`write-flash 0 …`), read 8 MB back, SHA-256. No restart. | Readback must equal `cc9a404c…`. This proves the full-image restore (never tried) before any change. The stock firmware is not started here, because that would end download mode; the readback shows every byte is back. If it fails, stop and stay in the helper. |
+| 4 | G3 | Still in the helper: `erase-flash`, then write the G3 gateway image: bootloader 0x0, table 0x8000, app 0x10000, from one build folder. Read back the three ranges and compare. Then `write-mem 0x6000812C 0` with `--after watchdog-reset`, and read the serial log. | Image built from the PR's merge commit with the bench's own settings file; never committed or backed up (it holds the Wi-Fi password). Boot log: `download mode: serial command ready`, `lu_ident … board=thinknode-g3 profile=gateway`, `board_check g3 … -> g3`, `lora_link … board=thinknode-g3 radio=lr1262 tx_setpoint_dbm=2`, `lora_link start ok`, `board identity: created`, `saved region: stored`, `lora_link transmit allowed region=1`. The settings file needs the `region=us915` line, and the antenna is on before power. Stop on a panic or boot loop, or on any other identity or region line. |
+| 5 | G3 | Cover still off. Send the serial command ([script](#download-mode-without-opening-the-case-ot-0693)) and wait 10 s. `flash-id` with `--before no-reset --after no-reset-stub`, then leave as in step 4. Send the command once more and unplug the power instead. **Then close the cover.** | The ROM's `rst:` and `boot:` lines with `DOWNLOAD(USB/UART0)`, then `waiting for download`, and no app log in the 10 s; `flash-id` answers. After both ways out the app starts by itself, with `kept` for identity and region. If any of this fails, record the serial text and leave the cover off: the next write needs the buttons. |
+| 6 | G3 | Memory: read the heartbeat for 15 minutes idle with Wi-Fi joined. | `internal_minimum` ≥ 16 KB, `dma_largest` ≥ 8 KB, `spi_failed=0`, no panic or `Failed to allocate`. |
+| 7 | PC + G3 | Start `tools/gateway_link_client.py --port 8090 --server <TS-002>` on the PC (the image's `server_host` is the PC, port 8090). `list`, then `create "G3 bench" optional`, then `invite "G3 bench"`. No phone has touched the G3. | The client shows the board connected as dev-1; `create` answers OK, version 1; a QR code opens. `unavailable` means no identity. Serial: `lora_link transmit allowed region=1`; `held` means no saved region (see `saved region:` at start). |
+| 8 | Phone + its Heltec board, G3 | Scan the QR code within 3 minutes and join, with sharing on, the Heltec board a few metres from the G3. Then `roster`, and `send "G3 bench" Hello`. This is the radio check in both directions: a join needs both. | `member.joined` in the client, `connected` in the roster, the text on the phone, `delivery` 1 of 1. G3 heartbeat: `rx` rising, `tx` completed equal to attempts. On a failure, use the table below. |
+| 9 | Phone, TS-002 | Send a group text from the phone; wait for a position with a GPS fix. | Both show in the client and on TS-002. |
+| 10 | G3 | Restore: serial command, `erase-flash`, write the whole factory image at 0x0, read back 8 MB, SHA-256 `cc9a404c…`; leave as in step 4, 30 s serial. Unless I decide to leave the Trail image on it. | Stock Wi-Fi logging back. The stock firmware has no serial command, so the next Trail write needs the cover off again. Delete the gateway image and its build folder. Mark the boards free. Record the session in the device record. |
 
-### If step 7 fails: which radio pin
+### If step 8 fails: which radio pin
 
 First check `lora_link transmit allowed` and `lora_link start ok`, and that the Heltec board hears another Heltec. Then read `lora_link counters` on the G3 after it has tried to send:
 
@@ -189,16 +242,15 @@ The table comes from the driver code and the LR1262 datasheet; no fault has been
 |---|---|
 | 1. Target boundary | Recorded above: board and revision, MCU, flash and PSRAM, radio, table, app offset, inputs, console, reset (manual BOOT/RESET), toolchain ESP-IDF 6.0.2. Radio region US915 (confirmed when the unit was bought). Capabilities not present are left out, not advertised. |
 | 2. Reproducible bytes | The target's reproducible-build settings apply unchanged. A second clean build and a byte comparison were not run for this increment (no image is being released); the bench builds from the merge commit. |
-| 3. Boot, USB, serial, reset | The console is the CH340 on UART0, not native USB, so opening the port does not restart the board through USB re-enumeration; the CH340's DTR/RTS reset wiring is unknown (automatic entry failed once; a reset pulse on RTS showed no start-up messages). The bench uses manual entry and keeps the log port open for each step. |
-| 4. Concurrency | Same tasks as the Heltec gateway build. The G3 adds no callback or task; at Bluetooth start it leaves the pairing window closed. |
+| 3. Boot, USB, serial, reset | The console is the CH340 on UART0, not native USB, so opening the port does not restart the board through USB re-enumeration; the CH340's DTR and RTS do not reset the board (six sequences tried, 2026-12-26). The first entry is by hand, later ones by the serial command (OT-0693). |
+| 4. Concurrency | Same tasks as the Heltec gateway build. The G3 adds one task, which reads the serial console and shares no state with the rest, and one restart handler, which drives GPIO45 low; at Bluetooth start it leaves the pairing window closed. |
 | 5. Persistence | The identity made at first start uses the existing record and is never written over a stored, damaged or lost one; host tests cut the power before and after each storage call of the first save. The region uses the record a phone writes and never replaces a stored, damaged or unknown one. `ot_state` only moves; the storage code checks the found partition against the expected address and size. First boot on an erased chip, so no stock data is read as Trail data. |
-| 6. Composed target | Host tests: the LoRa driver built for the G3 (every shared driver group, G3 pins and RF switch, memory check), the board selection rules, the target file inventory. The G3 gateway image builds with DIO / 8 MB / 40 MHz flash arguments, octal PSRAM, UART console and the 8 MB table (checked in the generated sdkconfig and flash arguments). |
+| 6. Composed target | Host tests: the LoRa driver built for the G3 (every shared driver group, G3 pins and RF switch, memory check), the board selection rules, the target file inventory, the serial command (only the exact line counts). The G3 gateway image builds with DIO / 8 MB / 40 MHz flash arguments, octal PSRAM, UART console and the 8 MB table (checked in the generated sdkconfig and flash arguments). |
 | 7. Hardware | Not yet; the bench plan above. Restoration route: the verified 8 MB factory image, rehearsed in step 3 before any change. |
 
 ## Open
 
-- DIO1 15, VDD_SW 45 and DIO2 to TX/RX_EN routing: the radio check (step 7) tests them.
-- The TCXO voltage on the PCB (1.8 V starts the oscillator).
+- The radio on air with DIO1 15, VDD_SW 45, DIO2 as TX/RX switch and the TCXO at 3.0 V: the radio check (step 8) tests them together.
 - Ethernet pins, if Ethernet is ever wanted instead of Wi-Fi.
-- Whether automatic reset or bootloader entry through the CH340 works at all; two tries showed nothing.
+- The serial command into download mode, on the board (step 5).
 - No ELECROW schematic or GPIO table exists that we have found; a request to ELECROW would settle most of the above.
