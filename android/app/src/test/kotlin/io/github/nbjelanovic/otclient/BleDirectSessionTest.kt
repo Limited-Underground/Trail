@@ -420,6 +420,32 @@ class BleDirectSessionTest {
     }
 
     @Test
+    fun askingAgainAboutADeliveredTextIsNotHearingTheOtherDevice() {
+        // One text is on the other device, uncollected; then that device is off. The answer about the first text stays
+        // the same however often it is asked, and must not hide that the second one goes unanswered.
+        val h = Harness()
+        h.session.connected()
+        h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.READY, 3uL)))
+        fun send(body: String): UInt {
+            h.now += 1_000L
+            assertTrue(h.session.submit(V1DirectAction.Send(binding, body)))
+            h.answer(plain(CompanionDirectOperation.SEND))
+            return (h.sent.last { it.second is CompanionDirectCommand.Send }.second as CompanionDirectCommand.Send).text.messageId
+        }
+        fun phase(id: UInt, phase: CompanionDirectDelivery) = h.store.model.onResult(
+            io.github.nbjelanovic.otprotocol.CompanionDirectResult.Delivery(0, 3uL, id, phase))
+        val first = send("one")
+        phase(first, CompanionDirectDelivery.DELIVERED)
+        val second = send("two")
+        val sentAt = h.now
+        repeat(20) { h.now += 6_000L; phase(first, CompanionDirectDelivery.DELIVERED); phase(second, CompanionDirectDelivery.QUEUED) }
+        assertEquals(sentAt, V1DirectChatRules.notAnsweringSince(h.session.state().chats.single(), h.now))
+        // Its receipt is news.
+        phase(first, CompanionDirectDelivery.COLLECTED)
+        assertNull(V1DirectChatRules.notAnsweringSince(h.session.state().chats.single(), h.now))
+    }
+
+    @Test
     fun newKeysLeaveOldPendingTextsUnconfirmed() {
         val h = Harness()
         h.session.connected()

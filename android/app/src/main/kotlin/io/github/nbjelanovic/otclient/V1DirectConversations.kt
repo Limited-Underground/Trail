@@ -870,9 +870,12 @@ class V1DirectConversations(
                     val index = list.indexOfFirst { it.outgoing && it.messageId == result.messageId }
                     if (index >= 0) {
                         val before = list[index]
-                        if (result.phase == CompanionDirectDelivery.DELIVERED || result.phase == CompanionDirectDelivery.COLLECTED)
-                            heard(conversation.binding)
-                        list[index] = before.copy(delivery = laterPhase(before.delivery, result.phase),
+                        val phase = laterPhase(before.delivery, result.phase)
+                        // I-527: only news counts as the other device heard. The device gives the same answer each
+                        // time it is asked, also when the other device has been off since.
+                        if (phase != before.delivery && (phase == CompanionDirectDelivery.DELIVERED ||
+                                phase == CompanionDirectDelivery.COLLECTED)) heard(conversation.binding)
+                        list[index] = before.copy(delivery = phase,
                             missedAck = before.missedAck || result.phase == CompanionDirectDelivery.FAILED ||
                                 result.phase == CompanionDirectDelivery.UNCONFIRMED)
                         // D-276: an acknowledgement, even a late one for an older message, shows the other device
