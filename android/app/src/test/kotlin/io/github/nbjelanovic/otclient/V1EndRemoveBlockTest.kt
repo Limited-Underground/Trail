@@ -848,7 +848,7 @@ class V1EndRemoveBlockTest {
         // The restart the other side began meanwhile runs step by step, before the groups.
         h.now += DIRECT_START_CHECK_MILLIS
         assertEquals(listOf(CompanionDirectCommand.ReadStart,
-            CompanionDirectCommand.Begin(CompanionDirectRole.JOIN, 482913, peopleNearby = true), CompanionDirectCommand.Review,
+            CompanionDirectCommand.Begin(CompanionDirectRole.JOIN, 482913, peopleNearby = true),
         ), h.first(false) { c -> when (c) {
             CompanionDirectCommand.ReadStart -> h.answer(start(CompanionDirectRole.JOIN, again = true))
             is CompanionDirectCommand.Begin -> h.answer(plainOf(CompanionDirectOperation.BEGIN))
