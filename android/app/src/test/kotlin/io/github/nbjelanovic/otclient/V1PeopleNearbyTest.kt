@@ -5,6 +5,7 @@ import io.github.nbjelanovic.otprotocol.CompanionDirectCommand
 import io.github.nbjelanovic.otprotocol.CompanionDirectConfigurationCodec
 import io.github.nbjelanovic.otprotocol.CompanionDirectOperation
 import io.github.nbjelanovic.otprotocol.CompanionDirectResult
+import io.github.nbjelanovic.otprotocol.CompanionDirectRole
 import io.github.nbjelanovic.otprotocol.CompanionDirectState
 import io.github.nbjelanovic.otprotocol.CompanionDirectStatus
 import io.github.nbjelanovic.otprotocol.CompanionOutgoingState
@@ -162,6 +163,172 @@ class V1PeopleNearbyTest {
             assertTrue(h.session.submit(V1DirectAction.DismissAsk))
             assertNull(h.people.ask)
         }
+    }
+
+    /** The asker's phone, with "Lea" asked and the request on its way; the search is over. */
+    private fun askedLea(share: Boolean = false): Harness {
+        val h = Harness()
+        h.connect()
+        assertTrue(h.session.submit(V1DirectAction.WatchPeople(true)))
+        h.answer(plain(CompanionDirectOperation.SEARCH))
+        h.readList(listOf(heard(0, key(5), "Lea", 9)))
+        if (share) assertTrue(h.session.submit(V1DirectAction.ShareWhenStarted(true)))
+        assertTrue(h.session.submit(V1DirectAction.AskPerson(h.people.people.single().heard)))
+        h.answer(plain(CompanionDirectOperation.ASK))
+        h.elapsed += PEOPLE_SEARCH_MILLIS + 5_000
+        return h
+    }
+
+    /** Polls until [T] goes out. The device's request stays "waiting" until the chat's keys are agreed. */
+    private inline fun <reified T : CompanionDirectCommand> Harness.until(): T {
+        repeat(12) {
+            assertTrue(session.poll())
+            val c = last.second
+            if (c is T) return c
+            quiet(c)
+        }
+        error("no ${T::class.simpleName}")
+    }
+
+    private fun Harness.quiet(c: CompanionDirectCommand) = when (c) {
+        CompanionDirectCommand.ReadOutgoing -> answer(outgoing(CompanionOutgoingState.WAITING))
+        CompanionDirectCommand.ReadStart -> answer(plain(CompanionDirectOperation.START, CompanionDirectStatus.BUSY))
+        is CompanionDirectCommand.Read -> answer(BleDirectSessionTest.readEmpty(c.slot))
+        else -> error("unexpected $c")
+    }
+
+    @Test
+    fun theAcceptedRequestOfThisPhoneBecomesAChat() {
+        // I-549 (2026-12-26 bench): the other person accepted and their device paired for 5 minutes. This phone read
+        // the start its own device gave it and never began it.
+        val h = askedLea(share = true)
+        h.until<CompanionDirectCommand.ReadStart>()
+        h.answer(start("Lea"))
+        assertTrue(h.session.poll())
+        assertEquals(CompanionDirectCommand.Begin(CompanionDirectRole.START, 482913, peopleNearby = true), h.last.second)
+        assertEquals(V1PersonAsk.Answered("Lea"), h.people.ask)
+        h.answer(plain(CompanionDirectOperation.BEGIN))
+        h.until<CompanionDirectCommand.Review>()
+        val scope = ByteArray(32) { (it + 0x41).toByte() }
+        h.answer(reviewed(key(5), scope))
+        assertTrue(h.session.poll())
+        val binding = CompanionDirectBinding(key(5), scope)
+        assertEquals(CompanionDirectCommand.Accept(binding), h.last.second)
+        h.answer(plain(CompanionDirectOperation.ACCEPT))
+        assertTrue(h.session.poll())
+        assertEquals(CompanionDirectCommand.Finish(binding), h.last.second)
+        h.answer(plain(CompanionDirectOperation.FINISH))
+        while (h.session.waiting) {
+            assertTrue(h.session.poll())
+            val c = h.last.second
+            if (c is CompanionDirectCommand.Read && c.slot == 0) h.answer(readResult(0, CompanionDirectState.READY, 7uL, key(5), scope))
+            else h.quiet(c)
+        }
+        val chat = h.session.state().chats.single()
+        assertEquals(binding, chat.binding)
+        assertTrue(chat.shareWhenReady, "the choice made with the request")
+        assertNull(h.people.ask)
+        assertEquals(MeshTrailContactSource.NEARBY, assertNotNull(h.store.contacts.find(key(5))).source)
+        // A copy of the answer left another start on the device: the request is over, so it is not begun again.
+        repeat(12) {
+            h.elapsed += 3_000
+            if (h.session.poll()) when (val c = h.last.second) {
+                CompanionDirectCommand.ReadStart -> h.answer(start("Lea"))
+                is CompanionDirectCommand.Read -> h.answer(if (c.slot == 0) readResult(0, CompanionDirectState.READY, 7uL, key(5), scope)
+                    else BleDirectSessionTest.readEmpty(c.slot))
+                is CompanionDirectCommand.PollReceived -> h.answer(plain(CompanionDirectOperation.RECEIVED, CompanionDirectStatus.BUSY))
+                is CompanionDirectCommand.PollLocation -> h.answer(plain(CompanionDirectOperation.LOCATION, CompanionDirectStatus.BUSY))
+                else -> error("unexpected $c")
+            }
+        }
+        assertEquals(1, h.sent.count { it.second is CompanionDirectCommand.Begin })
+    }
+
+    @Test
+    fun onlyTheStartOfThisPhonesOwnRequestIsBegun() {
+        fun begun(h: Harness, bytes: ByteArray): Boolean {
+            h.until<CompanionDirectCommand.ReadStart>()
+            h.answer(bytes)
+            h.session.poll()
+            return h.sent.any { it.second is CompanionDirectCommand.Begin }
+        }
+        assertFalse(begun(askedLea(), start("Mallory")), "someone else's name")
+        assertFalse(begun(askedLea(), start("Lea", CompanionDirectRole.JOIN)), "a request nobody accepted here")
+        assertFalse(begun(askedLea().also { it.elapsed += PEOPLE_ASK_MILLIS }, start("Lea")), "too late")
+        assertTrue(begun(askedLea(), start("Lea")))
+        // Another device than the one behind the person picked: nothing is accepted.
+        val h = askedLea()
+        assertTrue(begun(h, start("Lea")))
+        h.answer(plain(CompanionDirectOperation.BEGIN))
+        h.until<CompanionDirectCommand.Review>()
+        h.answer(reviewed(key(6), ByteArray(32) { 3 }))
+        assertTrue(h.session.poll())
+        assertEquals(CompanionDirectCommand.Decline, h.last.second)
+        assertTrue(h.sent.none { it.second is CompanionDirectCommand.Accept })
+        assertEquals(V1PersonAsk.NoAnswer("Lea"), h.people.ask)
+        // A Begin the device never answered does not leave "Your devices are starting the chat" showing.
+        val lost = askedLea()
+        assertTrue(begun(lost, start("Lea")))
+        lost.session.connected()
+        assertEquals(V1PersonAsk.NoAnswer("Lea"), lost.people.ask)
+    }
+
+    @Test
+    fun aPersonFoundLongAgoIsLookedForAgainWhenAsked() {
+        // I-549: the other device takes a request for 5 minutes after it answered the search. Asked later, nothing
+        // reached it and nothing was said.
+        fun old(contact: Boolean): Pair<Harness, CompanionDirectResult.Heard> {
+            val h = Harness()
+            h.connect()
+            if (contact) h.store.contacts.remember(key(5), "Lea", MeshTrailContactSource.CODE)
+            assertTrue(h.session.submit(V1DirectAction.WatchPeople(true)))
+            h.answer(plain(CompanionDirectOperation.SEARCH))
+            h.readList(listOf(heard(0, key(5), "Lea", 9)))
+            val person = h.people.people.single().heard
+            h.elapsed += PEOPLE_FRESH_MILLIS
+            assertTrue(h.session.submit(V1DirectAction.AskPerson(person)))
+            assertEquals(CompanionDirectCommand.Search(CompanionSearchAction.START), h.last.second)
+            h.answer(plain(CompanionDirectOperation.SEARCH))
+            assertEquals(V1PersonAsk.Sending("Lea"), h.people.ask)
+            return h to person
+        }
+        // A contact is known by their device: asked as soon as it answers, also with the page closed meanwhile.
+        for (closed in listOf(false, true)) {
+            val (h, person) = old(contact = true)
+            if (closed) assertTrue(h.session.submit(V1DirectAction.WatchPeople(false)))
+            assertTrue(h.session.poll())
+            assertEquals(CompanionDirectCommand.ReadHeard(0), h.last.second)
+            h.answer(heard(0, key(5), "Lea", 40))
+            assertTrue(h.session.poll())
+            val ask = assertIs<CompanionDirectCommand.Ask>(h.last.second)
+            assertFalse(person.token.contentEquals(ask.token), "the new answer, not the old one")
+            h.answer(plain(CompanionDirectOperation.ASK))
+            assertEquals(V1PersonAsk.Waiting("Lea"), h.people.ask)
+        }
+        // Anyone else: by name, once the search is over, and only if one device uses it.
+        for ((again, asked) in listOf(1 to true, 2 to false, 0 to false)) {
+            val (h, _) = old(contact = false)
+            h.readList(List(again) { heard(it, key(5 + it), "Lea", 40 + it) })
+            assertTrue(h.sent.none { it.second is CompanionDirectCommand.Ask })
+            h.elapsed += PEOPLE_SEARCH_MILLIS + 3_000
+            h.session.poll()
+            assertEquals(asked, h.last.second is CompanionDirectCommand.Ask, "$again")
+            if (!asked) {
+                assertNull(h.people.ask)
+                assertEquals("Lea isn't in the list any more. Search again.", h.people.notice)
+            }
+        }
+        // The device searched too often: said, and nothing is left waiting.
+        val h = Harness()
+        h.connect()
+        assertTrue(h.session.submit(V1DirectAction.WatchPeople(true)))
+        h.answer(plain(CompanionDirectOperation.SEARCH))
+        h.readList(listOf(heard(0, key(5), "Lea", 9)))
+        h.elapsed += PEOPLE_FRESH_MILLIS
+        assertTrue(h.session.submit(V1DirectAction.AskPerson(h.people.people.single().heard)))
+        h.answer(plain(CompanionDirectOperation.SEARCH, CompanionDirectStatus.BUSY))
+        assertNull(h.people.ask)
+        assertEquals("Your device has looked for people many times. Try again in a few minutes.", h.people.notice)
     }
 
     @Test
@@ -415,6 +582,17 @@ class V1PeopleNearbyTest {
     // Board results (firmware OTDC v1 layout).
     private fun header(size: Int, op: CompanionDirectOperation, status: CompanionDirectStatus = CompanionDirectStatus.OK) =
         ByteArray(size).also { "OTDC".encodeToByteArray().copyInto(it); it[4] = 1; it[5] = op.wire.toByte(); it[6] = status.wire.toByte() }
+
+    private fun reviewed(peer: ByteArray, scope: ByteArray) =
+        header(8 + 64, CompanionDirectOperation.REVIEW).also { peer.copyInto(it, 8); scope.copyInto(it, 40) }
+
+    private fun start(name: String, role: CompanionDirectRole = CompanionDirectRole.START) =
+        header(8 + 32, CompanionDirectOperation.START).also {
+            val bytes = name.encodeToByteArray()
+            it[8] = role.wire.toByte(); it[9] = bytes.size.toByte()
+            ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putInt(12, 482913).putInt(16, 60_000)
+            bytes.copyInto(it, 20)
+        }
 
     private fun outgoing(state: CompanionOutgoingState) = header(12, CompanionDirectOperation.OUTGOING).also { it[8] = state.wire.toByte() }
 

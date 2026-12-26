@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import io.github.nbjelanovic.otprotocol.CompanionDirectResult
+import io.github.nbjelanovic.otprotocol.CompanionRequestAnswer
 import io.github.nbjelanovic.otprotocol.MeshTrailNearbyPerson
 import io.github.nbjelanovic.otprotocol.MeshTrailPersonMark
 import org.junit.Assert.assertEquals
@@ -90,6 +91,18 @@ class V1AddPersonUiTest {
         ui.onNodeWithText(V1PeopleNearbyText.BY_CODE).performScrollTo().performClick()
         ui.onNodeWithText("Show my code").assertExists()
         ui.runOnIdle { assertTrue(actions.contains(V1DirectAction.WatchPeople(false))) }
+    }
+
+    @Test fun aRequestShowsHereTooAndCanBeAccepted() {
+        // I-549: both people had this page open; the request showed on Messages only.
+        val actions = mutableListOf<V1DirectAction>()
+        val card = V1ChatRequestCard(7u, "camp a")
+        ui.setContent { MaterialTheme { V1AddPersonScreen(V1DirectChatState(available = true, requests = listOf(card),
+            people = V1PeopleNearbyState(open = true)), connected = true, publicName = "camp b", discoverable = true,
+            onAction = { actions += it; true }, onBack = {}, onStartByCode = {}) } }
+        ui.onNodeWithText(card.title).assertExists()
+        ui.onNodeWithText(V1ChatRequestText.ACCEPT).performClick()
+        ui.runOnIdle { assertEquals(V1DirectAction.AnswerRequest(card, CompanionRequestAnswer.ACCEPT), actions.last()) }
     }
 
     @Test fun withoutADeviceNothingIsSearched() {
