@@ -33,6 +33,8 @@ internal object V1ContactsText {
     const val BLOCKED = "Blocked"
     const val CHAT_OPEN = "Known, chat open"
     const val NO_CHAT = "Known, no chat"
+    /** I-538: the chat has ended; one of the two still shares location. */
+    const val STILL_SHARING = "Known, no chat. Location still shared"
     const val BLOCKED_BEFORE_CHAT = "Blocked before a chat started"
 }
 
@@ -45,6 +47,8 @@ internal class V1ContactRow(
     val contact: MeshTrailContact?,
     val chat: V1DirectChatEntry?,
     val blocked: V1DirectBlockedPeer?,
+    /** I-538: the ended chat with them whose location sharing goes on. */
+    val ended: V1DirectChatEntry? = null,
 ) {
     private val key = peer.copyOf()
     val peer: ByteArray get() = key.copyOf()
@@ -54,6 +58,7 @@ internal class V1ContactRow(
     val line: String get() = when {
         blocked != null -> if (contact == null) V1ContactsText.BLOCKED_BEFORE_CHAT else V1ContactsText.BLOCKED
         chat != null -> V1ContactsText.CHAT_OPEN
+        ended != null -> V1ContactsText.STILL_SHARING
         else -> V1ContactsText.NO_CHAT
     }
     override fun toString() = "V1ContactRow(contact=${contact != null}, chat=${chat != null}, blocked=${blocked != null})"
@@ -71,6 +76,7 @@ internal object V1ContactsRules {
         chats: List<V1DirectChatEntry>,
         blocked: List<V1DirectBlockedPeer>,
         prefs: V1ContactPrefs?,
+        endedSharing: List<V1DirectChatEntry> = emptyList(),
     ): Pair<List<V1ContactRow>, List<V1ContactRow>> {
         fun blockOf(peer: ByteArray) = blocked.firstOrNull { it.peer.contentEquals(peer) }
         fun chatOf(peer: ByteArray) = chats.firstOrNull { it.binding.peer.contentEquals(peer) }
@@ -78,7 +84,8 @@ internal object V1ContactsRules {
             val chat = chatOf(peer)
             // The same name the chat shows (nickname, contact memory, the reported name), else the Device ID.
             val name = chat?.let { V1ContactNames.chatName(it, contacts, prefs) } ?: V1ContactNames.personName(peer, contacts, prefs)
-            return V1ContactRow(peer, name, MeshTrailDeviceId.of(peer).orEmpty(), contact, chat, blockOf(peer))
+            return V1ContactRow(peer, name, MeshTrailDeviceId.of(peer).orEmpty(), contact, chat, blockOf(peer),
+                endedSharing.firstOrNull { it.binding.peer.contentEquals(peer) })
         }
         val people = contacts.map { row(it.key, it) }
         val byName = compareBy<V1ContactRow>({ it.personName == null }, { it.title.lowercase() }, { it.deviceId })

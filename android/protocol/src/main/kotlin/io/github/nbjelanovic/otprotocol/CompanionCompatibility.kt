@@ -27,6 +27,8 @@ enum class CompanionFeature(val bit: Int) {
     GROUP_COMING(16),
     /** I-501: Group Admin (operation 19) answers whether this board is a group's administrator. */
     GROUP_ADMIN(17),
+    /** I-538: End chat keeps location sharing on (OTDC 30, 31 and the state "ended"). Bit 18 is groups nearby. */
+    LOCATION_AFTER_END(19),
     ;
 
     val mask: ULong get() = 1uL shl bit
@@ -40,7 +42,8 @@ enum class CompanionFeature(val bit: Int) {
          * device to say so in its answer.
          */
         val BEFORE_VERSION_CHECK: ULong =
-            ALL and GROUP_END_PROGRESS.mask.inv() and GROUP_COMING.mask.inv() and GROUP_ADMIN.mask.inv()
+            ALL and GROUP_END_PROGRESS.mask.inv() and GROUP_COMING.mask.inv() and GROUP_ADMIN.mask.inv() and
+                LOCATION_AFTER_END.mask.inv()
     }
 }
 

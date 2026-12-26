@@ -123,7 +123,8 @@ class V1ChatOptionsUiTest {
         listOf("Verify", "Verified", "Rename").forEach { ui.onNodeWithText(it, substring = true).assertDoesNotExist() }
 
         ui.onNodeWithText(V1ChatOptionsText.END).performScrollTo().performClick()
-        ui.onNodeWithText(V1ChatOptionsText.endText("Ana")).assertExists()
+        // No answer from the device about sharing here: the text claims neither (I-538).
+        ui.onNodeWithText(V1ChatOptionsText.endText("Ana", mine = null)).assertExists()
         dialogButton(V1ChatOptionsText.KEEP).performClick()
         assertTrue(actions.none { it is V1DirectAction.End })
         ui.onNodeWithText(V1ChatOptionsText.END).performScrollTo().performClick()
@@ -215,6 +216,8 @@ class V1ChatOptionsUiTest {
         ui.mainClock.advanceTimeBy(1_100)
         ui.runOnIdle { assertEquals(1, board.ons) }
         ui.onNodeWithText(V1ChatOptionsText.END).performScrollTo().performClick()
+        // I-538: and says so.
+        ui.onNodeWithText(V1ChatOptionsText.endText("Ana", mine = true)).assertExists()
         dialogButton(V1ChatOptionsText.END).performClick()
         ui.runOnIdle {
             assertTrue(actions.any { it is V1DirectAction.End })
