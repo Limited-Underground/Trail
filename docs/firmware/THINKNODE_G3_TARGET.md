@@ -10,7 +10,7 @@ It is a third `OPENTRAIL_BOARD` value of the Heltec V4 bench target, beside `hel
 
 ```
 idf.py -B <build dir outside the checkout> -DSDKCONFIG=<build dir>/sdkconfig \
-  -DOPENTRAIL_BOARD=thinknode_g3 -DOPENTRAIL_GATEWAY=ON \
+  -DIDF_TARGET=esp32s3 -DOPENTRAIL_BOARD=thinknode_g3 -DOPENTRAIL_GATEWAY=ON \
   -DOPENTRAIL_GATEWAY_SETTINGS=<settings file outside the checkout> build
 ```
 
