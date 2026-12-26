@@ -12,7 +12,8 @@
 // pauses. The other paths log both lines with hold_ms=0 and carry on. See Portfolio playbooks/F12-B12-POWER-CUT-SESSION.md.
 namespace opentrail::target::heltec_v4_bench {
 
-inline constexpr unsigned kF12CutHoldMs = 8000;
+// OPENTRAIL_F12_CUT_HOLD_MS: 8000 unless the build sets it.
+inline constexpr unsigned kF12CutHoldMs = OPENTRAIL_F12_CUT_HOLD_MS;
 
 // Call once at boot, before any storage is opened.
 #if defined(OPENTRAIL_F12_CUT_TEST) && OPENTRAIL_F12_CUT_TEST

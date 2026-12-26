@@ -159,7 +159,8 @@ def watch(port, log_path, path, kind, step, lane, beep=True):
                 if armed and hold and matches(hold, path, kind, step, lane):
                     armed = False
                     note(f, f"{TARGET} n={hold['n']}")
-                    print("\n" + "#" * 60 + "\n#  CUT POWER NOW: unplug this board's USB (8 s window)\n" +
+                    print("\n" + "#" * 60 + "\n#  CUT POWER NOW: unplug this board's USB "
+                          f"({(hold['hold_ms'] or 8000) / 1000:g} s window)\n" +
                           "#" * 60 + "\n", flush=True)
                     if beep and sys.platform == "win32":
                         import winsound
