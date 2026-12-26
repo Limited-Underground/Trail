@@ -107,8 +107,22 @@ internal object V1ChatOptionsText {
     const val END = "End chat"
     fun endHelp(who: String?) = "Your device stops this chat." + (who?.let { " $it stays in your contacts." } ?: "")
     const val END_TITLE = "End this chat?"
-    fun endText(who: String?) = "Your device stops this chat and forgets its keys." +
-        (who?.let { " $it stays in your contacts." } ?: "") + " To talk again, start a chat from Contacts."
+    /**
+     * I-538: true whether location is shared or not. [mine]: I share in this chat; null: the device has not said yet.
+     * [theirs]: they share with me. [goesOn]: the device keeps the sharing after End; an older one stops it, and this
+     * phone turns it on again in the next chat (D-346).
+     */
+    fun endText(who: String?, mine: Boolean? = false, theirs: Boolean = false, goesOn: Boolean = true): String {
+        val name = who ?: "this person"
+        val location = when {
+            !goesOn -> if (mine != true) "" else " Your location isn't sent to $name until you have a chat again."
+            mine == true -> " You still share your location with $name until you stop it."
+            mine == null -> " If you share your location with $name, that stays on until you stop it."
+            else -> ""
+        } + if (goesOn && theirs) " You still see ${if (who != null) "$who's" else "their"} location while they share it." else ""
+        return "This closes the chat." + location + (who?.let { " $it stays in your contacts." } ?: "") +
+            " To talk again, start a chat from Contacts."
+    }
     const val KEEP = "Keep"
     const val BLOCK = "Block this device"
     const val BLOCK_HELP = "Ends the chat and refuses new chats from it."
@@ -117,7 +131,8 @@ internal object V1ChatOptionsText {
     fun blockText(id: String) = "The chat ends, and device $id can't start a new chat with yours. You can unblock it in Contacts."
     const val BLOCK_CONFIRM = "Block"
     /** D-309 (I-340): Block from Contacts, with no open chat. */
-    fun blockContactText(id: String) = "Device $id can't start a chat with yours. You can unblock it in Contacts."
+    fun blockContactText(id: String, sharing: Boolean = false) = "Device $id can't start a chat with yours. " +
+        (if (sharing) "Location sharing with it stops now. " else "") + "You can unblock it in Contacts."
 
     const val START_CHAT = "Start a chat"
     // D-295: starting a chat again with a contact (no code, no Accept).
@@ -140,7 +155,9 @@ internal object V1ChatOptionsText {
     fun removeTitle(name: String?) = if (name != null) "Remove $name from contacts?" else "Remove this device from contacts?"
     // D-295: as if the two never talked. The other person is not told.
     const val REMOVE_TEXT = "Your device and this phone forget this device and its nickname, as if you never talked. " +
-        "A new chat needs both of you to accept again. They aren't told."
+        "To talk again, start a new chat. They aren't told."
+    /** I-538: location was still shared after the chat ended. */
+    fun removeText(sharing: Boolean) = if (sharing) "Location sharing with them stops now. $REMOVE_TEXT" else REMOVE_TEXT
     const val REMOVE_CONFIRM = "Remove"
     const val BLOCKED = "Blocked"
     const val BLOCKED_BAND = "Blocked. This device can't start a chat with yours."
@@ -323,8 +340,11 @@ internal fun V1ChatOptionsScreen(
             }
         }
     }
+    val locationGoesOn = !LocalV1DeviceCompatibility.current.lacks(CompanionFeature.LOCATION_AFTER_END)
     when (confirm) {
-        "end" -> V1ConfirmDialog(V1ChatOptionsText.END_TITLE, V1ChatOptionsText.endText(who), V1ChatOptionsText.END,
+        "end" -> V1ConfirmDialog(V1ChatOptionsText.END_TITLE, V1ChatOptionsText.endText(who,
+                mine = sharing.share.status.takeIf { it.sharing != V1MySharing.UNKNOWN }?.on,
+                theirs = sharing.share.status.peerShares, goesOn = locationGoesOn), V1ChatOptionsText.END,
             V1ChatOptionsText.KEEP, onDismiss = { confirm = null }) {
             confirm = null
             // D-335 (I-431): End only ends the chat. Location sharing is not changed: if it is on, it stays on.
@@ -360,6 +380,10 @@ internal fun V1ContactScreen(
     onBack: () -> Unit,
     /** D-295: the device is connected (Start a chat and Remove need it). */
     connected: Boolean = true,
+    /** I-538: the chat with them ended and location is still shared: their position, and Stop for mine. */
+    ended: V1DirectChatEntry? = null,
+    sharing: V1DirectLocationScope? = null,
+    nowMillis: () -> Long = System::currentTimeMillis,
 ) {
     // Read here so a nickname, a mute or a removal shows at once.
     val revision = V1ContactsRevision.value.collectAsState().value
@@ -399,6 +423,14 @@ internal fun V1ContactScreen(
         } else {
             Button(onClick = onStartChat, modifier = Modifier.heightIn(min = 48.dp)) { Text(V1ChatOptionsText.START_CHAT) }
         }
+        if (ended != null && sharing != null && blocked == null) {
+            Text(V1ChatOptionsText.LOCATION, style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.semantics { heading() })
+            Text(V1SharingText.AFTER_END, style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (ended.conversation.locationReady) V1DirectLocationCard(ended, sharing, connected, nowMillis, name = personName)
+            else V1LocationStopOnly(sharing.share)
+        }
         if (contact != null) {
             V1NicknameRow(contact.key, personName, contact.name.takeIf { it.isNotBlank() }, prefs, revision)
             Spacer(Modifier.height(8.dp))
@@ -416,12 +448,12 @@ internal fun V1ContactScreen(
         if (removeRefused && !connected) Text(V1ChatOptionsText.CONNECT_TO_REMOVE, color = MaterialTheme.colorScheme.error)
     }
     if (confirmBlock && contact != null) V1ConfirmDialog(V1ChatOptionsText.blockTitle(personName),
-        V1ChatOptionsText.blockContactText(deviceId), V1ChatOptionsText.BLOCK_CONFIRM, V1ChatOptionsText.CANCEL,
+        V1ChatOptionsText.blockContactText(deviceId, sharing = ended != null), V1ChatOptionsText.BLOCK_CONFIRM, V1ChatOptionsText.CANCEL,
         onDismiss = { confirmBlock = false }) {
         confirmBlock = false
         onAction(V1DirectAction.BlockContact(contact))
     }
-    if (confirm) V1ConfirmDialog(V1ChatOptionsText.removeTitle(personName), V1ChatOptionsText.REMOVE_TEXT,
+    if (confirm) V1ConfirmDialog(V1ChatOptionsText.removeTitle(personName), V1ChatOptionsText.removeText(ended != null),
         V1ChatOptionsText.REMOVE_CONFIRM, V1ChatOptionsText.CANCEL, onDismiss = { confirm = false }) {
         confirm = false
         removeRefused = !onRemove()

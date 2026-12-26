@@ -76,7 +76,7 @@ import io.github.nbjelanovic.otprotocol.CompanionQuickStatus
  * one contact's page; the blocked devices are at the bottom of Contacts.
  */
 internal enum class V1MessagesPage {
-    LIST, CONVERSATION, CUSTOMIZE, START_CHAT, ENTER_CODE, ADD_PERSON, CHAT_OPTIONS, CONTACTS, CONTACT,
+    LIST, CONVERSATION, CUSTOMIZE, START_CHAT, ENTER_CODE, ADD_PERSON, CHAT_OPTIONS, CONTACTS, CONTACT, SHARING,
 }
 
 internal const val V1_QUICK_MESSAGES_TAG = "quick-messages"
@@ -251,6 +251,9 @@ internal fun V1MessagesScreen(
         }
     }
 
+    // I-538: whom this phone shares its location with, chats and ended chats alike.
+    val shared = rememberV1SharedPeople(directChat, contacts, contactPrefs, connected, directLocationAuthority)
+
     // I-337: the chat and its Chat options page share one location scope, so opening Chat options keeps sharing on.
     val directPage = page == V1MessagesPage.CONVERSATION || page == V1MessagesPage.CHAT_OPTIONS
     if (directPage && selectedDirect != null) {
@@ -299,7 +302,8 @@ internal fun V1MessagesScreen(
             onOpenChat = { chat -> selected = chat.key.key; page = V1MessagesPage.CONVERSATION },
         )
         V1MessagesPage.CONTACTS -> {
-            val (people, blocked) = V1ContactsRules.rows(contacts, directChat.chats, directChat.blocked, contactPrefs)
+            val (people, blocked) = V1ContactsRules.rows(contacts, directChat.chats, directChat.blocked, contactPrefs,
+                directChat.endedSharing)
             V1ContactsScreen(people, blocked, onBack = { page = V1MessagesPage.LIST }, onOpen = { row ->
                 val chat = row.chat
                 if (chat != null) {
@@ -314,7 +318,8 @@ internal fun V1MessagesScreen(
             })
         }
         V1MessagesPage.CONTACT -> {
-            val (people, blocked) = V1ContactsRules.rows(contacts, directChat.chats, directChat.blocked, contactPrefs)
+            val (people, blocked) = V1ContactsRules.rows(contacts, directChat.chats, directChat.blocked, contactPrefs,
+                directChat.endedSharing)
             val row = (people + blocked).firstOrNull { it.tag == selectedContact }
             val chat = row?.chat
             when {
@@ -342,9 +347,14 @@ internal fun V1MessagesScreen(
                     },
                     onBack = { page = V1MessagesPage.CONTACTS },
                     connected = connected,
+                    ended = row.ended,
+                    sharing = row.ended?.let { rememberV1DirectLocationScope(it, connected, directLocationAuthority, onDirectAction) },
+                    nowMillis = nowMillis,
                 )
             }
         }
+        V1MessagesPage.SHARING -> V1SharingScreen(shared, connected, directLocationAuthority,
+            onBack = { page = V1MessagesPage.LIST })
         V1MessagesPage.ADD_PERSON -> V1AddPersonScreen(
             state = directChat,
             connected = connected,
@@ -429,6 +439,8 @@ internal fun V1MessagesScreen(
             onStartChat = { page = V1MessagesPage.START_CHAT },
             onEnterCode = { page = V1MessagesPage.ENTER_CODE },
             onContacts = { page = V1MessagesPage.CONTACTS },
+            shared = shared,
+            onSharing = { page = V1MessagesPage.SHARING },
             onAnswerRequest = { card, answer -> onDirectAction(V1DirectAction.AnswerRequest(card, answer)) },
         )
     }
@@ -515,6 +527,8 @@ private fun V1ConversationList(
     onStartChat: () -> Unit = {},
     onEnterCode: () -> Unit = {},
     onContacts: () -> Unit = {},
+    shared: List<V1SharedPerson> = emptyList(),
+    onSharing: () -> Unit = {},
     onAnswerRequest: (V1ChatRequestCard, io.github.nbjelanovic.otprotocol.CompanionRequestAnswer) -> Unit = { _, _ -> },
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -528,6 +542,7 @@ private fun V1ConversationList(
             }
         }
         TextButton(onClick = onConnect) { Text(connectionStatus) }
+        if (shared.isNotEmpty()) V1SharingBanner(shared, onSharing)
         // D-271 request cards (I-415): a chat request the device holds for this person.
         directChat.requests.forEach { card -> V1ChatRequestCardView(card, directChat.busy, onAnswerRequest) }
         directChat.generalNotice?.takeIf { it in V1ChatRequestText.NOTICES }?.let { Text(it) }
