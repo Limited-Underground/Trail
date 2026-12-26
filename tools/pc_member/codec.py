@@ -562,7 +562,8 @@ class CompatReply:
 
 
 def decode_compat_reply(b: bytes) -> Optional[CompatReply]:
-    if not 21 <= len(b) <= 128 or b[:4] != b'OTCV' or b[4] != 1 or b[5] or b[6] or b[7]:
+    # Bytes 5-7 are ignored: a later board may use them (docs/protocol/COMPATIBILITY.md).
+    if not 21 <= len(b) <= 128 or b[:4] != b'OTCV' or b[4] != 1:
         return None
     statuses = {0: 'ok', 1: 'app_update_needed', 2: 'device_update_needed'}
     if b[8] not in statuses:
