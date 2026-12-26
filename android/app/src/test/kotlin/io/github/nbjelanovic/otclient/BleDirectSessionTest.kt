@@ -38,6 +38,7 @@ class BleDirectSessionTest {
         val refused = mutableListOf<V1DirectSendGuard>().also { list -> store.sendRefused = { list += it } }
         private var next = 1u
         val session = BleDirectSession(store, { current }, { next++ }, { id, bytes ->
+            check(sent.size < 20_000) { "never ends, last ${sent.takeLast(5)}" }  // a loop in a test fails instead of hanging
             sent += id to checkNotNull(CompanionDirectConfigurationCodec.decodeCommand(bytes)); writes
         }, { changes++ }, { _, m -> received += m }, { code })
 
@@ -192,20 +193,21 @@ class BleDirectSessionTest {
 
         // Received and delivery take turns.
         val asked = mutableListOf<CompanionDirectOperation>()
+        fun answer() = when (val c = h.last.second) {
+            is CompanionDirectCommand.PollReceived -> { asked += CompanionDirectOperation.RECEIVED
+                if (c.after == 0u) h.answer(text(2, 7uL, 1u, "hello A")) else h.answer(plain(CompanionDirectOperation.RECEIVED, CompanionDirectStatus.BUSY)) }
+            is CompanionDirectCommand.PollDelivery -> { asked += CompanionDirectOperation.DELIVERY
+                h.answer(delivery(2, 7uL, c.messageId, CompanionDirectDelivery.DELIVERED)) }
+            is CompanionDirectCommand.PollLocation -> h.answer(plain(CompanionDirectOperation.LOCATION, CompanionDirectStatus.BUSY))
+            is CompanionDirectCommand.Collected -> h.answer(plain(CompanionDirectOperation.COLLECTED))
+            is CompanionDirectCommand.Read -> h.answer(readResult(c.slot, if (c.slot == 2) CompanionDirectState.READY else CompanionDirectState.EMPTY, if (c.slot == 2) 7uL else 0uL))
+            else -> error("unexpected $c")
+        }
         repeat(4) {
-            assertTrue(h.session.poll())
-            when (val c = h.last.second) {
-                is CompanionDirectCommand.PollReceived -> { asked += CompanionDirectOperation.RECEIVED
-                    if (c.after == 0u) h.answer(text(2, 7uL, 1u, "hello A")) else h.answer(plain(CompanionDirectOperation.RECEIVED, CompanionDirectStatus.BUSY)) }
-                is CompanionDirectCommand.PollDelivery -> { asked += CompanionDirectOperation.DELIVERY
-                    h.answer(delivery(2, 7uL, c.messageId, CompanionDirectDelivery.DELIVERED)) }
-                is CompanionDirectCommand.PollLocation -> h.answer(plain(CompanionDirectOperation.LOCATION, CompanionDirectStatus.BUSY))
-                is CompanionDirectCommand.Collected -> h.answer(plain(CompanionDirectOperation.COLLECTED))
-                else -> h.answer(readResult((c as CompanionDirectCommand.Read).slot, CompanionDirectState.READY, 7uL))
-            }
-            while (h.session.waiting) { h.session.poll(); val c = h.last.second
-                if (c is CompanionDirectCommand.PollReceived) h.answer(plain(CompanionDirectOperation.RECEIVED, CompanionDirectStatus.BUSY))
-                else if (c is CompanionDirectCommand.Read) h.answer(readResult(c.slot, if (c.slot == 2) CompanionDirectState.READY else CompanionDirectState.EMPTY, if (c.slot == 2) 7uL else 0uL)) }
+            assertTrue(h.session.poll()); answer()
+            // What the turn still asks follows at once (I-527); it ends.
+            var follow = 0
+            while (h.session.waiting) { assertTrue(++follow < 50); assertTrue(h.session.poll()); answer() }
         }
         assertTrue(CompanionDirectOperation.RECEIVED in asked && CompanionDirectOperation.DELIVERY in asked)
         val messages = h.store.model.messages(binding)
@@ -290,6 +292,8 @@ class BleDirectSessionTest {
         /** When the other phone has collected this phone's texts; null: not yet. */
         var collectedAt: Long? = null
         val receipts = mutableMapOf<UInt, Long>()
+        /** When all of this phone's texts first showed Delivered, to the request. */
+        var shownAt: Long? = null
 
         init {
             h.store.startReads = true  // as the service sets it
@@ -315,21 +319,37 @@ class BleDirectSessionTest {
                 is CompanionDirectCommand.ReadRequest -> plain(CompanionDirectOperation.REQUESTS, CompanionDirectStatus.BUSY)
                 else -> error("unexpected $c")
             })
+            val sent = h.store.model.messages(binding).filter { it.outgoing }
+            if (shownAt == null && sent.isNotEmpty() && sent.all { it.delivery == CompanionDirectDelivery.COLLECTED }) shownAt = h.now
         }
 
-        /** When the runtime's timer next asks: it is set as soon as the first request of a poll is out. */
+        /** When the runtime's timer next asks (0: not set yet). It is set as soon as a poll's first request is out. */
         private var timer = 0L
-        private fun nextDue(at: Long) {
-            h.now = maxOf(h.now, at)
-            if (h.session.poll()) {
-                timer = at + checkNotNull(h.session.pollDelayMillis())
+        private var steps = 0
+        private fun delay() = checkNotNull(h.session.pollDelayMillis())
+        /** A mistake in a test or in the session fails here instead of running for ever. */
+        private fun count() = check(++steps <= 20_000) { "never ends: $steps steps, last ${asked.takeLast(5)}" }
+
+        /** The timer fired: one poll, then what its turn still asks. One that fires meanwhile asks once more. */
+        private fun fire() {
+            var due = true
+            var first = true
+            while (due || h.session.waiting) {
+                count()
+                due = false
+                val out = h.session.poll()
+                if (first) { timer = h.now + delay(); first = false }
+                if (!out) return
                 answer()
-                while (h.session.waiting && h.session.poll()) answer()
-            } else timer = at + checkNotNull(h.session.pollDelayMillis())
+                if (timer <= h.now) { due = true; timer = h.now + delay() }
+            }
         }
+
+        /** Runs at the app's own pace until [end]; the clock is at [end] or, in the middle of a turn, just past it. */
         fun runUntil(end: Long) {
-            if (timer == 0L) timer = h.now + checkNotNull(h.session.pollDelayMillis())
-            while (timer < end) nextDue(timer)
+            if (timer == 0L) timer = h.now + delay()
+            while (timer < end) { h.now = maxOf(h.now, timer); fire() }
+            h.now = maxOf(h.now, end)
         }
     }
 
@@ -339,14 +359,10 @@ class BleDirectSessionTest {
         val waits = (0L until 30_000L step 700L).map { offset ->
             val p = Paced()
             listOf("R1", "R2").forEach { assertTrue(p.h.session.submit(V1DirectAction.Send(binding, it))); p.answer() }
-            p.collectedAt = p.h.now + 20_000L + offset
-            var shown: Long? = null
-            while (shown == null) {
-                p.runUntil(p.h.now + 1_000L)
-                if (p.h.store.model.messages(binding).all { it.delivery == CompanionDirectDelivery.COLLECTED }) shown = p.h.now
-                assertTrue(p.h.now < p.collectedAt!! + 60_000L, "never shown")
-            }
-            shown - p.collectedAt!!
+            val collected = p.h.now + 20_000L + offset
+            p.collectedAt = collected
+            p.runUntil(collected + 60_000L)
+            checkNotNull(p.shownAt) { "not shown within a minute" } - collected
         }
         assertTrue(waits.max() <= 8_000L, "both texts, at worst ${waits.max()} ms: $waits")
     }
@@ -399,6 +415,7 @@ class BleDirectSessionTest {
         h.session.connected()
         h.drainReads(mapOf(0 to chat(0), 1 to chat(1)))
         fun answer() {
+            check(h.sent.size < 2_000) { "never ends" }
             when (val c = h.last.second) {
                 is CompanionDirectCommand.Read -> h.answer(if (c.slot < 2) chat(c.slot) else readEmpty(c.slot))
                 is CompanionDirectCommand.Send -> h.answer(plain(CompanionDirectOperation.SEND))
@@ -883,7 +900,7 @@ class BleDirectSessionTest {
         h.answer(plain(CompanionDirectOperation.SEND))
         h.now += DIRECT_NOT_ANSWERING_MILLIS
         var answered = 0
-        repeat(V1DirectChatRules.LOCATION_EVERY_TICKS * 3) {
+        repeat(V1DirectChatRules.LOCATION_EVERY_TICKS * 9) {  // a text turn is up to three requests (I-527)
             if (answered == 2 || !h.session.poll()) return@repeat
             when (val c = h.last.second) {
                 is CompanionDirectCommand.PollLocation -> {
