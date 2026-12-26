@@ -610,8 +610,15 @@ internal class BleDirectSession(
      */
     private val textNext = ArrayDeque<CompanionDirectCommand.Send>()
     private val queue = ArrayDeque<CompanionDirectCommand>()
+    /** I-527: the rest of the turn under way; it goes at once, one request at a time, and never speeds up the timer. */
+    private val turnNext = ArrayDeque<CompanionDirectCommand>()
     private var ticks = 0
-    private var receiveTurn = 0
+    private var textTurn = 0
+    /** I-527: the last turn was a routine one, so the next is for texts. */
+    private var routineLast = false
+    private var readDue = false
+    private var unreadyDue = false
+    private var startDue = false
     private var locationTurn = 0
     private var followTurn = 0
     /** Location polls in a row without an answer: an older board stays silent, so stop asking on this link. */
@@ -646,7 +653,8 @@ internal class BleDirectSession(
     val pendingExchange get() = pending?.exchange
     /** Follow-up questions are waiting; the runtime asks again at once. */
     val waiting get() = !closed && store.available != false &&
-        (userNext != null || statusNext.isNotEmpty() || textNext.isNotEmpty() || queue.isNotEmpty())
+        (userNext != null || statusNext.isNotEmpty() || textNext.isNotEmpty() || queue.isNotEmpty() ||
+            turnNext.isNotEmpty())
 
     fun state() = store.state(busy = pending?.user == true || userNext != null || statusNext.isNotEmpty() ||
         textNext.isNotEmpty())
@@ -690,6 +698,7 @@ internal class BleDirectSession(
         store.blockedKnown = false
         locationFailures = 0
         queue.clear()
+        turnNext.clear()
         startHeld = null
         readAll()
         readBlocked()
@@ -831,7 +840,7 @@ internal class BleDirectSession(
             }
         }
         nextTypedText()?.let { return request(it, user = true) }
-        queue.removeFirstOrNull()?.let { return request(it, user = false) }
+        nextOfTurn()?.let { return request(it, user = false) }
         // I-267: a cancelled attempt's open request is answered Reject, again after each read that still shows it.
         if (cancelWatch) store.approval?.takeIf { it.kind == CompanionApprovalKind.BOARD_PAIR }
             ?.let { return request(it.reject(), user = false) }
@@ -865,38 +874,64 @@ internal class BleDirectSession(
         if (followTurn++ % 2 == 0) open.firstOrNull { model.othersWaitBehind(it.binding) }
             ?.let { model.pollDelivery(it.binding) }?.let { return request(it, user = false) }
         ticks++
-        // I-393: the position's turn is kept when a queued read takes this poll (the device's start is read on the
-        // same ticks while the service runs, so the position was never asked for); it goes at the next free poll.
         if (ticks % V1DirectChatRules.LOCATION_EVERY_TICKS == 0) locationDue = true
-        // I-419: while a chat just set up is not Ready yet, the chats not Ready are read on every tick.
-        val settle = settling()
-        if (ticks % DIRECT_READ_EVERY_TICKS == 0) readAll()
-        else if (settle || ticks % 2 == 0) chats.filter { !it.composerEnabled }.forEach { queue.addLast(CompanionDirectCommand.Read(it.slot)) }
-        if (idle && store.startReads && ticks % DIRECT_START_EVERY_POLLS == 0) {
-            queue.addLast(CompanionDirectCommand.ReadStart)
-            queue.addLast(store.requests.poll())
-        }
-        queue.removeFirstOrNull()?.let { return request(it, user = false) }
+        if (ticks % DIRECT_READ_EVERY_TICKS == 0) readDue = true
+        if (ticks % DIRECT_START_EVERY_POLLS == 0) startDue = true
         val ready = chats.filter { it.composerEnabled }
+        // I-419: while a chat just set up is not Ready yet, the chats not Ready are read on every routine turn.
+        val unready = chats.filter { !it.composerEnabled }
+        if (settling() || ticks % 2 == 0) unreadyDue = true
+        // I-527 (2026-12-23 bench): "Delivered" came about a minute late, because the routine reads took most polls and
+        // texts got what was left. Now they take at most every other poll, all that are due together (I-393: none waits
+        // behind another), and every other poll is for texts.
+        if (!routineLast || ready.isEmpty()) {
+            if (readDue) readAll()
+            else if (unreadyDue) unready.forEach { queue.addLast(CompanionDirectCommand.Read(it.slot)) }
+            readDue = false
+            unreadyDue = false
+            if (startDue && idle && store.startReads) {
+                startDue = false
+                queue.addLast(CompanionDirectCommand.ReadStart)
+                queue.addLast(store.requests.poll())
+            }
+            // Requirement 7: the other person's position, now and then (the board keeps the latest only).
+            if (locationDue && locationSupported && ready.isNotEmpty()) {
+                locationDue = false
+                val chat = ready[locationTurn++ % ready.size]
+                turnNext.addLast(CompanionDirectCommand.PollLocation(chat.slot, chat.generation))
+            }
+            nextOfTurn()?.let { routineLast = true; return request(it, user = false) }
+        }
+        routineLast = false
         if (ready.isEmpty()) return false
         // D-276 (I-320): texts left a minute without an answer count toward the send pause. I-330: the screen hears of
         // a new pause at once, so it never shows Send while the send path is paused.
         if (ready.map { model.noteUnanswered(it.binding) }.any { it }) changed()
         // D-306: a contact's chat whose texts go unanswered is restarted by itself (no Accept, no button).
         autoRestart(chats, idle)?.let { return request(it, user = false) }
-        // Requirement 7: the other person's position, now and then (the board keeps the latest only).
-        if (locationSupported && locationDue) {
-            locationDue = false
-            val chat = ready[locationTurn++ % ready.size]
-            return request(CompanionDirectCommand.PollLocation(chat.slot, chat.generation), user = false)
+        // The text turn: a receipt still to give (D-264), then new texts, then delivery, for the chats in turn.
+        val turn = textTurn++
+        val inTurn = ready.indices.map { ready[(turn + it) % ready.size].binding }
+        inTurn.firstNotNullOfOrNull(model::pollCollected)?.let(turnNext::addLast)
+        model.pollReceived(inTurn.first())?.let(turnNext::addLast)
+        inTurn.firstNotNullOfOrNull(model::pollDelivery)?.let(turnNext::addLast)
+        return nextOfTurn()?.let { request(it, user = false) } ?: false
+    }
+
+    private fun nextOfTurn(): CompanionDirectCommand? = queue.removeFirstOrNull() ?: turnNext.removeFirstOrNull()
+
+    /** The device has new keys for the chat in [slot]: read it again, and drop what the turn still asks under the old ones. */
+    private fun readAgain(slot: Int) {
+        turnNext.removeAll { command ->
+            when (command) {
+                is CompanionDirectCommand.PollLocation -> command.slot == slot
+                is CompanionDirectCommand.PollReceived -> command.slot == slot
+                is CompanionDirectCommand.PollDelivery -> command.slot == slot
+                is CompanionDirectCommand.Collected -> command.slot == slot
+                else -> false
+            }
         }
-        // D-264: receipts for texts this phone has (sent texts due to go again went first, above).
-        ready.firstNotNullOfOrNull { model.pollCollected(it.binding) }?.let { return request(it, user = false) }
-        // Delivery and new texts take turns, so a text waiting for its answer never holds up new ones.
-        val delivery = ready.firstNotNullOfOrNull { model.pollDelivery(it.binding) }
-        val received = model.pollReceived(ready[receiveTurn++ % ready.size].binding)
-        val next = if (ticks % 2 == 1) delivery ?: received else received ?: delivery
-        return next?.let { request(it, user = false) } ?: false
+        queue.addLast(CompanionDirectCommand.Read(slot))
     }
 
     /**
@@ -983,6 +1018,7 @@ internal class BleDirectSession(
             // The device's software has no chats outside a group (not a Link Test build): stop asking.
             store.available = false
             queue.clear()
+            turnNext.clear()
             changed()
             return true
         }
@@ -1067,19 +1103,21 @@ internal class BleDirectSession(
                 val chat = model.conversations.firstOrNull { it.slot == command.slot }
                 when (result.status) {
                     CompanionDirectStatus.BUSY -> { locationFailures = 0; chat?.let { store.peerLocations.remove(it.binding) } }
-                    CompanionDirectStatus.STALE -> { locationFailures = 0; queue.addLast(CompanionDirectCommand.Read(command.slot)) }
+                    CompanionDirectStatus.STALE -> { locationFailures = 0; readAgain(command.slot) }
                     else -> locationFailures++
                 }
             }
             result is CompanionDirectResult.Plain && command is CompanionDirectCommand.PollReceived -> {
-                if (result.status == CompanionDirectStatus.STALE) queue.addLast(CompanionDirectCommand.Read(command.slot))
+                if (result.status == CompanionDirectStatus.STALE) readAgain(command.slot)
             }
             result is CompanionDirectResult.Plain && command is CompanionDirectCommand.Collected -> {
                 val chat = model.conversations.firstOrNull { it.slot == command.slot }
                 // Busy: no room on the board yet. Stale: read the chat; the receipt goes under the new keys.
                 val keep = result.status == CompanionDirectStatus.BUSY || result.status == CompanionDirectStatus.STALE
                 chat?.let { model.collectedAnswered(it.binding, command.messageId, keep) }
-                if (result.status == CompanionDirectStatus.STALE) queue.addLast(CompanionDirectCommand.Read(command.slot))
+                // I-527: receipts still waiting follow at once.
+                if (!keep) chat?.let { model.pollCollected(it.binding) }?.let { queue.addFirst(it) }
+                if (result.status == CompanionDirectStatus.STALE) readAgain(command.slot)
             }
             result is CompanionDirectResult.Plain && command is CompanionDirectCommand.Send -> {
                 model.conversations.firstOrNull { it.slot == command.text.slot }
@@ -1090,7 +1128,7 @@ internal class BleDirectSession(
                 val chat = model.conversations.firstOrNull { it.slot == command.slot }
                 when (result.status) {
                     CompanionDirectStatus.BUSY -> Unit
-                    CompanionDirectStatus.STALE -> queue.addLast(CompanionDirectCommand.Read(command.slot))
+                    CompanionDirectStatus.STALE -> readAgain(command.slot)
                     else -> chat?.let { model.deliveryUnknown(it.binding, command.messageId) }
                 }
             }
@@ -1115,13 +1153,18 @@ internal class BleDirectSession(
                     if (messages.size > before) {
                         onReceived(V1DirectChatEntry(chat, messages, peerName = store.peerName(chat)), messages.last())
                     }
-                    // More may be waiting: ask again for this chat at once.
+                    // I-527: its receipt goes at once, then the next text is asked for, until the device has none.
                     model.pollReceived(chat.binding)?.let { queue.addFirst(it) }
+                    model.pollCollected(chat.binding)?.let { queue.addFirst(it) }
                 }
             }
             else -> {
                 val follow = model.onResult(result)
                 if (follow != null) queue.addFirst(follow)
+                // I-527: the other phone has this text; ask about the next one it may have collected with it.
+                if (result is CompanionDirectResult.Delivery && result.phase == CompanionDirectDelivery.COLLECTED)
+                    model.conversations.firstOrNull { it.slot == result.slot && it.generation == result.generation }
+                        ?.let { model.pollDelivery(it.binding) }?.let { queue.addFirst(it) }
                 // I-328: a notice about a chat the device no longer has (ended, or the device erased) goes with it.
                 val noticeChat = store.noticeChat
                 if (result is CompanionDirectResult.Conversation && noticeChat != null && model.conversation(noticeChat) == null)
@@ -1330,6 +1373,7 @@ internal class BleDirectSession(
         statusNext.clear()
         textNext.clear()
         queue.clear()
+        turnNext.clear()
         store.model.linkChanged()
         if (waitingSend != null) changed()
     }

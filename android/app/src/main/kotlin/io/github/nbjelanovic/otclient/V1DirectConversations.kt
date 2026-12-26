@@ -198,7 +198,8 @@ class V1DirectConversations(
     // D-264: other phones' ids already shown here, and receipts the board has not taken yet.
     private val seen = HashMap<CompanionDirectBinding, LinkedHashSet<UInt>>()
     private val collected = HashMap<CompanionDirectBinding, LinkedHashSet<UInt>>()
-    private var deliveryTurn = 0
+    /** Per chat, so chats asked about in turn don't keep landing on the same text of each. */
+    private val deliveryTurns = HashMap<CompanionDirectBinding, Int>()
     /** A board with no room for another receipt is asked again after [DIRECT_BUSY_RETRY_MILLIS], so other polls still run. */
     private val collectedPause = HashMap<CompanionDirectBinding, Long>()
     /** D-295: chats this phone asked its device to end or block: their messages go when the device drops them. */
@@ -728,7 +729,11 @@ class V1DirectConversations(
         val sent = messages[binding]?.filter { it.outgoing && it.generation == conversation.generation }.orEmpty()
         val waiting = sent.firstOrNull { it.delivery == null || it.delivery == CompanionDirectDelivery.QUEUED }
             ?: sent.filter { it.retrying && it.delivery == CompanionDirectDelivery.DELIVERED }
-                .takeIf { it.isNotEmpty() }?.let { it[deliveryTurn++ % it.size] }
+                .takeIf { it.isNotEmpty() }?.let { left ->
+                    val turn = deliveryTurns[binding] ?: 0
+                    deliveryTurns[binding] = (turn + 1) % left.size
+                    left[turn % left.size]
+                }
             ?: return null
         return CompanionDirectCommand.PollDelivery(conversation.slot, conversation.generation, waiting.messageId)
     }
@@ -1077,6 +1082,7 @@ class V1DirectConversations(
         cursors.remove(old)
         collected.remove(old)
         collectedPause.remove(old)
+        deliveryTurns.remove(old)
         endedHere.remove(old)
         heardAt.remove(old)
         heardGeneration.remove(old)
@@ -1094,6 +1100,7 @@ class V1DirectConversations(
         seen.remove(binding)
         collected.remove(binding)
         collectedPause.remove(binding)
+        deliveryTurns.remove(binding)
     }
 
     /**
