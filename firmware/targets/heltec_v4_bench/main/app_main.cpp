@@ -944,6 +944,7 @@ extern "C" void app_main() {
             std::array<std::uint8_t, opentrail::target::heltec_v4_bench::HeltecV4Lora::kMtu> rx{};
             const auto got = g_lora.receive({rx.data(), rx.size()});
             if (got.has_frame()) {
+                const auto frame_started_us = esp_timer_get_time();
                 g_lora_activity = opentrail::ui::compact_status_footer::Direction::rx;
                 g_lora_activity_at_ms = got.metadata.received_at_ms;
                 if (got.metadata.rssi_valid && got.metadata.snr_valid && got.metadata.frequency_valid) {
@@ -1004,6 +1005,14 @@ extern "C" void app_main() {
                     }
                     ESP_LOGI(kLogTag, "lora_link rx other bytes=%u",
                              static_cast<unsigned>(got.received_bytes));
+                }
+                // I-524: the phone's commands wait while a frame is handled.
+                if (const auto took_ms = (esp_timer_get_time() - frame_started_us) / 1000; took_ms >= 200) {
+                    ESP_LOGI(kLogTag, "radio_rx slow bytes=%u family=%s ms=%lu",
+                             static_cast<unsigned>(got.received_bytes),
+                             opentrail::protocol::air::name(
+                                 opentrail::protocol::air::classify(rx.data(), got.received_bytes).family),
+                             static_cast<unsigned long>(took_ms));
                 }
             }
             sections.mark(LoopSections::radio);

@@ -232,7 +232,60 @@ GroupMemberMessenger::Live* GroupMemberMessenger::live_for(std::size_t pair, std
         state.retry_at = now_ms + kRetryMs;
         return nullptr;
     }
+    ++counters_.links_opened;
     return &live;
+}
+
+GroupPairChannel::Keys GroupMemberMessenger::link_keys(const Pairs::Entry& entry, std::uint64_t group,
+                                                       bool local_is_admin) const {
+    GroupPairChannel::Keys keys{};
+    keys.local = local_;
+    keys.peer = entry.peer;
+    keys.group = group;
+    keys.epoch = entry.epoch;
+    keys.transaction = entry.transaction;
+    keys.transmit = entry.transmit;
+    keys.receive = entry.receive;
+    keys.local_is_admin = local_is_admin;
+    return keys;
+}
+
+GroupPairChannel::Keys GroupMemberMessenger::link_keys(const GroupIntroducedPairs::Link& link) const {
+    GroupPairChannel::Keys keys{};
+    keys.local = local_;
+    keys.peer = link.peer;
+    keys.group = link.group;
+    keys.epoch = link.epoch;
+    keys.transaction = link.transaction;
+    keys.transmit = link.transmit;
+    keys.receive = link.receive;
+    keys.local_is_admin = link.local_is_initiator;  // direction 0 from the initiator
+    keys.introduced = true;
+    return keys;
+}
+
+bool GroupMemberMessenger::frame_is_from(std::size_t pair, protocol::v1::View frame) {
+    const auto& state = pairs_[pair];
+    if (static_cast<protocol::v1::Type>(frame.data[3]) != protocol::v1::Type::data) return false;
+    GroupPairChannel::Keys keys{};
+    bool kept = false;
+    if (state.introduced) {
+        GroupIntroducedPairs::Link link{};
+        kept = port_.introduced_at(pair - kQrPairs, false, link) && link.group == state.group &&
+               link.peer == state.peer && link.transaction == state.transaction;
+        if (kept) keys = link_keys(link);
+        sodium_memzero(&link, sizeof link);
+    } else {
+        std::uint64_t group = 0;
+        Pairs::Entry entry{};
+        kept = port_.pair_at(pair / Pairs::kPeers, pair % Pairs::kPeers, group, entry) && group == state.group &&
+               entry.peer == state.peer && entry.transaction == state.transaction;
+        if (kept) keys = link_keys(entry, group, state.local_is_admin);
+        sodium_memzero(&entry, sizeof entry);
+    }
+    const bool mine = kept && GroupPairChannel::authentic(keys, frame);
+    sodium_memzero(&keys, sizeof keys);
+    return mine;
 }
 
 bool GroupMemberMessenger::open_qr(Live& live, Pair& state, std::size_t pair) {
@@ -257,15 +310,7 @@ bool GroupMemberMessenger::open_qr(Live& live, Pair& state, std::size_t pair) {
     bool opened = lanes.open();
     if (opened) {
         using Lane = persistence::GroupPairLane;
-        GroupPairChannel::Keys keys{};
-        keys.local = local_;
-        keys.peer = entry.peer;
-        keys.group = group;
-        keys.epoch = entry.epoch;
-        keys.transaction = entry.transaction;
-        keys.transmit = entry.transmit;
-        keys.receive = entry.receive;
-        keys.local_is_admin = state.local_is_admin;
+        auto keys = link_keys(entry, group, state.local_is_admin);
         GroupPairChannel::Lanes channel_lanes{lanes.lane(Lane::data_tx), lanes.lane(Lane::ack_tx),
                                               lanes.lane(Lane::data_rx), lanes.lane(Lane::ack_rx),
                                               lanes.blank(Lane::data_rx), lanes.blank(Lane::ack_rx)};
@@ -293,16 +338,7 @@ bool GroupMemberMessenger::open_introduced(Live& live, Pair& state, std::size_t 
         invalidate();
         return false;
     }
-    GroupPairChannel::Keys keys{};
-    keys.local = local_;
-    keys.peer = link.peer;
-    keys.group = link.group;
-    keys.epoch = link.epoch;
-    keys.transaction = link.transaction;
-    keys.transmit = link.transmit;
-    keys.receive = link.receive;
-    keys.local_is_admin = link.local_is_initiator;  // direction 0 from the initiator
-    keys.introduced = true;
+    auto keys = link_keys(link);
     // A receive history starts with this member's first pair (repeating it
     // keeps what is there, so a rekey keeps the history).
     bool opened = !link.lanes.data_rx_blank || provision_history(state);
@@ -632,6 +668,11 @@ bool GroupMemberMessenger::on_receive(const std::uint8_t* frame, std::size_t siz
     // send counters reserved: about 700 ms on the board) only when none of
     // them took it. Each frame used to open the sender's links in slot order,
     // closing others, so frames that no link takes cost a pass of 800 ms.
+    // I-524 (bench 2026-12-23): a chat frame between two boards that share
+    // groups has the same sender and recipient, and no link takes it; opening
+    // every closed one for it held the main loop for up to 3.9 s. So a closed
+    // link opens only for a DATA its kept keys authenticate. An ACK never
+    // opens one: a closed link has nothing in flight.
     for (int open_pass = 0; open_pass < 2; ++open_pass)
     for (std::size_t pair = 0; pair < pairs_.size(); ++pair) {
         if (!pairs_[pair].used || alias(pairs_[pair].peer) != sender) continue;
@@ -639,6 +680,7 @@ bool GroupMemberMessenger::on_receive(const std::uint8_t* frame, std::size_t siz
             return l && l->pair == pair && l->channel && l->channel->usable();
         });
         if (open_now != (open_pass == 0)) continue;
+        if (!open_now && !frame_is_from(pair, {frame, size})) continue;
         auto* live = live_for(pair, now_ms, true);
         if (!live) continue;
         const auto result = live->channel->receive({frame, size}, now_ms);
@@ -892,6 +934,11 @@ bool GroupMemberMessenger::send_roster_piece(std::size_t pair, Live& live, std::
     if (state.roster_offset >= size) {
         state.roster_done = state.roster_version;
         ++counters_.rosters_sent;
+        // I-499 (D-231): the end progress survives this board's restart.
+        if (auto* kept = ended_progress(); kept && (decoded.flags & roster::kFlagEnded) != 0)
+            for (std::size_t m = 0; m < decoded.member_count; ++m)
+                if (decoded.members[m].key == state.peer && !kept->add(state.group, decoded.version, m))
+                    ++counters_.storage_errors;
         return false;
     }
     const auto n = std::min(wire::kRosterPieceBytes, size - state.roster_offset);
@@ -1222,6 +1269,12 @@ delivery::GroupKeptOutbox* GroupMemberMessenger::kept_outbox() {
     return kept_out_->loaded() ? &*kept_out_ : nullptr;
 }
 
+delivery::GroupEndedProgress* GroupMemberMessenger::ended_progress() {
+    if (!ended_)
+        if (auto* storage = port_.ended_storage()) ended_.emplace(*storage);
+    return ended_ ? &*ended_ : nullptr;
+}
+
 void GroupMemberMessenger::restore_sent(std::uint64_t now_ms) {
     if (!port_.outbox_storage()) {
         sent_restored_ = true;
@@ -1398,6 +1451,7 @@ bool GroupMemberMessenger::forget_outbound(std::uint64_t group) {
         for (std::size_t i = 0; i < kSent; ++i)
             if (kept->used(i) && kept->entry(i).group == group && kept->erase(i) != delivery::GroupKeptOutboxError::none)
                 ok = false;
+    if (auto* ended = ended_progress(); ended && !ended->forget(group)) ok = false;
     return ok;
 }
 
@@ -1498,6 +1552,9 @@ std::optional<GroupMemberMessenger::Delivery> GroupMemberMessenger::end_progress
     GroupMemberView view{};
     if (!have_local_ || !cached_view(group, view) || !view.ended || view.admin != local_) return std::nullopt;
     Delivery d{};
+    // I-499: also those reached before this board's last restart.
+    auto* kept = ended_progress();
+    const unsigned reached = kept ? kept->reached(group, view.version) : 0U;
     for (std::size_t m = 0; m < view.member_count && m < view.members.size(); ++m) {
         const auto& member = view.members[m];
         if (member == local_) continue;
@@ -1509,7 +1566,7 @@ std::optional<GroupMemberMessenger::Delivery> GroupMemberMessenger::end_progress
             continue;
         }
         ++d.total;
-        if (found->roster_done == view.version) ++d.delivered;
+        if (found->roster_done == view.version || ((reached >> m) & 1U) != 0) ++d.delivered;
     }
     return d;
 }
@@ -1717,6 +1774,7 @@ void GroupMemberMessenger::reset() {
     have_local_ = local_readable_ = pairs_readable_ = false;
     // D-377 part 2: read the kept sent texts again (a factory reset erased them).
     kept_out_.reset();
+    ended_.reset();
     sent_restored_ = false;
     for (auto& a : assemblies_) sodium_memzero(&a, sizeof a);
     for (auto& n : numbers_) {

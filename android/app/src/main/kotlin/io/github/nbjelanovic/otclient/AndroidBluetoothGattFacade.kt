@@ -750,6 +750,16 @@ class AndroidBluetoothGattFacade(
         private val queuedWriteTimeout = Runnable {
             if (!leaseClosed && commandQueue.hasQueued) fail(BleGattFailure.TRANSIENT_LINK)
         }
+        private val busyRetry = AndroidBusyCommandRetry()
+        /** I-523: the board was busy; the same command goes again on this link. */
+        private val busyRetryRunnable = Runnable {
+            if (leaseClosed) return@Runnable
+            val sent = beginGattOperation(AndroidBlePlatformOperation.WRITE_COMMAND, { true }) { current ->
+                val target = command ?: return@beginGattOperation false
+                commandQueue.retry { bytes -> writeCommand(current, target, bytes) }
+            }
+            if (!sent) fail(BleGattFailure.TRANSIENT_LINK)
+        }
         private val systemBond = AndroidSystemBondCoordinator()
         private val bondAttemptGate = AndroidSystemBondAttemptGate(systemBondGeneration)
         private val bondPrerequisite = AndroidLeaseBondPrerequisite()
@@ -993,6 +1003,24 @@ class AndroidBluetoothGattFacade(
                     if (!owns(callbackGatt)) return@postToMain
                     if (!requireProtectedCallbackPrerequisites()) return@postToMain
                     val statusFailure = AndroidGattStatusPolicy.failure(status)
+                    // I-523: ATT 0x11: the board is busy and took nothing. The link stays; the command goes again.
+                    val busy = AndroidBusyCommandRetry.busy(status,
+                        AndroidGattCharacteristicOwnershipPolicy.owns(command, characteristic),
+                        queuedWriteDeadline?.let { SystemClock.elapsedRealtime() >= it } == true)
+                    val busyRetryDelay = if (busy) busyRetry.refused(SystemClock.elapsedRealtime(),
+                        if (commandQueue.inFlightSecondPage) AndroidBusyCommandRetry.SECOND_PAGE_GIVE_UP_MILLIS
+                        else AndroidBusyCommandRetry.GIVE_UP_MILLIS) else null
+                    if (busyRetryDelay != null) {
+                        // The board answered, so a command waiting behind this one gets its full time again.
+                        queuedWriteDeadline = null
+                        mainHandler.removeCallbacks(queuedWriteTimeout)
+                        updateQueuedWriteTimeout()
+                        if (leaseClosed) return@postToMain
+                        if (mainHandler.postDelayed(busyRetryRunnable, busyRetryDelay)) observer(BleGattEvent.CommandDelayed)
+                        else fail(BleGattFailure.TRANSIENT_LINK)
+                        return@postToMain
+                    }
+                    busyRetry.clear()
                     // #581 bench (2026-12-21): a device from before the version check refuses its unknown kind 0x0d
                     // with an ATT error. That write alone is refused: the link and its queue go on.
                     val versionCheckRefused = AndroidVersionCheckRefusalPolicy.refused(status,
@@ -1004,7 +1032,7 @@ class AndroidBluetoothGattFacade(
                         commandQueue.inFlightVersionCheck,
                         AndroidGattCharacteristicOwnershipPolicy.owns(command, characteristic),
                         queuedWriteDeadline?.let { SystemClock.elapsedRealtime() >= it } == true)
-                    if (versionCheckRefused || notSupported) {
+                    if (busy || versionCheckRefused || notSupported) {
                         if (commandQueue.acknowledge { bytes ->
                                 beginGattOperation(AndroidBlePlatformOperation.WRITE_COMMAND, { true }) { current ->
                                     val target = command ?: return@beginGattOperation false
@@ -1012,7 +1040,11 @@ class AndroidBluetoothGattFacade(
                                 }
                             }) {
                             updateQueuedWriteTimeout()
-                            observer(if (notSupported) BleGattEvent.CommandNotSupported else BleGattEvent.VersionCheckRefused)
+                            observer(when {
+                                busy -> BleGattEvent.CommandNotTaken
+                                notSupported -> BleGattEvent.CommandNotSupported
+                                else -> BleGattEvent.VersionCheckRefused
+                            })
                         } else fail(BleGattFailure.TRANSIENT_LINK)
                         return@postToMain
                     }
@@ -1349,6 +1381,7 @@ class AndroidBluetoothGattFacade(
             protocolInfoDiagnostics.finish()
             leaseClosed = true
             mainHandler.removeCallbacks(queuedWriteTimeout)
+            mainHandler.removeCallbacks(busyRetryRunnable)
             queuedWriteDeadline = null
             commandQueue.close()
             mainHandler.removeCallbacks(profileReadyRunnable)

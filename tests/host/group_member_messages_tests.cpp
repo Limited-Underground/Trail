@@ -273,6 +273,7 @@ public:
     // D-377 part 2: with keep_sent, sent texts are kept in storage.
     bool keep_sent{false};
     persistence::PersistentKvBackend* outbox_storage() override { return keep_sent ? &kv_ : nullptr; }
+    persistence::PersistentKvBackend* ended_storage() override { return keep_sent ? &kv_ : nullptr; }
     // I-212: the board's sharing lease, as the location owner reports it.
     // D-286: sharing_on with no frame is a kept choice with no fresh fix.
     std::optional<location::v1::Frame> sharing;
@@ -460,6 +461,61 @@ void test_replay() {
     expect(!b.messenger->on_receive(tampered.data(), tampered.size(), w.now), "tampered frame refused");
     expect(!b.messenger->heard_from(w.now, from), "a refused frame is no member's");
     std::fprintf(stderr, "  replay and tamper: ok\n");
+}
+
+// I-524 (bench 2026-12-23): a direct chat frame has the same sender and
+// recipient as the group frames of two boards that share groups. Closed links
+// do not open for it, nor for an ACK; one opens for its own DATA.
+void test_foreign_frame_opens_no_link() {
+    Board a(11), b(21);
+    a.port->admin = true;
+    a.port->hold(make_roster(2, {a.key, b.key}));
+    pair_up(a, b, random_digest());
+    World w{{&a, &b}};
+    w.run(40);
+    expect(b.port->held && b.messenger->counters().links_opened == 1, "one link opened for the roster");
+    expect(say(a, "hello", w.now).status == Messenger::Status::ok, "queued");
+    std::vector<std::uint8_t> data, ack;
+    for (unsigned i = 0; i < 20 && ack.empty(); ++i) {
+        w.now += 100;
+        a.messenger->service(w.now);
+        for (auto& f : a.air.take())
+            if (f[3] == 1) {
+                data = f;
+                expect(b.messenger->on_receive(f.data(), f.size(), w.now), "taken");
+            }
+        b.messenger->service(w.now);
+        for (auto& f : b.air.take())
+            if (f[3] == 2) ack = f;
+    }
+    expect(!data.empty() && !ack.empty(), "captured a DATA and its ACK");
+    // Another text the restarted board has not seen.
+    a.messenger->on_receive(ack.data(), ack.size(), w.now);
+    expect(say(a, "again", w.now).status == Messenger::Status::ok, "queued");
+    std::vector<std::uint8_t> next;
+    for (unsigned i = 0; i < 20 && next.empty(); ++i) {
+        w.now += 100;
+        a.messenger->service(w.now);
+        for (auto& f : a.air.take())
+            if (f[3] == 1 && f != data) next = f;
+    }
+    expect(!next.empty(), "captured the next DATA");
+    b.save();
+    b.restart();
+    a.save();
+    a.restart();
+    auto foreign = next;  // the same header under other keys
+    foreign[foreign.size() - 1] ^= 1;
+    const auto stored = b.kv.committed;
+    for (unsigned i = 0; i < 5; ++i)
+        expect(!b.messenger->on_receive(foreign.data(), foreign.size(), w.now), "no pair's frame");
+    expect(b.messenger->counters().links_opened == 0 && b.kv.committed == stored, "no link opened, nothing written");
+    expect(!a.messenger->on_receive(ack.data(), ack.size(), w.now) && a.messenger->counters().links_opened == 0,
+           "an ACK opens no link");
+    expect(b.messenger->on_receive(next.data(), next.size(), w.now) && b.messenger->counters().links_opened == 1,
+           "its own DATA opens the link and is taken");
+    expect(inbox_has(b, "again"), "and the text is there");
+    std::fprintf(stderr, "  I-524 a foreign frame opens no link: ok\n");
 }
 
 // Restarts keep counters ahead: after the sender restarts, its next frame is
@@ -1583,6 +1639,78 @@ void test_end_group_reaches_the_member() {
     std::fprintf(stderr, "  end group reaches the member: ok\n");
 }
 
+// I-499: the record on its own: four groups, a roster version each, damage.
+void test_ended_progress_record() {
+    MemoryKv kv;
+    using Progress = delivery::GroupEndedProgress;
+    {
+        Progress p{kv};
+        expect(p.reached(7, 3) == 0 && !p.add(0, 3, 1) && !p.add(7, 0, 1) && !p.add(7, 3, 8), "empty; bad input refused");
+        expect(p.add(7, 3, 1) && p.add(7, 3, 4) && p.add(9, 2, 2), "stored");
+    }
+    Progress again{kv};
+    expect(again.reached(7, 3) == 0x12 && again.reached(9, 2) == 0x04 && again.reached(7, 4) == 0, "read back");
+    expect(again.forget(7) && again.reached(7, 3) == 0 && again.forget(7), "forgotten");
+    for (std::uint64_t g = 20; g < 24; ++g) expect(again.add(g, 1, 0), "a full record takes one more");
+    expect(Progress{kv}.reached(23, 1) == 1, "the newest is there");
+    std::array<std::uint8_t, Progress::kRecordBytes> bytes{};
+    std::size_t size = 0;
+    using persistence::PersistentKvBackendError;
+    expect(kv.read_blob(delivery::kGroupEndedNvsPartition, delivery::kGroupEndedNvsNamespace,
+                        delivery::kGroupEndedNvsKey, bytes.data(), bytes.size(), size) ==
+                   PersistentKvBackendError::none && size == bytes.size(), "one record");
+    bytes[6] ^= 1;
+    expect(kv.write_blob(delivery::kGroupEndedNvsPartition, delivery::kGroupEndedNvsNamespace,
+                         delivery::kGroupEndedNvsKey, bytes.data(), size) == PersistentKvBackendError::none &&
+               kv.commit(delivery::kGroupEndedNvsPartition, delivery::kGroupEndedNvsNamespace) ==
+                   PersistentKvBackendError::none, "damaged");
+    Progress damaged{kv};
+    expect(damaged.reached(23, 1) == 0 && damaged.add(23, 1, 0) && damaged.reached(23, 1) == 1,
+           "damage loses only the count");
+    std::fprintf(stderr, "  ended progress record: ok\n");
+}
+
+// I-499 (D-231): the admin's board restarts after its member took the ended
+// roster; the end progress still counts that member, although it is not heard
+// again. Forgetting the group clears it.
+void test_end_progress_survives_a_restart() {
+    Board a(17), b(27);
+    a.port->admin = true;
+    a.port->hold(make_roster(2, {a.key, b.key}));
+    a.keep_sent = true;
+    a.port->keep_sent = true;
+    pair_up(a, b, random_digest());
+    World w{{&a, &b}};
+    w.run(40);
+    auto ended = make_roster(3, {a.key, b.key}, roster::LocationRule::off);
+    ended.flags = roster::kFlagEnded;
+    a.port->hold(ended);
+    a.messenger->invalidate();
+    w.run(80);
+    auto progress = a.messenger->end_progress(kGroup);
+    expect(progress && progress->total == 1 && progress->delivered == 1, "reached 1 of 1");
+    w.drop_to_second = true;  // the member is out of range from here on
+    a.save();
+    a.restart();
+    w.run(5);
+    progress = a.messenger->end_progress(kGroup);
+    expect(progress && progress->total == 1 && progress->delivered == 1, "still 1 of 1 after the restart");
+    // Clear erases the group's roster first, then its records. The member back
+    // in range afterwards must not bring the record back.
+    a.port->held = false;
+    expect(a.messenger->forget_outbound(kGroup), "the group is forgotten");
+    w.drop_to_second = false;
+    w.run(80);
+    w.drop_to_second = true;
+    a.port->hold(ended);
+    a.save();
+    a.restart();
+    w.run(5);
+    progress = a.messenger->end_progress(kGroup);
+    expect(progress && progress->delivered == 0, "nothing kept for a forgotten group");
+    std::fprintf(stderr, "  end progress survives a restart: ok\n");
+}
+
 // I-314: a member board keeps an ended group's pair keys only while the admin
 // may still need its ACK: they go once nothing has come from the admin on that
 // pair for kEndedQuietMs after the end was seen; the admin's keys stay.
@@ -2026,6 +2154,7 @@ int main() {
     test_lanes_mark();
     test_roster_then_texts();
     test_replay();
+    test_foreign_frame_opens_no_link();
     test_restarts();
     test_kept_texts_survive_a_restart();
     test_kept_texts_full_refuses();
@@ -2038,6 +2167,8 @@ int main() {
     test_gap_check_ask_limits();
     test_roster_update_first();
     test_end_group_reaches_the_member();
+    test_ended_progress_record();
+    test_end_progress_survives_a_restart();
     test_member_wipes_ended_group_keys_once_quiet();
     test_ended_roster_to_a_silent_member_slows_down();
     test_refused_roster_and_failure();
@@ -2059,6 +2190,6 @@ int main() {
     test_member_leave_unseen_removal_then_readded();
     test_member_leave_removal_fails_then_works();
     test_member_leave_ends_on_own_rejoin();
-    std::printf("PASS 39 F8 member message groups\n");
+    std::printf("PASS 42 F8 member message groups\n");
     return 0;
 }

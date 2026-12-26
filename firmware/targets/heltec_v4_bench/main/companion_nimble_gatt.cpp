@@ -840,10 +840,17 @@ int command_access(std::uint16_t connection_handle,
         const auto status = g_adapter->status();
         const auto authority = g_configuration_authority;
         const auto wire_minor = configuration_wire_minor();
-        if (g_configuration_lane.occupied || status.pending.valid ||
-            authority.phase != DeviceNamePhase::connected ||
-            g_configuration_token == std::numeric_limits<std::uint64_t>::max() ||
-            length <= 5 || request[5] != wire_minor) {
+        const auto entry = selected_command_entry(g_configuration_lane, status.pending.valid, authority,
+            g_configuration_token != std::numeric_limits<std::uint64_t>::max(),
+            length > 5 && request[5] == wire_minor);
+        if (entry == SelectedCommandEntry::busy) {
+            // I-523: the command before this one is not finished (its reply is
+            // not yet confirmed). Not 0x08: the phone takes that as a lost
+            // authorization and hangs up.
+            refuse_selected_command(length > 6 ? request[6] : 0, 7);
+            return BLE_ATT_ERR_INSUFFICIENT_RES;
+        }
+        if (entry != SelectedCommandEntry::admit) {
             return refuse_selected_command(length > 6 ? request[6] : 0, 1);
         }
         const auto admitted_ms = now_ms();

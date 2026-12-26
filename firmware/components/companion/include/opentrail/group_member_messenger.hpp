@@ -42,6 +42,7 @@
 #include "opentrail/group_member_leave.hpp"
 #include "opentrail/group_introduced_pairs.hpp"
 #include "opentrail/group_kept_inbox.hpp"
+#include "opentrail/group_ended_progress.hpp"
 #include "opentrail/group_kept_outbox.hpp"
 #include "opentrail/group_message_numbers.hpp"
 #include "opentrail/group_pair_channel.hpp"
@@ -215,6 +216,9 @@ public:
     // D-377 part 2: where sent texts are kept until every recipient confirmed
     // them (GroupKeptOutbox). Null keeps them in RAM only.
     [[nodiscard]] virtual persistence::PersistentKvBackend* outbox_storage() { return nullptr; }
+    // I-499: where an ended group's progress is kept (GroupEndedProgress).
+    // Null keeps it in RAM only.
+    [[nodiscard]] virtual persistence::PersistentKvBackend* ended_storage() { return nullptr; }
     // I-314: a member board holds the admin's "group ended" roster and the
     // admin has gone quiet on that pair (it has the member's ACK): the
     // group's pair keys can go. True once they are gone.
@@ -314,6 +318,8 @@ public:
         // D-377 part 3: "want" asks sent and taken, texts sent again for one,
         // and "gone" answers sent and taken.
         std::uint32_t wants_sent{0}, wants_received{0}, resent_on_want{0}, gone_sent{0}, gone_received{0};
+        // I-524: pair links opened (flash: about 700 ms each on the board).
+        std::uint32_t links_opened{0};
     };
     // A member's last received position (I-212).
     struct Pin {
@@ -333,8 +339,8 @@ public:
                                        std::uint64_t now_ms);
     [[nodiscard]] std::optional<Delivery> delivery(std::uint64_t group, std::uint32_t number) const;
     // I-158 (D-231), admin board: how far the "group ended" roster went. total
-    // counts the members with a pair, delivered those whose boards took it on
-    // this boot, no_pair the other members. Nothing unless this board is the
+    // counts the members with a pair, delivered those whose boards took it
+    // (I-499: kept across a restart), no_pair the other members. Nothing unless this board is the
     // admin of an ended group.
     [[nodiscard]] std::optional<Delivery> end_progress(std::uint64_t group);
     // The oldest kept text with a serial above `after`.
@@ -528,6 +534,11 @@ private:
     [[nodiscard]] bool cached_view(std::uint64_t group, GroupMemberView& out);
     [[nodiscard]] bool group_name(std::uint64_t group, const GroupMemberView& view, identity::roster::GroupName& out);
     [[nodiscard]] Live* live_for(std::size_t pair, std::uint64_t now_ms, bool evict);
+    [[nodiscard]] GroupPairChannel::Keys link_keys(const persistence::GroupQrPairKeys::Entry& entry,
+                                                   std::uint64_t group, bool local_is_admin) const;
+    [[nodiscard]] GroupPairChannel::Keys link_keys(const GroupIntroducedPairs::Link& link) const;
+    // I-524: whether a closed link's kept keys authenticate this frame.
+    [[nodiscard]] bool frame_is_from(std::size_t pair, protocol::v1::View frame);
     [[nodiscard]] bool open_qr(Live& live, Pair& state, std::size_t pair);
     [[nodiscard]] bool open_introduced(Live& live, Pair& state, std::size_t pair);
     void drop_live(std::size_t index);
@@ -542,6 +553,7 @@ private:
     [[nodiscard]] std::size_t claim_sent(std::uint64_t group);
     // D-377 part 2: the kept sent texts (loaded once, after a restart too).
     [[nodiscard]] delivery::GroupKeptOutbox* kept_outbox();
+    [[nodiscard]] delivery::GroupEndedProgress* ended_progress();
     void restore_sent(std::uint64_t now_ms);
     void persist(std::size_t index);
     void expire_sent(std::uint64_t now_ms);
@@ -564,6 +576,7 @@ private:
     std::array<Inbound, kInbox> inbox_{};
     std::optional<delivery::GroupKeptInbox> kept_;
     std::optional<delivery::GroupKeptOutbox> kept_out_;
+    std::optional<delivery::GroupEndedProgress> ended_;
     bool sent_restored_{false};
     std::array<Assembly, persistence::GroupQrPairKeys::kGroups> assemblies_{};
     std::array<Numbers, persistence::GroupQrPairKeys::kGroups> numbers_{};

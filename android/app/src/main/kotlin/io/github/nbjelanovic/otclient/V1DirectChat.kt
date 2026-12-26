@@ -154,27 +154,39 @@ internal object V1DirectChatRules {
         return if (state == CompanionDirectState.WAITING_FOR_PEER && !underWay) NOT_FINISHED else stateText(state)
     }
 
+    /** D-406: the three statuses under a text this phone sent. On its way, until it is on the other phone. */
+    const val SENDING = "Sending\u2026"
+    /** It did not arrive and is being sent again now, or the chat is being started again for it. */
+    const val FAILED_RETRYING = "Failed sending. Retrying."
     /**
-     * D-328 (I-415): a text not yet at the other device while it is asked to start the chat again. True whether they
-     * removed this phone (they see a chat request to accept) or are only away, which this phone cannot tell apart.
+     * It did not arrive and goes again by itself later (D-264). Also when the other person removed this phone: this
+     * phone cannot tell that from being away, and there the text arrives only once the chat is started again.
      */
-    const val WAITING_FOR_ACCEPT = "Waiting for them to answer"
+    const val FAILED_WILL_RETRY = "Failed sending. Will retry."
+    /** Its 24 hours are over: nothing sends it again. */
+    const val FAILED = "Failed sending."
+    /** The other phone has it. */
+    const val DELIVERED = "Delivered"
 
     /** I-442 (D-264): this phone's device is off; what is written now is kept and goes once it is back. */
     const val SENDS_WHEN_BACK = "Your device isn't connected. Messages you send now go when it's back."
 
-    fun deliveryText(message: V1DirectMessage, awaitingAccept: Boolean): String =
-        if (awaitingAccept && message.outgoing && message.delivery != CompanionDirectDelivery.DELIVERED &&
-            message.delivery != CompanionDirectDelivery.COLLECTED) WAITING_FOR_ACCEPT else deliveryText(message)
-
-    fun deliveryText(message: V1DirectMessage): String = when (message.delivery) {
-        null -> "Sending"
-        CompanionDirectDelivery.QUEUED -> "Sent to your device"
-        // D-264: the other device has it; "Delivered" once the other phone has collected it.
-        CompanionDirectDelivery.DELIVERED -> "Delivered to the device"
-        CompanionDirectDelivery.COLLECTED -> "Delivered"
-        CompanionDirectDelivery.FAILED -> if (message.retrying) "Not delivered yet. Trying again." else "Not delivered"
-        CompanionDirectDelivery.UNCONFIRMED -> if (message.retrying) "Not confirmed yet. Trying again." else "Delivery not confirmed"
+    /**
+     * D-406. [startingAgain] (D-328): the other device is asked to start the chat again, so a text that failed is being
+     * retried now. A text the other device has and its phone has not collected yet is still on its way, never failed.
+     */
+    fun deliveryText(message: V1DirectMessage, startingAgain: Boolean = false): String = when (message.delivery) {
+        null, CompanionDirectDelivery.DELIVERED -> SENDING
+        // A text that failed before and is out again (missedAck: nothing from the other device since).
+        CompanionDirectDelivery.QUEUED -> if (message.missedAck) FAILED_RETRYING else SENDING
+        CompanionDirectDelivery.COLLECTED -> DELIVERED
+        CompanionDirectDelivery.FAILED, CompanionDirectDelivery.UNCONFIRMED -> when {
+            !message.retrying -> FAILED
+            // This phone's device was only busy: it is asked again within seconds, and nothing has failed yet (I-320).
+            message.heldSinceMillis > 0L && !message.missedAck -> SENDING
+            startingAgain -> FAILED_RETRYING
+            else -> FAILED_WILL_RETRY
+        }
     }
 
     fun outcomeText(outcome: V1DirectOutcome): String = when (outcome) {

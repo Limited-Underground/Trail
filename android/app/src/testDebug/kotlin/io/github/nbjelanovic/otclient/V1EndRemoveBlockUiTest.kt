@@ -45,7 +45,7 @@ class V1EndRemoveBlockUiTest {
             }
         }
         ui.onNodeWithText("At the trailhead now.").assertExists()
-        ui.onNodeWithText("Not delivered", substring = true).assertExists()
+        ui.onNodeWithText("Failed sending. Will retry.", substring = true).assertExists()
         ui.onNodeWithText("Send").assertIsEnabled()
         ui.onAllNodesWithText("can't send messages", substring = true, ignoreCase = true).fetchSemanticsNodes().let {
             assertTrue("no greyed box", it.isEmpty())

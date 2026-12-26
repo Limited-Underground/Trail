@@ -430,6 +430,35 @@ void events() {
     CHECK(encode_event(small.data(), small.size(), "e", none) == 0);
 }
 
+// I-522: a forwarded text and position carry the member's roster name.
+void names() {
+    Port port;
+    port.held = {group(5)};
+    RosterWatch watch;
+    Sink sink;
+    CHECK(watch.name_of(5, key(3)).empty());  // not read yet
+    CHECK(watch.look(port, sink) && watch.name_of(5, key(3)) == "Bo");
+    CHECK(watch.name_of(6, key(3)).empty() && watch.name_of(0, key(3)).empty() && watch.name_of(5, key(9)).empty());
+    char json[kMessageBytes];
+    const std::uint8_t text[] = {'h', 'i'};
+    auto n = encode_group_text(json, sizeof json, "t-1", 5, key(3), watch.name_of(5, key(3)), text, sizeof text);
+    CHECK(std::string(json, n).find(R"("name":"Bo","group":"5","text":"hi"})") != std::string::npos);
+    n = encode_position(json, sizeof json, "p-1", key(3), watch.name_of(5, key(3)), 363000, -847005);
+    CHECK(std::string(json, n).find(R"("name":"Bo","lat":36.3000)") != std::string::npos);
+    // A member that stays gets its new name, without an event.
+    port.held[0].members[2] = person(3, "Bob");
+    CHECK(watch.look(port, sink) && watch.name_of(5, key(3)) == "Bob" && sink.events.empty());
+    // One without a name has none: the caller sends the ID form.
+    port.held[0].members[2] = person(3, "");
+    CHECK(watch.look(port, sink) && watch.name_of(5, key(3)).empty());
+    // An ended group's roster still names its members; a forgotten group's not.
+    port.held[0].members[2] = person(3, "Bo");
+    port.held[0].state = GroupState::ended;
+    CHECK(watch.look(port, sink) && watch.name_of(5, key(3)) == "Bo");
+    port.held.clear();
+    CHECK(watch.look(port, sink) && watch.name_of(5, key(3)).empty());
+}
+
 void hello() {
     char buf[kMessageBytes];
     const auto n = encode_hello(buf, sizeof buf, "g", "f", "00c0ffee");
@@ -452,6 +481,7 @@ int main() {
     not_built_yet();
     signals();
     events();
+    names();
     hello();
-    std::printf("gateway commands: 11 groups passed\n");
+    std::printf("gateway commands: 12 groups passed\n");
 }

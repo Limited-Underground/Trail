@@ -395,7 +395,7 @@ class V1SendPauseTest {
 
     @Test
     fun directChatBenchSequenceWithTheOtherDeviceOffPausesAfterAMinute() {
-        // I-320, 2026-12-11 bench: the other device was off. The first text ended "Not confirmed yet" (the device could
+        // I-320, 2026-12-11 bench: the other device was off. The first text ended unconfirmed (the device could
         // no longer answer for it); the second, and every copy after it, was refused as busy because the device was
         // still sending ("Your device is still sending"). Only the first counted, so the pause never came.
         val d = DirectHarness()
@@ -403,8 +403,8 @@ class V1SendPauseTest {
         d.model.deliveryUnknown(alice, one)
         val two = assertNotNull(d.model.send(alice, "Two") as? CompanionDirectCommand.Send).text.messageId
         d.busy()
-        assertEquals(listOf("Not confirmed yet. Trying again.", "Not delivered yet. Trying again."),
-            d.model.messages(alice).map(V1DirectChatRules::deliveryText), "what the Note20 showed")
+        assertEquals(listOf("Failed sending. Will retry.", "Sending…"),
+            d.model.messages(alice).map(V1DirectChatRules::deliveryText))
         var seconds = 0
         while (seconds < 55) {
             d.now += DIRECT_BUSY_RETRY_MILLIS; seconds += 5
