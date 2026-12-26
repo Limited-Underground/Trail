@@ -7,6 +7,7 @@ import io.github.nbjelanovic.otprotocol.CompanionDirectCommand
 import io.github.nbjelanovic.otprotocol.CompanionDirectConfigurationCodec
 import io.github.nbjelanovic.otprotocol.CompanionDirectOperation
 import io.github.nbjelanovic.otprotocol.CompanionDirectRole
+import io.github.nbjelanovic.otprotocol.CompanionDirectState
 import io.github.nbjelanovic.otprotocol.CompanionDirectStatus
 import io.github.nbjelanovic.otprotocol.CompanionRequestAnswer
 import java.nio.ByteBuffer
@@ -99,6 +100,33 @@ class V1ChatRequestsTest {
     }
 
     @Test
+    fun acceptStartsTheChatWhileAnOldOneWithThatDeviceIsStillThere() {
+        // I-549 (2026-12-26 bench): the asker had ended the chat and removed the contact; this phone still had it.
+        val h = Harness()
+        val old = ByteArray(32) { (it + 0x11).toByte() }
+        h.session.connected()
+        while (h.session.waiting) {
+            assertTrue(h.session.poll())
+            val c = h.last.second
+            h.answer(if (c is CompanionDirectCommand.Read) if (c.slot == 0) ready(old) else BleDirectSessionTest.readEmpty(c.slot)
+                else BleDirectSessionTest.blocked((c as CompanionDirectCommand.ReadBlocked).slot, null))
+        }
+        h.pollFor<CompanionDirectCommand.ReadRequest>(40)
+        h.answer(request(0, 7u, "camp a"))
+        val card = h.session.state().requests.single()
+        assertTrue(h.session.submit(V1DirectAction.AnswerRequest(card, CompanionRequestAnswer.ACCEPT)))
+        h.answer(plainOf(CompanionDirectOperation.ANSWER))
+        h.pollFor<CompanionDirectCommand.ReadStart>()
+        h.answer(start(CompanionDirectRole.JOIN))
+        h.pollFor<CompanionDirectCommand.Begin>(); h.answer(plainOf(CompanionDirectOperation.BEGIN))
+        h.pollFor<CompanionDirectCommand.Review>(); h.answer(reviewed())
+        h.pollFor<CompanionDirectCommand.Accept>(); h.answer(plainOf(CompanionDirectOperation.ACCEPT))
+        h.pollFor<CompanionDirectCommand.Finish>(); h.answer(plainOf(CompanionDirectOperation.FINISH))
+        h.pollFor<CompanionDirectCommand.Read>(); h.answer(ready(scope))
+        assertEquals(CompanionDirectBinding(peer, scope), h.session.state().chats.single().binding)
+    }
+
+    @Test
     fun notNowSendsTheAnswerAndALaterStartIsNotTaken() {
         // SR-6: Not now and Mute tell the asker nothing (the device sends nothing); a start the person did not
         // accept is never begun by itself.
@@ -162,6 +190,11 @@ class V1ChatRequestsTest {
     private var elapsed = 10_000L
 
     private fun result(bytes: ByteArray) = checkNotNull(CompanionDirectConfigurationCodec.decodeResult(bytes))
+    private fun ready(s: ByteArray) = header(8 + 12 + 64, CompanionDirectOperation.READ).also {
+        it[9] = CompanionDirectState.READY.wire.toByte()
+        ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putLong(12, 7L)
+        peer.copyInto(it, 20); s.copyInto(it, 52)
+    }
     private fun reviewed() =
         header(8 + 64, CompanionDirectOperation.REVIEW).also { peer.copyInto(it, 8); scope.copyInto(it, 40) }
     private fun start(role: CompanionDirectRole) = header(8 + 32, CompanionDirectOperation.START).also {

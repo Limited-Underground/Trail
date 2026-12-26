@@ -861,8 +861,8 @@ internal class BleDirectSession(
             V1DirectAction.Refresh -> { readAll(); readBlocked(); changed(); return true }
             is V1DirectAction.ShareWhenStarted -> {
                 val invite = model.invite
-                store.shareChoice = action.share && (invite is V1DirectInvite.None || invite is V1DirectInvite.Waiting ||
-                    invite is V1DirectInvite.Review)
+                store.shareChoice = action.share && (store.people.isOpen || invite is V1DirectInvite.None ||
+                    invite is V1DirectInvite.Waiting || invite is V1DirectInvite.Review)
                 changed(); return true
             }
             is V1DirectAction.ShareChoiceUsed -> { store.shareWhenReady.remove(action.binding); changed(); return true }
@@ -872,13 +872,15 @@ internal class BleDirectSession(
             is V1DirectAction.Reject -> action.slot.takeIf { shown -> store.approval?.sameSlot(shown) == true }?.reject()
             is V1DirectAction.CancelBoardPair -> null
             is V1DirectAction.WatchPeople -> if (action.on) {
-                if (store.available != true) null else store.people.open()
+                if (store.available != true) null else { model.clearOutcome(); store.people.open() }
             } else {
                 store.people.close() ?: run { changed(); return true }
             }
             V1DirectAction.SearchPeople -> if (store.available != true || !store.people.isOpen) null
                 else store.people.search()
-            is V1DirectAction.AskPerson -> store.people.ask(action.person)
+            // The share choice goes with this request, so no other chat started meanwhile takes it.
+            is V1DirectAction.AskPerson -> store.people.ask(action.person, store.shareChoice, store.contacts.all())
+                ?.also { store.shareChoice = false }
             V1DirectAction.DismissAsk -> { store.people.dismissAnswer(); changed(); return true }
             is V1DirectAction.AnswerRequest -> store.requests.answer(action.card.requestId, action.answer)
                 ?: run { notify(V1ChatRequestText.ENDED); changed(); return false }
@@ -949,12 +951,19 @@ internal class BleDirectSession(
         // While this phone waits for its own request, the start and the request's state take turns.
         if (idle && store.people.againKey != null && startTurn++ % 2 == 0)
             return request(CompanionDirectCommand.ReadStart, user = false)
+        // I-549: the person nearby may have accepted this phone's request: its start is asked for every few polls.
+        if (idle && store.people.askWaiting && startTurn++ % 3 == 2)
+            return request(CompanionDirectCommand.ReadStart, user = false)
         // I-415: after an Accept on a request card the device's start for this phone is asked for at once.
         if (idle && store.requests.accepted) return request(CompanionDirectCommand.ReadStart, user = false)
         val chats = model.conversations
         val ended = model.endedSharing
         // D-271: Add a person's reads take turns with the chats' (every poll when there is no chat).
-        if (chats.isEmpty() || peopleTurn++ % 2 == 0) store.people.poll()?.let { return request(it, user = false) }
+        if (chats.isEmpty() || peopleTurn++ % 2 == 0) {
+            val before = store.people.askState
+            store.people.poll()?.let { return request(it, user = false) }
+            if (store.people.askState != before) changed()  // I-549: not found again
+        }
         // D-271 request cards (I-415): the device's waiting requests are read in turn with its start.
         if (chats.isEmpty() && ended.isEmpty()) return if (idle && store.startReads) request(
             if (requestTurn++ % 2 == 0) store.requests.poll() else CompanionDirectCommand.ReadStart, user = false) else false
@@ -1058,6 +1067,16 @@ internal class BleDirectSession(
     private fun runStart(result: CompanionDirectResult.PairingStart) {
         val model = store.model
         val expected = if (result.role == CompanionDirectRole.START) store.people.againKey else null
+        // I-549: the person nearby this phone asked has accepted: the start of that request, once.
+        val asked = if (result.role == CompanionDirectRole.START && !result.again) store.people.askedFor(result.name) else null
+        if (asked != null) {
+            model.startAgain(result.role, result.code, expected = null, asked = asked)?.let {
+                store.people.askStarted()
+                store.nearbyStart()  // I-342
+                queue.addFirst(it)
+            }
+            return
+        }
         // I-415: the start an Accept on a request card made runs with no second tap (DESIGN 4.3); the
         // device checks the other side after the handshake (SR-6).
         val accepted = result.role != CompanionDirectRole.START && store.requests.accepted
@@ -1130,11 +1149,12 @@ internal class BleDirectSession(
         if (!approvalCommand) store.available = true
         val invitedPeer = (model.invite as? V1DirectInvite.Finishing)?.binding
         val wasAgain = model.startingAgain
+        val before = model.invite
         when {
             // D-295: a chat started again is run without asking: on the side that asked, only while this phone
             // asked a contact and only for that contact (the review must reach that key); on the side whose device
-            // answered by itself, the device keeps the pairing to the key it trusts. A first-time start waits for
-            // the request cards (S5).
+            // answered by itself, the device keeps the pairing to the key it trusts. A first-time start runs only
+            // after this person's Accept (I-415), or for the person nearby this phone asked (I-549).
             result is CompanionDirectResult.PairingStart -> {
                 dropRestartOnceHeard()
                 // I-511: the chat may be back without this phone knowing: a chat is read only now and then. So before
@@ -1302,11 +1322,13 @@ internal class BleDirectSession(
         if (wasAgain && !model.startingAgain) {
             val ended = model.invite as? V1DirectInvite.Ended
             val started = ended?.outcome == V1DirectOutcome.CONNECTED
-            store.people.againEnded(started)
+            if (store.people.askRunning) {
+                if (store.people.askEnded(started)) invitedPeer?.let { store.shareWhenReady += it }
+            } else store.people.againEnded(started)
         }
         // Requirement 7: a choice made during the invitation follows the chat it started.
         val invite = model.invite
-        if (invite is V1DirectInvite.Ended) {
+        if (invite is V1DirectInvite.Ended && before !is V1DirectInvite.Ended && !wasAgain) {
             if (invite.outcome == V1DirectOutcome.CONNECTED && invitedPeer != null && store.shareChoice) {
                 store.shareWhenReady += invitedPeer
             }
@@ -1532,7 +1554,10 @@ internal class BleDirectSession(
         val command = request.command
         if (command == CompanionDirectCommand.ReadStart) startWatchUntil = 0L
         store.people.lost(command)
-        if (command is CompanionDirectCommand.Begin) store.model.inviteNotSent()
+        if (command is CompanionDirectCommand.Begin) {
+            store.model.inviteNotSent()
+            if (store.people.askRunning) store.people.askEnded(false) else store.shareChoice = false
+        }
         // I-388: an End or Block with no answer is not marked as done; the device's next read shows the chat.
         if (command is CompanionDirectCommand.End) store.model.endUndone(command.binding)
         if (command is CompanionDirectCommand.Block) store.model.endUndone(command.binding)
