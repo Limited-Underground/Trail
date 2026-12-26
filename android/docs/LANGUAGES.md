@@ -43,6 +43,6 @@ Every non-English file starts with a comment whose first word is `UNREVIEWED:` o
 
 ## Text not yet moved
 
-Most screens still have English written in Kotlin. `tools/Get-AppHardcodedText.ps1` lists it per file (641 likely user-facing literals on 2026-11-26). Move one screen at a time; tests that find controls by English text keep working because tests run in English.
+Most screens still have English written in Kotlin. `tools/Get-AppHardcodedText.ps1` lists it per file (737 likely user-facing literals on 2026-12-26). Move one screen at a time; tests that find controls by English text keep working because tests run in English.
 
 Not covered by the app: the board screen (firmware OLED font has only capital A-Z and digits, so accented and Cyrillic letters need new glyphs first), the Firmware Loader and the website.
