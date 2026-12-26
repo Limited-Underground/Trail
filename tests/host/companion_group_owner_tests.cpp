@@ -1,6 +1,7 @@
 #include "opentrail/companion_group_owner.hpp"
 #include "opentrail/group_qr_member_recovery.hpp"
 #include "opentrail/group_message_numbers.hpp"
+#include "opentrail/remembered_roster_crypto.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -118,6 +119,7 @@ class TestCrypto final : public roster::RosterCrypto {
 public:
     bool verify(const roster::Signature& signature, const std::uint8_t* bytes,
         std::size_t size, const roster::PublicKey& sender) const override {
+        ++verifies;
         return signature == test_signature(sender, bytes, size);
     }
 
@@ -128,9 +130,13 @@ public:
     }
 
     bool fingerprint(const roster::PublicKey& key, roster::Fingerprint& out) const override {
+        ++fingerprints;
+        if (key == refused) return false;
         out = key;
         return true;
     }
+    mutable unsigned verifies{}, fingerprints{};
+    roster::PublicKey refused{0xee};
 };
 
 class TestSigner final : public roster::RosterSigner {
@@ -263,7 +269,8 @@ struct Fixture {
     MemoryStore rosters{"ot_group_rost"};
     MemoryStore catalog{"ot_group_idx"};
     MemoryStore joins{"ot_group_join"};
-    TestCrypto crypto;
+    TestCrypto checks;
+    roster::RememberedRosterCrypto crypto{checks};  // as on the board (I-550)
     TestPlatform platform;
     DeviceNameContext session{authority.state.context};
     ConfigurationGroupOwner owner{authority, rosters, catalog, joins, crypto, platform};
@@ -2112,6 +2119,75 @@ void forget_and_records_full_codec() {
         CHECK(!encode_group_configuration_result({operation, Status::records_full}, out.data(), out.size()).encoded());
 }
 
+// I-550: only the answer to a signature check is remembered, for exactly the
+// same bytes, signature and key. A refusal is asked again.
+void remembered_signature_answers() {
+    TestCrypto checks;
+    roster::RememberedRosterCrypto crypto{checks};
+    const roster::PublicKey key{1, 2, 3}, other_key{1, 2, 4};
+    Bytes message(100, 7);
+    const auto good = test_signature(key, message.data(), message.size());
+    for (int i = 0; i < 4; ++i) CHECK(crypto.verify(good, message.data(), message.size(), key));
+    CHECK(checks.verifies == 1);
+    auto bad = good;
+    bad.back() ^= 1;
+    for (int i = 0; i < 2; ++i) CHECK(!crypto.verify(bad, message.data(), message.size(), key));
+    CHECK(!crypto.verify(good, message.data(), message.size(), other_key));
+    CHECK(!crypto.verify(good, message.data(), message.size() - 1, key));
+    message[50] ^= 1;
+    CHECK(!crypto.verify(good, message.data(), message.size(), key));
+    CHECK(checks.verifies == 6);
+    message[50] ^= 1;
+    // More signatures than places: the oldest is checked again, never mixed up.
+    for (std::uint8_t i = 0; i < roster::RememberedRosterCrypto::kSignatures; ++i) {
+        const Bytes next(20, i);
+        CHECK(crypto.verify(test_signature(key, next.data(), next.size()), next.data(), next.size(), key));
+    }
+    const auto before = checks.verifies;
+    CHECK(crypto.verify(good, message.data(), message.size(), key) && checks.verifies == before + 1);
+
+    roster::Fingerprint out{};
+    for (int i = 0; i < 3; ++i) CHECK(crypto.fingerprint(key, out) && out == key);
+    CHECK(checks.fingerprints == 1);
+    for (int i = 0; i < 2; ++i) CHECK(!crypto.fingerprint(checks.refused, out));
+    CHECK(checks.fingerprints == 3);
+}
+
+// I-550: the pages of one read check the stored roster's signature once, and a
+// roster that changed, ended or was damaged is never served from memory.
+void roster_pages_check_the_signature_once() {
+    Fixture f;
+    const auto created = f.create(f.owner);
+    CHECK(created.status == Status::ok);
+    (void)reassemble(f, f.owner, 0, created.scope, ReadState::active);
+    const auto before = f.checks.verifies;
+    for (int i = 0; i < 3; ++i) (void)reassemble(f, f.owner, 0, created.scope, ReadState::active);
+    CHECK(f.checks.verifies == before);
+
+    // The stored record changed behind the owner: refused, then right again.
+    auto& record = f.rosters.records.at("g0");
+    const auto kept = record;
+    for (const std::size_t at : {kept.size() / 4, kept.size() - 1}) {
+        record = kept;
+        record[at] ^= 1;
+        CHECK(f.execute(f.owner, read_roster(0)).status != Status::ok);
+        CHECK(f.execute(f.owner, read_roster(0, 42, ReadState::active, created.scope)).status != Status::ok);
+    }
+    record = kept;
+    CHECK(f.execute(f.owner, read_roster(0)).status == Status::ok);
+
+    // Ended between two pages: the next page of the old read is stale.
+    GroupConfigurationCommand end{Operation::end_group, 0, created.scope};
+    CHECK(f.execute(f.owner, end).status == Status::ok);
+    CHECK(f.execute(f.owner, read_roster(0, 42, ReadState::active, created.scope)).status == Status::stale);
+    const auto ended = f.execute(f.owner, read_roster(0));
+    CHECK(ended.status == Status::ok && ended.fragment.state == ReadState::ended && ended.scope != created.scope);
+
+    // Gone from storage: missing.
+    f.rosters.records.erase("g0");
+    CHECK(f.execute(f.owner, read_roster(0)).status == Status::missing);
+}
+
 int main() {
     discover_and_create_confirmed_signed_roster();
     bounded_randomness_and_collision();
@@ -2151,5 +2227,7 @@ int main() {
     create_and_join_refuse_when_the_message_records_are_full();
     the_records_check_counts_every_live_group();
     forget_and_records_full_codec();
-    std::cout << "PASS: 38 concrete companion group owner cases\n";
+    remembered_signature_answers();
+    roster_pages_check_the_signature_once();
+    std::cout << "PASS: 40 concrete companion group owner cases\n";
 }

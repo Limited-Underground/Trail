@@ -16,6 +16,7 @@
 #include "heltec_enrollment_identity_owner.hpp"
 #include "heltec_group_roster_identity.hpp"
 #include "opentrail/companion_group_owner.hpp"
+#include "opentrail/remembered_roster_crypto.hpp"
 #if OPENTRAIL_RADIO_RUNTIME
 #include "board_messaging_runtime.hpp"
 #include "board_direct_runtime.hpp"
@@ -386,7 +387,8 @@ BoardGroupPlatform* g_platform = nullptr;
 companion::ConfigurationGroupOwner& group_owner(companion::DeviceNameAuthoritySource& authority) {
     static BoardGroupPlatform platform{companion_group_inputs()};
     g_platform = &platform;
-    static HeltecGroupRosterCrypto crypto;
+    static HeltecGroupRosterCrypto checks;
+    static identity::roster::RememberedRosterCrypto crypto{checks};  // I-550
 #if OPENTRAIL_GATEWAY
     // The owner sees the phone's authority, or the server's while the app task
     // runs one of its commands.
