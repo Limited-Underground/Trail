@@ -3163,6 +3163,7 @@ class BleCompanionRuntime(
                 !session.groupSendWaiting && !session.groupActionWaiting &&
                 !automaticNameReadPending && !automaticTimeSyncPending &&
                 !automaticGroupReadPending && !groupChatDue && !session.groupMessagesWaiting &&
+                !session.groupReadHeld && !(directChatEnabled && session.directGoesFirst(false)) &&
                 !(session.groupLocationsPollable && (groupLocationDue || session.groupLocationsWaiting)) &&
                 !(directChatEnabled && (directChatDue || session.directWaiting)))) {
             scheduleGroupChat()
@@ -3190,6 +3191,14 @@ class BleCompanionRuntime(
                     locationStaysOn.due(session.locationKeys()) -> if (!sendLocationWork(session) && !session.busy) continue
                     automaticNameReadPending -> { automaticNameReadPending=false;session.readName() }
                     automaticTimeSyncPending -> { automaticTimeSyncPending=false;session.synchronizeTime() }
+                    // I-511 (2026-12-25 bench): a chat restart waited 25 s behind the group reads after a reconnect.
+                    // The start check and the restart's steps go first, and the chats' first reads before the first
+                    // read of the groups; both are limited in time, so the groups are always read.
+                    directChatEnabled && session.directGoesFirst(automaticGroupReadPending) -> {
+                        if (session.directStartingAgain) directChatDue=false
+                        if (!session.pollDirectFirst(automaticGroupReadPending) && !session.busy) continue
+                    }
+                    session.groupReadHeld -> { session.resumeGroupRead(); if (!session.busy) continue }
                     // Task 5: read the board's groups once per connection so the group chat can show.
                     automaticGroupReadPending -> {
                         automaticGroupReadPending=false

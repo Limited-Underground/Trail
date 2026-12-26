@@ -813,6 +813,94 @@ class V1EndRemoveBlockTest {
         assertEquals(CompanionDirectCommand.Accept(binding), h.last.second)
     }
 
+    /** Asks what goes before the group reads, as the runtime does while the lane is free; the questions, in order. */
+    private fun Harness.first(groupsWaiting: Boolean, answer: (CompanionDirectCommand) -> Unit): List<CompanionDirectCommand> {
+        val from = sent.size
+        while (session.goesFirst(groupsWaiting)) {
+            check(sent.size - from < 200) { "never ends: ${sent.takeLast(5)}" }
+            if (session.pollFirst(groupsWaiting)) answer(last.second)
+        }
+        return sent.drop(from).map { it.second }
+    }
+
+    @Test
+    fun afterAReconnectTheChatRestartGoesFirstThenTheChatsThenTheirTexts() {
+        // I-511 (2026-12-25 bench): the app read the groups and the rest first, and began its half 25 s late.
+        val h = Harness()
+        h.store.startReads = true
+        h.session.connected()
+        val asked = h.first(groupsWaiting = true) { c -> when (c) {
+            is CompanionDirectCommand.Read -> h.answer(if (c.slot == 0) read(0, CompanionDirectState.READY, 3uL, scope)
+                else BleDirectSessionTest.readEmpty(c.slot))
+            is CompanionDirectCommand.ReadBlocked -> h.answer(BleDirectSessionTest.blocked(c.slot, null))
+            else -> h.answerQuietly(c)
+        } }
+        assertEquals(CompanionDirectCommand.ReadStart, asked[1], "as soon as the device answered at all")
+        val lastRead = asked.indexOfLast { it is CompanionDirectCommand.Read }
+        val texts = asked.indexOfFirst { it is CompanionDirectCommand.PollReceived }
+        val blocked = asked.indexOfFirst { it is CompanionDirectCommand.ReadBlocked }
+        assertTrue(lastRead in 0 until texts && texts < blocked, "$asked")
+        assertTrue(h.store.blockedKnown)
+        // Then the groups; the device's start is asked for again every three seconds, one question at a time.
+        assertFalse(h.session.goesFirst(true))
+        h.now += DIRECT_START_CHECK_MILLIS
+        assertEquals(listOf<CompanionDirectCommand>(CompanionDirectCommand.ReadStart), h.first(false) { h.answerQuietly(it) })
+        // The restart the other side began meanwhile runs step by step, before the groups.
+        h.now += DIRECT_START_CHECK_MILLIS
+        assertEquals(listOf(CompanionDirectCommand.ReadStart,
+            CompanionDirectCommand.Begin(CompanionDirectRole.JOIN, 482913, peopleNearby = true), CompanionDirectCommand.Review,
+        ), h.first(false) { c -> when (c) {
+            CompanionDirectCommand.ReadStart -> h.answer(start(CompanionDirectRole.JOIN, again = true))
+            is CompanionDirectCommand.Begin -> h.answer(plainOf(CompanionDirectOperation.BEGIN))
+            else -> h.answerQuietly(c)
+        } })
+        assertFalse(h.session.goesFirst(false), "the groups get the lane between two steps")
+        h.now += DIRECT_POLL_FAST_MILLIS
+        assertEquals(listOf(CompanionDirectCommand.Review, CompanionDirectCommand.Accept(binding)), h.first(false) { c ->
+            if (c == CompanionDirectCommand.Review) h.answer(reviewed(peer, scope)) else h.answer(plainOf(CompanionDirectOperation.ACCEPT))
+        }.take(2))
+    }
+
+    @Test
+    fun theEarlyStartCheckEndsAfterAMinuteOrWhenTheDeviceHasNone() {
+        fun connected() = Harness().also { h ->
+            h.store.startReads = true
+            h.session.connected()
+            h.first(true) { c -> when (c) {
+                is CompanionDirectCommand.Read -> h.answer(BleDirectSessionTest.readEmpty(c.slot))
+                is CompanionDirectCommand.ReadBlocked -> h.answer(BleDirectSessionTest.blocked(c.slot, null))
+                else -> h.answerQuietly(c)
+            } }
+        }
+        val h = connected()
+        var checks = 0
+        repeat(120) { h.now += 1_000L; checks += h.first(false) { c -> h.answerQuietly(c) }.size }
+        assertEquals(19, checks, "every three seconds for the first minute")
+        // An older device refuses it, or stays silent: not asked early again.
+        for (silent in listOf(false, true)) {
+            val old = connected()
+            old.now += DIRECT_START_CHECK_MILLIS
+            old.first(false) { if (silent) old.session.lost(old.last.first)
+                else old.answer(plainOf(CompanionDirectOperation.START, CompanionDirectStatus.REFUSED)) }
+            old.now += DIRECT_START_CHECK_MILLIS
+            assertFalse(old.session.goesFirst(false))
+        }
+        // Without the service nothing is asked early.
+        val off = Harness()
+        off.session.connected(); off.drainReads()
+        assertFalse(off.session.goesFirst(false))
+    }
+
+    @Test
+    fun theFirstChatReadsHoldTheGroupsForTenSecondsAtMost() {
+        val h = Harness()
+        h.session.connected()
+        assertTrue(h.session.goesFirst(true))
+        assertFalse(h.session.goesFirst(false), "only the connection's first group read waits for them")
+        h.now += DIRECT_OPENING_MILLIS
+        assertFalse(h.session.goesFirst(true))
+    }
+
     @Test
     fun startReadsAreOffUnlessTheServiceTurnsThemOn() {
         val h = Harness()

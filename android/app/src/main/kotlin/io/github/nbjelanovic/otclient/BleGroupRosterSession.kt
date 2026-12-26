@@ -38,6 +38,8 @@ internal class BleGroupRosterSession(
     private val asksAdministrator: (ULong) -> Boolean = { false },
     /** I-504: the device confirmed that it forgot this group (Clear). */
     private val onCleared: (ULong) -> Unit = {},
+    /** I-511: something more urgent waits for the lane; a read of all groups lets it go between two places. */
+    private val lanePressed: () -> Boolean = { false },
 ) {
     private data class Pending(val exchange: UInt, val operation: CompanionGroupOperation)
     private data class Readback(
@@ -79,6 +81,20 @@ internal class BleGroupRosterSession(
     var state = V1BoardGroupState(supported = true)
         private set
     val busy get() = intent != null
+    /** I-511: the rest of a background read of the groups, held while something more urgent uses the lane. */
+    private var held: (() -> Unit)? = null
+    val readHeld get() = held != null
+    /** A held read keeps the groups busy, but not the shared lane. */
+    val laneBusy get() = pending != null || busy && held == null
+
+    private fun orHold(step: () -> Unit) { if (lanePressed()) held = step else step() }
+
+    /** Goes on with the held read. */
+    fun resumeRead() {
+        val step = held ?: return
+        held = null
+        if (isCurrent()) step()
+    }
     val pendingExchange get() = pending?.exchange
     /** OT-0632: the feature behind the request now out, should the board say it doesn't have it; null for the basics. */
     internal val pendingFeature: CompanionFeature? get() = when (pending?.operation) {
@@ -136,6 +152,7 @@ internal class BleGroupRosterSession(
             joinUpload = InviteBytes(null, action.invite)
             joinReview = review
         }
+        held = null
         intent = action
         expectedScope = target?.scope
         confirmed = emptyList()
@@ -413,7 +430,7 @@ internal class BleGroupRosterSession(
             changed()
         }
         // I-202: a tapped action goes before the remaining reads; the roster read after it asks for them again.
-        if (waiting != null) pairsQueue.clear() else askPairs()
+        if (waiting != null) pairsQueue.clear() else orHold { if (!busy) askPairs() }
     }
 
     /**
@@ -456,6 +473,7 @@ internal class BleGroupRosterSession(
     }
 
     fun close() {
+        held = null
         pairsQueue.clear()
         administratorQueue.clear()
         waiting = null
@@ -576,7 +594,11 @@ internal class BleGroupRosterSession(
     private fun nextSlot() {
         slot++
         readback = null
-        if (slot < CompanionGroupConfigurationCodec.SLOT_COUNT) readSlot() else finish()
+        when {
+            slot >= CompanionGroupConfigurationCodec.SLOT_COUNT -> finish()
+            intent == V1BoardGroupAction.Refresh -> orHold { readSlot() }
+            else -> readSlot()
+        }
     }
 
     private fun finish() {
