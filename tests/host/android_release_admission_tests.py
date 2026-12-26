@@ -476,7 +476,8 @@ def test_ot088_source_privacy_boundary_is_explicit() -> None:
     # chat can name its senders while the device is away. The store stays out of backup and device transfer.
     assert re.findall(r'getString\("([^"\n]+)"', group_names) == ["name-", "members-", "members-"]
     assert re.findall(r'putString\("([^"\n]+)"', group_names) == ["name-", "members-"]
-    assert re.findall(r'getBoolean\(([^,\n]+),', group_names) == ["role"]
+    # The second one reads a kept member's row (I-542), not the store.
+    assert re.findall(r'(\w+)\.getBoolean\(([^,)\n]+)', group_names) == [("preferences", "role"), ("row", "1")]
     assert re.findall(r'putBoolean\("([^"\n]+)"', group_names) == ["admin-"]
     for forbidden in ("getStringSet(", "putStringSet(", "getLong(", "putLong(",
                       "getInt(", "putInt(", "getFloat(", "putFloat("):
