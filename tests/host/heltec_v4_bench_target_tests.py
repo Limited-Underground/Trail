@@ -4268,6 +4268,9 @@ def test_f12_cut_hold_surface() -> None:
             "the F12 power-cut hold must require Link Test")
     require("OPENTRAIL_F12_CUT_TEST=$<AND:$<BOOL:${OPENTRAIL_LORA_LINK_TEST}>,$<BOOL:${OPENTRAIL_F12_CUT_TEST}>>"
             in component, "the F12 define must be off unless Link Test is on")
+    require(bool(re.search(r'option\(OPENTRAIL_F12_CUT_INTRODUCED_ONLY "[^"]+" OFF\)', cmake)) and
+            "if(OPENTRAIL_F12_CUT_INTRODUCED_ONLY AND NOT OPENTRAIL_F12_CUT_TEST)" in cmake,
+            "holding on introduced pairs only must be a default-off choice of the F12 cut image")
     require("opentrail::target::heltec_v4_bench::install_f12_cut_hold();" in app and
             "OPENTRAIL_F12_CUT_TEST" not in app,
             "app_main registers the hold only through the Link Test block")

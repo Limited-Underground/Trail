@@ -11,6 +11,7 @@ option(OPENTRAIL_LORA_F6_PHONE_TEST "Exercise bounded phone-to-phone quick statu
 # F12 B12 bench image: hold after every send counter and receive floor write so the
 # operator can cut the power at that exact point. Link Test only; never a product build.
 option(OPENTRAIL_F12_CUT_TEST "Hold after each counter or receive-floor write for the F12 power-cut bench" OFF)
+option(OPENTRAIL_F12_CUT_INTRODUCED_ONLY "F12 cut image: hold on introduced pair lanes only, log the other paths" OFF)
 # Groups nearby and request to join (docs/security/GROUPS_NEARBY_V1.md): not in
 # V1. Off in every normal build and refused in V1 production until it is benched.
 option(OPENTRAIL_GROUPS_NEARBY "Build groups nearby with request to join" OFF)
@@ -81,6 +82,9 @@ if(OPENTRAIL_LORA_F6_PHONE_TEST AND
 endif()
 if(OPENTRAIL_LORA_LINK_TEST AND OPENTRAIL_CONFIRMATION_EVALUATION)
     message(FATAL_ERROR "The LoRa link test and the confirmation evaluation are separate builds")
+endif()
+if(OPENTRAIL_F12_CUT_INTRODUCED_ONLY AND NOT OPENTRAIL_F12_CUT_TEST)
+    message(FATAL_ERROR "OPENTRAIL_F12_CUT_INTRODUCED_ONLY requires OPENTRAIL_F12_CUT_TEST")
 endif()
 if(OPENTRAIL_F12_CUT_TEST AND NOT OPENTRAIL_LORA_LINK_TEST)
     message(FATAL_ERROR "The F12 power-cut hold requires the LoRa link test")

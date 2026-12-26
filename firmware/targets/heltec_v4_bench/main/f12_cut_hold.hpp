@@ -7,7 +7,9 @@
 // and pauses the writing task for kF12CutHoldMs, so the operator can cut the
 // power with the flash in exactly that state. Then it logs "F12CUT GO n=<seq>"
 // and carries on. Nothing secret is logged: counters are sent in clear in
-// every packet header. See Portfolio playbooks/F12-B12-POWER-CUT-SESSION.md.
+// every packet header.
+// OPENTRAIL_F12_CUT_INTRODUCED_ONLY (off by default): only group_introduced
+// pauses. The other paths log both lines with hold_ms=0 and carry on. See Portfolio playbooks/F12-B12-POWER-CUT-SESSION.md.
 namespace opentrail::target::heltec_v4_bench {
 
 inline constexpr unsigned kF12CutHoldMs = 8000;

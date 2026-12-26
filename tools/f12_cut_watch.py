@@ -2,6 +2,7 @@
 
 The cut image logs one line after every send counter or receive floor write and holds there:
   F12CUT HOLD n=<seq> path=<path> owner=<o> lane=<l> slot=<s> kind=<kind> step=<body|committed> value=<v> hold_ms=<ms>
+Built with OPENTRAIL_F12_CUT_INTRODUCED_ONLY it waits on group_introduced only; the other paths log hold_ms=0.
 
 watch: copies the board's serial output to a log file. When a HOLD line matches the chosen cut point it
 prints CUT POWER NOW and beeps; the operator unplugs that board's USB during the hold. The watcher keeps
@@ -23,7 +24,7 @@ import sys
 import time
 
 HOLD = re.compile(r"F12CUT HOLD n=(\d+) path=(\w+) owner=(\d+) lane=(\d+) slot=(\d+) kind=(\w+) step=(\w+) "
-                  r"value=(\d+)")
+                  r"value=(\d+)(?: hold_ms=(\d+))?")
 BOOT = re.compile(r"boot reset_reason=(\d+)")
 TARGET = "F12WATCH TARGET"
 LOST = "F12WATCH PORT LOST"
@@ -37,13 +38,14 @@ def parse_hold(line):
     m = HOLD.search(line)
     if not m:
         return None
-    n, path, owner, lane, slot, kind, step, value = m.groups()
+    n, path, owner, lane, slot, kind, step, value, hold_ms = m.groups()
     return {"n": int(n), "path": path, "owner": int(owner), "lane": int(lane), "slot": int(slot),
-            "kind": kind, "step": step, "value": int(value)}
+            "kind": kind, "step": step, "value": int(value), "hold_ms": None if hold_ms is None else int(hold_ms)}
 
 
 def matches(hold, path, kind, step, lane=None):
-    return (hold["path"] == path and hold["kind"] == kind and hold["step"] == step and
+    # hold_ms=0: logged only, the board did not wait there, so it is no place to cut.
+    return (hold["hold_ms"] != 0 and hold["path"] == path and hold["kind"] == kind and hold["step"] == step and
             (lane is None or hold["lane"] == lane))
 
 
