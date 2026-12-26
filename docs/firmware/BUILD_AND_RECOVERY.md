@@ -1,6 +1,19 @@
 # Firmware source, build and recovery
 
-This page describes retained evidence and recipes, not a command to execute. Read the [freeze and current handoff](../PROJECT_STATUS.md#current-recovery-handoff). Use the selected source/candidate, exact dependency versions and operation-specific authority; preserve dirty work. [Development](../DEVELOPMENT.md) and the [Heltec target guide](../../firmware/targets/heltec_v4_bench/README.md) describe the checked-in host/target build surfaces. Older target-guide statements are dated evidence, not current product acceptance.
+This page describes retained evidence and recipes, not a command to execute. Development is active under the [working contract](../../CONTRIBUTING.md#working-contract); device writes need my approval each time. Use the selected source/candidate, exact dependency versions and operation-specific authority; preserve dirty work. [Development](../DEVELOPMENT.md) and the [Heltec target guide](../../firmware/targets/heltec_v4_bench/README.md) describe the checked-in host/target build surfaces. Older target-guide statements are dated evidence, not current product acceptance.
+
+## Build profiles of the bench target
+
+The Heltec V4 target builds in these profiles. `OPENTRAIL_BOARD` picks `heltec_v4_2` or `heltec_v4_3`.
+
+| Profile | Switch | What it has |
+| --- | --- | --- |
+| Standard | none | Phone link, settings, reset. No radio messaging. |
+| Link Test | `OPENTRAIL_LORA_LINK_TEST=ON` | The radio runtime (chats, groups, people nearby, location) plus unauthenticated bench beacons. Test boards only; release generation 0. |
+| V1 production | `OPENTRAIL_V1_PRODUCTION=ON` | The radio runtime without any bench switch; needs a release generation of 1 or more. Secure boot and flash encryption are [planned](PRODUCTION_SECURITY_PLAN.md), not switched on. |
+| Gateway | `OPENTRAIL_GATEWAY=ON` | The radio runtime plus the [development link](GATEWAY_BUILD_PROFILE.md) to a server. Never a product build. |
+
+The rest of this page is about the November 2 diagnostic image and how it was reconstructed.
 
 ## Select the source before a recipe
 
@@ -8,7 +21,7 @@ This page describes retained evidence and recipes, not a command to execute. Rea
 | --- | --- | --- |
 | Repository source | Portable C++ components, ESP-IDF bench targets, host tests and historical contracts. | A clone or dirty canonical tree alone is not the exact successful diagnostic source. |
 | Preserved diagnostic source and configuration overlays | Exact source/recipe lineage for the November 2 diagnostic firmware; retained by the recovery owner. | No protected Packet-v1 selection, production acceptance or new physical authority. |
-| Isolated Packet-v1 host candidate | Conditional architecture and host slice based on a separately preserved candidate. | No production GATT registration/activation, protected device runtime or equivalence to diagnostic firmware. |
+| Packet-v1 host candidate | The [profile](../security/PACKET-V1-HOST-PROFILE.md) and host slice that the protected radio runtime in main grew from. | No equivalence to the diagnostic firmware. |
 
 The source owner preserves the declared diagnostic source descriptor, configuration overlay and recipe with the accepted artifact. Do not substitute a historical checkout or copy candidate files into canonical source. If the selected private source cannot be retrieved, report that access gap rather than treating public main as equivalent.
 
@@ -58,4 +71,4 @@ The bound forensic report and independent review remain with the recovery custod
 | Byte equality and difference attribution | Raw firmware equality failed; independent review accounts for every differing byte in the two compared application images. | Accepted and rebuilt images remain separate. Symbol-range equality and exact-image attribution do not establish runtime equivalence or a general reproducible build; nonloaded/debug ELF attribution remains incomplete. |
 | Runtime/data restoration | No new device/runtime/NVS restoration was performed in reconstruction. | Live state, original data, power interruption, phone/RF behavior and product acceptance remain separate. |
 
-The forensic transformation explains the retained image comparison; it does not qualify a byte-identical source-build recipe or produce an accepted replacement. Earlier historical-path or stable-prefix recipe options remain proposals, not current execution decisions. Any future equality attempt requires its own authorized isolated recipe and new comparison. Select the live task and applicable owner authority through the maintained handoff before acting; development and hardware remain frozen.
+The forensic transformation explains the retained image comparison; it does not qualify a byte-identical source-build recipe or produce an accepted replacement. Earlier historical-path or stable-prefix recipe options remain proposals, not current execution decisions. Any future equality attempt requires its own authorized isolated recipe and new comparison. Select the live task under the working contract before acting.

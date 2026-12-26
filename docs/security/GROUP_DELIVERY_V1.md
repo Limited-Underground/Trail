@@ -1,6 +1,6 @@
 # Group text delivery: keep, retry and gap check (D-377)
 
-**Status:** design 2026-12-22. Part 1 is built (OT-0617, closes I-465). Parts 2 and 3 are designed here and come next. Owner decision D-377 (2026-12-22) replaces D-260 part 3 ("a text that failed is not sent again"). It belongs with [GROUP_PAIRWISE_V1.md](GROUP_PAIRWISE_V1.md), "Group messages".
+**Status:** design 2026-12-22. All three parts are built: part 1 (OT-0617, closes I-465), parts 2 and 3 (OT-0618), and timed tries (OT-0676). Owner decision D-377 (2026-12-22) replaces D-260 part 3 ("a text that failed is not sent again"). It belongs with [GROUP_PAIRWISE_V1.md](GROUP_PAIRWISE_V1.md), "Group messages".
 
 ## What went wrong
 
@@ -111,9 +111,9 @@ So an acknowledged text could be lost. The same probably happened to "gA from A"
 
 Two things keep relaying (and server catch-up) open without a format break:
 - Message numbers are per sender per group, and every copy carries the sender's number.
-- Content kinds 7 and 8 are taken now; kind **9** is reserved for a relayed text.
+- Content kinds 7 (leave), 8 ("want") and 9 ("gone") are taken; kind **10** is reserved for a relayed text. Nothing sends or accepts it yet.
 
-A relayed text needs to prove who wrote it, because the relay re-encrypts it for the next member. So kind 9 will carry the original author's Ed25519 signature over (group id, author key, number, text). That signature is 64 bytes and does not fit beside an 80-byte text in one 103-byte Packet-v1 plaintext. Kind 9 therefore travels as a two-frame pair (text, then signature) over the relay's pair. When relaying is built, senders also sign each text at send time and keep the signature with the kept copy (part 2).
+A relayed text needs to prove who wrote it, because the relay re-encrypts it for the next member. So kind 10 will carry the original author's Ed25519 signature over (group id, author key, number, text). That signature is 64 bytes and does not fit beside an 80-byte text in one 103-byte Packet-v1 plaintext. Kind 10 therefore travels as a two-frame pair (text, then signature) over the relay's pair. When relaying is built, senders also sign each text at send time and keep the signature with the kept copy (part 2).
 
 ## Security notes
 

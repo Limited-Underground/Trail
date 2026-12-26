@@ -12,10 +12,12 @@ interruption rules) is implemented on the host; see
 [`group_pair.hpp`](../../firmware/components/identity/include/opentrail/group_pair.hpp).
 I-159 runs it on the board with a key derivation and radio frames: see
 [Introduced pairs on the board](#introduced-pairs-on-the-board-i-159).
-Later host work adds durable roster, pair catalog and message state. The first
-[protected companion commands](#protected-companion-commands) are a separate
-candidate. Group algorithms and radio encodings still need selection. The
-Heltec radio budget is at most 236 bytes per payload (D-137).
+Groups run on the boards since then: joining by QR code, member messages,
+positions, leaving, removal and ending a group, with the
+[protected companion commands](#protected-companion-commands) for the phone.
+Where an early section differs from [Group messages](#group-messages) or the
+board sections below, those are current. The Heltec radio budget is at most
+236 bytes per payload (D-137).
 
 ## Purpose
 
@@ -35,8 +37,8 @@ Owner choices this design follows:
    then vouches for member identities, and the other pairs set up their own
    keys without a confirmation step. Only the two boards of a pair hold its keys.
 3. Removing or losing a member deletes only that member's pairs.
-4. Groups that share location use fast radio settings (around SF7 at 125 kHz)
-   and send a position no more often than every 60 seconds.
+4. Groups that share location use fast radio settings (around SF7 at 125 kHz).
+   A position goes every 5 minutes (D-288; the first design said 60 seconds).
 5. Group pairs and outside-group conversation pairs rekey automatically after
    a reboot or recovery, with no confirmation step (D-059).
 6. A board stops sending positions to a member it has not heard from with the
@@ -402,20 +404,25 @@ reused, and a pair is never assumed active because one side was.
 Each group message is sent as one Packet-v1 frame per other member, over that
 member's pair.
 
-**Packet-v1 type values for groups** (proposed; added to the Packet-v1 profile
-when implemented):
+**Content kinds.** On the air a group frame is an ordinary Packet-v1 DATA frame
+(type 1) or acknowledgement (type 2). The first byte inside the encrypted DATA
+says what it carries. These are the kinds in the code
+(`group_member_messenger.hpp`, `group_member_leave.hpp`):
 
-| Type | Purpose |
+| Kind | Purpose |
 |---|---|
-| 1 | data (existing, outside-group conversations) |
-| 2 | acknowledgement (existing) |
-| 3 | group text |
-| 4 | group quick status |
-| 5 | group position |
-| 6 | roster transfer |
-| 7 | roster fetch |
-| 8 | leave |
-| 9 | group closed |
+| 3 | group text (quick messages are texts too) |
+| 4 | kept for a group quick status; not used |
+| 5 | group position, or "stopped" |
+| 6 | roster piece |
+| 7 | leave (D-337) |
+| 8 | "want": asks the sender for a missing text number (D-377) |
+| 9 | "gone": the sender no longer keeps that text (D-377) |
+| 10 | reserved for a [relayed text](GROUP_DELIVERY_V1.md#relaying-later); not built |
+
+The first design had 7 as roster fetch, 8 as leave and 9 as group closed. The
+roster is sent without being fetched, and a group ends with a last roster
+(kind 6), so those two were never built. A new kind takes the next free number.
 
 **Group frame header** (14 bytes, replaces the 8-byte OTXT envelope for group
 text):
@@ -428,9 +435,10 @@ text):
 | 4 | first 4 bytes of that roster's digest (detects disagreement; not used for authentication) |
 | 4 | sender's group message number |
 
-**Size.** The Heltec V4 radio driver reports a 154-byte MTU; Packet-v1 uses 60
-bytes, leaving 94 plaintext bytes. The group header takes 14, leaving **80
-bytes** for a group text (UTF-8, same text rules as OTXT v1). Group texts are
+**Size.** A frame is at most 163 bytes; Packet-v1 uses 60, leaving 103 plaintext
+bytes. A group text uses at most 95 of them: the kind byte, the 14-byte group
+header and **80 bytes** of text (UTF-8, same text rules as OTXT v1). The first
+design counted with a 154-byte frame, which is where the 80 comes from. Group texts are
 limited to 80 bytes and are never split across frames. If the radio settings
 change the MTU, this limit must be recomputed.
 
@@ -443,9 +451,9 @@ treats it as a conflict and shows it.
 digest prefix, so a sender learns of a newer roster the first time any
 up-to-date member acknowledges anything. Today the Packet-v1 profile fixes an
 acknowledgement at exactly 8 plaintext bytes (the acknowledged counter), so
-this is a proposed profile change: group-pair acknowledgements are 16 bytes
-(counter 8, roster version 4, digest prefix 4), still unfragmented.
-Outside-group acknowledgements stay 8 bytes.
+the first design proposed 16-byte acknowledgements for group pairs. That was not
+built: group pairs use the same 8-byte acknowledgement, and the admin sends each
+new roster to every member by itself.
 
 Receivers:
 
@@ -465,17 +473,16 @@ Receivers:
 Integers in the group header are big-endian. Group text bodies are strict
 UTF-8, 1 to 80 bytes.
 
-Senders keep delivery state per member ("delivered to 4 of 5") for up to 16
-sent messages. When a new message needs room, the oldest complete message
-(delivered to every remaining member, or with no members left) is dropped first,
-otherwise the oldest. A member removed from the roster stops counting. There is
+Senders keep delivery state per member ("delivered to 4 of 5") for up to 24
+sent texts, 8 per group. When a new text needs room, the oldest one whose
+recipients all answered is dropped first, otherwise the oldest. A member removed from the roster stops counting. There is
 no relaying.
 
 **Delivery (D-377, [GROUP_DELIVERY_V1.md](GROUP_DELIVERY_V1.md)).** A receiving
 board keeps each group text in storage before it acknowledges it, until the
-owner's phone collects it (built, I-465). A sender keeping unconfirmed copies
-for 24 hours and a receiver asking for missing numbers are designed there and
-come next; they replace D-260 part 3 below.
+owner's phone collects it. A sender keeps unconfirmed copies for 24 hours and
+sends them again, and a receiver asks for missing numbers. All of it is built and
+replaces D-260 part 3 below.
 
 ## Roster delivery
 
@@ -505,7 +512,7 @@ until each member acknowledges it. The admin's app shows progress, for example
   then deletes its pair with the removed member and refuses later traffic from
   it. On boot, any pair whose peer is not on the stored roster is treated as
   retired. The admin also tells the removed member, then deletes that pair.
-- **Leaving.** The member's board sends a leave request (type 8) to the admin
+- **Leaving.** The member's board sends a leave request (kind 7) to the admin
   and to the members it can reach, and deletes all its pairs in that group.
   Others show "left (not yet confirmed by admin)" until the admin publishes a
   roster without it.
@@ -517,7 +524,7 @@ until each member acknowledges it. The admin's app shows progress, for example
   Built as the "group ended" roster (I-158, D-231): the admin signs one last
   roster version with the same members and flag bit 0 set, so it gets the same
   signature, chain and conflict checks as any roster and travels as a roster
-  transfer (type 6; type 9 is not needed). Nothing can follow it. A board that
+  transfer (kind 6). Nothing can follow it. A board that
   accepts it holds the group as **ended**: no group traffic or positions, its
   pairs retired, later rosters refused. The admin board keeps it and resends it
   over each member's pair whenever it hears that member, until the member
@@ -532,8 +539,9 @@ until each member acknowledges it. The admin's app shows progress, for example
   built: the per-member progress on the admin's phone, and wiping a member's
   pair keys on receipt.
 - **Silent members.** A board stops sending positions to a member it has not
-  heard from with the current roster for **10 minutes**, and resumes when it
-  hears from that member with the current roster.
+  heard from with the current roster for **10 minutes** at the normal interval,
+  sends one every 30 minutes instead (D-313), and returns to the normal interval
+  when it hears from that member with the current roster.
 - Other pairs are not touched: the removed member never held their keys.
 
 The app says plainly that a removed board can keep receiving from boards that
@@ -617,8 +625,8 @@ else in group lifecycle v0 is superseded for V1 groups.
 
 ## Review record
 
-Independent security review, 2026-11-12 (read-only, by a reviewer who did not
-write the design; workspace file `I-005-group-design-security-review.md`):
+Security review inside the project, with AI assistance, 2026-11-12 (read-only,
+separate from the writing of the design; no outside audit; workspace file `I-005-group-design-security-review.md`):
 acceptable with listed changes. Its ten required changes and where this
 revision addresses them:
 
@@ -1080,8 +1088,8 @@ board across restarts (D-179), so the counters do too
   later reservation leaves the previous lease current, instead of closing the
   link for good.
 
-**Inside each DATA.** The first byte names the content, using the type values
-proposed above:
+**Inside each DATA.** The first byte names the content (all kinds are listed
+under [Group messages](#group-messages)). The two largest:
 
 | First byte | Content | Size |
 |---:|---|---|
@@ -1127,26 +1135,26 @@ frame.
 **Positions (I-212).** Type 5 in the pair's DATA plaintext, followed by the
 location frame (`v1_location_frame`, `OTLP`: group scope with the roster
 version and full digest, then the position and fix age, or "stopped"). The
-board's phone shares under the board's sharing lease (D-155: phone GPS, a new
-fix at least every 15 s); while the lease is current the board sends its
-position to each member it has a pair with: the first at once, then one every
-60 s, and one "stopped" when the lease ends. Positions wait while a roster
+board sends its position to each member it has a pair with while sharing is on:
+the first at once, then one every 5 minutes, and one "stopped" when sharing ends
+([location sharing](V1_LOCATION_SHARING.md)). Positions wait while a roster
 piece or a text is waiting for that member. A position is sent only under the
-exact roster the phone consented under, and only while the rule is not off.
+current roster, and only while the rule is not off.
 A member not heard from with the current roster for 10 minutes gets one
 position per 30 minutes until it is heard again (rule 6; D-309, D-313, I-338). A receiver takes a position
 only from a member of its current roster naming that roster (or an older
 version), refuses it when the rule is off, and keeps the latest per member in
-memory only. Members have pairs only with the admin in V1, so a member sees the
-admin's position and the admin sees every member's; member-to-member positions
-wait for introduced pairs (I-159).
+memory only. Members also have pairs with each other
+([introduced pairs](#introduced-pairs-on-the-board-i-159)), so each member sees
+every other member who shares.
 
 **Sending a text.** The sender's numbers come from `ot_group_num`, one
 committed number per text, so a restart continues right after the last text
 and the receiver's "missing before" count means texts really sent (I-211; 32
 at a time before, which made every restart look like up to 31 lost texts).
-The board keeps the last 8 sent texts with delivery per member and the
-last 16 received texts for the phone, in memory only.
+The board keeps sent texts with delivery per member, and up to 16 received
+texts until the phone has them, in storage
+([Group text delivery](GROUP_DELIVERY_V1.md)).
 
 **Phone commands (OTGC, profile 5).** Integers little-endian after the header.
 Operation 9 is kept for I-158.
@@ -1159,15 +1167,16 @@ Operation 9 is kept for I-158.
 | Read Group Locations | 13 | Group ID (8), index (1, 0 to 4) | Group ID (8), index (1), count (1), member (first 8 bytes of its key), stale (1), latitude (4, signed, 1e-4 degrees), longitude (4, same), age in seconds (4) |
 
 - Read Group Messages returns the oldest kept text after the given serial, or
-  `missing` when there is none. `boot` changes when the board restarts;
-  serials then start again and earlier texts are gone. `missing` names no
+  `missing` when there is none. `boot` changes when the board restarts; serials
+  keep growing across restarts, and texts not yet collected are still there.
+  `missing` names no
   boot, so after each new connection the app first asks after serial 0 and
   trusts its kept serial only once the answer shows the same boot (I-210).
 - Group Delivery returns `missing` for a number no longer kept.
 - Read Group Locations (I-212) returns the index-th member position this
   board holds for the group, or `missing` past the last one. The age is the
   fix age when sent plus the time since this board received it; a position is
-  stale from 150 s and dropped at 240 s.
+  stale from 12.5 minutes and dropped at 20 minutes (D-288).
 - Send Group Text returns `missing` for a group this board holds no roster
   for (a joiner before the roster arrives), `refused` for bad UTF-8 or a
   board not on the roster.
