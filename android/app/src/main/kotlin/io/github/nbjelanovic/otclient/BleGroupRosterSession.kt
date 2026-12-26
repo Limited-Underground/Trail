@@ -288,7 +288,7 @@ internal class BleGroupRosterSession(
             result.operation == CompanionGroupOperation.JOIN -> joined(result)
             else -> {
                 val scope = result.scope
-                if (scope == null || expectedScope?.let { it != scope } == true) fail()
+                if (scope == null || expectedScope?.let { !answers(result.operation, it, scope) } == true) fail()
                 else if (result.operation == CompanionGroupOperation.INVITE) startInviteRead(result)
                 else {
                     expectedScope = scope
@@ -298,6 +298,16 @@ internal class BleGroupRosterSession(
         }
         return true
     }
+
+    /**
+     * I-540 (2026-12-26 bench): the device answers End group with the ended roster's scope, whose digest is new. The app
+     * wanted the scope it had sent, so every End group showed "Couldn't read groups" although the device had ended it.
+     * The read that follows must then find exactly that scope, ended.
+     */
+    private fun answers(operation: CompanionGroupOperation, asked: CompanionGroupScope, answered: CompanionGroupScope) =
+        if (operation == CompanionGroupOperation.END_GROUP) answered.groupId == asked.groupId &&
+            answered.adminFingerprint.contentEquals(asked.adminFingerprint)
+        else answered == asked
 
     fun lost(exchange: UInt) {
         if (pending?.exchange != exchange || !isCurrent()) return
