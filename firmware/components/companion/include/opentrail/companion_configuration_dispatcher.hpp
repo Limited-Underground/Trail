@@ -70,6 +70,9 @@ public:
     [[nodiscard]] virtual bool available() const noexcept = 0;
     [[nodiscard]] virtual DirectConfigurationResult execute(
         const DeviceNameContext&, const DirectConfigurationCommand&, std::uint64_t admitted_ms) noexcept = 0;
+    // I-538: the feature bits the app of this session named (0: none yet),
+    // told before every execute, so an older app never reads what it lacks.
+    virtual void app_features(std::uint64_t) noexcept {}
 };
 struct ConfigurationDispatchResult {
     ConfigurationDispatchCode code{ConfigurationDispatchCode::rejected};

@@ -1560,11 +1560,7 @@ void radio_conversation() {
 
     f5_test::active_case = "D-288: a pin is current to 12.5 min, old to 20 min, then gone";
     CHECK(radio_b->location(slot_b, gen_b1, pin) == DirectResult::ok && pin.current);
-    air.b_on = false;
-    where_a.sharing = false;  // the stop is lost: B keeps the pin
-    air.run(3000);
-    CHECK(owner_a.traffic_grant(*binding_a) && generation(owner_a, *binding_a) == gen_a1);  // the loss ends only it
-    air.b_on = true;
+    where_a.has_fix = false;  // A has no fresh fix: nothing goes, B keeps the pin
     air.skip(DirectConversationRadio::kStalePinMs - 150000);
     CHECK(radio_b->location(slot_b, gen_b1, pin) == DirectResult::ok && pin.current);  // today's 150 s: still current
     air.skip(150000);
@@ -1572,6 +1568,22 @@ void radio_conversation() {
           pin.age_seconds < 1200);
     air.skip(DirectConversationRadio::kRemovePinMs - DirectConversationRadio::kStalePinMs);
     CHECK(radio_b->location(slot_b, gen_b1, pin) == DirectResult::busy);
+    where_a.has_fix = true;
+    air.run(3000);
+    CHECK(radio_b->location(slot_b, gen_b1, pin) == DirectResult::ok && pin.current);
+
+    f5_test::active_case = "I-538: a lost stop ends only itself, and goes again";
+    const auto stops_mid = radio_a.location_counters().stops;
+    air.b_on = false;
+    where_a.sharing = false;
+    air.run(5000);
+    CHECK(owner_a.traffic_grant(*binding_a) && generation(owner_a, *binding_a) == gen_a1);
+    air.b_on = true;
+    air.run(5000);
+    CHECK(radio_b->location(slot_b, gen_b1, pin) == DirectResult::ok);  // not yet repeated
+    air.run(DirectConversationRadio::kStopRetryMs);
+    CHECK(radio_b->location(slot_b, gen_b1, pin) == DirectResult::busy);
+    CHECK(radio_a.location_counters().stops == stops_mid + 2);
     radio_a.bind_location(nullptr);
 
     f5_test::active_case = "chat radio: B restarts; keys renewed again, new generation";
@@ -2125,6 +2137,21 @@ struct MemoryTrustStore final : DirectTrustStorage {
     }
 };
 
+// I-538: a memory record of the ended chats.
+struct MemoryEndedStore final : DirectEndedChatsStorage {
+    std::optional<std::array<std::uint8_t, DirectEndedChats::kRecordBytes>> durable;
+    Load load(std::uint8_t* out, std::size_t) override {
+        if (!durable) return Load::absent;
+        std::copy(durable->begin(), durable->end(), out);
+        return Load::present;
+    }
+    bool save(const std::uint8_t* bytes, std::size_t size) override {
+        durable.emplace();
+        std::copy_n(bytes, size, durable->begin());
+        return true;
+    }
+};
+
 // D-295, D-296: inside a live chat the two boards give each other their halves
 // of the contact secret (so a contact can start again without a search), and
 // Block is silent: A sends nothing at all, B's chat stays as it was and B's
@@ -2324,6 +2351,8 @@ void radio_restart_unreachable_and_end() {
 
     // Board A restarts as the board does: radio, consent owner and both
     // storages go and come back from the same flash.
+    MemoryEndedStore ended_store_a;
+    std::optional<DirectEndedChats> ended_a;
     const auto restart_a = [&] {
         air.reset();
         radio_a->close();
@@ -2340,6 +2369,8 @@ void radio_restart_unreachable_and_end() {
         radio_a->bind(*owner_a);
         owner_a->set_paced(true);
         pairing_a.bind(*radio_a);
+        ended_a.emplace(ended_store_a);
+        owner_a->bind_ended(&*ended_a, &*radio_a);
         CHECK(owner_a->load());
         air = std::make_unique<Air>(Air{*radio_a, radio_b, queue_a, queue_b, a, b});
     };
@@ -2393,15 +2424,48 @@ void radio_restart_unreachable_and_end() {
         air->run(3000);
         CHECK(b_holds() && radio_a->location_counters().stops == 0 && radio_a->location_counters().sent == 1);
 
-        f5_test::active_case = "I-537: past the age limit no stop is needed";
+        f5_test::active_case = "I-537: off since before the start and past the age limit: no stop";
+        share_then_restart();
+        where_a.known = false;
+        ready_again();
+        air->skip(DirectConversationRadio::kRemovePinMs);
+        CHECK(!b_holds());
+        where_a.known = true;
+        where_a.sharing = false;
+        air->run(3000);
+        CHECK(radio_a->location_counters().stops == 0);
+
+        // I-538: still on after the start, without a fix, then off: B is told
+        // however long it took (it keeps an ended chat's link until then).
+        f5_test::active_case = "I-538: shared on after a restart, no fix: B still hears the stop";
         share_then_restart();
         where_a.has_fix = false;
         ready_again();
         air->skip(DirectConversationRadio::kRemovePinMs);
-        CHECK(!b_holds());
         where_a.sharing = false;
         air->run(3000);
-        CHECK(radio_a->location_counters().stops == 0);
+        CHECK(radio_a->location_counters().stops == 1);
+
+        f5_test::active_case = "I-538: A ended the chat while B shares, then restarted: the link stays";
+        FakeLocation where_b;
+        where_b.scope = where_a.scope;
+        where_b.sharing = where_b.kept = true;
+        radio_b.bind_location(&where_b);
+        air->run(3000);
+        CHECK(radio_a->location(slot_a, generation(*owner_a, *binding_a), pin) == DirectResult::ok);
+        CHECK(owner_a->end_chat(*binding_a) == DirectResult::ok && owner_a->ended(slot_a));
+        restart_a();
+        radio_a->bind_location(&where_a);
+        CHECK(owner_a->ended(slot_a) && owner_a->peer_shares(slot_a));
+        ready_again();
+        air->skip(DirectConversationRadio::kLocationIntervalMs);
+        CHECK(owner_a->ended(slot_a) &&
+              radio_a->location(slot_a, generation(*owner_a, *binding_a), pin) == DirectResult::ok);
+        CHECK(owner_a->reopen(*binding_a) == DirectResult::ok);
+        where_b.sharing = false;
+        air->run(10000);
+        CHECK(owner_a->entry(slot_a).state == DirectEntryState::accepted && !owner_a->peer_shares(slot_a));
+        radio_b.bind_location(nullptr);
         restart_a();  // the cases below start from a restarted board without sharing
         CHECK(air->until_ready(*owner_a, *binding_a, owner_b, *binding_b, 150000));
     }
@@ -3079,6 +3143,187 @@ void radio_scope_names_another_chat() {
     CHECK(!b.radio_y.live_slot() && !b.py.held);
 }
 
+// I-538 (D-416): End chat while someone shares location. The chat's link
+// carries positions and "stopped" on; it goes when both sides have stopped.
+void radio_ended_chat_keeps_sharing() {
+    struct Talk {
+        Chat c;
+        MemoryEndedStore store_x, store_y;
+        DirectEndedChats ended_x{store_x}, ended_y{store_y};
+        FakeLocation where_x, where_y;
+        Air air;
+        std::size_t slot_x, slot_y;
+        std::uint32_t next_id{500};
+        explicit Talk(unsigned seed)
+            : c(seed, seed + 80, seed), air{c.radio_x, c.radio_y, c.qx, c.qy, c.sx, c.sy},
+              slot_x(*c.owner_x.scope_slot(*c.binding_x)), slot_y(*c.owner_y.scope_slot(*c.binding_y)) {
+            c.owner_x.bind_ended(&ended_x, &c.radio_x);
+            c.owner_y.bind_ended(&ended_y, &c.radio_y);
+            for (auto* where : {&where_x, &where_y}) {
+                where->scope = direct_location_scope_id(c.binding_x->scope);
+                where->kept = true;
+            }
+            c.radio_x.bind_location(&where_x);
+            c.radio_y.bind_location(&where_y);
+            c.sx.now = c.sy.now = 200000;
+            CHECK(air.until_ready(c.owner_x, *c.binding_x, c.owner_y, *c.binding_y, 30000));
+            air.run(3000);
+            // Chats from before the start get one stop (I-537): not counted here.
+            stops_before = c.radio_x.location_counters().stops;
+        }
+        std::uint32_t stops_before{0};
+        std::uint32_t stops_x() const { return c.radio_x.location_counters().stops - stops_before; }
+        std::uint64_t gen_x() { return generation(c.owner_x, *c.binding_x); }
+        std::uint64_t gen_y() { return generation(c.owner_y, *c.binding_y); }
+        bool x_sees_y() {
+            DirectLocationPin pin{};
+            return c.radio_x.location(slot_x, gen_x(), pin) == DirectResult::ok;
+        }
+        bool y_sees_x() {
+            DirectLocationPin pin{};
+            return c.radio_y.location(slot_y, gen_y(), pin) == DirectResult::ok;
+        }
+        bool gone_x() { return c.owner_x.entry(slot_x).state == DirectEntryState::empty; }
+        bool gone_y() { return c.owner_y.entry(slot_y).state == DirectEntryState::empty; }
+        DirectResult send_x() {
+            const Packet note{'h', 'i'};
+            return c.radio_x.send(slot_x, gen_x(), next_id++, note.data(), note.size());
+        }
+        DirectResult send_y() {
+            const Packet note{'y', 'o'};
+            return c.radio_y.send(slot_y, gen_y(), next_id++, note.data(), note.size());
+        }
+        DirectResult end_x() { return c.owner_x.end_chat(*c.binding_x); }
+        DirectResult end_y() { return c.owner_y.end_chat(*c.binding_y); }
+        bool x_reads() {
+            DirectReceivedText in{};
+            return c.radio_x.received(slot_x, gen_x(), 0, in) == DirectResult::ok;
+        }
+    };
+
+    fake::reset();
+    {
+        f5_test::active_case = "I-538: nobody shares: the keys go at once";
+        auto t = std::make_unique<Talk>(1);
+        CHECK(t->end_x() == DirectResult::ok && t->gone_x() && !t->c.radio_x.live_slot() && !t->c.px.held);
+    }
+    {
+        f5_test::active_case = "I-538: only I share: positions go on after End";
+        auto t = std::make_unique<Talk>(2);
+        t->where_x.sharing = true;
+        t->air.run(3000);
+        CHECK(t->y_sees_x());
+        CHECK(t->end_x() == DirectResult::ok && t->c.owner_x.ended(t->slot_x) && t->send_x() == DirectResult::stale);
+        const auto sent = t->c.radio_x.location_counters().sent;
+        for (int i = 0; i < 6; ++i) t->air.skip(DirectConversationRadio::kLocationIntervalMs);
+        CHECK(t->c.radio_x.location_counters().sent >= sent + 5 && t->y_sees_x());
+        CHECK(t->c.owner_x.ended(t->slot_x));
+
+        f5_test::active_case = "I-538: the other person writes: the chat opens again with that text";
+        CHECK(t->send_y() == DirectResult::ok);
+        t->air.run(3000);
+        CHECK(!t->c.owner_x.ended(t->slot_x) && t->x_reads() && t->send_x() == DirectResult::ok);
+        t->air.run(5000);
+
+        f5_test::active_case = "I-538: a text not read yet goes with End; so does one waiting";
+        CHECK(t->send_y() == DirectResult::ok);
+        t->air.run(3000);
+        CHECK(t->end_x() == DirectResult::ok && !t->x_reads());
+
+        f5_test::active_case = "I-538: a text collected before End that comes again opens nothing";
+        t->c.owner_x.text_arrived(t->slot_x);
+        const auto id = t->next_id++;
+        const Packet again{'o', 'k'};
+        const auto send_again = [&] {
+            CHECK(t->c.radio_y.send(t->slot_y, t->gen_y(), id, again.data(), again.size()) == DirectResult::ok);
+            t->air.run(1500);
+        };
+        send_again();
+        CHECK(t->x_reads());
+        const auto receipts = t->c.radio_x.receipt_counters().sent;
+        CHECK(t->c.radio_x.collected(t->slot_x, t->gen_x(), id) == DirectResult::ok);
+        t->air.lose_a_data = 100;  // no receipt arrives
+        t->air.run(3000);
+        CHECK(t->end_x() == DirectResult::ok);
+        t->air.lose_a_data = 0;
+        send_again();
+        CHECK(t->c.owner_x.ended(t->slot_x) && !t->x_reads());
+        t->air.run(60000);
+        CHECK(t->c.owner_x.ended(t->slot_x) && t->c.radio_x.receipt_counters().sent > receipts);
+        DirectConfigurationDelivery phase{};
+        CHECK(t->c.radio_y.delivery(t->slot_y, t->gen_y(), id, phase) == DirectResult::ok &&
+              phase == DirectConfigurationDelivery::collected);
+
+        f5_test::active_case = "I-538: my Stop: one stopped, then the link goes";
+        t->where_x.sharing = false;
+        t->air.run(2000);
+        CHECK(!t->y_sees_x() && t->stops_x() == 1 && !t->gone_x());
+        t->air.run(DirectConversationRadio::kEndedSettleMs + 3000);
+        CHECK(t->gone_x() && !t->c.px.held && t->stops_x() == 1);
+        CHECK(t->c.owner_y.entry(t->slot_y).state == DirectEntryState::accepted);
+    }
+    {
+        f5_test::active_case = "I-538: only the other shares; its stop is lost twice";
+        auto t = std::make_unique<Talk>(3);
+
+        t->where_x.sharing = true;
+        t->air.run(3000);
+        CHECK(t->y_sees_x() && t->end_y() == DirectResult::ok && t->c.owner_y.ended(t->slot_y));
+        t->where_x.sharing = false;
+        t->air.lose_a_data = 2;
+        t->air.run(DirectConversationRadio::kStopRetryMs + 10000);
+        CHECK(t->c.owner_y.ended(t->slot_y) && t->stops_x() == 2);
+        t->air.run(DirectConversationRadio::kStopRetryMs + 10000);
+        CHECK(t->gone_y() && t->stops_x() == 3);
+        t->air.run(2 * DirectConversationRadio::kStopRetryMs);
+        CHECK(t->stops_x() == 3);
+    }
+    {
+        f5_test::active_case = "I-538: both share and both end; each Stop ends one side";
+        auto t = std::make_unique<Talk>(4);
+        t->where_x.sharing = t->where_y.sharing = true;
+        t->air.run(6000);
+        CHECK(t->x_sees_y() && t->y_sees_x());
+        CHECK(t->end_x() == DirectResult::ok && t->end_y() == DirectResult::ok);
+        t->air.skip(DirectConversationRadio::kLocationIntervalMs);
+        CHECK(t->x_sees_y() && t->y_sees_x());
+        t->where_x.sharing = false;
+        t->air.run(20000);
+        CHECK(!t->y_sees_x() && t->x_sees_y() && t->c.owner_x.ended(t->slot_x) && t->c.owner_y.ended(t->slot_y));
+        // A Stop taken back at once finds the link.
+        t->where_y.sharing = false;
+        t->air.run(1000);
+        t->where_y.sharing = true;
+        t->air.run(20000);
+        CHECK(t->x_sees_y() && t->c.owner_x.ended(t->slot_x));
+        t->where_y.sharing = false;
+        t->air.run(20000);
+        CHECK(t->gone_x() && t->gone_y());
+    }
+    {
+        f5_test::active_case = "I-538: the other board is away when I stop: at most the age limit";
+        auto t = std::make_unique<Talk>(5);
+        t->where_x.sharing = true;
+        t->air.run(3000);
+        CHECK(t->end_x() == DirectResult::ok);
+        t->air.b_on = false;
+        t->where_x.sharing = false;
+        for (std::uint64_t spent = 0; spent <= DirectConversationRadio::kRemovePinMs + 60000 && !t->gone_x();
+             spent += 1000)
+            t->air.tick(1000);
+        CHECK(t->gone_x() && t->stops_x() <= DirectConversationRadio::kStopAttempts);
+        // The choices cannot be read: nothing is known, the link stays.
+        auto u = std::make_unique<Talk>(6);
+        u->where_x.known = false;
+        CHECK(u->end_x() == DirectResult::ok && u->c.owner_x.ended(u->slot_x));
+        u->air.run(20000);
+        CHECK(u->c.owner_x.ended(u->slot_x));
+        u->where_x.known = true;
+        u->air.run(10000);
+        CHECK(u->gone_x());
+    }
+}
+
 // I-511 (range walk 2026-12-23): three boards, a chat between each two. A
 // board's one radio serves one chat at a time over its own records of each.
 class HubPort final : public DirectRadioPort {
@@ -3674,6 +3919,12 @@ int main(int argc, char** argv) {
     if (argc == 2 && std::strcmp(argv[1], "paired-first") == 0) {
         direct_text_test::radio_paired_chat_goes_first();
         std::cout << "PASS 1 direct protected text groups (paired-first)\n";
+        return 0;
+    }
+    // I-538: End chat while someone shares location.
+    if (argc == 2 && std::strcmp(argv[1], "ended-share") == 0) {
+        direct_text_test::radio_ended_chat_keeps_sharing();
+        std::cout << "PASS 1 direct protected text groups (ended-share)\n";
         return 0;
     }
     if (argc == 2 && std::strcmp(argv[1], "peer-name") == 0) {

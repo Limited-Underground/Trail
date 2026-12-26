@@ -301,13 +301,15 @@ def admitted_target_sources(cmake: str) -> list[str]:
                                  "companion_location_sharing_storage.cpp",
                                  # D-295: the trusted devices and contacts-only.
                                  "direct_trust_storage.cpp",
+                                 # I-538: ended chats that still carry location.
+                                 "direct_ended_storage.cpp",
                                  "${OPENTRAIL_COMPONENT_ROOT}/companion/src/companion_location_owner.cpp",
                                  "${OPENTRAIL_PAIRING_NOISE_ADAPTER}/noise_xk_libsodium.c",
                                  "${OPENTRAIL_COMPONENT_ROOT}/security/src/serialized_secure_random.cpp",
                                  "${OPENTRAIL_COMPONENT_ROOT}/security/src/aead_nonce.cpp",
                                  "${OPENTRAIL_COMPONENT_ROOT}/persistence/src/persistent_storage_kv.cpp",
                                  "${OPENTRAIL_COMPONENT_ROOT}/persistence/src/outbound_counter_lease_store.cpp"} and
-            len(lora_tokens) == 43 and ordinary.count("${OPENTRAIL_LORA_SOURCES}") == 1,
+            len(lora_tokens) == 44 and ordinary.count("${OPENTRAIL_LORA_SOURCES}") == 1,
             "LoRa link test sources must remain exact and opt-in")
     ordinary = ordinary[:lora_start] + ordinary[lora_end:]
     # Groups nearby (OT-0658) adds exactly its sources, only with its switch.
@@ -427,6 +429,8 @@ def test_contract() -> None:
         "main/companion_location_sharing_storage.cpp",
         "main/companion_location_sharing_storage.hpp",
         # D-295: the trusted devices and contacts-only (Link Test only).
+        "main/direct_ended_storage.cpp",
+        "main/direct_ended_storage.hpp",
         "main/direct_trust_storage.cpp",
         "main/direct_trust_storage.hpp",
         # D-337: a member board's waiting group leave.

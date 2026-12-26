@@ -5,7 +5,7 @@ Design for F10/A7 and requirements 6 and 7. Sharing stays on until the person tu
 ## The rule in short
 
 - Each person turns their own sharing on or off, per chat and per group. While it is on, their device sends its position every 5 minutes. It keeps going when MeshTrail is closed, the phone is locked or out of Bluetooth range, after new keys and after a device restart.
-- It ends only when the person turns it off, ends or blocks the chat, leaves the group or is removed from it, the group admin sets the group's rule to Off, or the device is erased.
+- It ends only when the person turns it off, blocks or removes the other person, leaves the group or is removed from it, the group admin sets the group's rule to Off, or the device is erased. End chat does not end it (D-416).
 - In a chat, either person can ask the other for a fresh position with **Request location**, but only when the other person shares with them.
 
 ## Group consent (requirement 6)
@@ -24,7 +24,7 @@ A device that has not heard from a member with the current roster for 10 minutes
 
 ## Direct consent (requirement 7)
 
-The invitation offers Share when accepted to the inviter and Share back to the recipient; each starts off. The phone holds the choice until the chat is Ready and then turns sharing on in its device. From then on the device keeps the choice. Either person can start or stop their own sharing at any time while the [chat](DIRECT_CONVERSATIONS_V1.md) exists. End chat or Block ends the device's sharing for that chat and clears its pins.
+The invitation offers Share when accepted to the inviter and Share back to the recipient; each starts off. The phone holds the choice until the chat is Ready and then turns sharing on in its device. From then on the device keeps the choice. Either person can start or stop their own sharing at any time while the [chat](DIRECT_CONVERSATIONS_V1.md) exists. End chat leaves sharing as it is, both ways: the device keeps the chat's encrypted link, for location only, until both people have stopped ([how](DIRECT_CONVERSATIONS_V1.md#end-chat-while-someone-shares-location-i-538)). Block and Remove from contacts end the device's sharing for that chat and clear its pins. An app without that feature still ends the chat and its sharing together.
 
 ## Where the position comes from
 
@@ -38,7 +38,7 @@ The GNSS module stays powered all the time. Sleeping it between fixes is a batte
 
 - A position goes at once when sharing is turned on (and after a restart), then every 5 minutes, at the first moment the interval has passed and a fresh fix is held (D-288).
 - A received position shows as current until it is 12.5 minutes old, as old until 20 minutes, and then disappears. These keep today's ratios to the interval (2.5 and 4 intervals).
-- When sharing ends, the device sends one "stopped" frame to each person who may hold its position. The pin is cleared on receipt. If that frame is lost, the pin ages out.
+- When sharing ends, the device sends one "stopped" frame to each person who may hold its position. The pin is cleared on receipt. In a chat it is sent again until the other device acknowledges it, 3 times in all, 30 seconds apart (I-538). If none arrives, the pin ages out.
 - A restart does not lose that (I-537). A device keeps no record of whom it sent a position. So in its first 20 minutes after a start, every chat and group member it already had gets one "stopped" if sharing with them is off, or is turned off before a new position went. After 20 minutes nobody shows a position from before the start. While the stored choices cannot be read, sharing counts as unknown, not as off, and nothing is sent.
 - Pins and the interval survive new keys. Before this change a key renewal cleared them.
 
@@ -46,10 +46,10 @@ The GNSS module stays powered all the time. Sleeping it between fixes is a batte
 
 1. Turning sharing off acts on the device's memory first, so nothing more is sent from that moment.
 2. A position already waiting in the radio queue is checked again just before it goes on air, and is dropped if sharing has ended (chats and groups). A group link may try that frame a few more times; each try is refused the same way.
-3. One "stopped" frame follows.
+3. A "stopped" frame follows.
 4. Then the stored choice is cleared. If that write fails, the device removes the whole record instead, so after a restart every choice is off rather than this one back on, and writes the full record again later. Only if that also fails is the phone told "unavailable"; it sends the off again, and the device keeps retrying every 10 seconds.
 
-End chat and Block clear the chat's choice at once. Leaving the group, removal and a rule set to Off are found within 10 seconds, and at once when a new roster is stored on this device (so a rule set Off and back On quickly still clears every member's sharing); the roster checks already refuse any frame to a group this device is no longer on, and a group position already handed to the radio is refused if its member pair has gone. Any off from either version of the phone command ends both kinds of sharing. A request never turns sharing on.
+Block, Remove from contacts and an End that deletes the chat's keys clear the chat's choice at once. Leaving the group, removal and a rule set to Off are found within 10 seconds, and at once when a new roster is stored on this device (so a rule set Off and back On quickly still clears every member's sharing); the roster checks already refuse any frame to a group this device is no longer on, and a group position already handed to the radio is refused if its member pair has gone. Any off from either version of the phone command ends both kinds of sharing. A request never turns sharing on.
 
 ## Request location (chats only)
 
@@ -116,4 +116,4 @@ A group position is content type 5 over each member's pair link (I-212): the OTL
 
 Sizes on air (bench profile, 925.1 MHz, 500 kHz, SF7): chat position 88 B (38.5 ms) plus a 68 B ACK, group position 125 B (52.5 ms) per member plus ACK, request 76 B (34.6 ms) plus ACK. At 5 minutes a 6-person group where everyone shares uses about 0.8 % of the bench channel and about 3 % of one channel on the planned 125 kHz hopping profile, before texts, rosters and key renewals. D-133 and D-136 select the US 64-channel 125 kHz hybrid route on 902.3 to 914.9 MHz, pending exact qualification; D-135 sets the interim bench channel; D-134 keeps Repeater transmit off in the first US release; D-138 requires fresh pairing on the hopping profile.
 
-Verify with two real devices and phones: sharing continues with the app closed and the phone away; a position every 5 minutes from the device's own GPS (outdoors or at a window); the phone's positions when the device has no fix; Stop, End, Block, leaving the group and the rule set to Off each end sending at once; a restart keeps sharing; Request location gets one answer, a second within 60 s is refused, and it is refused when the other does not share; no coordinates in device logs or the exported app log. Keep bench-profile evidence separate from hopping measurements.
+Verify with two real devices and phones: sharing continues with the app closed and the phone away; a position every 5 minutes from the device's own GPS (outdoors or at a window); the phone's positions when the device has no fix; Stop, Block, leaving the group and the rule set to Off each end sending at once; a restart keeps sharing; End chat keeps sharing until both have stopped; Request location gets one answer, a second within 60 s is refused, and it is refused when the other does not share; no coordinates in device logs or the exported app log. Keep bench-profile evidence separate from hopping measurements.

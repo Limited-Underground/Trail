@@ -1197,6 +1197,8 @@ struct DirectBackend final : ConfigurationDirectBackend {
     DirectConfigurationCommand command{};
     DirectConfigurationResult result{};
     std::function<void()> hook;
+    std::uint64_t app{~std::uint64_t{0}};
+    void app_features(std::uint64_t bits) noexcept override { app = bits; }
     bool available() const noexcept override { return enabled; }
     DirectConfigurationResult execute(const DeviceNameContext& active, const DirectConfigurationCommand& request,
                                       std::uint64_t) noexcept override {
@@ -1911,6 +1913,27 @@ void compatibility_exchange_and_window() {
     EXPECT(chat.submit(refused_read).code == ConfigurationDispatchCode::accepted);
     EXPECT(compatibility_answer(chat.owner.execute(), refused_read).status == CompatibilityStatus::app_update_needed);
     EXPECT(direct.executions == 1);
+
+    // I-538: a chat command is run with what this link's app said it knows,
+    // and with nothing before it said so and on a new link.
+    DirectBackend told;
+    Harness said_first(kPublicProfileMinor, &unused, nullptr, &told);
+    said_first.owner.set_compatibility(kRadioFeatures);
+    said_first.ready(1);
+    EXPECT(said_first.submit(direct_frame(said_first, 2, reading)).code == ConfigurationDispatchCode::accepted);
+    (void)said_first.owner.execute();
+    EXPECT(told.executions == 1 && told.app == 0);
+    constexpr auto knows = feature_bit(Feature::location_after_end);
+    EXPECT(said_first.submit(compatibility_frame(said_first, 3, {1, 1, knows})).code == ConfigurationDispatchCode::accepted);
+    (void)said_first.owner.execute();
+    EXPECT(said_first.submit(direct_frame(said_first, 4, reading)).code == ConfigurationDispatchCode::accepted);
+    (void)said_first.owner.execute();
+    EXPECT(told.executions == 2 && told.app == knows);
+    said_first.source.state.context.transport_generation += 1;
+    said_first.ready(5);
+    EXPECT(said_first.submit(direct_frame(said_first, 6, reading)).code == ConfigurationDispatchCode::accepted);
+    (void)said_first.owner.execute();
+    EXPECT(told.executions == 3 && told.app == 0);
 }
 
 int main(){compatibility_exchange_and_window();selected_command_entry_tells_busy_from_refused();command_told_busy_is_new_when_sent_again();location_configuration_codec_uses_profile_five_and_canonical_bytes();
