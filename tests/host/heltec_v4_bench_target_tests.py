@@ -3929,6 +3929,19 @@ def test_pairing_end_leaves_the_chat_to_the_next_pass():
             "no chat may open in the pass that ended a pairing attempt (I-418)")
 
 
+def test_waiting_pairing_leaves_room_for_group_texts():
+    """I-463: a pairing nobody answers, or one that waits for a person, does not silence the groups."""
+    app = (TARGET / "main/app_main.cpp").read_text(encoding="utf-8")
+    group = app[app.index("const bool group_may_send ="):]
+    group = group[:group.index(";")]
+    require("(!g_board_pairing.active() || g_board_pairing.leaves_room(elapsed_ms))" in group and
+            "pairing_size == 0" in group and "!g_pairing_frame_queued" in group,
+            "group frames go during a pairing only while its exchange stands still (I-463)")
+    pairing = (TARGET / "main/board_pairing_runtime.hpp").read_text(encoding="utf-8")
+    require("phase_ == Phase::running && !lingering_ && coordinator_ && coordinator_->leaves_room(now_ms)" in pairing,
+            "the coordinator decides when a pairing leaves room (I-463)")
+
+
 def test_loop_sections_timed():
     """I-418 (bench 2026-12-18): each part of a main-loop pass is timed and logged with long passes."""
     app = (TARGET / "main/app_main.cpp").read_text(encoding="utf-8")
@@ -4797,7 +4810,8 @@ def main() -> int:
              test_configuration_transport_and_storage_surface, test_retained_identity_runtime_surface,
              test_selected_enrollment_request_route, test_pairing_result_protected_route,
              test_pairing_queued_launch_behavior, test_board_pair_phone_wait_logged,
-             test_pairing_end_leaves_the_chat_to_the_next_pass, test_loop_sections_timed,
+             test_pairing_end_leaves_the_chat_to_the_next_pass, test_waiting_pairing_leaves_room_for_group_texts,
+             test_loop_sections_timed,
              test_group_leave_and_command_log, test_qr_join_keys_staged_before_commit)
     tests = (*tests, test_f5_messaging_runtime_surface, test_companion_gatt_layout_migration,
              test_f7_link_test_text_surface, test_f7_phone_text_surface, test_f6_phone_status_surface,

@@ -828,6 +828,96 @@ void an_unheard_request_is_answered_once_at_most() {
     ++groups;
 }
 
+// I-415 (D-328): a board that keeps the secrets of the devices its person
+// removed from contacts.
+struct RemovedDevices final : DiscoveryPeerPolicy {
+    struct Entry { IdentityKey key{}; ContactSecret secret{}; std::uint32_t highest{0}; };
+    std::vector<Entry> entries;
+    PeerStanding standing(const w::ProbeId&, const w::Salt&, const w::Token&) override { return PeerStanding::unknown; }
+    bool contacts_only() override { return false; }
+    std::optional<IdentityKey> removed_asker(const w::Request& request) override {
+        for (const auto& e : entries) if (again_tag_matches(e.secret, request)) return e.key;
+        return std::nullopt;
+    }
+    bool accept_removed_counter(const IdentityKey& peer, std::uint32_t counter) override {
+        for (auto& e : entries) {
+            if (e.key != peer || counter <= e.highest) continue;
+            e.highest = counter;
+            return true;
+        }
+        return false;
+    }
+};
+
+// I-415: removed devices share one card among the 3 waiting, and it never
+// takes the place of a first-time request.
+void a_removed_devices_card_never_takes_a_first_time_requests_place() {
+    scenario = "I-415 one card for removed devices";
+    Board bob(60, "Bob"), ana(61, "Ana"), cy(62, "Cy");
+    RemovedDevices policy;
+    ContactSecret ana_secret{}, cy_secret{};
+    ana_secret.fill(0x31);
+    cy_secret.fill(0x32);
+    policy.entries.push_back({ana.key, ana_secret});
+    policy.entries.push_back({cy.key, cy_secret});
+    bob.requests.set_policy(&policy);
+    std::uint64_t t = 50000;
+    const auto again = [&](Board& from, const ContactSecret& secret, std::uint32_t counter) {
+        const auto request = from.requests.ask_again(bob.key, secret, counter, t);
+        CHECK(request);
+        return air(*request).request;
+    };
+    std::vector<std::unique_ptr<Board>> strangers;
+    const auto first_time = [&] {
+        strangers.push_back(std::make_unique<Board>(300 + strangers.size(), "Eve"));
+        t += 15000;
+        const auto request = strangers.back()->requests.ask(find(*strangers.back(), bob, t), t);
+        CHECK(request);
+        return air(*request).request;
+    };
+    const auto shown = [&](const w::Request& request) {
+        for (std::size_t i = 0; i < bob.requests.waiting_count(t); ++i)
+            if (bob.requests.waiting(i, t)->frame.own == request.own) return true;
+        return false;
+    };
+
+    // Three first-time requests wait: Ana's request pushes none of them out.
+    const auto one = first_time(), two = first_time(), three = first_time();
+    for (const auto* r : {&one, &two, &three}) CHECK(bob.requests.on_request(*r, t) == RequestResult::held);
+    const auto from_ana = again(ana, ana_secret, 1);
+    CHECK(bob.requests.on_request(from_ana, t) == RequestResult::ignored);
+    CHECK(shown(one) && shown(two) && shown(three));
+
+    // Nothing of it was used up: once a place is free, its next repeat shows.
+    for (std::size_t i = 0; i < 3; ++i) {
+        const auto* r = bob.requests.waiting(i, t);
+        if (r->frame.own == one.own) { CHECK(bob.requests.not_now(r->id, t)); break; }
+    }
+    CHECK(bob.requests.on_request(from_ana, t) == RequestResult::held && shown(from_ana));
+    CHECK(bob.requests.on_request(from_ana, t) == RequestResult::repeat);
+
+    // A second removed device waits for that card, also with a free place.
+    for (std::size_t i = 0; i < 3; ++i) {
+        const auto* r = bob.requests.waiting(i, t);
+        if (r->frame.own == two.own) { CHECK(bob.requests.not_now(r->id, t)); break; }
+    }
+    const auto from_cy = again(cy, cy_secret, 1);
+    CHECK(bob.requests.waiting_count(t) == 2);
+    CHECK(bob.requests.on_request(from_cy, t) == RequestResult::ignored && bob.requests.waiting_count(t) == 2);
+    // The same device's newer request replaces its own card.
+    const auto newer = again(ana, ana_secret, 2);
+    CHECK(bob.requests.on_request(newer, t) == RequestResult::held);
+    CHECK(shown(newer) && !shown(from_ana) && bob.requests.waiting_count(t) == 2);
+
+    // With all 3 taken, a first-time request takes the removed device's
+    // place, although an older first-time request waits.
+    const auto four = first_time(), five = first_time();
+    CHECK(bob.requests.on_request(four, t) == RequestResult::held && bob.requests.waiting_count(t) == 3);
+    CHECK(bob.requests.on_request(five, t) == RequestResult::held);
+    CHECK(shown(three) && shown(four) && shown(five) && !shown(newer));
+    ++groups;
+}
+
 }  // namespace
 
 int main() {
@@ -853,6 +943,7 @@ int main() {
     again_requests_cannot_be_replayed();
     again_counter_limits();
     an_unheard_request_is_answered_once_at_most();
+    a_removed_devices_card_never_takes_a_first_time_requests_place();
     std::cout << "PASS " << groups << " discovery request groups\n";
     return 0;
 }
