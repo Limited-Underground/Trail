@@ -107,7 +107,7 @@ public:
     // board can hold (GroupMemberMessenger::kPairs), and some events: texts
     // kept through a long outage leave the positions their room.
     static constexpr std::size_t kTexts = 16;
-    static constexpr std::size_t kPositions = 32;
+    static constexpr std::size_t kPositions = 36;
     static constexpr std::size_t kSlots = kTexts + kPositions + 8;
     static constexpr std::uint64_t kResendMs = 10000;
     enum class Kind : std::uint8_t { text, position, event };

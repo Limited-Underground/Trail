@@ -56,7 +56,7 @@ std::atomic<bool> g_server_dev1{false};
 std::atomic<bool> g_welcome_new{false};
 StaticSemaphore_t g_lock_control;
 SemaphoreHandle_t g_lock = nullptr;
-// Under g_lock. In PSRAM (about 36 KB): the board's internal RAM is the
+// Under g_lock. In PSRAM (about 38 KB): the board's internal RAM is the
 // radio's and Bluetooth's (bench 2026-12-23: with it in internal RAM the radio
 // SPI bus found no DMA memory at boot).
 gw::Outbox* g_outbox = nullptr;
