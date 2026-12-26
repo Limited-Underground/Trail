@@ -129,10 +129,4 @@ class V1AddPersonUiTest {
         ui.mainClock.advanceTimeBy(5 * V1_PROFILE_READ_WAIT_MILLIS)
         ui.runOnIdle { assertEquals(2, reads) }
     }
-
-    @Test fun theReviewCardSaysTheChatTakesTheDevicesName() {
-        // I-349: it said "The chat is named by it" (the ID), which D-287 changed.
-        assertTrue(V1DirectChatRules.REVIEW_HELP.contains("The chat shows their device's name once it arrives."))
-        assertFalse(V1DirectChatRules.REVIEW_HELP.contains("named by it"))
-    }
 }

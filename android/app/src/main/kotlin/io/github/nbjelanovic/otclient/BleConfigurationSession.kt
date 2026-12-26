@@ -114,6 +114,9 @@ internal class BleConfigurationSession(
         send = { exchange, payload -> transmit(CompanionDirectConfigurationCodec.REQUEST_KIND, exchange, payload) },
         changed = { update(state.copy(busy = busy)) },
         onReceived = onDirectReceived,
+        deviceHas = { feature ->
+            state.compatibility?.let { it.verdict != V1CompatibilityVerdict.CHECKING && it.has(feature) } == true
+        },
     ).also { it.connected() } else null
 
     fun directChatState(): V1DirectChatState = direct?.state() ?: directChat?.state() ?: V1DirectChatState(available = false)

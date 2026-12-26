@@ -1,16 +1,21 @@
 package io.github.nbjelanovic.otclient
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import io.github.nbjelanovic.otprotocol.CompanionDirectBinding
 import io.github.nbjelanovic.otprotocol.CompanionDirectState
+import io.github.nbjelanovic.otprotocol.CompanionFeature
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -39,10 +44,14 @@ class V1DirectStartScreenTest {
     private val opened = mutableListOf<V1DirectChatEntry>()
     private var toMessages = 0
 
+    private var compatibility by mutableStateOf<V1DeviceCompatibility?>(null)
+
     private fun render() = compose.setContent {
         MaterialTheme {
-            V1DirectStartScreen(state, enterCode = false, connected = true, onAction = { actions += it; true },
-                onBack = {}, onOpenChats = { toMessages++ }, onOpenChat = { opened += it })
+            CompositionLocalProvider(LocalV1DeviceCompatibility provides compatibility) {
+                V1DirectStartScreen(state, enterCode = false, connected = true, onAction = { actions += it; true },
+                    onBack = {}, onOpenChats = { toMessages++ }, onOpenChat = { opened += it })
+            }
         }
     }
 
@@ -75,22 +84,26 @@ class V1DirectStartScreenTest {
         assertEquals(listOf(existing.key.key), opened.map { it.key.key })
     }
 
-    @Test fun theReviewSaysAcceptingStartsTheChatAgain() {
-        // Bench 2026-12-15: no dead end; the new chat takes the old one's place and its messages stay.
-        state = V1DirectChatState(available = true, invite = V1DirectInvite.Review(again),
-            chats = listOf(chat(started, CompanionDirectState.READY)))
-        render()
-        compose.onNodeWithText(V1DirectChatRules.REPLACES_CHAT).assertIsDisplayed()
-        compose.onNodeWithText("Accept").assertIsEnabled()
+    @Test fun nothingIsAskedOnceTheDevicesFoundEachOther() {
+        // I-539 (D-417): typing the code was the agreement.
+        for (invite in listOf(V1DirectInvite.Review(again), V1DirectInvite.Finishing(again))) {
+            state = V1DirectChatState(available = true, invite = invite)
+            if (invite is V1DirectInvite.Review) render() else compose.waitForIdle()
+            compose.onNodeWithText("Start a chat").assertIsDisplayed()
+            compose.onNodeWithText("The chat opens by itself in a moment.").assertIsDisplayed()
+            compose.onAllNodes(hasClickAction() and hasText("", substring = true)).assertCountEquals(0)
+        }
     }
 
-    @Test fun theReviewSaysANewEmptyChatWhenTheOldOneIsEnding() {
-        // #457 review: a chat this phone ended is forgotten, so its messages do not carry over.
-        state = V1DirectChatState(available = true, invite = V1DirectInvite.Review(again),
-            chats = listOf(chat(started, CompanionDirectState.ENDING)))
+    @Test fun aDeviceThatCannotProveACodeSaysItNeedsAnUpdate() {
+        compatibility = V1DeviceCompatibility.OLDER_DEVICE
         render()
-        compose.onNodeWithText(V1DirectChatRules.NEW_CHAT_AFTER_END).assertIsDisplayed()
-        compose.onNodeWithText(V1DirectChatRules.REPLACES_CHAT).assertDoesNotExist()
+        compose.onNodeWithText("Update your device").assertIsDisplayed()
+        compose.onNodeWithText("Chats by code need newer software on your device. Add a person still works.").assertIsDisplayed()
+        compose.onNodeWithText("Show my code").assertDoesNotExist()
+        compatibility = V1DeviceCompatibility(V1CompatibilityVerdict.COMPATIBLE, 1, CompanionFeature.ALL)
+        compose.onNodeWithText("Show my code").assertIsEnabled()
+        compose.onNodeWithText("Share my location when the chat starts").assertIsDisplayed()
     }
 
     @Test fun aNoticeAboutAMessageIsNotShownOnANewAttempt() {

@@ -10,6 +10,7 @@ import io.github.nbjelanovic.otprotocol.CompanionDirectState
 import io.github.nbjelanovic.otprotocol.CompanionDirectStatus
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import io.github.nbjelanovic.otprotocol.CompanionFeature
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -24,7 +25,7 @@ class BleDirectSessionTest {
     private val scope = ByteArray(32) { (it + 0x41).toByte() }
     private val binding = CompanionDirectBinding(peer, scope)
 
-    private class Harness(code: Int = 123456) {
+    private class Harness(code: Int = 123456, proof: Boolean = true) {
         var now = 1_000L
         // A-10: the elapsed clock (resends) moves with the test's clock.
         val store = V1DirectChatStore { now }.also { it.elapsedMillis = { now } }
@@ -40,7 +41,7 @@ class BleDirectSessionTest {
         val session = BleDirectSession(store, { current }, { next++ }, { id, bytes ->
             check(sent.size < 20_000) { "never ends, last ${sent.takeLast(5)}" }  // a loop in a test fails instead of hanging
             sent += id to checkNotNull(CompanionDirectConfigurationCodec.decodeCommand(bytes)); writes
-        }, { changes++ }, { _, m -> received += m }, { code })
+        }, { changes++ }, { _, m -> received += m }, { code }, { proof && it == CompanionFeature.CODE_PROOF })
 
         val last get() = sent.last()
         fun answer(payload: ByteArray) = assertTrue(session.receive(last.first, payload))
@@ -101,7 +102,8 @@ class BleDirectSessionTest {
         h.answer(bindingResult(CompanionDirectOperation.REVIEW))
         assertIs<V1DirectInvite.Review>(h.store.model.invite)
 
-        assertTrue(h.session.submit(V1DirectAction.Accept))
+        // I-539: the code is proven, so the app accepts by itself.
+        assertTrue(h.session.poll())
         assertEquals(CompanionDirectCommand.Accept(binding), h.last.second)
         h.answer(plain(CompanionDirectOperation.ACCEPT))
         assertTrue(h.session.waiting, "Finish goes out at once")
@@ -139,7 +141,7 @@ class BleDirectSessionTest {
         assertTrue(h.session.submit(V1DirectAction.EnterCode(654321))); h.answer(plain(CompanionDirectOperation.BEGIN))
         assertTrue(h.session.poll()); h.answer(bindingResult(CompanionDirectOperation.REVIEW))
         assertIs<V1DirectInvite.Review>(h.store.model.invite)
-        assertTrue(h.session.submit(V1DirectAction.Accept))
+        assertTrue(h.session.poll())
         h.answer(plain(CompanionDirectOperation.ACCEPT, CompanionDirectStatus.REFUSED))
         assertEquals(V1DirectInvite.Ended(V1DirectOutcome.ENDED_EARLY), h.store.model.invite)
         val text = V1DirectChatRules.outcomeText(V1DirectOutcome.ENDED_EARLY)
@@ -150,15 +152,52 @@ class BleDirectSessionTest {
     }
 
     @Test
-    fun blockingTheReviewedDeviceEndsTheInvitationAndRereadsBlocked() {
+    fun withoutTheProofNoChatByCodeIsBegunOrAccepted() {
+        // I-539: a device that cannot prove the code would name whoever answered it.
+        for (action in listOf(V1DirectAction.StartChat, V1DirectAction.EnterCode(654321))) {
+            val h = Harness(proof = false)
+            h.session.connected(); h.drainReads()
+            val before = h.sent.size
+            assertFalse(h.session.submit(action))
+            assertFalse(h.session.poll())
+            assertEquals(before, h.sent.size, "nothing went to the device")
+            assertEquals(V1DirectInvite.Ended(V1DirectOutcome.NEEDS_UPDATE), h.store.model.invite)
+        }
+        assertTrue("your device needs an update" in V1DirectChatRules.outcomeText(V1DirectOutcome.NEEDS_UPDATE).lowercase())
+    }
+
+    @Test
+    fun aCodeThatIsNotProvenIsNeverAccepted() {
+        for ((status, outcome) in listOf(CompanionDirectStatus.WRONG_CODE to V1DirectOutcome.WRONG_CODE,
+            CompanionDirectStatus.OTHER_NEEDS_UPDATE to V1DirectOutcome.OTHER_NEEDS_UPDATE)) {
+            val h = Harness()
+            h.session.connected(); h.drainReads()
+            h.session.submit(V1DirectAction.EnterCode(654321)); h.answer(plain(CompanionDirectOperation.BEGIN))
+            h.session.poll(); h.answer(plain(CompanionDirectOperation.REVIEW, status))
+            assertEquals(V1DirectInvite.Ended(outcome), h.store.model.invite)
+            assertFalse(h.session.poll())
+            assertTrue(h.sent.none { it.second is CompanionDirectCommand.Accept })
+        }
         val h = Harness()
         h.session.connected(); h.drainReads()
-        h.session.submit(V1DirectAction.EnterCode(111111)); h.answer(plain(CompanionDirectOperation.BEGIN))
+        h.session.submit(V1DirectAction.EnterCode(654321))
+        h.answer(plain(CompanionDirectOperation.BEGIN, CompanionDirectStatus.TRY_LATER))
+        assertEquals(V1DirectInvite.Ended(V1DirectOutcome.TRY_LATER), h.store.model.invite)
+        // The other device can also find out after this phone's Accept.
+        h.session.submit(V1DirectAction.EnterCode(654321)); h.answer(plain(CompanionDirectOperation.BEGIN))
         h.session.poll(); h.answer(bindingResult(CompanionDirectOperation.REVIEW))
-        assertTrue(h.session.submit(V1DirectAction.BlockInvite))
+        h.session.poll(); h.answer(plain(CompanionDirectOperation.ACCEPT))
+        h.session.poll(); h.answer(plain(CompanionDirectOperation.FINISH, CompanionDirectStatus.WRONG_CODE))
+        assertEquals(V1DirectInvite.Ended(V1DirectOutcome.WRONG_CODE), h.store.model.invite)
+    }
+
+    @Test
+    fun blockingADeviceRereadsBlocked() {
+        val h = Harness()
+        h.session.connected(); h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.READY, 4uL)))
+        assertTrue(h.session.submit(V1DirectAction.Block(binding)))
         assertEquals(CompanionDirectCommand.Block(binding), h.last.second)
         h.answer(plain(CompanionDirectOperation.BLOCK))
-        assertEquals(V1DirectInvite.Ended(V1DirectOutcome.BLOCKED), h.store.model.invite)
         val before = h.sent.size
         while (h.session.waiting) {
             h.session.poll()
@@ -1102,7 +1141,7 @@ class BleDirectSessionTest {
         assertTrue(h.session.state().shareChoice)
         h.session.submit(V1DirectAction.StartChat); h.answer(plain(CompanionDirectOperation.BEGIN))
         h.session.poll(); h.answer(bindingResult(CompanionDirectOperation.REVIEW))
-        h.session.submit(V1DirectAction.Accept); h.answer(plain(CompanionDirectOperation.ACCEPT))
+        h.session.poll(); h.answer(plain(CompanionDirectOperation.ACCEPT))
         h.session.poll(); h.answer(plain(CompanionDirectOperation.FINISH))
         assertFalse(h.session.state().shareChoice, "used up by this invitation")
         h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.READY, 2uL)))
