@@ -95,6 +95,8 @@ void companion_nimble_request_bluetooth_name(const ui::BluetoothDeviceName& name
 // D-396: what the first start of a board without a screen did about its
 // identity, for the log; "not-run" on every other board.
 [[nodiscard]] const char* companion_first_identity_result();
+// OT-0665: the same for its region from the settings file.
+[[nodiscard]] const char* companion_first_region_result();
 [[nodiscard]] std::uint8_t companion_nimble_security_failure_detail();
 
 // Application-owner diagnostic only. False leaves bytes unchanged and means

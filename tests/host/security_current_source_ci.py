@@ -343,7 +343,8 @@ def run(output, cached_component=None, part="all"):
                   # I-191: the scope's verified record names another chat: not opened.
                   # I-511: three boards, a chat between each two, after a range walk.
                   cases=("", "cut-restart", "cut-leave", "restart-end", "silent-peer", "peer-name",
-                         "late-ack", "renewal-loss", "silent-block", "scope-mismatch", "three-boards"),
+                         "late-ack", "renewal-loss", "silent-block", "scope-mismatch", "three-boards",
+                         "paired-first"),
                   defines=("-DOPENTRAIL_HOST_F5_NVS_FIXTURE=1",))
             # F8 member messages: pair links over the kept QR pair keys, the
             # messenger, roster delivery and the lanes (real libsodium).

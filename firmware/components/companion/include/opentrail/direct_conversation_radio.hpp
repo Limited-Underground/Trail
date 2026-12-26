@@ -145,6 +145,14 @@ public:
     // I-511: a chat that never had keys cannot take a text yet; it gets the
     // radio from an idle one too, at most this often.
     static constexpr std::uint64_t kFirstKeysRetryMs = 600000;
+    // I-511 (bench 2026-12-25): a chat just paired gets the radio first, once
+    // per pairing. Before, the turn went to the next chat, and texts waiting
+    // in the phone for the paired one lost 35 s. It keeps the radio this long
+    // while its START is unanswered; then the usual rules hold.
+    static constexpr std::uint64_t kPairedTurnMs = 20000;
+    // At most one such turn on this board in this time, whichever chat it is
+    // for, so chats that keep pairing again cannot starve the others.
+    static constexpr std::uint64_t kPairedTurnEveryMs = 120000;
     // The text session's own deadline. After it, the keys are renewed.
     static constexpr std::uint64_t kTextLifetimeMs = 6ULL * 60 * 60 * 1000;
     // Requirement 7 and D-288: this board's position goes at once when sharing
@@ -533,6 +541,11 @@ private:
     std::uint32_t activation_steps_{0}, activations_completed_{0};
     std::array<std::uint64_t, DirectConversationOwner::kConversations> rest_until_{};
     std::size_t next_pick_{0};
+    // I-511: the chat of each slot that had its first turn, when the next
+    // first turn may be, and until when the live chat's own one lasts.
+    std::optional<std::size_t> just_paired(std::uint64_t now) const;
+    std::array<std::optional<DirectBinding>, DirectConversationOwner::kConversations> paired_turn_{};
+    std::uint64_t next_paired_turn_ms_{0}, paired_until_ms_{0};
     std::array<Inbound, kInbox> inbox_{};
     std::array<Outbound, kOutbox> outbox_{};
     struct Held {

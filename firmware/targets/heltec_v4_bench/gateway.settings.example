@@ -7,3 +7,6 @@ wifi_password=example-password
 server_host=ts-002.lan
 server_port=80
 name=Bench gateway
+# ThinkNode G3 only: the region stored at its first start; us915 is the only
+# value. Without this line the G3 never transmits.
+# region=us915
