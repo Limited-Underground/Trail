@@ -3993,6 +3993,20 @@ def test_group_leave_and_command_log():
             "a completed QR join ends a kept leave of that group, keeping the keys (#549 review)")
 
 
+def test_join_review_without_a_display():
+    """I-552: only a board without a display takes the review port that shows nothing, and only the QR join uses it."""
+    join = (TARGET / "main/board_group_join_runtime.cpp").read_text(encoding="utf-8")
+    require("if constexpr (!board_has_display(kBuiltBoard)) return &no_display.emplace(owner.now_);\n"
+            "        else return &device.emplace(input);" in join,
+            "a board with a display keeps its display's review port (I-552)")
+    require(join.index("parts.desk->poll();") < join.index("parts.log_review_wait();") and
+            'ESP_LOGW(kTag, "review not ready for %u ms' in join,
+            "a join that waits for its review says so in the log (I-552)")
+    users = [path.name for path in sorted((TARGET / "main").glob("*.[ch]pp"))
+             if "NoDisplayReviewPort" in path.read_text(encoding="utf-8")]
+    require(users == ["board_group_join_runtime.cpp"], "no other review may pass without a display (I-552)")
+
+
 def test_qr_join_keys_staged_before_commit():
     """#546 review (I-427, D-338): a QR join's pair keys are staged before the prepared receipt and put in place only from the committed receipt, at start too."""
     join = (TARGET / "main/board_group_join_runtime.cpp").read_text(encoding="utf-8")
@@ -4860,7 +4874,8 @@ def main() -> int:
              test_pairing_queued_launch_behavior, test_board_pair_phone_wait_logged,
              test_pairing_end_leaves_the_chat_to_the_next_pass, test_waiting_pairing_leaves_room_for_group_texts,
              test_loop_sections_timed,
-             test_group_leave_and_command_log, test_qr_join_keys_staged_before_commit)
+             test_group_leave_and_command_log, test_qr_join_keys_staged_before_commit,
+             test_join_review_without_a_display)
     tests = (*tests, test_f5_messaging_runtime_surface, test_companion_gatt_layout_migration,
              test_f7_link_test_text_surface, test_f7_phone_text_surface, test_f6_phone_status_surface,
              test_f5_exchange_fits_status_session_cap,

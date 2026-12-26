@@ -2,6 +2,7 @@
 #include "heltec_enrollment_input_arbiter.hpp"
 #include "heltec_v4_oled.hpp"
 #include "opentrail/enrollment_review_device_port.hpp"
+#include "opentrail/enrollment_session_review_device_port.hpp"
 #include <cassert>
 #include <iostream>
 #include <optional>
@@ -172,5 +173,14 @@ int main(){unsigned groups=0;
      assert(f.review(60,false));assert(f.review(80,true));
      std::optional<ReviewedEnrollmentIdentity> reviewed;assert(f.owner->take_review(reviewed)&&reviewed);
      f.port.cancel();++groups;}
+    // I-552: with a display that never started (as on a board without one) no
+    // review binds, however often it is asked. Such a board needs its own port.
+    for(const bool started:{true,false}){stub::reset();stub::state.now_us=0;HeltecV4Oled oled;StartupDisplayOwner display{oled};
+     HeltecEnrollmentInputArbiter io{display};if(started)assert(display.start());assert(io.initialize());
+     AutomaticReviewApprover automatic;ApprovingReviewInput input{io,automatic};unsigned bound=0;
+     for(std::uint64_t i=1;i<=50;++i){stub::state.now_us=static_cast<std::int64_t>(i*100000);stub::state.button_level=1;(void)io.poll();
+      EnrollmentSessionReviewDevicePort<ApprovingReviewInput> port{input};FingerprintReviewContext context{};
+      context.boot.fill(7);context.generation=i;context.request=1;if(port.bind_context(context))++bound;}
+     assert(started?bound>0:bound==0);++groups;}
     std::cout<<"PASS "<<groups<<" actual enrollment input arbiter groups\n";
 }

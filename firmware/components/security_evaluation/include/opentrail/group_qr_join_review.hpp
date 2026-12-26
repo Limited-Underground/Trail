@@ -24,6 +24,7 @@
 
 #include "opentrail/enrollment_candidate_session.hpp"
 #include "opentrail/enrollment_fingerprint_review.hpp"
+#include "opentrail/enrollment_review_layout.hpp"
 #include "opentrail/group_qr_invite.hpp"
 
 namespace opentrail::security_evaluation {
@@ -187,6 +188,52 @@ private:
     bool bound_{}, not_ready_{}, peer_page_{};
 };
 
+// I-552: the review port of a board without a display (ThinkNode G3), for the
+// QR route only. Nobody could look at a page there, and on this route looking
+// is all a page is for (D-271: its approver is automatic). So each page counts
+// as shown once it is complete, and is approved under exactly its revision.
+// Everything GroupQrJoinReview checks stays: the exact request, the page
+// order, the context and the join's deadline. Never use it for a review that
+// a person or a phone approves. One-shot, like the display's port.
+class NoDisplayReviewPort final : public EnrollmentSessionDevicePort {
+public:
+    // The join's own clock, which must outlive the port.
+    explicit NoDisplayReviewPort(const std::uint64_t& now_ms) : now_ms_(now_ms) {}
+    NoDisplayReviewPort(const NoDisplayReviewPort&) = delete;
+    NoDisplayReviewPort& operator=(const NoDisplayReviewPort&) = delete;
+
+    bool bind_context(const FingerprintReviewContext& context) override {
+        if (used_ || !context.generation || !context.request || !invitation_detail::nonzero(context.boot)) return false;
+        used_ = bound_ = true;
+        context_ = context;
+        return true;
+    }
+    bool release_context(const FingerprintReviewContext& context) override {
+        if (!bound_ || !(context == context_)) return false;
+        approver_.ended();
+        bound_ = false;
+        return true;
+    }
+    bool show(const FingerprintReviewFrame& frame) override {
+        EnrollmentReviewLayout layout{};
+        if (!bound_ || revision_ == std::numeric_limits<std::uint64_t>::max() || frame.revision != revision_ + 1 ||
+            !enrollment_review_layout(frame, layout)) return false;
+        revision_ = frame.revision;
+        return approver_.shown(frame);
+    }
+    FingerprintReviewSample sample() override {
+        if (!bound_) return {};
+        return {context_, now_ms_, revision_, approver_.approved(revision_, now_ms_)};
+    }
+
+private:
+    const std::uint64_t& now_ms_;
+    AutomaticReviewApprover approver_{};
+    FingerprintReviewContext context_{};
+    std::uint64_t revision_{};
+    bool used_{}, bound_{};
+};
+
 // Fresh review ports from the trusted display and button owner, one per review
 // (the board's review port is one-shot).
 class GroupQrJoinReviewPorts {
@@ -227,8 +274,10 @@ public:
             const FingerprintReviewContext context{
                 boot_, ++generation_, request.review == identity::roster::qr::Review::fingerprints ? 1u : 2u};
             auto& review = review_.emplace(*port, context, request);
-            if (!review.begin()) {
-                if (!review.not_ready()) {
+            const bool begun = review.begin();
+            not_ready_ = review.not_ready();
+            if (!begun) {
+                if (!not_ready_) {
                     refused_ = true;
                     return;
                 }
@@ -248,6 +297,9 @@ public:
     // cancels the join.
     [[nodiscard]] bool refused() const { return refused_; }
     [[nodiscard]] bool showing() const { return review_ && review_->state() == State::showing; }
+    // I-552: the last review asked for could not start, because its port was
+    // not ready; the desk keeps asking. Short after a page (I-201), never long.
+    [[nodiscard]] bool not_ready() const { return not_ready_; }
     // The review on the screen now, if any.
     [[nodiscard]] std::optional<identity::roster::qr::Review> shown() const {
         if (!showing()) return std::nullopt;
@@ -257,7 +309,7 @@ public:
     void reset() {
         pending_.reset();
         end_review();
-        refused_ = false;
+        refused_ = not_ready_ = false;
     }
 
 private:
@@ -273,7 +325,7 @@ private:
     std::optional<GroupQrJoinReview> review_;
     std::optional<Request> pending_;
     std::uint64_t generation_{0};
-    bool refused_{false};
+    bool refused_{false}, not_ready_{false};
 };
 
 }  // namespace opentrail::security_evaluation

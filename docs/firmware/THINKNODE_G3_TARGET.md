@@ -1,6 +1,6 @@
 # ThinkNode G3 target for the gateway build (design note)
 
-**Status:** board layer built and host-tested 2026-12-23 (OT-0640); first started on the G3 on 2026-12-26, where the companion start stopped before the radio and Wi-Fi (fixed in OT-0695; see [First start](#first-start-2026-12-26)). With D-396 (2026-12-23) I started the ELECROW ThinkNode G3 as the real gateway hardware, in parallel with the Heltec V4 gateway (`GATEWAY_BUILD_PROFILE.md`). The radio, Wi-Fi, identity and region have not run on the device yet. It makes its own board identity at first start (OT-0660) and takes its region from the build's settings file (OT-0665; see [Set-up without a phone](#set-up-without-a-phone)), so it has what a group needs. One serial line restarts it into download mode, so the cover has to come off only once (OT-0693; see [Download mode](#download-mode-without-opening-the-case-ot-0693)).
+**Status:** board layer built and host-tested 2026-12-23 (OT-0640); first started on the G3 on 2026-12-26. With the fix of OT-0695 it starts completely, keeps its identity and region over a power cut, and made a group from the admin page. The first phone join stopped (fixed in OT-0699, not yet tried on the board; see [Joining a group](#joining-a-group-without-a-display-ot-0699)). With D-396 (2026-12-23) I started the ELECROW ThinkNode G3 as the real gateway hardware, in parallel with the Heltec V4 gateway (`GATEWAY_BUILD_PROFILE.md`). It makes its own board identity at first start (OT-0660) and takes its region from the build's settings file (OT-0665; see [Set-up without a phone](#set-up-without-a-phone)), so it has what a group needs. One serial line restarts it into download mode, so the cover has to come off only once (OT-0693; see [Download mode](#download-mode-without-opening-the-case-ot-0693)).
 
 The G3 (ELECROW SKU ILM13103D, PCB `ThinkNode-G3-V1.0`) is a single-channel LoRaWAN gateway: ESP32-S3-WROOM-1 N8R8 module, ELECROW LR1262 radio module (SX1262 family), Ethernet, a CH340 USB-to-serial bridge, separate BOOT and RESET buttons, 5 V 1 A input. It has no screen, no GNSS and no battery input. One unit is on the bench.
 
@@ -228,6 +228,26 @@ The image from the merge of pull request 705 started and logged `download mode: 
 
 `factory_reset_state_partition_tests` runs the start check and the erase for each board against that board's own partition table. With the old address it fails on the G3 at the same check as the board did. It also fails if the address is written out anywhere else in the target.
 
+## Joining a group without a display (OT-0699)
+
+**What happened (2026-12-26, image `gateway-401de67e`).** A phone's board joined a group of the G3. The G3 did the handshake, logged `phase handshake -> admission`, and sent nothing more. The other board repeated its frames until the invitation ran out. No error was logged.
+
+**Cause.** During a join each board goes through two review pages: the two board identities, then the comparison code. On the QR route nobody has to press anything; the pages are only there to look at. But the join waited until the display could show them. The G3's display never becomes available, and "not available yet" is not an error, so it asked again on every pass.
+
+**Now.** On a board without a display each review runs without being drawn (`NoDisplayReviewPort`). It passes only the exact request that was asked about: which review, which side, both keys, the value, the group and the deadline. A review after the deadline is refused. The signatures, the handshake, the comparison of the transcript and the stored receipts are not touched. Boards with a display use the same code as before.
+
+A join that waits longer than 2 s for its review now logs `review not ready for … ms; the join waits for it`, once per wait, on every board.
+
+**Other places that use the review or the display:**
+
+| Checked | Result |
+|---|---|
+| The code page of the same join | Same review; covered |
+| The G3 as the joining board, and an approved request to join | Same review; covered |
+| Pair keys between members, group messages | Use no review and no display |
+| Board pairing and direct chats | Use the review with a phone's approval. They start only from a phone's request, and no phone can pair with a G3. Left as they are: they must not pass by themselves |
+| Factory-reset hold | Cancels itself without a display, as before |
+
 ## Bench plan for the first G3 session
 
 I am present and have approved the session; the G3 is marked in use for it. esptool 5.3.1 with its RAM helper. At 460800 baud the connection dropped once right after the speed change, then worked; 115200 was reliable for the writes. Automatic entry over the CH340 does not work. Enumerate the CH340 port fresh; record no port, MAC or address here.
@@ -269,12 +289,12 @@ The table comes from the driver code and the LR1262 datasheet; no fault has been
 | 3. Boot, USB, serial, reset | The console is the CH340 on UART0, not native USB, so opening the port does not restart the board through USB re-enumeration; the CH340's DTR and RTS do not reset the board (six sequences tried, 2026-12-26). The first entry is by hand, later ones by the serial command (OT-0693). |
 | 4. Concurrency | Same tasks as the Heltec gateway build. The G3 adds one task, which reads the serial console and shares no state with the rest, and one restart handler, which drives GPIO45 low; at Bluetooth start it leaves the pairing window closed. |
 | 5. Persistence | The identity made at first start uses the existing record and is never written over a stored, damaged or lost one; host tests cut the power before and after each storage call of the first save. The region uses the record a phone writes and never replaces a stored, damaged or unknown one. `ot_state` only moves; the storage code checks the found partition against the address and size of the board. First boot on an erased chip, so no stock data is read as Trail data. |
-| 6. Composed target | Host tests: the LoRa driver built for the G3 (every shared driver group, G3 pins and RF switch, memory check), the board selection rules, the target file inventory, the serial command (only the exact line counts), the factory-reset storage on each board's own partition table (OT-0695). The G3 gateway image builds with DIO / 8 MB / 40 MHz flash arguments, octal PSRAM, UART console and the 8 MB table (checked in the generated sdkconfig and flash arguments). |
-| 7. Hardware | First start 2026-12-26, see [First start](#first-start-2026-12-26); the radio and Wi-Fi are still open. Restoration route: the verified 8 MB factory image, rehearsed before the first Trail write. |
+| 6. Composed target | Host tests: the LoRa driver built for the G3 (every shared driver group, G3 pins and RF switch, memory check), the board selection rules, the target file inventory, the serial command (only the exact line counts), the factory-reset storage on each board's own partition table (OT-0695), a whole group join with no display on either side or both (OT-0699). The G3 gateway image builds with DIO / 8 MB / 40 MHz flash arguments, octal PSRAM, UART console and the 8 MB table (checked in the generated sdkconfig and flash arguments). |
+| 7. Hardware | First start 2026-12-26, see [First start](#first-start-2026-12-26); the second start, with OT-0695, ran completely: identity, region, radio and Wi-Fi. A whole group join is still open. Restoration route: the verified 8 MB factory image, rehearsed before the first Trail write. |
 
 ## Open
 
 - The radio on air with DIO1 15, VDD_SW 45, DIO2 as TX/RX switch and the TCXO at 3.0 V: the radio check (step 8) tests them together.
 - Ethernet pins, if Ethernet is ever wanted instead of Wi-Fi.
-- The first complete start: identity, region, radio and Wi-Fi (step 4).
+- A whole group join, then a text both ways (steps 8 and 9).
 - No ELECROW schematic or GPIO table exists that we have found; a request to ELECROW would settle most of the above.
