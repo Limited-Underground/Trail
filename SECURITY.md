@@ -13,7 +13,7 @@ Development is active and nothing is released yet. The [firmware guide](docs/fir
 - **Radio.** In current builds, chats, group messages and shared locations go over a protected link between two boards: Noise XK or a signed handshake sets up keys that only those two boards hold, and every frame is encrypted and authenticated (Packet-v1, built on libsodium). A group has no shared key; each message goes to each member separately. Link Test builds also send unauthenticated bench beacons; they are test images only.
 - **Bluetooth.** A phone's pairing with its board does not by itself secure radio traffic. The two are separate.
 - **Storage.** Secure boot, flash encryption and encrypted key storage are planned for production boards and are **not switched on yet**. Anyone holding a board today can read its keys and stored texts over USB, or write an older copy back.
-- **Review.** The design had an independent review, but no outside party has audited the implementation.
+- **Review.** The designs were reviewed inside the project, with AI assistance. No outside party has audited the design or the implementation.
 - The two-phone exchange of November 2, 2026 used unauthenticated diagnostic radio. It is a transport result, not evidence of protected delivery.
 
 ## Security boundaries

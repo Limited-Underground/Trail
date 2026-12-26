@@ -625,8 +625,8 @@ else in group lifecycle v0 is superseded for V1 groups.
 
 ## Review record
 
-Independent security review, 2026-11-12 (read-only, by a reviewer who did not
-write the design; workspace file `I-005-group-design-security-review.md`):
+Security review inside the project, with AI assistance, 2026-11-12 (read-only,
+separate from the writing of the design; no outside audit; workspace file `I-005-group-design-security-review.md`):
 acceptable with listed changes. Its ten required changes and where this
 revision addresses them:
 
