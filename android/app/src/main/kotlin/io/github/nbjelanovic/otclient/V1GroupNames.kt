@@ -90,11 +90,12 @@ internal class AndroidV1GroupNames(context: Context) : V1GroupNameStore {
     }.getOrDefault(emptyList())
 
     override fun keepMembers(groupId: ULong, members: List<V1BoardGroupMember>) {
-        val name = "members-" + key(groupId)
         val value = if (members.isEmpty()) null else JSONArray(members.map {
             JSONArray(listOf(it.senderTag, it.administrator, it.alias))
         }).toString()
-        if (value != preferences.getString(name, null)) preferences.edit().putString(name, value).apply()
+        if (value != preferences.getString("members-" + key(groupId), null)) {
+            preferences.edit().putString("members-" + key(groupId), value).apply()
+        }
     }
 
     private fun key(groupId: ULong) = groupId.toString(16)

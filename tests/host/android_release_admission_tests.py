@@ -472,8 +472,10 @@ def test_ot088_source_privacy_boundary_is_explicit() -> None:
     group_names = production_by_path[group_names_path]
     assert group_names.count("getSharedPreferences(") == 1
     assert 'getSharedPreferences("v1-group-names", Context.MODE_PRIVATE)' in group_names
-    assert re.findall(r'getString\("([^"\n]+)"', group_names) == ["name-"]
-    assert re.findall(r'putString\("([^"\n]+)"', group_names) == ["name-"]
+    # I-542 adds the group's members as the device last listed them (name, administrator or not, sender tag), so the
+    # chat can name its senders while the device is away. The store stays out of backup and device transfer.
+    assert re.findall(r'getString\("([^"\n]+)"', group_names) == ["name-", "members-", "members-"]
+    assert re.findall(r'putString\("([^"\n]+)"', group_names) == ["name-", "members-"]
     assert re.findall(r'getBoolean\(([^,\n]+),', group_names) == ["role"]
     assert re.findall(r'putBoolean\("([^"\n]+)"', group_names) == ["admin-"]
     for forbidden in ("getStringSet(", "putStringSet(", "getLong(", "putLong(",
