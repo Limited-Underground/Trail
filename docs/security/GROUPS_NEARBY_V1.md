@@ -264,7 +264,7 @@ A tracker's first group could otherwise be a stranger's who approved faster. The
   | End Group, Forget Group, leaving | The group is taken out of the record. |
   | A record that cannot be read | Damaged or unknown content counts as nothing discoverable. A read error is tried again, and until then no group is shown. If a write fails, the phone is told, and sending the setting again writes it again. |
 
-- **Removed devices** (OT-0682): one record per group in the same namespace, keys `removed_0` to `removed_3`: the group ID, the public keys of the last 8 devices the admin removed, and a checksum. 52 bytes for one device, 276 for eight.
+- **Removed devices** (OT-0683): one record per group in the same namespace, keys `removed_0` to `removed_3`: the group ID, the public keys of the last 8 devices the admin removed, and a checksum. 52 bytes for one device, 276 for eight.
   - **What counts.** Only a removal by the admin that changed the roster. Today that is the gateway's `group.remove`; no phone command removes a member. A member's own Leave, a repeated or refused removal and one that could not be stored are not recorded. A device let in again stays on the list until 8 others follow it.
   - **When it goes.** With the group (End Group, Forget Group), also when that happened in a build without the feature: the next start with it checks every group on the list. Factory reset erases the namespace, as above. A damaged record counts as no list.
   - **A power cut** between the new roster and this record, or while a write waits to be tried again, loses that mark. The member is still removed, and still gets in only by Approve; the card just does not say so.
@@ -289,7 +289,7 @@ From the second review, checked against the code of 2026-12-23.
 
 - **Names are kept only in memory**, for the last 4 approvals. If the admin's board restarts in the short time between the end of the join and the new roster, the device joins as "Member 2" (or the next number), as with QR.
 - **A restart of the joiner's board** between the approval and the join uses the invite up. The admin's board then answers `busy` until that invite ends, up to 3 minutes. The card has to say so.
-- **"You removed this device before"** is for removals by the admin only (OT-0682). A phone command that removes a member, when there is one, has to report it to the same list. A member's own Leave must not.
+- **"You removed this device before"** is for removals by the admin only (OT-0683). A phone command that removes a member, when there is one, has to report it to the same list. A member's own Leave must not.
 
 **App**
 
