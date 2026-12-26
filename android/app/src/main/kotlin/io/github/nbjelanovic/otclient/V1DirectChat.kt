@@ -915,6 +915,8 @@ internal class BleDirectSession(
         inTurn.firstNotNullOfOrNull(model::pollCollected)?.let(turnNext::addLast)
         model.pollReceived(inTurn.first())?.let(turnNext::addLast)
         inTurn.firstNotNullOfOrNull(model::pollDelivery)?.let(turnNext::addLast)
+        // I-528: a text past its 24 hours comes last, one per turn, so it never holds up a newer one.
+        inTurn.firstNotNullOfOrNull(model::pollLateDelivery)?.let(turnNext::addLast)
         return nextOfTurn()?.let { request(it, user = false) } ?: false
     }
 

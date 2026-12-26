@@ -437,6 +437,51 @@ class BleDirectSessionTest {
     }
 
     @Test
+    fun lateTextsAreAskedAboutLastAndDoNotSlowNewerOnes() {
+        // I-528: five texts past their 24 hours, never collected, and one just delivered.
+        val p = Paced()
+        repeat(5) { assertTrue(p.h.session.submit(V1DirectAction.Send(binding, "old $it"))); p.answer() }
+        p.runUntil(p.h.now + 60_000L)
+        p.h.now += DIRECT_RESEND_WINDOW_MILLIS
+        p.runUntil(p.h.now + 1_000L)
+        val old = p.h.store.model.messages(binding).map { it.messageId }.toSet()
+        assertTrue(p.h.store.model.messages(binding).all { it.gaveUp && it.delivery == CompanionDirectDelivery.DELIVERED })
+        p.h.session.connected()
+        p.h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.READY, 3uL)))
+        assertTrue(p.h.session.submit(V1DirectAction.Send(binding, "new"))); p.answer()
+        val new = p.h.store.model.messages(binding).last().messageId
+        val start = p.h.now
+        val from = p.asked.size
+        p.runUntil(start + 4 * 60_000L)
+        val asked = p.asked.drop(from)
+        fun question(c: CompanionDirectCommand) = (c as? CompanionDirectCommand.PollDelivery)?.messageId
+        assertEquals(old, asked.mapNotNull { question(it.second) }.filter { it != new }.toSet())
+        assertEquals(5, asked.count { question(it.second) in old }, "each once on this connection, not again within five minutes")
+        // Each comes after the newer text's question, and that one keeps its pace.
+        asked.indices.filter { question(asked[it].second) in old }.forEach { assertEquals(new, question(asked[it - 1].second)) }
+        val times = listOf(start) + asked.filter { question(it.second) == new }.map { it.first }
+        // The late questions are all out within half a minute, and the newer text's wait is as short as ever then.
+        val lastLate = asked.last { question(it.second) in old }.first
+        assertTrue(lastLate - start <= 30_000L, "the last after ${lastLate - start} ms")
+        assertTrue(times.filter { it <= lastLate + 8_000L }.zipWithNext { a, b -> b - a }.max() <= 5_000L, "$times")
+        // Over the four minutes it is no worse than without old texts, whichever turn its own copy takes after a minute.
+        fun longest(t: List<Long>) = t.zipWithNext { a, b -> b - a }.max()
+        val alone = (0L..9_000L step 1_000L).maxOf { offset ->
+            val q = Paced()
+            q.runUntil(q.h.now + offset)
+            assertTrue(q.h.session.submit(V1DirectAction.Send(binding, "new"))); q.answer()
+            val sentAt = q.h.now
+            q.runUntil(sentAt + 4 * 60_000L)
+            longest(listOf(sentAt) + q.asked.filter { it.second is CompanionDirectCommand.PollDelivery }.map { it.first })
+        }
+        assertTrue(longest(times) <= alone + 200L, "${longest(times)} ms, alone $alone ms; last late question after ${lastLate - start} ms")
+        // Then every five minutes.
+        val later = p.asked.size
+        p.runUntil(start + 9 * 60_000L)
+        assertEquals(5, p.asked.drop(later).count { question(it.second) in old })
+    }
+
+    @Test
     fun askingAgainAboutADeliveredTextIsNotHearingTheOtherDevice() {
         // One text is on the other device, uncollected; then that device is off. The answer about the first text stays
         // the same however often it is asked, and must not hide that the second one goes unanswered.
