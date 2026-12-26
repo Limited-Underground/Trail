@@ -4968,7 +4968,10 @@ class BleCompanionRuntimeTest {
                         peer.copyInto(it, 20); scope.copyInto(it, 52)
                     }
                 is CompanionDirectCommand.ReadBlocked -> BleDirectSessionTest.blocked(c.slot, null)
-                is CompanionDirectCommand.End -> { ended = true; result(8, CompanionDirectOperation.END) }
+                is CompanionDirectCommand.End -> {
+                    ended = true
+                    result(8, if (c.keepLocation) CompanionDirectOperation.END_CHAT else CompanionDirectOperation.END)
+                }
                 is CompanionDirectCommand.PollReceived -> result(8, CompanionDirectOperation.RECEIVED, CompanionDirectStatus.BUSY)
                 is CompanionDirectCommand.PollLocation -> result(8, CompanionDirectOperation.LOCATION, CompanionDirectStatus.BUSY)
                 else -> error("unexpected $c")
@@ -5009,7 +5012,8 @@ class BleCompanionRuntimeTest {
         holdStatus = false
         f.readySession().snapshot.let { f.statusReply(it.copy(revision = it.revision + 1)) }
         serve()
-        assertEquals(CompanionDirectCommand.End(binding), asked.last { it !is CompanionDirectCommand.Read && it !is CompanionDirectCommand.ReadBlocked && it !is CompanionDirectCommand.PollReceived && it !is CompanionDirectCommand.PollLocation })
+        // I-538: this device keeps the location link.
+        assertEquals(CompanionDirectCommand.End(binding, keepLocation = true), asked.last { it !is CompanionDirectCommand.Read && it !is CompanionDirectCommand.ReadBlocked && it !is CompanionDirectCommand.PollReceived && it !is CompanionDirectCommand.PollLocation })
         runFor(10_000)
         assertTrue(owner.state.directChat.chats.isEmpty())
         assertTrue(asked.none { it is CompanionDirectCommand.Block })
