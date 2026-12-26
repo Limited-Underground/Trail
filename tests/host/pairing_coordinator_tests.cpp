@@ -39,8 +39,9 @@ struct FakeSession {
     int confirm_ticks{2};
     std::uint64_t review_at_ms{0}, confirm_at_ms{0};  // optional absolute times for phased polls
     bool refuse_consume{false};
-    int produced[15]{};
-    int consumed[15]{};
+    int produced[16]{};
+    int consumed[16]{};
+    bool other_code{false};  // I-539: the peer's proof is for another code
     std::vector<int> log;  // positive: produced type, negative: consumed type
     int steps{0};          // produce, consume and finished local steps (I-255)
     int review_waited{0}, confirm_waited{0};
@@ -71,6 +72,11 @@ struct FakeSession {
         log.push_back(-static_cast<int>(t));
         ++steps;
         return true;
+    }
+    // The initiator checks the peer's proof in the first code_proof frame it
+    // gets, the responder in its second.
+    bool wrong_code() const {
+        return other_code && consumed[static_cast<int>(FrameType::code_proof)] == (role == 1 ? 1 : 2);
     }
     LocalResult local(LocalStep s, std::uint64_t now) {
         if (s == LocalStep::review) {
@@ -1623,6 +1629,138 @@ void test_waiting_pairing_leaves_room() {
 
 }  // namespace
 
+// I-539: chats by code, frame version 4.
+Limits code_proof_limits() {
+    auto l = window_120s();
+    l.peer_confirmed_completion = l.direct_completion = l.code_proof = true;
+    return l;
+}
+
+void test_code_proof_pairs_and_repeats() {
+    Run clean;
+    clean.limits = code_proof_limits();
+    clean.go();
+    EXPECT(clean.oa == Outcome::paired && clean.ob == Outcome::paired);
+    EXPECT(clean.a.produced[15] == 2 && clean.b.produced[15] == 1);
+    for (int lost = 0; lost < clean.sent_a + clean.sent_b; ++lost) {
+        Run r;
+        r.limits = code_proof_limits();
+        r.drop = [&](int n, bool from_a) { return from_a ? n == lost : n == lost - clean.sent_a; };
+        r.go();
+        EXPECT(r.oa == Outcome::paired && r.ob == Outcome::paired);
+    }
+}
+
+void test_wrong_code_ends_both() {
+    for (const int lost_notices : {0, 1, 2}) {
+        Run r;
+        r.limits = code_proof_limits();
+        r.a.other_code = r.b.other_code = true;
+        int notices = 0;
+        r.drop_frame = [](const FrameBuffer&, bool) { return false; };
+        r.drop = [](int, bool) { return false; };
+        r.half_duplex = true;
+        r.drop_frame = [&](const FrameBuffer& f, bool from_a) {
+            return from_a && Run::frame_type(f) == FrameType::code_proof && r.a.produced[15] == 2 &&
+                   ++notices <= lost_notices;
+        };
+        r.go();
+        EXPECT(r.oa == Outcome::failed && r.ra == FailReason::wrong_code);
+        EXPECT(r.ob == Outcome::failed && r.rb == FailReason::wrong_code);
+        EXPECT(notices > lost_notices && !r.a.committed && !r.b.committed);
+        EXPECT(r.a.confirm_waited == 0 && r.b.confirm_waited == 0 && r.a.produced[11] + r.b.produced[11] == 0);
+    }
+    // Every copy of the notice is lost: the responder still never pairs.
+    Run r;
+    r.limits = code_proof_limits();
+    r.a.other_code = r.b.other_code = true;
+    r.half_duplex = true;
+    r.drop_frame = [&](const FrameBuffer& f, bool from_a) {
+        return from_a && Run::frame_type(f) == FrameType::code_proof && r.a.produced[15] == 2;
+    };
+    r.go();
+    EXPECT(r.ra == FailReason::wrong_code && r.ob == Outcome::failed && !r.b.committed);
+}
+
+// Runs two attempts in 100 ms steps until `limit`; returns the time after.
+std::uint64_t run_pair(PairingCoordinator<FakeSession>& a, PairingCoordinator<FakeSession>& b, std::uint64_t now,
+                       std::uint64_t limit) {
+    for (; now < limit; now += 100) {
+        for (auto* from : {&a, &b}) {
+            FrameBuffer f{};
+            std::size_t n = 0;
+            if (!from->service(now, f, n) || n == 0) continue;
+            from->sent(true, now);
+            (from == &a ? b : a).on_receive(f.data(), n);
+        }
+    }
+    return now;
+}
+
+void test_code_proof_routing() {
+    const auto limits = code_proof_limits();
+    FrameBuffer f{};
+    std::size_t n = 0;
+    std::uint8_t hello[40]{};
+    {
+        // What is not this attempt's peer is not heard: older firmware's hello,
+        // a hello of the same role, a later frame before any hello.
+        FakeSession sa(1, 2);
+        PairingCoordinator<FakeSession> a(sa, true, 0x1234, limits);
+        EXPECT(a.begin(0));
+        std::uint8_t proof[100]{};
+        EXPECT(encode(FrameType::candidate, 123456, hello, 40, f, n, kDirectCompletionVersion));
+        a.on_receive(f.data(), n);
+        EXPECT(encode(FrameType::candidate, kInitiatorTag | 77, hello, 40, f, n, kCodeProofVersion));
+        a.on_receive(f.data(), n);
+        EXPECT(encode(FrameType::code_proof, attempt_tag(kInitiatorTag | 0x1234, 77), proof, 100, f, n,
+                      kCodeProofVersion));
+        a.on_receive(f.data(), n);
+        EXPECT(!a.heard_peer() && a.outcome() == Outcome::running);
+        // The first hello of the other role is the peer; another is ignored.
+        for (std::size_t i = 0; i < 40; ++i) hello[i] = fill(2, FrameType::candidate, 1, i);
+        EXPECT(encode(FrameType::candidate, 77, hello, 40, f, n, kCodeProofVersion));
+        a.on_receive(f.data(), n);
+        EXPECT(a.heard_peer());
+        hello[0] ^= 1;
+        EXPECT(encode(FrameType::candidate, 78, hello, 40, f, n, kCodeProofVersion));
+        a.on_receive(f.data(), n);
+        FakeSession sb(2, 1);
+        PairingCoordinator<FakeSession> b(sb, false, 77, limits);
+        EXPECT(b.begin(0));
+        run_pair(a, b, 0, 60000);
+        EXPECT(a.outcome() == Outcome::paired && b.outcome() == Outcome::paired);
+    }
+    {
+        // The other person started again before their board answered: the same
+        // board with a new number is still the peer.
+        FakeSession sa(1, 2), first(2, 1), second(2, 1);
+        PairingCoordinator<FakeSession> a(sa, true, 0x1234, limits), b1(first, false, 77, limits),
+            b2(second, false, 78, limits);
+        EXPECT(a.begin(0) && b1.begin(0));
+        std::uint64_t now = 0;
+        while (now < 5000 && !(b1.service(now, f, n) && n != 0)) now += 100;
+        EXPECT(n != 0);
+        a.on_receive(f.data(), n);  // then b1 is gone
+        for (; now < 5000; now += 100) {
+            if (a.service(now, f, n) && n) a.sent(true, now);
+        }
+        EXPECT(b2.begin(now));
+        run_pair(a, b2, now, 90000);
+        EXPECT(a.outcome() == Outcome::paired && b2.outcome() == Outcome::paired);
+    }
+    {
+        // Older boards and version 4 never pair with each other.
+        FakeSession sa(1, 2), sb(2, 1);
+        auto older = window_120s();
+        older.peer_confirmed_completion = older.direct_completion = true;
+        PairingCoordinator<FakeSession> a(sa, true, 123456, limits), b(sb, false, 123456, older);
+        EXPECT(a.begin(0) && b.begin(0));
+        run_pair(a, b, 0, 125000);
+        EXPECT(a.outcome() == Outcome::failed && b.outcome() == Outcome::failed && !a.heard_peer());
+    }
+}
+
 int main(int argc, char** argv) {
     if (argc == 2 && std::string(argv[1]) == "--queued-launch-only") {
         test_queued_launch_groups();
@@ -1658,10 +1796,13 @@ int main(int argc, char** argv) {
     test_held_transmit_spends_nothing();
     test_queued_launch_groups();
     test_waiting_pairing_leaves_room();
+    test_code_proof_pairs_and_repeats();
+    test_wrong_code_ends_both();
+    test_code_proof_routing();
     if (failures != 0) {
         std::cerr << failures << " pairing coordinator check(s) failed\n";
         return EXIT_FAILURE;
     }
-    std::cout << "PASS: 35 pairing coordinator scenario groups\n";
+    std::cout << "PASS: 38 pairing coordinator scenario groups\n";
     return EXIT_SUCCESS;
 }

@@ -33,7 +33,13 @@ struct DirectTrafficGrant {
 enum class DirectResult : std::uint8_t {
     ok, busy, refused, blocked, full, expired, stale, unavailable,
     declined,  // I-414: the other board's person declined this chat by code
+    wrong_code,          // I-539: the two boards did not have the same code
+    other_needs_update,  // I-539: only a board with older firmware had this code
+    try_later,           // I-539: too many wrong codes; no chat by code for now
 };
+
+// I-539: what a chat by code found out about the code.
+enum class DirectCodeOutcome : std::uint8_t { none, wrong_code, other_needs_update };
 
 // What the protected app may read about one conversation slot. Traffic
 // readiness is a separate, live question (traffic_grant).
@@ -84,6 +90,11 @@ public:
     // I-414: the attempt for exactly this request ended because the other
     // board's person declined it (its signed abort vote arrived).
     virtual bool declined(const SelectedEnrollmentRequest&) { return false; }
+    // I-539: for exactly this request; read when its attempt ended or its time
+    // is over, never as a reason to end a running attempt.
+    virtual DirectCodeOutcome code_outcome(const SelectedEnrollmentRequest&) { return DirectCodeOutcome::none; }
+    // I-539: whether another chat by code may start now.
+    virtual bool code_attempt_allowed() { return true; }
 };
 
 // I-288: a packet claim taken one durable step per call (pending until the
@@ -243,6 +254,8 @@ private:
     static bool valid(const DirectBinding&);
     bool save();
     void cancel();
+    // Ends the request whose attempt ended, and says why.
+    DirectResult ended_attempt(const SelectedEnrollmentRequest&);
     DirectResult check(const DeviceNameAuthority&, const SelectedEnrollmentRequest&);
     std::optional<std::size_t> find(const DirectIdentity&) const;
     DirectResult retire(const DirectBinding&, State);

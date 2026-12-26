@@ -274,8 +274,18 @@ bool read_result_valid(const DirectConfigurationResult& r) {
     return false;
 }
 
+// I-539: the statuses of a chat by code belong to its own operations.
+bool status_valid(Op operation, Status status) {
+    switch (status) {
+    case Status::wrong_code: return operation == Op::review || operation == Op::accept || operation == Op::finish;
+    case Status::other_needs_update: return operation == Op::review;
+    case Status::try_later: return operation == Op::begin;
+    default: return static_cast<std::uint8_t>(status) <= static_cast<std::uint8_t>(Status::declined);
+    }
+}
+
 std::size_t result_size(const DirectConfigurationResult& r) {
-    if (static_cast<std::uint8_t>(r.status) > static_cast<std::uint8_t>(Status::declined)) return 0;
+    if (!status_valid(r.operation, r.status)) return 0;
     if (event_op(r.operation)) {
         if (r.status != Status::ok) return kHeader;
         if (r.operation == Op::received) return received_valid(r.text) ? kReceivedHeaderBytes + r.text.size : 0;

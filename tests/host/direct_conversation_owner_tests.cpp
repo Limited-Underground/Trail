@@ -1,4 +1,5 @@
 #include "opentrail/direct_conversation_owner.hpp"
+#include "opentrail/direct_code_attempts.hpp"
 #include "opentrail/discovery_peer_policy.hpp"
 
 #include <algorithm>
@@ -170,6 +171,13 @@ struct Pairing final : DirectPairingPort {
     bool declined(const SelectedEnrollmentRequest& request) override {
         return peer_declined && matches(request);
     }
+    // I-539
+    DirectCodeOutcome outcome{DirectCodeOutcome::none};
+    bool attempt_allowed{true};
+    DirectCodeOutcome code_outcome(const SelectedEnrollmentRequest& request) override {
+        return matches(request) ? outcome : DirectCodeOutcome::none;
+    }
+    bool code_attempt_allowed() override { return attempt_allowed; }
 
     void cancel(const SelectedEnrollmentRequest& request) override {
         if (matches(request)) {
@@ -533,6 +541,70 @@ void a_decline_reaches_the_other_board() {
     (void)f.review(contact(2));
     f.pairing.attempt_failed = true;
     CHECK(f.owner->review(f.authority, out) == DirectResult::refused);
+}
+
+// I-539: a chat by code ends with what the boards found out about the code,
+// and none starts after too many wrong ones.
+void a_code_that_was_not_proven() {
+    Fixture f;
+    DirectBinding out{};
+    const auto binding = contact(1);
+    // A wrong code ends the request; nothing was offered or stored.
+    CHECK(f.begin() == DirectResult::ok);
+    CHECK(f.owner->review(f.authority, out) == DirectResult::busy);
+    f.pairing.outcome = DirectCodeOutcome::wrong_code;
+    f.pairing.attempt_failed = true;
+    CHECK(f.owner->review(f.authority, out) == DirectResult::wrong_code);
+    CHECK(f.owner->review(f.authority, out) == DirectResult::stale && f.storage.commits == 0);
+    // After this board's vote.
+    f.pairing.attempt_failed = false;
+    f.pairing.outcome = DirectCodeOutcome::none;
+    const auto voted = f.review(binding);
+    CHECK(f.owner->accept(f.authority, voted) == DirectResult::ok);
+    f.pairing.attempt_failed = true;
+    f.pairing.outcome = DirectCodeOutcome::wrong_code;
+    CHECK(f.owner->finish(f.authority, voted) == DirectResult::wrong_code);
+    CHECK(f.owner->send_generation(binding) == 0);
+    // Older firmware with this code: said only when the time is over.
+    f.pairing.attempt_failed = false;
+    f.pairing.review.reset();
+    f.pairing.outcome = DirectCodeOutcome::other_needs_update;
+    CHECK(f.begin() == DirectResult::ok);
+    CHECK(f.owner->review(f.authority, out) == DirectResult::busy);
+    f.authority.now_ms = f.owner->request().deadline_ms;
+    CHECK(f.owner->review(f.authority, out) == DirectResult::other_needs_update);
+    // Or when the attempt itself ended first.
+    CHECK(f.begin() == DirectResult::ok);
+    f.pairing.attempt_failed = true;
+    CHECK(f.owner->review(f.authority, out) == DirectResult::other_needs_update);
+    f.pairing.attempt_failed = false;
+    f.pairing.outcome = DirectCodeOutcome::none;
+    // Too many wrong codes: nothing is admitted until the board allows it.
+    f.pairing.attempt_allowed = false;
+    CHECK(f.begin() == DirectResult::try_later);
+    CHECK(f.owner->review(f.authority, out) == DirectResult::stale);
+    f.pairing.attempt_allowed = true;
+    CHECK(f.begin() == DirectResult::ok);
+    // The limit is on new attempts, not on the one running.
+    f.pairing.attempt_allowed = false;
+    CHECK(f.begin() == DirectResult::busy);
+}
+
+void five_wrong_codes_in_half_an_hour() {
+    DirectCodeAttempts attempts;
+    constexpr auto window = DirectCodeAttempts::kWindowMs;
+    for (std::uint64_t i = 0; i < 5; ++i) {
+        CHECK(attempts.allowed(1000 + i * 60000));
+        attempts.spent(1000 + i * 60000);
+    }
+    CHECK(!attempts.allowed(1000 + 4 * 60000) && !attempts.allowed(1000 + window - 1));
+    CHECK(!attempts.allowed(0));  // a clock that went back opens nothing
+    CHECK(attempts.allowed(1000 + window));  // the first is half an hour old
+    attempts.spent(1000 + window);
+    CHECK(!attempts.allowed(1000 + window) && attempts.allowed(61000 + window));
+    // One that was already running may still count after the limit.
+    attempts.spent(1000 + window);
+    CHECK(!attempts.allowed(61000 + window) && attempts.allowed(1000 + 2 * window));
 }
 
 void interrupted_acceptance_keeps_traffic_closed() {
@@ -1973,6 +2045,8 @@ int main() {
         {"an ended chat keeps its link while shared (I-538)", &ended_chat_keeps_its_link_while_shared},
         {"an ended chat across power cuts (I-538)", &ended_chat_across_power_cuts},
         {"an ended chat: Remove, Block and places (I-538)", &ended_chat_remove_block_and_places},
+        {"a code that was not proven (I-539)", &a_code_that_was_not_proven},
+        {"five wrong codes in half an hour (I-539)", &five_wrong_codes_in_half_an_hour},
         {"people nearby reads the catalog and trust (D-295)", &people_nearby_reads_the_catalog_and_trust},
     };
     for (const auto& test : tests) {

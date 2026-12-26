@@ -342,6 +342,10 @@ public:
     bool declined(const SelectedEnrollmentRequest& request) override {
         return pairing_ != nullptr && pairing_->direct_declined(request);
     }
+    companion::DirectCodeOutcome code_outcome(const SelectedEnrollmentRequest& request) override {
+        return pairing_ != nullptr ? pairing_->direct_code_outcome(request) : companion::DirectCodeOutcome::none;
+    }
+    bool code_attempt_allowed() override { return pairing_ == nullptr || pairing_->code_attempt_allowed(now_ms()); }
 
     // DirectLinkPort
     std::uint16_t connection_handle() noexcept override { return companion_configuration_connection(); }

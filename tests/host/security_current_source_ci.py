@@ -211,6 +211,14 @@ def run(output, cached_component=None, part="all"):
                 obj = output / f"signing-{i}.o"
                 compile_source(module.SOURCE / "src/libsodium" / name, obj, c=True)
                 crypto_objects.append(obj)
+            # I-539: the ristretto255 group and HMAC-SHA-512 of CPace. The
+            # ed25519 points also serve the group roster suites below.
+            for name in ("crypto_core/ed25519/core_ed25519.c", "crypto_core/ed25519/core_ristretto255.c",
+                         "crypto_scalarmult/ristretto255/ref10/scalarmult_ristretto255_ref10.c",
+                         "crypto_auth/hmacsha512/auth_hmacsha512.c"):
+                obj = output / (Path(name).stem + ".o")
+                compile_source(module.SOURCE / "src/libsodium" / name, obj, c=True)
+                crypto_objects.append(obj)
             base = [ROOT / "firmware/components" / part for part in
                     ("security_evaluation/include", "security/include", "security/test_support",
                      "persistence/include", "persistence/test_support")]
@@ -407,7 +415,8 @@ def run(output, cached_component=None, part="all"):
                    ROOT / "tests/host/companion_direct_configuration_tests.cpp"],
                   [f5_components / "companion/include", *base], (), " direct configuration vectors",
                   arguments=[str(ROOT / "tests/fixtures/companion_direct_configuration_v1.tsv"),
-                             str(ROOT / "tests/fixtures/companion_direct_ended_chat_v1.tsv")])
+                             str(ROOT / "tests/fixtures/companion_direct_ended_chat_v1.tsv"),
+                             str(ROOT / "tests/fixtures/companion_direct_code_proof_v1.tsv")])
             # Group member message records (OTGC 10 to 12): the vectors the Console simulator also reads.
             suite("companion_group_messages_vectors_tests",
                   [f5_components / "companion/src/companion_configuration_codec.cpp",
@@ -465,6 +474,9 @@ def run(output, cached_component=None, part="all"):
                    ROOT / "tests/host/phone_review_approver_tests.cpp"],
                   [f5_components / "companion/include", f5_components / "time/include", *base], (),
                   " phone review approver groups")
+            # I-539: CPace against the published vectors of draft-irtf-cfrg-cpace-21.
+            suite("cpace_ristretto255_tests", [*common, ROOT / "tests/host/cpace_ristretto255_tests.cpp"],
+                  base, (), " CPace groups")
             suite("pairing_completion_journal_tests", [*common, ROOT / "tests/host/pairing_completion_journal_tests.cpp"],
                   base, (), " pairing completion journal groups")
             suite("pairing_completion_archive_tests", [*common, ROOT / "tests/host/pairing_completion_archive_tests.cpp"],
@@ -541,9 +553,6 @@ def run(output, cached_component=None, part="all"):
                   base, (), " enrollment commit journal groups")
             suite("enrollment_identity_store_tests", [*common, ROOT / "tests/host/enrollment_identity_store_tests.cpp"],
                   base, ("crypto_sign_seed_keypair",), " identity store groups")
-            roster_points = output / "roster-ed25519-points.o"
-            compile_source(module.SOURCE / "src/libsodium/crypto_core/ed25519/core_ed25519.c", roster_points, c=True)
-            crypto_objects.append(roster_points)
             suite("heltec_enrollment_identity_owner_tests", [*common, pairing_reset_stub,
                   ROOT / "tests/host/heltec_enrollment_identity_owner_tests.cpp",
                   ROOT / "firmware/components/identity/src/group_roster.cpp",
@@ -642,7 +651,6 @@ def run(output, cached_component=None, part="all"):
                 workers=4, mutants=group_nearby_mutants.BOARD_MUTANTS, env=env))
             result["suites"]["group_nearby_mutants"] = {"cases": removed}
             print(f"PASS {len(removed)} removed security checks each fail the groups nearby suites", flush=True)
-            crypto_objects.pop()
             suite("enrollment_possession_proof_tests", [*common, ROOT / "tests/host/enrollment_possession_proof_tests.cpp"],
                   base, (), " enrollment possession:")
             suite("product_enrollment_activation_tests", [*common, ROOT / "tests/host/product_enrollment_activation_tests.cpp"],

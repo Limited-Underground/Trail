@@ -51,8 +51,11 @@ enum class Feature : std::uint8_t {
     groups_nearby = 18,
     // I-538: End chat leaves location sharing alone (OTDC 30, 31, read state 5).
     location_after_end = 19,
+    // I-539: a chat by code is reviewed only after both boards proved the code
+    // (OTDC statuses 9 to 11).
+    chat_code_proof = 20,
 };
-inline constexpr std::size_t kFeatureCount = 20;
+inline constexpr std::size_t kFeatureCount = 21;
 
 [[nodiscard]] constexpr std::uint64_t feature_bit(Feature feature) {
     return std::uint64_t{1} << static_cast<unsigned>(feature);

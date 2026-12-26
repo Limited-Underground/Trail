@@ -3,6 +3,10 @@
 // a PairingSessionAdapter and a PairingCoordinator, exchange real frames.
 // A simulated person approves each page on the board's phone when the board
 // shows a key or the transcript (D-271: no button press). Fixture types follow enrollment_candidate_session_tests.cpp.
+#include <algorithm>
+#include <memory>
+#include <string>
+
 #include "product_enrollment_fixture.hpp"
 #include "opentrail/enrollment_candidate_session.hpp"
 #include "opentrail/pairing_session_adapter.hpp"
@@ -101,6 +105,7 @@ struct Board {
     InvitationRole role;
     const SessionStores* stores{};
     std::uint64_t clock_base_ms{}, signed_deadline_ms{};
+    std::uint32_t session_code{123456};
     // simulated person: one approval per prompt
     bool approving{};
     unsigned approvals{};
@@ -145,7 +150,7 @@ struct Board {
     }
 
     Board(InvitationRole r, unsigned seed, std::uint64_t now, bool direct = false,
-          const SessionStores* supplied = nullptr) : role(r), stores(supplied) {
+          const SessionStores* supplied = nullptr, std::uint32_t code_proof = 0) : role(r), stores(supplied) {
         authority.value.now_ms = now;
         clock_base_ms = now;
         authority.value.context.device = seed;
@@ -153,11 +158,13 @@ struct Board {
         // D-085: the phone's role and code arrive with the request.
         const auto phone_role = r == InvitationRole::initiator ? CompanionEnrollmentRole::initiator
                                                                : CompanionEnrollmentRole::responder;
-        CHECK(request.admit(authority.value, 8, 9, 10, phone_role, 123456) ==
+        // I-539: a code to prove (0: the older flow, with the shared test code).
+        CHECK(request.admit(authority.value, 8, 9, 10, phone_role, code_proof ? code_proof : 123456) ==
               SelectedEnrollmentRequestResult::admitted);
         construct();
         CHECK(session->set_invitation_window(kBoardPairingInvitationWindowMs));
-        const auto code = request.request().pairing_code;
+        if (code_proof) CHECK(session->require_code_proof());
+        const auto code = session_code = request.request().pairing_code;
         CHECK(direct ? session->start_direct_pairing(role, code) : session->start(role, code));
         adapter.emplace(*session);
     }
@@ -213,7 +220,7 @@ struct Result {
     unsigned frames_a{}, frames_b{}, approvals_a{}, approvals_b{};
     unsigned prepared_a{}, prepared_b{}, committed_a{}, committed_b{};
     bool ready_a{}, ready_b{}, fault_fired{};
-    std::array<std::array<unsigned, 15>, 2> launch_checks{};
+    std::array<std::array<unsigned, 16>, 2> launch_checks{};
     PairingCompletionSnapshot completion_a{}, completion_b{};
 };
 
@@ -243,8 +250,9 @@ Result drive(Board& a, Board& b, int drop_a = -1, int drop_b = -1,
              const std::function<void(std::uint64_t)>& observe = {},
              const std::function<void(bool board_a, bool after, std::size_t step)>& around = {}) {
     if (!limits.recovery_completion) limits.peer_confirmed_completion = true;
-    PairingCoordinator<PairingSessionAdapter> ca(*a.adapter, true, 123456, limits);
-    PairingCoordinator<PairingSessionAdapter> cb(*b.adapter, false, code_b, limits);
+    // I-539: with a code proof the coordinators only get random attempt numbers.
+    PairingCoordinator<PairingSessionAdapter> ca(*a.adapter, true, limits.code_proof ? 0x5a1234 : 123456, limits);
+    PairingCoordinator<PairingSessionAdapter> cb(*b.adapter, false, limits.code_proof ? 0x3c4321 : code_b, limits);
     CHECK(ca.begin(0));
     CHECK(cb.begin(0));
     Result r;
@@ -256,7 +264,26 @@ Result drive(Board& a, Board& b, int drop_a = -1, int drop_b = -1,
         auto& count = from_a ? sent_a : sent_b;
         namespace pairing = opentrail::protocol::pairing;
         const auto type = static_cast<pairing::FrameType>(frame[2] & 0x0f);
-        if (limits.direct_completion) {
+        if (limits.code_proof) {
+            pairing::Frame parsed{};
+            std::uint32_t tag = 0;
+            CHECK(pairing::decode_any(frame.data(), size, tag, parsed, pairing::kCodeProofVersion) ==
+                  pairing::DecodeResult::ok);
+            CHECK(pairing::decode(frame.data(), size, 123456, parsed, pairing::kDirectCompletionVersion) ==
+                  pairing::DecodeResult::bad_version);
+            // The code is nowhere in the frame, as a number or as digits.
+            const std::uint32_t code = (from_a ? a : b).session_code;
+            const std::array<std::uint8_t, 3> number{static_cast<std::uint8_t>(code), static_cast<std::uint8_t>(code >> 8),
+                                                     static_cast<std::uint8_t>(code >> 16)};
+            const auto digits = std::to_string(code);
+            const auto end = frame.begin() + static_cast<std::ptrdiff_t>(size);
+            // A small number is found in any frame, and the digits 123456 in
+            // the fixture's counting "random" bytes.
+            if (code > 99999 && code != 123456) {
+                CHECK(std::search(frame.begin(), end, number.begin(), number.end()) == end);
+                CHECK(std::search(frame.begin(), end, digits.begin(), digits.end()) == end);
+            }
+        } else if (limits.direct_completion) {
             pairing::Frame parsed{};
             CHECK(pairing::decode(frame.data(), size, 123456, parsed, pairing::kDirectCompletionVersion) ==
                   pairing::DecodeResult::ok);
@@ -615,6 +642,144 @@ unsigned test_direct_decline() {
                          c == Case::after_vote ? "after its vote" : "before its vote",
                          static_cast<unsigned long long>(told_at - declined_at));
         }
+        ++groups;
+    }
+    return groups;
+}
+
+// I-539: a chat by code. Nothing is offered for review before the other board
+// proved the same code over this handshake; one attempt tests one code.
+unsigned test_code_proof() {
+    namespace pairing = opentrail::protocol::pairing;
+    using pairing::FailReason;
+    unsigned groups = 0;
+    const auto proof_frame = [](const std::uint8_t* frame) {
+        return (frame[2] & 0x0f) == static_cast<std::uint8_t>(pairing::FrameType::code_proof);
+    };
+    struct Seen {
+        Result result{};
+        bool reviewed_a{}, reviewed_b{}, voted{};
+        std::uint64_t ended_a{};
+    };
+    // Both phones accept as soon as their board says the code is proven.
+    const auto attempt = [&](Board& a, Board& b, int drop_a = -1, int drop_b = -1, std::uint64_t window = 60000) {
+        Limits limits{};
+        limits.direct_completion = limits.code_proof = limits.one_step_per_service = true;
+        limits.attempt_limit_ms = window;
+        Seen seen;
+        bool vote_a = false, vote_b = false;
+        seen.result = drive(a, b, drop_a, drop_b, 123456, TailFault::none, limits, false, [&](std::uint64_t now) {
+            if (a.session->wrong_code() && !seen.ended_a) seen.ended_a = now;
+            if (!vote_a) if (const auto r = a.session->direct_reviewed()) {
+                CHECK(a.session->code_proven());
+                seen.reviewed_a = vote_a = a.session->commit_direct_vote(*r);
+                CHECK(vote_a);
+            }
+            if (!vote_b) if (const auto r = b.session->direct_reviewed()) {
+                CHECK(b.session->code_proven());
+                seen.reviewed_b = vote_b = b.session->commit_direct_vote(*r);
+                CHECK(vote_b);
+            }
+        });
+        return seen;
+    };
+    const auto board_a = [](std::uint32_t code) { return std::make_unique<Board>(InvitationRole::initiator, 1, 100, true, nullptr, code); };
+    const auto board_b = [](std::uint32_t code) { return std::make_unique<Board>(InvitationRole::responder, 81, 50100, true, nullptr, code); };
+    const auto paired = [](const Seen& s) {
+        return s.result.a == Outcome::paired && s.result.b == Outcome::paired && s.reviewed_a && s.reviewed_b;
+    };
+    unsigned frames_a = 0, frames_b = 0;
+    for (const std::uint32_t code : {482913U, 1U, 999999U}) {
+        const auto a = board_a(code), b = board_b(code);
+        const auto seen = attempt(*a, *b);
+        CHECK(paired(seen) && !a->session->code_guess_spent() && !b->session->code_guess_spent());
+        frames_a = seen.result.frames_a;
+        frames_b = seen.result.frames_b;
+        ++groups;
+    }
+    // Any single lost frame is repeated.
+    for (unsigned lost = 0; lost < frames_a + frames_b; ++lost) {
+        const auto a = board_a(482913), b = board_b(482913);
+        CHECK(paired(attempt(*a, *b, lost < frames_a ? static_cast<int>(lost) : -1,
+                             lost < frames_a ? -1 : static_cast<int>(lost - frames_a))));
+    }
+    ++groups;
+    const auto refused = [](Board& a, Board& b, const Seen& s) {
+        CHECK(s.result.a == Outcome::failed && s.result.b == Outcome::failed);
+        CHECK(!s.reviewed_a && !s.reviewed_b && !a.session->direct_reviewed() && !b.session->direct_reviewed());
+        CHECK(s.result.completion_a.phase == PairingCompletionPhase::none &&
+              s.result.completion_b.phase == PairingCompletionPhase::none);
+        CHECK(s.result.prepared_a + s.result.prepared_b == 0 && !active_membership(a) && !active_membership(b));
+    };
+    {
+        // Another code: both boards say so within seconds, and it counts as a
+        // spent guess on both. The next attempt on the same boards pairs.
+        const auto a = board_a(482913), b = board_b(482914);
+        const auto seen = attempt(*a, *b);
+        refused(*a, *b, seen);
+        CHECK(seen.result.reason_a == FailReason::wrong_code && seen.result.reason_b == FailReason::wrong_code);
+        CHECK(a->session->code_guess_spent() && b->session->code_guess_spent() && seen.ended_a != 0);
+        for (auto* board : {a.get(), b.get()}) {
+            board->open_request(board == a.get() ? 5 : 95);
+            board->session_code = 123456;
+            CHECK(board->session->set_invitation_window(kBoardPairingInvitationWindowMs));
+            CHECK(board->session->require_code_proof() && board->session->start_direct_pairing(board->role, 123456));
+            board->adapter.emplace(*board->session);
+        }
+        CHECK(paired(attempt(*a, *b)));
+        ++groups;
+    }
+    // The other board goes away. It could test a code only if it got this
+    // board's tag: the responder's first answer, not the initiator's share.
+    for (const bool initiator_gone : {false, true}) {
+        const auto a = board_a(482913), b = board_b(482913);
+        unsigned heard = 0;
+        // Gone: B hears A's share but never the tag after it, or A hears nothing back.
+        b->frame_filter = [&](const std::uint8_t* f, std::size_t) {
+            return !initiator_gone || !proof_frame(f) || f[pairing::kHeaderBytes] == 1;
+        };
+        a->frame_filter = [&](const std::uint8_t* f, std::size_t) {
+            if (proof_frame(f)) ++heard;
+            return initiator_gone || !proof_frame(f);
+        };
+        const auto seen = attempt(*a, *b);
+        CHECK(heard > 0 && !seen.reviewed_b && !b->session->direct_reviewed() && b->session->code_guess_spent());
+        CHECK(!a->session->code_guess_spent() && seen.result.a == Outcome::failed && seen.result.b == Outcome::failed);
+        CHECK(seen.result.prepared_b == 0 && !active_membership(*a) && !active_membership(*b));
+        ++groups;
+    }
+    // One changed bit anywhere in a proof frame never passes.
+    for (const int step : {1, 2, 3}) {
+        for (const std::size_t at : {0U, 1U, 2U, 3U, 4U, 35U, 36U, 99U}) {
+            const auto a = board_a(482913), b = board_b(482913);
+            auto& target = step == 2 ? *a : *b;
+            target.frame_rewrite = [&](std::uint8_t* f, std::size_t) {
+                if (proof_frame(f) && f[pairing::kHeaderBytes] == step) f[pairing::kHeaderBytes + at] ^= 1;
+            };
+            const auto seen = attempt(*a, *b);
+            CHECK(seen.result.a != Outcome::paired && seen.result.b != Outcome::paired);
+            CHECK(!target.session->code_proven() && !target.session->direct_reviewed() && !active_membership(target));
+        }
+        ++groups;
+    }
+    {
+        // A session that must prove the code offers no review in the older
+        // flow, whose coordinator never carries the proof, and never recovers
+        // an earlier attempt's vote.
+        const auto a = board_a(123456), b = board_b(123456);
+        Limits older{};
+        older.direct_completion = true;
+        older.attempt_limit_ms = 60000;
+        bool reviewed = false;
+        const auto r = drive(*a, *b, -1, -1, 123456, TailFault::none, older, false, [&](auto) {
+            reviewed = reviewed || a->session->direct_reviewed() || b->session->direct_reviewed();
+        });
+        CHECK(!reviewed && r.a == Outcome::failed && r.b == Outcome::failed && r.prepared_a + r.prepared_b == 0);
+        const auto retained = board_a(123456);
+        retained->open_request(7);
+        CHECK(retained->session->require_code_proof());
+        CHECK(!retained->session->start_direct_pairing(InvitationRole::initiator, 123456,
+                                                       EnrollmentCandidateSession::DirectPairingEvidence{}));
         ++groups;
     }
     return groups;
@@ -1551,6 +1716,11 @@ int main(int argc, char** argv) {
             std::cout << "PASS " << count << " direct pairing session adapter groups\n";
             return 0;
         }
+        if (name == "code-proof") {
+            const auto count = pairing_adapter_test::test_code_proof();
+            std::cout << "PASS " << count << " code proof pairing session adapter groups\n";
+            return 0;
+        }
         if (name == "direct-consent") {
             const auto count = pairing_adapter_test::test_direct_pairing_consent();
             std::cout << "PASS " << count << " direct pairing session adapter groups\n";
@@ -1711,6 +1881,7 @@ int main(int argc, char** argv) {
     }
     groups += test_direct_pairing_consent();
     groups += test_direct_decline();
+    groups += test_code_proof();
     groups += test_people_nearby_starts_keep_to_the_picked_key();
     groups += test_real_approvers_through_the_review();
     groups += test_real_approvers_through_the_review(true);

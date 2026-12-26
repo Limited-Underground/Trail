@@ -63,7 +63,7 @@ using LS = LocalStep;
 }  // namespace detail
 
 inline constexpr std::size_t kLegacyScriptSteps = 22;
-inline constexpr std::size_t kScriptSteps = 26;
+inline constexpr std::size_t kScriptSteps = 28;
 using Script = std::array<Step, kScriptSteps>;
 
 // Order taken from the two-endpoint session tests. A starts ("Start pairing").
@@ -125,6 +125,34 @@ inline constexpr Script kCompletionResponderScript{
     detail::R(detail::F::prepared), detail::S(detail::F::prepared), detail::L(detail::LS::commit),
     detail::R(detail::F::committed), detail::S(detail::F::committed), detail::L(detail::LS::finish),
 };
+// I-539 (version 4): the completion scripts with the code proof between the
+// handshake and the confirmation: A's share, B's share and tag, A's tag.
+inline constexpr Script kCodeProofInitiatorScript{
+    detail::S(detail::F::candidate), detail::R(detail::F::candidate), detail::L(detail::LS::review),
+    detail::S(detail::F::offer), detail::R(detail::F::offer),
+    detail::S(detail::F::possession), detail::R(detail::F::possession),
+    detail::S(detail::F::clock_mark), detail::R(detail::F::clock_mark),
+    detail::S(detail::F::invitation_payload), detail::S(detail::F::invitation_signature),
+    detail::S(detail::F::invitation_cosign), detail::R(detail::F::invitation_cosign),
+    detail::S(detail::F::handshake), detail::R(detail::F::handshake), detail::S(detail::F::handshake),
+    detail::S(detail::F::code_proof), detail::R(detail::F::code_proof), detail::S(detail::F::code_proof),
+    detail::L(detail::LS::confirm), detail::S(detail::F::control), detail::R(detail::F::control),
+    detail::S(detail::F::prepared), detail::R(detail::F::prepared), detail::L(detail::LS::commit),
+    detail::S(detail::F::committed), detail::R(detail::F::committed), detail::L(detail::LS::finish),
+};
+inline constexpr Script kCodeProofResponderScript{
+    detail::S(detail::F::candidate), detail::R(detail::F::candidate), detail::L(detail::LS::review),
+    detail::S(detail::F::offer), detail::R(detail::F::offer),
+    detail::S(detail::F::possession), detail::R(detail::F::possession),
+    detail::S(detail::F::clock_mark), detail::R(detail::F::clock_mark),
+    detail::R(detail::F::invitation_payload), detail::R(detail::F::invitation_signature),
+    detail::S(detail::F::invitation_cosign), detail::R(detail::F::invitation_cosign),
+    detail::R(detail::F::handshake), detail::S(detail::F::handshake), detail::R(detail::F::handshake),
+    detail::R(detail::F::code_proof), detail::S(detail::F::code_proof), detail::R(detail::F::code_proof),
+    detail::L(detail::LS::confirm), detail::R(detail::F::control), detail::S(detail::F::control),
+    detail::R(detail::F::prepared), detail::S(detail::F::prepared), detail::L(detail::LS::commit),
+    detail::R(detail::F::committed), detail::S(detail::F::committed), detail::L(detail::LS::finish),
+};
 inline constexpr Script kRecoveryScript{
     detail::S(detail::F::recovery_challenge), detail::R(detail::F::recovery_challenge),
     detail::S(detail::F::recovery_response), detail::R(detail::F::recovery_response),
@@ -132,12 +160,13 @@ inline constexpr Script kRecoveryScript{
     detail::L(detail::LS::finish),
 };
 inline constexpr std::size_t kCompletionScriptSteps = 25;
+inline constexpr std::size_t kCodeProofScriptSteps = 28;
 inline constexpr std::size_t kRecoveryScriptSteps = 8;
 
 // The scripts must mirror each other: every frame one board sends, in order
 // per type, is a frame the other board receives.
 constexpr bool scripts_mirror(const Script& a, const Script& b) {
-    for (std::uint8_t t = 1; t <= 14; ++t) {
+    for (std::uint8_t t = 1; t <= 15; ++t) {
         int a_send = 0, b_recv = 0, b_send = 0, a_recv = 0;
         for (const auto& s : a) {
             if (static_cast<std::uint8_t>(s.frame) != t || s.kind == StepKind::local) continue;
@@ -155,6 +184,8 @@ static_assert(scripts_mirror(kInitiatorScript, kResponderScript),
               "pairing scripts must mirror each other");
 static_assert(scripts_mirror(kCompletionInitiatorScript, kCompletionResponderScript),
               "completion scripts must mirror each other");
+static_assert(scripts_mirror(kCodeProofInitiatorScript, kCodeProofResponderScript),
+              "code proof scripts must mirror each other");
 static_assert(scripts_mirror(kRecoveryScript, kRecoveryScript),
               "recovery script must mirror itself");
 
@@ -210,11 +241,20 @@ struct Limits {
     // I-414: after the person declines, the board sends its abort vote and
     // answers the peer's repeats with it this long, then ends the attempt.
     std::uint64_t decline_linger_ms{15000};
+    // I-539: the same after the other board's proof of the code was wrong. Room
+    // for three copies of the notice; this board's phone hears of it after.
+    std::uint64_t wrong_code_linger_ms{8000};
     // Neither board transmits until this long after it last heard a frame from
     // the peer, so it never answers into the rest of the peer's burst (a simple
     // stand-in for listen-before-talk; review of I-057). 0 disables.
     std::uint64_t quiet_after_rx_ms{500};
     bool direct_completion{false};
+    // I-539: a chat by code (frame version 4). The coordinator's `code` is then
+    // this attempt's random number, never the code the person typed.
+    bool code_proof{false};
+    // Version 4 takes a later frame only once the peer's hello was heard, so an
+    // offer repeats long enough for a few more hellos.
+    std::uint8_t code_offer_max_sends{12};
     // I-255: at most one script step per service() call. Each produce, consume
     // or local step can be a durable save (the commit is about 38 NVS writes),
     // and the board's main task also answers the phone. Splitting the steps over
@@ -233,6 +273,7 @@ enum class FailReason : std::uint8_t {
     frame_store_full, bad_state,
     declined,       // I-414: this board's person declined the reviewed chat
     peer_declined,  // I-414: the other board's signed abort vote arrived
+    wrong_code,     // I-539: the two boards did not have the same code
 };
 
 enum class PeerDecline : std::uint8_t { none, valid, forged };
@@ -247,6 +288,12 @@ struct has_peer_declined : std::false_type {};
 template <class A>
 struct has_peer_declined<A, decltype(void(std::declval<A&>().peer_declined(static_cast<const std::uint8_t*>(nullptr))))>
     : std::true_type {};
+// I-539: an adapter whose code_proof frame can be read and still not prove the
+// code. Adapters without it never carry one.
+template <class A, class = void>
+struct has_wrong_code : std::false_type {};
+template <class A>
+struct has_wrong_code<A, decltype(void(std::declval<A&>().wrong_code()))> : std::true_type {};
 }  // namespace detail
 
 template <class Adapter>
@@ -257,21 +304,26 @@ public:
     PairingCoordinator(Adapter& adapter, bool initiator, std::uint32_t code,
                        Limits limits = {})
         : adapter_(adapter), initiator_(initiator),
-          own_(limits.recovery_completion ? kRecoveryScript : limits.peer_confirmed_completion ?
+          own_(limits.recovery_completion ? kRecoveryScript : limits.code_proof ?
+                (initiator ? kCodeProofInitiatorScript : kCodeProofResponderScript) : limits.peer_confirmed_completion ?
                 (initiator ? kCompletionInitiatorScript : kCompletionResponderScript) :
                 (initiator ? kInitiatorScript : kResponderScript)),
-          peer_(limits.recovery_completion ? kRecoveryScript : limits.peer_confirmed_completion ?
+          peer_(limits.recovery_completion ? kRecoveryScript : limits.code_proof ?
+                (initiator ? kCodeProofResponderScript : kCodeProofInitiatorScript) : limits.peer_confirmed_completion ?
                 (initiator ? kCompletionResponderScript : kCompletionInitiatorScript) :
                 (initiator ? kResponderScript : kInitiatorScript)),
           script_steps_(limits.recovery_completion ? kRecoveryScriptSteps :
+                        limits.code_proof ? kCodeProofScriptSteps :
                         limits.peer_confirmed_completion ? kCompletionScriptSteps : kLegacyScriptSteps),
-          code_(code), limits_(limits) {}
+          code_(limits.code_proof ? (initiator ? kInitiatorTag : 0) | (code & (kInitiatorTag - 1)) : code),
+          limits_(limits) {}
     PairingCoordinator(const PairingCoordinator&) = delete;
     PairingCoordinator& operator=(const PairingCoordinator&) = delete;
 
     // The owner has already started the session for this request.
     bool begin(std::uint64_t now_ms) {
-        if (begun_ || !code_valid(code_) || limits_.max_sends == 0 || limits_.hello_max_sends == 0 ||
+        if (begun_ || !routing_valid(code_, version()) || limits_.max_sends == 0 || limits_.hello_max_sends == 0 ||
+            (limits_.code_proof && (!limits_.direct_completion || limits_.recovery_completion)) ||
             (limits_.direct_completion && !limits_.peer_confirmed_completion && !limits_.recovery_completion)) {
             return fail(FailReason::bad_state);
         }
@@ -284,7 +336,11 @@ public:
     void on_receive(const std::uint8_t* data, std::size_t size) {
         if (outcome_ == Outcome::failed || !begun_) return;
         Frame f{};
-        if (decode(data, size, code_, f, version()) != DecodeResult::ok) return;
+        if (limits_.code_proof) {
+            if (!routed(data, size, f)) return;
+        } else if (decode(data, size, code_, f, version()) != DecodeResult::ok) {
+            return;
+        }
         heard_ = true;  // stamped with the time at the next service()
         for (std::size_t i = 0; i < consumed_count_; ++i) {
             if (same(consumed_[i], f)) {  // peer repeats: it missed our reply
@@ -378,6 +434,8 @@ public:
     }
 
     Outcome outcome() const { return outcome_; }
+    // A frame of this attempt arrived from the other board.
+    bool heard_peer() const { return heard_ || heard_any_; }
     // I-419: true once a paired board may stop answering the peer's repeats.
     bool linger_done(std::uint64_t now_ms) const {
         if (outcome_ != Outcome::paired) return false;
@@ -440,6 +498,7 @@ private:
 
     // D-106: the candidate hello uses its own limits; every other frame keeps D-087.
     std::uint8_t cap(const Outgoing& o) const {
+        if (limits_.code_proof && o.type == FrameType::offer) return limits_.code_offer_max_sends;
         return o.type == FrameType::candidate ? limits_.hello_max_sends : limits_.max_sends;
     }
     std::uint64_t interval(const Outgoing& o) const {
@@ -447,6 +506,36 @@ private:
             return initiator_ ? limits_.resend_after_ms : limits_.responder_resend_after_ms;
         }
         return initiator_ ? limits_.hello_resend_after_ms : limits_.hello_responder_resend_after_ms;
+    }
+
+    // Version 4: whether a received frame belongs to this attempt. The first
+    // hello of the other role names the peer; later frames carry the tag made
+    // of both hellos.
+    bool routed(const std::uint8_t* data, std::size_t size, Frame& out) {
+        std::uint32_t tag = 0;
+        if (decode_any(data, size, tag, out, version()) != DecodeResult::ok) return false;
+        if (out.type != FrameType::candidate) return have_peer_tag_ && tag == frame_tag();
+        if (((tag & kInitiatorTag) != 0) == initiator_) return false;
+        if (have_peer_tag_ && tag != peer_tag_) return restarted(out, tag);
+        have_peer_tag_ = true;
+        peer_tag_ = tag;
+        return true;
+    }
+    // The peer's person started again before it answered anything: the same
+    // board says hello with a new number. Our frames go to that new attempt.
+    bool restarted(const Frame& hello, std::uint32_t tag) {
+        if (outcome_ != Outcome::running || declining_ || consumed_count_ + inbox_count_ != 1 ||
+            !same(consumed_count_ == 1 ? consumed_[0] : inbox_[0], hello)) return false;
+        peer_tag_ = tag;
+        for (std::size_t k = 0; k < sent_count_; ++k) {
+            if (sent_[k].type != FrameType::candidate) sent_[k].sends = 0;
+        }
+        last_accepted_ = {};
+        offered_ = 0;
+        return true;
+    }
+    std::uint32_t frame_tag() const {
+        return initiator_ ? attempt_tag(code_, peer_tag_) : attempt_tag(peer_tag_, code_);
     }
 
     static bool same(const Stored& s, const Frame& f) {
@@ -562,31 +651,32 @@ private:
 
     // I-414: the person declined: the abort vote goes in place of this board's
     // prepared frame, and repeats of the peer are answered with it until the
-    // linger ends.
-    bool decline(std::uint64_t now_ms) {
+    // linger ends. I-539: so does the notice of a wrong code, in place of this
+    // board's proof.
+    bool tell_and_end(FrameType type, FailReason reason, std::uint64_t linger_ms, std::uint64_t now_ms) {
         if (sent_count_ == kSlots) return fail(FailReason::frame_store_full);
         std::array<std::uint8_t, kMaxPayloadBytes> payload{};
-        if (!adapter_.produce(FrameType::prepared, payload.data())) return fail(FailReason::declined);
+        if (!adapter_.produce(type, payload.data())) return fail(reason);
         auto& o = sent_[sent_count_];
         o = {};
-        o.type = FrameType::prepared;
+        o.type = type;
         o.created_ms = now_ms;
         for (std::size_t k = 0; k < sent_count_; ++k) {
-            if (sent_[k].type == FrameType::prepared) ++o.instance;
+            if (sent_[k].type == type) ++o.instance;
         }
         ++o.instance;
-        if (!encode(FrameType::prepared, code_, payload.data(), payload_bytes(FrameType::prepared), o.bytes, o.size,
-                    version())) {
+        if (!encode(type, code_, payload.data(), payload_bytes(type), o.bytes, o.size, version())) {
             return fail(FailReason::bad_state);
         }
         ++sent_count_;
         declining_ = true;
-        decline_until_ms_ = now_ms + limits_.decline_linger_ms;
+        ending_reason_ = reason;
+        decline_until_ms_ = now_ms + linger_ms;
         return true;
     }
 
     bool advance(std::uint64_t now_ms) {
-        if (declining_) return now_ms >= decline_until_ms_ ? fail(FailReason::declined) : true;
+        if (declining_) return now_ms >= decline_until_ms_ ? fail(ending_reason_) : true;
         while (step_ < script_steps_) {
             const Step& st = own_[step_];
             if (limits_.direct_completion && st.frame == FrameType::prepared && peer_declined_now())
@@ -599,7 +689,8 @@ private:
                 if (!remaining(now_ms, left)) return fail(FailReason::local_failed);
                 if (left < limits_.final_step_reserve_ms) return fail(FailReason::expired);
                 const auto consent = adapter_.local(LocalStep::direct_consent, now_ms);
-                if (consent == LocalResult::declined) return decline(now_ms);
+                if (consent == LocalResult::declined)
+                    return tell_and_end(FrameType::prepared, FailReason::declined, limits_.decline_linger_ms, now_ms);
                 if (consent == LocalResult::pending) return true;
                 if (consent != LocalResult::done) return fail(FailReason::local_failed);
                 direct_consent_passed_ = true;
@@ -656,6 +747,15 @@ private:
                 consumed_[consumed_count_++] = got;
                 mark_received(got.type, got.instance);
                 ++step_;
+                if constexpr (detail::has_wrong_code<Adapter>::value) {
+                    // The initiator learns it first and still owes a frame: it
+                    // tells the other board. The responder just ends.
+                    if (st.frame == FrameType::code_proof && adapter_.wrong_code()) {
+                        if (!initiator_) return fail(FailReason::wrong_code);
+                        return tell_and_end(FrameType::code_proof, FailReason::wrong_code,
+                                            limits_.wrong_code_linger_ms, now_ms);
+                    }
+                }
                 if (limits_.one_step_per_service) return true;
                 continue;
             }
@@ -744,6 +844,8 @@ private:
         }
         offered_budget_ = budget;
         out = o.bytes;
+        // Version 4: the tag as it is now (the peer may have started again).
+        if (limits_.code_proof && o.type != FrameType::candidate) put_routing(frame_tag(), out);
         out_size = o.size;
         offered_ = k + 1;
         return true;
@@ -759,6 +861,7 @@ private:
         return type == FrameType::control || type == FrameType::prepared || type == FrameType::committed;
     }
     std::uint8_t version() const {
+        if (limits_.code_proof) return kCodeProofVersion;
         if (limits_.direct_completion) return kDirectCompletionVersion;
         return limits_.peer_confirmed_completion || limits_.recovery_completion ? kCompletionVersion : kVersion;
     }
@@ -791,7 +894,10 @@ private:
     bool begun_{false};
     bool direct_consent_passed_{};
     std::uint64_t paired_ms_{0};  // I-419
-    bool declining_{};  // I-414
+    bool declining_{};  // I-414, I-539: telling the peer, then ending
+    FailReason ending_reason_{FailReason::none};
+    bool have_peer_tag_{false};  // I-539: the peer's hello was heard
+    std::uint32_t peer_tag_{0};
     std::uint64_t decline_until_ms_{0};
     Outcome outcome_{Outcome::running};
     FailReason reason_{FailReason::none};

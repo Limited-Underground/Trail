@@ -2,6 +2,7 @@
 // Serialized enrollment/rekey/recovery host evaluation owner. No production
 // wire, phone action, GPIO driver or persistent root selection is supplied.
 // Explicit proof-bound public recovery never resumes old traffic.
+#include "opentrail/cpace_ristretto255.hpp"
 #include "opentrail/enrollment_candidate_preparation.hpp"
 #include "opentrail/product_enrollment_activation.hpp"
 #include "opentrail/enrollment_recovery_owner.hpp"
@@ -214,6 +215,8 @@ public:
         if (!exact_role || code == 0 || code != request.pairing_code) return cancel();
 
         if (retained) {
+            // I-539: a chat by code is only made by an attempt that proved the code.
+            if (code_proof_required_) return cancel();
             direct_pairing_ = true;
             return start_pairing_recovery(role, kDirectPairingGroup, &*retained);
         }
@@ -230,9 +233,79 @@ public:
         return start_pairing(role, kDirectPairingGroup);
     }
 
+    // I-539: a chat by code. Before start_direct_pairing(). The session then
+    // confirms, stages and offers nothing for review until the other board has
+    // proven, over this exact handshake and both identity keys, that it knows
+    // the same code (CPace, see cpace_ristretto255.hpp).
+    bool require_code_proof() {
+        if (attempted_ || busy_ || failed_) return false;
+        code_proof_required_ = true;
+        return true;
+    }
+    // Step, result (0, or 1: your proof was wrong), two zero bytes, share, tag.
+    using CodeProofPayload = std::array<std::uint8_t, 100>;
+    bool export_code_proof(CodeProofPayload& out) {
+        CodeProofPayload staged{};
+        const bool ok = operation([&] {
+            cpace::Tag tag{};
+            if (initiator() && code_step_ == 0) {
+                if (!begin_code_proof()) return false;
+                std::memcpy(staged.data() + 4, code_party_->share().data(), 32);
+            } else if (!initiator() && code_step_ == 1) {
+                if (!code_party_ || !code_party_->tag(tag)) return false;
+                std::memcpy(staged.data() + 4, code_party_->share().data(), 32);
+                std::memcpy(staged.data() + 36, tag.data(), tag.size());
+                code_guess_open_ = true;  // the other board can check one code against this tag
+            } else if (initiator() && code_step_ == 2) {
+                if (wrong_code_) staged[1] = 1;
+                else if (!code_proven_ || !code_party_->tag(tag)) return false;
+                else std::memcpy(staged.data() + 36, tag.data(), tag.size());
+            } else {
+                return false;
+            }
+            staged[0] = ++code_step_;
+            return true;
+        });
+        if (ok) out = staged;
+        return ok;
+    }
+    // False: not a usable frame, the session is over. True with wrong_code():
+    // the other board has another code.
+    bool receive_code_proof(const CodeProofPayload& input) {
+        const auto in = input;
+        return operation([&] {
+            cpace::Point share{};
+            cpace::Tag tag{};
+            std::memcpy(share.data(), in.data() + 4, share.size());
+            std::memcpy(tag.data(), in.data() + 36, tag.size());
+            const bool no_share = sodium_is_zero(share.data(), share.size()) != 0;
+            const bool no_tag = sodium_is_zero(tag.data(), tag.size()) != 0;
+            if (in[0] != code_step_ + 1 || in[2] != 0 || in[3] != 0 || in[1] > (in[0] == 3 ? 1 : 0)) return false;
+            if (!initiator() && code_step_ == 0) {
+                if (!no_tag || !begin_code_proof() || !code_party_->receive(share)) return false;
+            } else if (initiator() && code_step_ == 1) {
+                if (!code_party_ || !code_party_->receive(share)) return false;
+                settle_code(code_party_->verify(tag));
+            } else if (!initiator() && code_step_ == 2) {
+                if (!no_share || (in[1] == 1) != no_tag) return false;
+                settle_code(in[1] == 0 && code_party_->verify(tag));
+            } else {
+                return false;
+            }
+            ++code_step_;
+            return true;
+        });
+    }
+    bool wrong_code() const { return wrong_code_; }
+    bool code_proven() const { return code_proven_; }
+    // The other board could test one code in this attempt and did not prove that
+    // it knows the right one. Stays readable after the session ended.
+    bool code_guess_spent() const { return code_guess_open_ && !code_proven_; }
+
     // Only the coordinator reaches this after the authenticated controls.
     bool prepare_direct_review() {
-        if (!direct_pairing_ || pairing_recovery_ || !completion_ || !endpoint_ || failed_ || busy_)
+        if (!direct_pairing_ || pairing_recovery_ || !completion_ || !endpoint_ || failed_ || busy_ ||
+            !code_settled())
             return false;
         if (direct_review_ready_) return true;
         direct_review_ready_ = operation([&] {
@@ -391,7 +464,7 @@ public:
         return operation([&] {
             if (completion_) return completion_->snapshot().phase == PairingCompletionPhase::confirmed;
             PairingCompletionRecord record{};
-            if (!trusted_ || !endpoint_->stage_pairing(record)) return false;
+            if (!code_settled() || !trusted_ || !endpoint_->stage_pairing(record)) return false;
             if (!pairing_transaction(trusted_->binding(), record.transcript, record.transaction)) return false;
             std::array<std::uint8_t, 32> decision{};
             authority_detail::put(decision.data(), request_.delivery_token, 8);
@@ -1472,11 +1545,51 @@ private:
         // turn references comparison. Close first, then break that lifetime cycle.
         trusted_.reset();preparation_.reset();compared_.reset();comparison_.reset();
         endpoint_.reset();reviewed_.reset();possession_.reset();handoff_.reset();
-        recovery_.reset();recovery_boot_.reset();
+        recovery_.reset();recovery_boot_.reset();code_party_.reset();
         const bool released=!context_bound_ || device_.release_context(review_context_);
         identity_.retire();busy_=false;cleanup_ok_=closed && released;return cleanup_ok_;
     }
     bool initiator() const {return role_==InvitationRole::initiator;}
+    // I-539: nothing to prove, or proven.
+    bool code_settled() const { return !code_proof_required_ || (code_proven_ && !wrong_code_); }
+    void settle_code(bool proven) {
+        code_guess_open_ = true;
+        code_proven_ = proven;
+        wrong_code_ = !proven;
+    }
+    // The finished handshake's transcript is the CPace session id; both
+    // identity keys, initiator first, are its channel identifier.
+    bool begin_code_proof() {
+        if (!code_proof_required_ || !direct_pairing_ || pairing_recovery_ || !trusted_ || !endpoint_ || code_party_)
+            return false;
+        const auto* offer = endpoint_->offer();
+        if (!offer || !invitation_detail::nonzero(offer->transcript())) return false;
+        std::array<std::uint8_t, 6> digits{};
+        auto rest = request_.pairing_code;
+        for (std::size_t i = digits.size(); i-- > 0; rest /= 10) digits[i] = static_cast<std::uint8_t>('0' + rest % 10);
+        if (rest != 0) return false;
+        constexpr char label[] = "MeshTrail chat by code v1";
+        constexpr std::size_t label_bytes = sizeof label - 1;
+        std::array<std::uint8_t, 1 + label_bytes + 2 * 33> channel{};
+        const auto keys = pins();
+        channel[0] = static_cast<std::uint8_t>(label_bytes);
+        std::memcpy(channel.data() + 1, label, label_bytes);
+        auto* at = channel.data() + 1 + label_bytes;
+        for (const auto* key : {&keys.initiator, &keys.responder}) {
+            *at++ = static_cast<std::uint8_t>(key->size());
+            std::memcpy(at, key->data(), key->size());
+            at += key->size();
+        }
+        cpace::WideRandom random{};
+        if (random_.state() != security::EntropyState::ready) return false;
+        const auto filled = random_.fill(random.data(), random.size());
+        code_party_.emplace();
+        const bool ok = filled.ok() && filled.bytes_written == random.size() &&
+            code_party_->begin(initiator(), cpace::view(digits), cpace::view(channel), offer->transcript(), random);
+        sodium_memzero(random.data(), random.size());
+        sodium_memzero(digits.data(), digits.size());
+        return ok;
+    }
     RetainedEnrollmentIdentities pins() const {return initiator()?RetainedEnrollmentIdentities{local_key_,peer_key_}:RetainedEnrollmentIdentities{peer_key_,local_key_};}
     persistence::PersistentStorage& storage(EvaluationNamespace space) {return *bank_->get(space);}
     IndependentInvitationFields expected_fields() const {
@@ -1523,6 +1636,9 @@ private:
     bool pairing_recovery_{}, recovery_peer_nonce_set_{}, recovery_proved_{}, pairing_finished_{};
     bool direct_pairing_{}, direct_review_ready_{}, direct_vote_authorized_{};
     bool direct_declined_{}, direct_peer_declined_{};  // I-414
+    std::optional<cpace::Party> code_party_;  // I-539
+    std::uint8_t code_step_{};
+    bool code_proof_required_{}, code_guess_open_{}, code_proven_{}, wrong_code_{};
     std::uint64_t pairing_outer_deadline_{};
     companion::DeviceFactoryResetMarkerPort* containment_marker_{};std::uint64_t containment_receipt_{};
     bool containing_{},containment_reentered_{},containment_observing_{};

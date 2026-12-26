@@ -198,6 +198,12 @@ public:
                 copy(response, out);
                 return true;
             }
+            case FrameType::code_proof: {
+                EnrollmentCandidateSession::CodeProofPayload proof{};
+                if (!session_.export_code_proof(proof)) return false;
+                copy(proof, out);
+                return true;
+            }
             case FrameType::status:
                 return false;  // not used during pairing
         }
@@ -213,6 +219,9 @@ public:
         if (receipt[1] != static_cast<std::uint8_t>(PairingCompletionKind::aborted)) return PeerDecline::none;
         return session_.receive_peer_decline(receipt) ? PeerDecline::valid : PeerDecline::forged;
     }
+
+    // I-539: the last code_proof frame showed the other board has another code.
+    bool wrong_code() const { return session_.wrong_code(); }
 
     bool consume(FrameType t, const std::uint8_t* in) {
         using namespace pairing_codec;
@@ -273,6 +282,11 @@ public:
                 std::array<std::uint8_t,164> response{};
                 copy(in, response);
                 return session_.receive_pairing_recovery_response(response);
+            }
+            case FrameType::code_proof: {
+                EnrollmentCandidateSession::CodeProofPayload proof{};
+                copy(in, proof);
+                return session_.receive_code_proof(proof);
             }
             case FrameType::status:
                 return false;

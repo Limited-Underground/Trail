@@ -134,6 +134,29 @@ void test_completion_wire_requires_explicit_version() {
     EXPECT(encode(FrameType::candidate, 42, candidate.data(), candidate.size(), bytes, size));
     EXPECT(decode(bytes.data(), size, 42, frame, kCompletionVersion) == DecodeResult::bad_version);
 }
+// I-539: version 4 carries the code proof and routing tags, never the code.
+void test_code_proof_version() {
+    const auto proof = payload_for(FrameType::code_proof);
+    EXPECT(proof.size() == 100);
+    FrameBuffer bytes{};
+    std::size_t size = 0;
+    for (const auto version : {kVersion, kCompletionVersion, kDirectCompletionVersion})
+        EXPECT(!encode(FrameType::code_proof, 42, proof.data(), proof.size(), bytes, size, version));
+    EXPECT(encode(FrameType::code_proof, kTagMask, proof.data(), proof.size(), bytes, size, kCodeProofVersion));
+    Frame frame{};
+    std::uint32_t tag = 0;
+    EXPECT(decode_any(bytes.data(), size, tag, frame, kCodeProofVersion) == DecodeResult::ok && tag == kTagMask);
+    EXPECT(decode(bytes.data(), size, kTagMask, frame, kCodeProofVersion) == DecodeResult::ok);
+    EXPECT(decode(bytes.data(), size, 42, frame, kCodeProofVersion) == DecodeResult::other_attempt);
+    EXPECT(decode(bytes.data(), size, 42, frame, kDirectCompletionVersion) == DecodeResult::bad_version);
+    bytes[2] = 0x3f;  // version 3 has no such type
+    EXPECT(decode(bytes.data(), size, 42, frame, kDirectCompletionVersion) == DecodeResult::bad_type);
+    EXPECT(!encode(FrameType::code_proof, kTagMask + 1, proof.data(), proof.size(), bytes, size, kCodeProofVersion));
+    // Both boards get the same tag, and swapping two hellos gives another.
+    EXPECT(attempt_tag(kInitiatorTag | 5, 9) == attempt_tag(kInitiatorTag | 5, 9));
+    EXPECT(attempt_tag(kInitiatorTag | 5, 9) != attempt_tag(kInitiatorTag | 9, 5));
+    EXPECT(attempt_tag(kTagMask, kTagMask) <= kTagMask);
+}
 }  // namespace
 
 int main() {
@@ -142,10 +165,11 @@ int main() {
     test_encode_refusals();
     test_decode_refusals();
     test_completion_wire_requires_explicit_version();
+    test_code_proof_version();
     if (failures != 0) {
         std::cerr << failures << " pairing frame check(s) failed\n";
         return EXIT_FAILURE;
     }
-    std::cout << "PASS: 5 pairing frame scenario groups\n";
+    std::cout << "PASS: 6 pairing frame scenario groups\n";
     return EXIT_SUCCESS;
 }
