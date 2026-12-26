@@ -531,9 +531,12 @@ void GroupMemberMessenger::delivered(std::size_t pair, protocol::v1::View plain)
         if (frame.event == loc::Event::stop) {
             held.pin = false;
             held.pin_position = {};
+            held.pin_stopped = true;
+            held.pin_at = now_ms_;
             return;
         }
         held.pin = true;
+        held.pin_stopped = false;
         held.pin_roster = frame.scope.roster_version;
         held.pin_position = frame.position;
         held.pin_age_ms = frame.fix_age_ms;
@@ -1677,6 +1680,7 @@ bool GroupMemberMessenger::pin_at(std::uint64_t group, std::size_t index, std::u
         out.member = state.peer;
         out.position = state.pin_position;
         out.age_ms = state.pin_age_ms + static_cast<std::uint32_t>(now_ms - state.pin_at);
+        out.heard_at = state.pin_at;
         out.stale = out.age_ms >= kStalePinMs;
         return true;
     }
@@ -1693,7 +1697,19 @@ bool GroupMemberMessenger::any_pin_at(std::size_t index, std::uint64_t now_ms, P
         out.member = state.peer;
         out.position = state.pin_position;
         out.age_ms = state.pin_age_ms + static_cast<std::uint32_t>(now_ms - state.pin_at);
+        out.heard_at = state.pin_at;
         out.stale = out.age_ms >= kStalePinMs;
+        return true;
+    }
+    return false;
+}
+
+bool GroupMemberMessenger::any_stop_at(std::size_t index, std::uint64_t now_ms, Stop& out) {
+    refresh(now_ms);
+    for (const auto& state : pairs_) {
+        if (!state.used || !state.pin_stopped) continue;
+        if (index-- != 0) continue;
+        out = {state.group, state.peer, state.pin_at};
         return true;
     }
     return false;

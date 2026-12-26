@@ -173,7 +173,7 @@ class Relay:
     """Passes the board's hello, positions and texts to a real server, and the server's answers back. The server
     sees a dev-0 gateway: commands and events stay between the board and this program."""
 
-    KINDS = ('position', 'group_text', 'ping')
+    KINDS = ('position', 'position_gone', 'group_text', 'ping')
 
     def __init__(self, host: str, port: int, answer: Callable[[dict], None], say: Callable[[str], None],
                  retry_s: float = RELAY_RETRY_S):
@@ -307,7 +307,10 @@ class Desk:
             return
         elif kind == 'position':
             if self._first(id_):
-                self.say(f"position: {message.get('name')} at {message.get('lat')}, {message.get('lon')}")
+                self.say(f"position: {message.get('name')} at {message.get('lat')}, {message.get('lon')}{self._in_group(message)}")
+        elif kind == 'position_gone':
+            if self._first(id_):
+                self.say(f"stopped sharing: {str(message.get('member'))[:8]}{self._in_group(message)}")
         elif kind == 'group_text':
             if self._first(id_):
                 self.say(f"text from {message.get('name')} in {self.group_name(message.get('group'))}: "
@@ -318,8 +321,14 @@ class Desk:
         if self.relay:
             if kind in Relay.KINDS:
                 self.relay.send(message)
-        elif kind in ('position', 'group_text'):
+        elif kind in ('position', 'position_gone', 'group_text'):
             link.send_json({'type': 'ack', 'id': id_})
+
+    def _in_group(self, message: dict) -> str:
+        """The group and age of a position or stop; nothing from an image that does not send them."""
+        if 'group' not in message:
+            return ''
+        return f" in {self.group_name(message['group'])}, heard {message.get('heardAgo')} s ago"
 
     def _first(self, id_: Any) -> bool:
         if id_ in self._seen:
