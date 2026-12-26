@@ -610,6 +610,16 @@ private:
     std::array<std::optional<std::uint64_t>, DirectConversationOwner::kConversations> idle_since_{};
     std::uint64_t next_settle_ms_{0};
     std::array<Receipt, kReceipts> receipts_{};
+    // I-538: the last texts the phone said it collected, so a copy that comes
+    // again (the receipt was lost) does not open an ended chat. RAM only.
+    struct Collected {
+        std::uint64_t scope{};
+        std::uint32_t id{};
+    };
+    std::array<Collected, 16> collected_{};
+    std::size_t next_collected_{0};
+    DirectResult hold_receipt(std::size_t slot, const DirectBinding& binding, std::uint32_t sender_id);
+    [[nodiscard]] bool was_collected(std::uint64_t scope, std::uint32_t id) const;
     ReceiptCounters receipt_counters_{};
     std::uint32_t receipt_sequence_{0};
     // The sender id of the receipt the text session carries now, 0 for none.

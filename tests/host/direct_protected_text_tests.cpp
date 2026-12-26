@@ -3230,6 +3230,30 @@ void radio_ended_chat_keeps_sharing() {
         t->air.run(3000);
         CHECK(t->end_x() == DirectResult::ok && !t->x_reads());
 
+        f5_test::active_case = "I-538: a text collected before End that comes again opens nothing";
+        t->c.owner_x.text_arrived(t->slot_x);
+        const auto id = t->next_id++;
+        const Packet again{'o', 'k'};
+        const auto send_again = [&] {
+            CHECK(t->c.radio_y.send(t->slot_y, t->gen_y(), id, again.data(), again.size()) == DirectResult::ok);
+            t->air.run(1500);
+        };
+        send_again();
+        CHECK(t->x_reads());
+        const auto receipts = t->c.radio_x.receipt_counters().sent;
+        CHECK(t->c.radio_x.collected(t->slot_x, t->gen_x(), id) == DirectResult::ok);
+        t->air.lose_a_data = 100;  // no receipt arrives
+        t->air.run(3000);
+        CHECK(t->end_x() == DirectResult::ok);
+        t->air.lose_a_data = 0;
+        send_again();
+        CHECK(t->c.owner_x.ended(t->slot_x) && !t->x_reads());
+        t->air.run(60000);
+        CHECK(t->c.owner_x.ended(t->slot_x) && t->c.radio_x.receipt_counters().sent > receipts);
+        DirectConfigurationDelivery phase{};
+        CHECK(t->c.radio_y.delivery(t->slot_y, t->gen_y(), id, phase) == DirectResult::ok &&
+              phase == DirectConfigurationDelivery::collected);
+
         f5_test::active_case = "I-538: my Stop: one stopped, then the link goes";
         t->where_x.sharing = false;
         t->air.run(2000);

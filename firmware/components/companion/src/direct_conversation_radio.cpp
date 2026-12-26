@@ -600,6 +600,11 @@ void DirectConversationRadio::take_inbound(std::uint64_t now) {
     const auto sender = text->identity.message_id;
     for (const auto& in : inbox_)
         if (in.used && in.slot == live_->slot && in.binding == live_->binding && in.sender == sender) return;
+    // I-538: nothing new for an ended chat: only the receipt goes again.
+    if (owner_->ended(live_->slot) && was_collected(direct_location_scope_id(live_->binding.scope), sender)) {
+        (void)hold_receipt(live_->slot, live_->binding, sender);
+        return;
+    }
     if (++serial_ == 0) serial_ = 1;
     *free = {};
     free->used = true;
@@ -1439,6 +1444,21 @@ DirectResult DirectConversationRadio::collected(std::size_t slot, std::uint64_t 
     DirectBinding binding{};
     if (!current(slot, generation, binding)) return DirectResult::stale;
     if (!direct_text_id(sender_id)) return DirectResult::refused;
+    const auto scope = direct_location_scope_id(binding.scope);
+    if (!was_collected(scope, sender_id)) {
+        collected_[next_collected_] = {scope, sender_id};
+        next_collected_ = (next_collected_ + 1) % collected_.size();
+    }
+    return hold_receipt(slot, binding, sender_id);
+}
+
+bool DirectConversationRadio::was_collected(std::uint64_t scope, std::uint32_t id) const {
+    return std::any_of(collected_.begin(), collected_.end(),
+                       [&](const Collected& c) { return c.id == id && c.scope == scope; });
+}
+
+DirectResult DirectConversationRadio::hold_receipt(std::size_t slot, const DirectBinding& binding,
+                                                   std::uint32_t sender_id) {
     Receipt* free = nullptr;
     for (auto& receipt : receipts_) {
         // Holding the same id again is ok and takes no second place.

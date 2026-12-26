@@ -98,7 +98,7 @@ D-294: a chat on one phone is never removed or changed by the other side. D-295 
 
 End chat ends the conversation, not location sharing (D-416). If neither person shares, End chat deletes the chat's keys at once, as before. If either person shares, **the board keeps the chat's encrypted link after End chat, for location only**. So "End chat forgets the keys" is no longer true in that case.
 
-What the link still does: positions, "stopped" and Request location, both ways, with the same keys, renewals and checks as before End chat. It carries none of my texts until the chat is open again. My texts still waiting on the board are dropped at End chat. A text my phone had not collected yet comes again from the other phone, and opens the chat again.
+What the link still does: positions, "stopped" and Request location, both ways, with the same keys, renewals and checks as before End chat. It carries none of my texts until the chat is open again. My texts still waiting on the board are dropped at End chat. A text my phone had not collected yet comes again from the other phone, and opens the chat again. A text my phone already has, sent again because its receipt was lost, opens nothing: the board only sends the receipt again. The board remembers the last 16 collected texts for this, until it restarts.
 
 When the keys are deleted:
 

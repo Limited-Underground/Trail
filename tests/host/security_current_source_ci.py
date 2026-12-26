@@ -214,7 +214,8 @@ def run(output, cached_component=None, part="all"):
             base = [ROOT / "firmware/components" / part for part in
                     ("security_evaluation/include", "security/include", "security/test_support",
                      "persistence/include", "persistence/test_support")]
-            def suite(name, sources, extra_includes, wraps, marker, cases=None, defines=()):
+            def suite(name, sources, extra_includes, wraps, marker, cases=None, defines=(), arguments=()):
+                # `cases`: one run each; `arguments`: given to every run.
                 directory = output / name
                 directory.mkdir()
                 objects = list(crypto_objects)
@@ -227,7 +228,7 @@ def run(output, cached_component=None, part="all"):
                               *objects, "-o", exe], env=env, check=True)
                 outputs = []
                 for case in cases or [None]:
-                    completed = commands.run([exe, *([case] if case else [])], env=env, check=True, timeout=60)
+                    completed = commands.run([exe, *arguments, *([case] if case else [])], env=env, check=True, timeout=60)
                     need(completed.stdout.startswith("PASS ") and marker in completed.stdout,
                          "missing_suite_pass: " + name)
                     outputs.append(completed.stdout.strip())
@@ -405,8 +406,8 @@ def run(output, cached_component=None, part="all"):
                   [f5_components / "companion/src/companion_direct_configuration.cpp",
                    ROOT / "tests/host/companion_direct_configuration_tests.cpp"],
                   [f5_components / "companion/include", *base], (), " direct configuration vectors",
-                  [str(ROOT / "tests/fixtures/companion_direct_configuration_v1.tsv"),
-                   str(ROOT / "tests/fixtures/companion_direct_ended_chat_v1.tsv")])
+                  arguments=[str(ROOT / "tests/fixtures/companion_direct_configuration_v1.tsv"),
+                             str(ROOT / "tests/fixtures/companion_direct_ended_chat_v1.tsv")])
             # Group member message records (OTGC 10 to 12): the vectors the Console simulator also reads.
             suite("companion_group_messages_vectors_tests",
                   [f5_components / "companion/src/companion_configuration_codec.cpp",
