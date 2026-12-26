@@ -80,7 +80,7 @@ class BleGroupInviteJoinSessionTest {
         val sentBefore = h.sent.size
         val current = h.oneGroup()
         assertFalse(h.session.submit(V1BoardGroupAction.Invite(current, "")))
-        assertEquals(sentBefore + 8, h.sent.size)  // refresh and roster reads only
+        assertEquals(sentBefore + 5, h.sent.size)  // refresh and roster reads only
     }
 
     @Test
@@ -332,6 +332,7 @@ class BleGroupInviteJoinSessionTest {
         private var nextExchange = 1u
         val sent = mutableListOf<Sent>()
         val last get() = sent.last()
+        private var rosterKnown = false
         val session = BleGroupRosterSession(
             isCurrent = { true },
             allocate = { nextExchange++ },
@@ -367,10 +368,12 @@ class BleGroupInviteJoinSessionTest {
 
         fun roster(slot: Int) {
             val bytes = wire.rosterBytes()
-            for (offset in bytes.indices step 42) {
+            // I-550: read whole once; then its first page is enough.
+            for (offset in if (rosterKnown) listOf(0) else bytes.indices.step(42).toList()) {
                 expect(wire.readRequest(slot, offset))
                 deliver(wire.rosterResult(slot, offset, bytes = bytes))
             }
+            rosterKnown = true
         }
     }
 

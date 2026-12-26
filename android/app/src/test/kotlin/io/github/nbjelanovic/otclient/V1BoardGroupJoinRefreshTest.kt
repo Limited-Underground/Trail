@@ -36,7 +36,7 @@ class V1BoardGroupJoinRefreshTest {
     private val script = ArrayDeque<Pair<Boolean, Boolean>>()
 
     private fun onAction(action: V1BoardGroupAction): Boolean {
-        if (action != V1BoardGroupAction.Refresh) return true
+        if (action != V1BoardGroupAction.Reread) return true
         if (!joined) return true
         refreshesAfterJoin++
         val (accepted, listed) = script.removeFirstOrNull() ?: (true to true)

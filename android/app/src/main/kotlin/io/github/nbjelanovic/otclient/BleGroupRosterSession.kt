@@ -64,6 +64,16 @@ internal class BleGroupRosterSession(
     // I-454: the operation last asked of the device, and whether this transaction already read the groups again once.
     private var lastOperation: CompanionGroupOperation? = null
     private var readAgainUsed = false
+    /**
+     * I-550 (2026-12-26 bench): each read of all groups took 14 to 20 s, page by page, also for groups that had not
+     * changed. The scope names the roster by its digest, so a roster read whole and checked on this connection is
+     * known again by its first page.
+     */
+    private val rosters = HashMap<CompanionGroupScope, ByteArray>()
+    /** I-550, I-551: the groups are to be read again once the lane is free ([reread]). */
+    private var rereadWanted = false
+    /** I-551: the live groups still to be checked. */
+    private val checkQueue = ArrayDeque<Group>()
     // F8 Invite readback and Join upload, one at a time.
     private class InviteBytes(val id: ByteArray?, val bytes: ByteArray, var used: Int = 0)
     private var inviteRead: InviteBytes? = null
@@ -130,16 +140,21 @@ internal class BleGroupRosterSession(
     fun submit(action: V1BoardGroupAction, laneFree: Boolean = true): Boolean {
         if (!isCurrent()) return false
         val readOnly = action == V1BoardGroupAction.JoinProgress || action == V1BoardGroupAction.PairStates ||
-            action is V1BoardGroupAction.EndProgress
+            action is V1BoardGroupAction.EndProgress || action == V1BoardGroupAction.Check
         if (readOnly) {
             if (busy || waiting != null || !laneFree) return false
             return when (action) {
                 V1BoardGroupAction.JoinProgress -> askJoinProgress()
                 is V1BoardGroupAction.EndProgress -> askEndProgress(action.groupId)
+                V1BoardGroupAction.Check -> check()
                 else -> askPairStates()
             }
         }
         if (waiting != null) return false
+        // Before a first good read there is nothing to keep: the groups are read as for Refresh.
+        if (action == V1BoardGroupAction.Reread && state.available) return askReread(laneFree)
+        // A held read of the app's own gives way; the action reads the groups itself.
+        if (held != null && intent == V1BoardGroupAction.Reread) dropReread()
         if (busy || !laneFree) {
             // A change of the person's own is out: its answer changes the groups, so nothing waits behind it.
             if (busy && !backgroundRead()) return false
@@ -155,6 +170,7 @@ internal class BleGroupRosterSession(
             joinReview = review
         }
         held = null
+        rereadWanted = false
         intent = action
         expectedScope = target?.scope
         confirmed = emptyList()
@@ -199,7 +215,79 @@ internal class BleGroupRosterSession(
     }
 
     private fun backgroundRead() = intent == V1BoardGroupAction.JoinProgress || intent == V1BoardGroupAction.PairStates ||
-        intent is V1BoardGroupAction.EndProgress
+        intent is V1BoardGroupAction.EndProgress || intent == V1BoardGroupAction.Check ||
+        intent == V1BoardGroupAction.Reread && state.available
+
+    /** As after Refresh, the last answer's notice, invitation and new group go; the groups stay. */
+    private fun askReread(laneFree: Boolean): Boolean {
+        if (busy && !backgroundRead()) return false
+        state = state.copy(notice = null, invite = null, createdGroup = null)
+        joinNotice = null
+        rereadWanted = true
+        if (laneFree) reread()
+        changed()
+        return true
+    }
+
+    /** I-550: the groups wait to be read again. */
+    val rereadDue get() = rereadWanted && !busy && waiting == null && isCurrent()
+
+    fun reread(): Boolean {
+        if (!rereadDue) return false
+        rereadWanted = false
+        intent = V1BoardGroupAction.Reread
+        readSlot()
+        return pending != null
+    }
+
+    private fun dropReread() {
+        held = null
+        clearTransaction()
+    }
+
+    /**
+     * I-551 (2026-12-26 bench): the device had learned that the group ended, and the page showed it as live until
+     * Refresh. The first page of each live group tells whether it is still the one shown: one short question each.
+     */
+    fun check(): Boolean {
+        if (busy || waiting != null || rereadWanted || !state.available || !isCurrent()) return false
+        checkQueue.clear()
+        confirmed.filterTo(checkQueue) { it.summary.active }
+        return askCheck()
+    }
+
+    private fun askCheck(): Boolean {
+        intent = null
+        // A tapped action reads the groups itself.
+        if (waiting != null) checkQueue.clear()
+        val next = checkQueue.firstOrNull() ?: return false
+        val payload = CompanionGroupConfigurationCodec.readRoster(next.summary.slot) ?: return false
+        val exchange = allocate() ?: return false
+        val request = Pending(exchange, CompanionGroupOperation.READ_ROSTER)
+        intent = V1BoardGroupAction.Check
+        pending = request
+        val written = try { send(exchange, payload) } catch (_: Exception) { false }
+        if (!written && pending === request) {
+            pending = null
+            intent = null
+        }
+        return written
+    }
+
+    private fun checked(result: CompanionGroupResult?) {
+        intent = null
+        val shown = checkQueue.removeFirstOrNull() ?: return
+        val answered = result?.operation == CompanionGroupOperation.READ_ROSTER &&
+            (result.status == CompanionGroupStatus.OK || result.status == CompanionGroupStatus.MISSING)
+        // No clear answer (the device is busy with its storage): the next check asks again.
+        if (!answered) return checkQueue.clear()
+        if (result?.scope != shown.scope || result.chunk?.state != CompanionGroupRosterState.ACTIVE) {
+            checkQueue.clear()
+            rereadWanted = true
+            return
+        }
+        orHold { if (!busy) askCheck() }
+    }
 
     private data class Prepared(
         val operation: CompanionGroupOperation,
@@ -231,8 +319,9 @@ internal class BleGroupRosterSession(
             CompanionGroupConfigurationCodec.decodeInvite(join.invite) ?: return null
         }
         val (operation, payload) = when (action) {
-            V1BoardGroupAction.JoinProgress, V1BoardGroupAction.PairStates, is V1BoardGroupAction.EndProgress -> return null
-            V1BoardGroupAction.Refresh ->
+            V1BoardGroupAction.JoinProgress, V1BoardGroupAction.PairStates, is V1BoardGroupAction.EndProgress,
+            V1BoardGroupAction.Check -> return null
+            V1BoardGroupAction.Refresh, V1BoardGroupAction.Reread ->
                 CompanionGroupOperation.DISCOVER to CompanionGroupConfigurationCodec.discover()
             is V1BoardGroupAction.Create -> {
                 if (!state.canCreate) return null
@@ -265,6 +354,10 @@ internal class BleGroupRosterSession(
         if (request.exchange != exchange || !isCurrent()) return false
         pending = null
         val result = CompanionGroupConfigurationCodec.decodeResult(payload)
+        if (intent == V1BoardGroupAction.Check) {
+            checked(result)
+            return true
+        }
         if (request.operation == CompanionGroupOperation.JOIN_PROGRESS) {
             joinProgressRead(result)
             return true
@@ -313,6 +406,12 @@ internal class BleGroupRosterSession(
 
     fun lost(exchange: UInt) {
         if (pending?.exchange != exchange || !isCurrent()) return
+        if (intent == V1BoardGroupAction.Check) {
+            pending = null
+            intent = null
+            checkQueue.clear()
+            return
+        }
         if (pending?.operation == CompanionGroupOperation.GROUP_PAIRS ||
             pending?.operation == CompanionGroupOperation.GROUP_ADMIN) {
             // A lost pair-state or administrator read changes nothing; the next refresh asks again.
@@ -486,6 +585,9 @@ internal class BleGroupRosterSession(
 
     fun close() {
         held = null
+        rereadWanted = false
+        checkQueue.clear()
+        rosters.clear()
         pairsQueue.clear()
         administratorQueue.clear()
         waiting = null
@@ -575,6 +677,12 @@ internal class BleGroupRosterSession(
         }
         chunk.bytes.copyInto(assembled.bytes, assembled.used)
         assembled.used += chunk.bytes.size
+        rosters[scope]?.takeIf { known ->
+            chunk.offset == 0 && known.size == assembled.bytes.size && chunk.bytes.indices.all { chunk.bytes[it] == known[it] }
+        }?.let { known ->
+            known.copyInto(assembled.bytes)
+            assembled.used = known.size
+        }
         if (assembled.used < assembled.bytes.size) {
             readSlot()
             return
@@ -586,6 +694,7 @@ internal class BleGroupRosterSession(
             fail()
             return
         }
+        rosters[scope] = assembled.bytes
         val summary = V1BoardGroupSummary(
             slot = slot,
             groupId = scope.groupId,
@@ -607,13 +716,37 @@ internal class BleGroupRosterSession(
         slot++
         readback = null
         when {
+            // The tapped action goes now, and reads the groups after it.
+            intent == V1BoardGroupAction.Reread && waiting != null -> dropReread()
             slot >= CompanionGroupConfigurationCodec.SLOT_COUNT -> finish()
-            intent == V1BoardGroupAction.Refresh -> orHold { readSlot() }
+            intent == V1BoardGroupAction.Refresh || intent == V1BoardGroupAction.Reread -> orHold { readSlot() }
             else -> readSlot()
         }
     }
 
+    /** The app's own read is done: only the groups change. A group still as shown stays the same one. */
+    private fun reread(groups: List<Group>) {
+        confirmed = groups.map { group ->
+            val shown = confirmed.firstOrNull { it.summary.slot == group.summary.slot && it.scope == group.scope }
+            val pairs = shown?.summary?.members.orEmpty().associate { it.senderTag to it.pairState }
+            val summary = group.summary.copy(members = group.summary.members.map { it.copy(pairState = pairs[it.senderTag]) })
+            if (shown?.summary == summary) shown else Group(group.scope, summary)
+        }
+        rosters.keys.retainAll(confirmed.map { it.scope }.toSet())
+        confirmed.forEach { onMembers(it.summary.groupId, it.summary.members) }
+        clearTransaction()
+        val administers = state.administers.filterKeys { id -> confirmed.any { it.summary.groupId == id } }
+        state = state.copy(canCreate = confirmed.size < CompanionGroupConfigurationCodec.SLOT_COUNT,
+            groups = confirmed.map { it.summary }, leaving = stillLeaving(), administers = administers,
+            invite = state.invite?.takeIf { invite -> confirmed.any { it.summary.groupId == invite.groupId && it.summary.active } })
+        administratorQueue.clear()
+        confirmed.map { it.summary.groupId }.filterTo(administratorQueue) { it !in administers && asksAdministrator(it) }
+        changed()
+        startPairs()
+    }
+
     private fun finish() {
+        if (intent == V1BoardGroupAction.Reread) return reread(discovered.toList())
         val expected = expectedScope
         val match = discovered.firstOrNull { it.scope == expected }?.summary
         val message = when (val action = intent) {
@@ -653,6 +786,7 @@ internal class BleGroupRosterSession(
             else -> null
         }
         confirmed = discovered.toList()
+        rosters.keys.retainAll(confirmed.map { it.scope }.toSet())
         confirmed.forEach { onMembers(it.summary.groupId, it.summary.members) }
         if (intent is V1BoardGroupAction.Join) joinNotice = message
         val invite = issued.takeIf { intent is V1BoardGroupAction.Invite }
@@ -695,6 +829,8 @@ internal class BleGroupRosterSession(
             readSlot()
             return
         }
+        // The groups shown stay as they were; the next check or read asks again.
+        if (intent == V1BoardGroupAction.Reread) return dropReread()
         val notice = when {
             intent is V1BoardGroupAction.Invite && status == CompanionGroupStatus.REFUSED ->
                 "Your device can't invite to this group now. Only the administrator's device invites, " +

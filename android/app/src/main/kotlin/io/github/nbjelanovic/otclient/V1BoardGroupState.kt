@@ -87,6 +87,13 @@ class V1BoardGroupInvite(val groupId: ULong, val label: String, val code: String
 
 sealed interface V1BoardGroupAction {
     data object Refresh : V1BoardGroupAction
+    /**
+     * I-550: reads the groups again without anyone asking (the tab opened, a join finished). The groups shown stay,
+     * and can be used, until the read is done; it waits for the lane, and a tapped action goes first.
+     */
+    data object Reread : V1BoardGroupAction
+    /** I-551: asks whether the live groups are still as shown; only a change reads them again. */
+    data object Check : V1BoardGroupAction
     /** Reads where the device's QR join is. Changes nothing on the device. */
     data object JoinProgress : V1BoardGroupAction
     /** I-158: reads how far an ended group's end went (the administrator's device). Changes nothing on the device. */

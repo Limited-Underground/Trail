@@ -90,6 +90,8 @@ internal const val GROUP_CHAT_POLL_MILLIS = 5_000L
 internal const val LOCATION_TICK_MILLIS = 5_000L
 /** I-212: members' positions are read every second group chat poll (10 s; they change once a minute). */
 internal const val GROUP_LOCATION_POLL_TICKS = 2
+/** I-551: the live groups are checked for a change every other group tick. */
+internal const val GROUP_CHECK_TICKS = 2
 private const val F7_TEXT_DELIVERY_TIMEOUT_MILLIS = 30_000L
 private const val CARRIER_DOMAIN_OFFSET = 22
 private val QUICK_STATUS_CARRIER_DOMAIN = byteArrayOf('Q'.code.toByte(), 'S'.code.toByte())
@@ -615,6 +617,7 @@ class BleCompanionRuntime(
     // I-212: read the members' positions every few group chat polls.
     private var groupLocationDue = false
     private var groupChatTicks = 0
+    private var groupCheckDue = false
     // Task 6: off until the service turns it on; asks the board about chats outside a group.
     private var directChatEnabled = false
     private var onDirectChatReceived: (V1DirectChatEntry, V1DirectMessage) -> Unit = { _, _ -> }
@@ -843,6 +846,7 @@ class BleCompanionRuntime(
             if (accepts(callbackGeneration) && configurationSession === session && state is BleRuntimeState.Ready) {
                 groupChatDue = true
                 if (++groupChatTicks % GROUP_LOCATION_POLL_TICKS == 0) groupLocationDue = true
+                if (groupChatTicks % GROUP_CHECK_TICKS == 0) groupCheckDue = true
                 pumpAutomaticConfiguration()
                 scheduleGroupChat()
             }
@@ -3165,7 +3169,7 @@ class BleCompanionRuntime(
                 !session.groupSendWaiting && !session.groupActionWaiting &&
                 !automaticNameReadPending && !automaticTimeSyncPending &&
                 !automaticGroupReadPending && !groupChatDue && !session.groupMessagesWaiting &&
-                !session.groupReadHeld && !(directChatEnabled && session.directGoesFirst(false)) &&
+                !session.groupReadHeld && !session.groupRereadDue && !groupCheckDue && !(directChatEnabled && session.directGoesFirst(false)) &&
                 !(session.groupLocationsPollable && (groupLocationDue || session.groupLocationsWaiting)) &&
                 !(directChatEnabled && (directChatDue || session.directWaiting)))) {
             scheduleGroupChat()
@@ -3206,10 +3210,12 @@ class BleCompanionRuntime(
                         automaticGroupReadPending=false
                         session.submitBoardGroupAction(V1BoardGroupAction.Refresh)
                     }
+                    session.groupRereadDue -> if (!session.rereadGroups() && !session.busy) continue
                     groupChatDue || session.groupMessagesWaiting -> { groupChatDue=false;session.pollGroupMessages() }
                     session.groupLocationsPollable && (groupLocationDue || session.groupLocationsWaiting) -> {
                         groupLocationDue=false;session.pollGroupLocations()
                     }
+                    groupCheckDue -> { groupCheckDue=false;session.checkGroups() }
                     directChatEnabled && (directChatDue || session.directWaiting) -> {
                         directChatDue=false
                         if (!session.pollDirect() && !session.busy) break
@@ -4744,6 +4750,7 @@ class BleCompanionRuntime(
         automaticCompatibilityPending=false
         groupChatDue=false
         groupLocationDue=false
+        groupCheckDue=false
         groupChatTimer?.close()
         groupChatTimer=null
         directChatDue=false

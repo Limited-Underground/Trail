@@ -158,7 +158,7 @@ internal fun V1BoardGroupPanel(
     // the tab while one is shown leaves it in place.
     val latestAction by rememberUpdatedState(onAction)
     val latestBusy by rememberUpdatedState(state.busy)
-    fun refreshQuietly() = latestAction(V1BoardGroupAction.Refresh).also { if (it) noticePage = null }
+    fun refreshQuietly() = latestAction(V1BoardGroupAction.Reread).also { if (it) noticePage = null }
     val latestInvite by rememberUpdatedState(state.invite)
     val joined = state.joinProgress?.step == CompanionGroupJoinStep.JOINED
     val latestJoinedMissing by rememberUpdatedState(joinedGroupMissing(state))

@@ -575,6 +575,118 @@ class BleGroupRosterSessionTest {
         assertTrue(h.session.state.administers.isEmpty())
     }
 
+    @Test
+    fun aRosterReadOnceIsKnownByItsFirstPage() {
+        // I-550 (2026-12-26 bench): creating, inviting and joining each read every page of every group again, 14 to
+        // 20 seconds a time.
+        val h = Harness()
+        val three = wire.threeMemberRoster()
+        fun reads() = h.sent.count { it.payload[5] == wire.READ_ROSTER.toByte() }
+        h.refresh()
+        h.roster(0, bytes = three, scope = wire.scopeFor(three))
+        (1..3).forEach(h::missing)
+        assertTrue(reads() > 4)
+        while (h.session.busy) h.deliver(wire.message(h.last.payload[5].toInt(), wire.MISSING))
+        val before = reads()
+        val members = h.session.state.groups.single().members.map { it.alias }
+        h.refresh()
+        h.deliver(wire.rosterResult(0, 0, state = wire.DISTRUSTED, bytes = three, scope = wire.scopeFor(three)))
+        (1..3).forEach(h::missing)
+        assertEquals(4, reads() - before, "one question for each place")
+        // Everything but the roster is as the device says now.
+        assertTrue(h.session.state.groups.single().distrusted)
+        assertEquals(members, h.session.state.groups.single().members.map { it.alias })
+        // A first page that is not the known roster's is read on and refused by its digest, as before.
+        val other = three.copyOf().also { it[16] = 9 }
+        h.refresh()
+        h.deliver(wire.rosterResult(0, 0, bytes = other, scope = wire.scopeFor(three)))
+        h.expect(wire.readRequest(0, 42, scope = wire.scopeFor(three)))
+    }
+
+    @Test
+    fun theAppsOwnReadKeepsTheGroupsShownAndLetsATappedActionGoFirst() {
+        val h = Harness()
+        h.refresh()
+        h.roster(0)
+        (1..3).forEach(h::missing)
+        val shown = h.session.state.groups.single()
+        assertTrue(h.session.submit(V1BoardGroupAction.Reread))
+        h.expect(wire.readRequest(0))
+        assertFalse(h.session.state.busy)
+        assertTrue(shown === h.session.state.groups.single() && h.session.state.canCreate)
+        assertNotNull(h.session.locationGroup(shown), "its location sharing goes on too")
+        // Unchanged: the same group stays, so an open page or dialog keeps it.
+        h.deliver(wire.rosterResult(0, 0))
+        (1..3).forEach(h::missing)
+        assertFalse(h.session.busy)
+        assertTrue(shown === h.session.state.groups.single())
+        // A read that fails twice changes nothing and says nothing.
+        assertTrue(h.session.submit(V1BoardGroupAction.Reread))
+        repeat(2) { h.session.lost(h.last.exchange) }
+        assertFalse(h.session.busy)
+        assertTrue(shown === h.session.state.groups.single() && h.session.state.available)
+        assertNull(h.session.state.notice)
+        // With the lane taken it waits; it isn't refused.
+        val sent = h.sent.size
+        assertTrue(h.session.submit(V1BoardGroupAction.Reread, laneFree = false))
+        assertTrue(h.sent.size == sent && h.session.rereadDue)
+        assertTrue(h.session.reread())
+        // A tap during the read goes after the answer that is out; the rest of the read is left.
+        assertTrue(h.session.submit(V1BoardGroupAction.EndGroup(shown)))
+        assertTrue(h.session.state.busy)
+        h.deliver(wire.rosterResult(0, 0))
+        assertFalse(h.session.busy)
+        assertTrue(h.session.sendWaiting())
+        h.expect(wire.message(wire.END_GROUP) + wire.scope())
+        assertFalse(h.session.rereadDue)
+    }
+
+    @Test
+    fun aGroupThatEndedOnTheDeviceShowsAsEndedByItself() {
+        // I-551 (2026-12-26 bench): the device learned that the group had ended; the page showed it as live until
+        // Refresh was pressed.
+        val h = Harness()
+        h.refresh()
+        h.roster(0)
+        (1..3).forEach(h::missing)
+        val shown = h.session.state.groups.single()
+        // Nothing changed: one question, and nothing else.
+        assertTrue(h.session.check())
+        h.expect(wire.readRequest(0))
+        h.deliver(wire.rosterResult(0, 0))
+        assertFalse(h.session.busy || h.session.rereadDue)
+        assertTrue(shown === h.session.state.groups.single())
+        // No clear answer: nothing changes, the next check asks again.
+        assertTrue(h.session.check())
+        h.deliver(wire.message(wire.READ_ROSTER, wire.UNCERTAIN))
+        assertTrue(h.session.check())
+        h.session.lost(h.last.exchange)
+        assertFalse(h.session.busy || h.session.rereadDue)
+        assertTrue(shown === h.session.state.groups.single())
+        // Ended: read again, and the group stays shown until then.
+        val ended = wire.endedRoster()
+        assertTrue(h.session.check())
+        h.deliver(wire.rosterResult(0, 0, state = wire.ENDED, bytes = ended, scope = wire.scopeFor(ended)))
+        assertTrue(h.session.rereadDue)
+        assertTrue(shown === h.session.state.groups.single())
+        assertTrue(h.session.reread())
+        for (offset in ended.indices step 42)
+            h.deliver(wire.rosterResult(0, offset, state = wire.ENDED, bytes = ended, scope = wire.scopeFor(ended)))
+        (1..3).forEach(h::missing)
+        assertTrue(h.session.state.groups.single().ended)
+        assertNull(h.session.state.notice)
+        // An ended group is not asked about any more.
+        assertFalse(h.session.check())
+        // Removed from this device while shown as live: the same.
+        val removed = Harness()
+        removed.refresh()
+        removed.roster(0)
+        (1..3).forEach(removed::missing)
+        assertTrue(removed.session.check())
+        removed.deliver(wire.rosterResult(0, 0, state = wire.DISTRUSTED))
+        assertTrue(removed.session.rereadDue)
+    }
+
     private class Harness(asksAdministrator: (ULong) -> Boolean = { false }) {
         data class Sent(val exchange: UInt, val payload: ByteArray)
         private var nextExchange = 1u
@@ -594,6 +706,7 @@ class BleGroupRosterSessionTest {
         val listed = mutableListOf<Pair<ULong, List<V1BoardGroupMember>>>()
         /** I-504: the groups whose texts are no longer kept. */
         val cleared = mutableListOf<ULong>()
+        private val read = mutableSetOf<List<Byte>>()
 
         fun expect(payload: ByteArray) = assertContentEquals(payload, last.payload)
 
@@ -625,11 +738,14 @@ class BleGroupRosterSessionTest {
             bytes: ByteArray = GroupRosterResponseFixture.rosterBytes(),
             scope: ByteArray = GroupRosterResponseFixture.scope(),
         ) {
-            for (offset in bytes.indices step 42) {
+            // I-550: a roster already read whole on this connection is known by its first page.
+            val known = scope.toList() in read
+            for (offset in if (known) listOf(0) else bytes.indices.step(42).toList()) {
                 expect(GroupRosterResponseFixture.readRequest(slot, offset, state, scope))
                 assertTrue(session.state.groups.isEmpty())
                 deliver(GroupRosterResponseFixture.rosterResult(slot, offset, state = state, scope = scope, bytes = bytes))
             }
+            if (GroupRosterResponseFixture.scopeFor(bytes).contentEquals(scope)) read += scope.toList()
         }
     }
 }
@@ -696,6 +812,10 @@ internal object GroupRosterResponseFixture {
             .apply { update("OpenTrail group roster digest v1".encodeToByteArray()) }.digest(bytes)
         return hex("23".repeat(32)) + groupIdBytes() + digest
     }
+
+    /** What a device holding only the sample group, live in its first place, answers to a roster read. */
+    fun rosterAnswer(request: ByteArray): ByteArray = if (request[8].toInt() != 0) message(READ_ROSTER, MISSING)
+        else rosterResult(0, (request[10].toInt() and 0xff) or (request[11].toInt() and 0xff shl 8))
 
     fun rosterResult(
         slot: Int,
