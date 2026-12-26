@@ -1,5 +1,11 @@
 package io.github.nbjelanovic.otclient
 
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import io.github.nbjelanovic.otprotocol.CompanionDirectBinding
 import io.github.nbjelanovic.otprotocol.CompanionDirectCommand
 import io.github.nbjelanovic.otprotocol.CompanionDirectConfigurationCodec
@@ -20,9 +26,20 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import org.junit.Rule
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.LooperMode
 
 /** I-538: location sharing goes on after End chat, until it is stopped, or the person is removed or blocked. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w360dp-h800dp-mdpi")
+@LooperMode(LooperMode.Mode.PAUSED)
 class V1LocationAfterEndTest {
+    private val compose = createComposeRule()
+    @get:Rule val composeHost = withRobolectricComposeHost(compose)
+
     private val peer = ByteArray(32) { (it + 1).toByte() }
     private val scope = ByteArray(32) { (it + 0x41).toByte() }
     private val binding = CompanionDirectBinding(peer, scope)
@@ -259,6 +276,46 @@ class V1LocationAfterEndTest {
                 V1SharingRules.line(person, true))
             assertTrue(list(state(s), off, remembered = true).isEmpty(), "the device's word counts")
         }
+    }
+
+    @Test fun theOpenListFollowsTheChatsAsTheDeviceReportsThem() {
+        // I-548: the list on screen went on showing the chats as they were when Messages was opened.
+        V1RememberedSharing.attach(object : V1RememberedSharingStorage {
+            override fun load() = emptySet<String>()
+            override fun save(lines: Set<String>) = true
+        })
+        V1RememberedSharing.remember(peer)
+        val b = Board(); b.connect()
+        var state by mutableStateOf(b.session.state())
+        var people = emptyList<V1SharedPerson>()
+        compose.setContent {
+            MaterialTheme {
+                people = rememberV1SharedPeople(state, listOf(ana), null, true, null)
+                V1SharingScreen(people, true, null, onBack = {})
+            }
+        }
+        fun show() {
+            state = b.session.state()
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(2_000)
+            compose.waitForIdle()
+        }
+        show()
+        compose.onNodeWithText(V1SharingText.IN_CHAT).assertExists()
+        b.row = conversation(CompanionDirectState.ENDED, 7uL)
+        b.end(); b.reads(); show()
+        compose.onNodeWithText(V1SharingText.CHAT_ENDED).assertExists()
+        compose.onNodeWithText(V1SharingText.IN_CHAT).assertDoesNotExist()
+        // The device let the link go: nothing is left to stop there, only the next chat.
+        b.row = empty(0)
+        b.polls(6); show()
+        assertNull(people.single().chat)
+        // A new chat with the same person, under new keys: Stop goes to that one.
+        val other = CompanionDirectBinding(peer, ByteArray(32) { (it + 0x61).toByte() })
+        b.row = conversation(CompanionDirectState.READY, 8uL).also { other.scope.copyInto(it, 52) }
+        b.session.connected(); b.reads(); show()
+        assertEquals(other, people.single().chat)
+        compose.onNodeWithText(V1SharingText.IN_CHAT).assertExists()
     }
 
     @Test fun whileTheDeviceHasNotSaidWhomIRememberCounts() {

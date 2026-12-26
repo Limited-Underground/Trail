@@ -10,13 +10,14 @@ import io.github.nbjelanovic.otprotocol.MeshTrailContact
 import io.github.nbjelanovic.otprotocol.MeshTrailNearbyPerson
 import io.github.nbjelanovic.otprotocol.MeshTrailPeopleNearby
 import io.github.nbjelanovic.otprotocol.MeshTrailPublicName
+import io.github.nbjelanovic.otprotocol.MeshTrailReplyToken
 
 /** This phone's request to a person nearby (DESIGN.md 4.1, 4.3). */
 sealed interface V1PersonAsk {
     val name: String
     data class Sending(override val name: String) : V1PersonAsk
     data class Waiting(override val name: String) : V1PersonAsk
-    /** The pairing reached the person picked; the chat starts (S5). */
+    /** They accepted: this phone began the start its device gave for the request (I-549), and the chat is set up. */
     data class Answered(override val name: String) : V1PersonAsk
     /** Not answered within 5 minutes, or "Not now" (never shown as declined, SR-6). */
     data class NoAnswer(override val name: String) : V1PersonAsk
@@ -58,6 +59,13 @@ data class V1PeopleNearbyState(
 }
 
 internal const val PEOPLE_SEARCH_MILLIS = 12_000L
+/**
+ * I-549: the other device takes a request only for 5 minutes after it answered the search. A person found longer ago
+ * than this is looked for again first, when asked.
+ */
+internal const val PEOPLE_FRESH_MILLIS = 4L * 60_000L
+/** I-549: a request waits 5 minutes for the person, and the devices then have 2 minutes to start (DESIGN 4.3). */
+internal const val PEOPLE_ASK_MILLIS = 7L * 60_000L
 
 /**
  * D-271 (DESIGN.md 4.1, 4.2): Add a person on the phone. The device searches only while the screen is open (at
@@ -83,6 +91,19 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
     private var searchUntil = 0L
     private val heard = arrayOfNulls<CompanionDirectResult.Heard>(CompanionDirectConfigurationCodec.HEARD_ENTRIES)
     private var ask: V1PersonAsk? = null
+    /** The person [ask] is about, exactly as the device listed them; null once the request ended. */
+    private var asked: CompanionDirectResult.Heard? = null
+    private var askedAt = 0L
+    /** "Share my location when they accept", for this request's chat only. */
+    private var askShare = false
+    /** I-549: the start of [asked] was begun; their chat is being set up. */
+    internal var askRunning = false
+        private set
+    private var searchedAt = 0L
+    /** I-549: [asked] was found too long ago and is looked for again; [key]: their device's, when it is a contact's. */
+    private class Refresh(val key: ByteArray?)
+    private var refresh: Refresh? = null
+    private val looking get() = open || refresh != null
     /** I-342: this phone's request to a person nearby was answered; their chat follows. */
     internal val askAnswered: Boolean get() = ask is V1PersonAsk.Answered
     var notice: String? = null
@@ -102,7 +123,7 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
     private var againShownKey: ByteArray? = null
 
     val isOpen get() = open
-    val searching get() = open && elapsedMillis() < searchUntil
+    val searching get() = looking && elapsedMillis() < searchUntil
     /** The phone should ask the device often (1 s): a search or a request is under way. */
     val active get() = searching || ask is V1PersonAsk.Sending || ask is V1PersonAsk.Waiting || againActive
     /** D-295: a chat is being started again with a contact (ask or setup). */
@@ -204,7 +225,8 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
     /** "Search again". */
     fun search(): CompanionDirectCommand {
         heard.fill(null)
-        searchUntil = elapsedMillis() + PEOPLE_SEARCH_MILLIS
+        searchedAt = elapsedMillis()
+        searchUntil = searchedAt + PEOPLE_SEARCH_MILLIS
         return CompanionDirectCommand.Search(CompanionSearchAction.START)
     }
 
@@ -212,14 +234,15 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
     fun close(): CompanionDirectCommand? {
         val wasSearching = searching
         open = false
+        notice = null
+        if (refresh != null) return null  // I-549: the person asked is still looked for
         searchUntil = 0L
         heard.fill(null)
-        notice = null
         return if (wasSearching) CompanionDirectCommand.Search(CompanionSearchAction.STOP) else null
     }
 
-    /** Ask exactly the person on the card tapped (its one-time commitment). */
-    fun ask(person: CompanionDirectResult.Heard): CompanionDirectCommand? {
+    /** Ask exactly the person on the card tapped (its one-time commitment). [share]: when they accept. */
+    fun ask(person: CompanionDirectResult.Heard, share: Boolean, contacts: List<MeshTrailContact>): CompanionDirectCommand? {
         if (!open || heard.none { it == person }) return null
         if (ask is V1PersonAsk.Sending || ask is V1PersonAsk.Waiting) {
             notice = "You already asked someone. Wait for their answer."
@@ -227,7 +250,62 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
         }
         notice = null
         ask = V1PersonAsk.Sending(person.name)
+        asked = person
+        askShare = share
+        askRunning = false
+        if (elapsedMillis() - searchedAt < PEOPLE_FRESH_MILLIS) return person.ask()
+        refresh = Refresh(contacts.firstOrNull { it.recognises(person.probe, person.salt, person.token) }?.key)
+        return search()
+    }
+
+    /** The request ended, or was never sent. */
+    private fun askOver(next: V1PersonAsk?) {
+        ask = next
+        asked = null
+        askShare = false
+        askRunning = false
+        refresh = null
+        if (!open) heard.fill(null)
+    }
+
+    /**
+     * I-549: the person looked for again, in the new list. A contact by their device's key, at once; anyone else by
+     * the same name, once the search is [over] and only one device uses it.
+     */
+    private fun foundAgain(over: Boolean): CompanionDirectCommand? {
+        val old = asked ?: return null
+        val key = refresh?.key
+        val list = heard.filterNotNull()
+        val person = if (key != null) list.firstOrNull { MeshTrailReplyToken.matches(key, it.probe, it.salt, it.token) }
+            else if (over) list.filter { it.name == old.name }.singleOrNull() else null
+        if (person == null) return null
+        asked = person
+        refresh = null
+        if (!open) heard.fill(null)
         return person.ask()
+    }
+
+    val askWaiting get() = ask is V1PersonAsk.Waiting
+    internal val askState get() = ask
+
+    /**
+     * I-549: the person this phone asked and still waits for, when a start for someone called [name] is theirs. The
+     * device keeps the pairing to the key behind the person picked, and the phone checks that key again.
+     */
+    fun askedFor(name: String): CompanionDirectResult.Heard? =
+        asked?.takeIf { askWaiting && it.name == name && elapsedMillis() - askedAt < PEOPLE_ASK_MILLIS }
+
+    /** The start of this phone's request was begun; no other start is begun for it. */
+    fun askStarted() {
+        ask = ask?.name?.let(V1PersonAsk::Answered)
+        askRunning = true
+    }
+
+    /** The chat of this phone's request was set up, or not. True: location is to be shared in it. */
+    fun askEnded(started: Boolean): Boolean {
+        val share = started && askShare
+        askOver(ask?.takeIf { !started }?.name?.let(V1PersonAsk::NoAnswer))
+        return share
     }
 
     fun dismissAnswer() {
@@ -236,7 +314,13 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
 
     /** One automatic read: the list while searching, then this phone's request. */
     fun poll(): CompanionDirectCommand? {
-        val listing = searching || (open && elapsedMillis() < searchUntil + LATE_REPLY_MILLIS)
+        val listing = searching || (looking && elapsedMillis() < searchUntil + LATE_REPLY_MILLIS)
+        if (refresh != null && !listing) {
+            foundAgain(over = true)?.let { return it }
+            val name = asked?.name
+            askOver(null)
+            notice = "$name isn't in the list any more. Search again."
+        }
         // I-416 (2026-12-17 bench): a start again under way (often a quiet D-306 restart after an unanswered text) took
         // every read, so the list was never read and a person who answered the search was not shown. Both go in turn.
         if (again is V1StartAgain.Asking) return when {
@@ -258,6 +342,7 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
         val status = result.status
         when (command) {
             is CompanionDirectCommand.Search -> if (command.action == CompanionSearchAction.START) {
+                if (status != CompanionDirectStatus.OK && refresh != null) askOver(null)
                 when (status) {
                     CompanionDirectStatus.OK -> Unit
                     CompanionDirectStatus.BUSY -> {
@@ -271,12 +356,13 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
                 }
             }
             is CompanionDirectCommand.ReadHeard -> {
-                if (!open) return null
+                if (!looking) return null
                 val index = command.index
                 if (result is CompanionDirectResult.Heard && result.index == index) {
                     // The phone checks the name again (no invisible, bidi or control characters): an entry
                     // with a name the board should have refused is not shown.
                     heard[index] = result.takeIf { MeshTrailPublicName.valid(it.name) }
+                    if (refresh != null) foundAgain(over = false)?.let { return it }
                     if (index + 1 < heard.size) return CompanionDirectCommand.ReadHeard(index + 1)
                 } else if (status == CompanionDirectStatus.BUSY) {
                     // No entry here: the list ends (a new search on the device starts it again).
@@ -300,9 +386,9 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
             is CompanionDirectCommand.Ask -> {
                 val name = ask?.name ?: return null
                 when (status) {
-                    CompanionDirectStatus.OK -> ask = V1PersonAsk.Waiting(name)
+                    CompanionDirectStatus.OK -> { ask = V1PersonAsk.Waiting(name); askedAt = elapsedMillis() }
                     else -> {
-                        ask = null
+                        askOver(null)
                         notice = when (status) {
                             CompanionDirectStatus.STALE -> "$name isn't in the list any more. Search again."
                             CompanionDirectStatus.REFUSED -> "Set the name people nearby see first, in Settings."
@@ -330,14 +416,15 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
             } else {
                 val name = ask?.name ?: return null
                 if (ask !is V1PersonAsk.Waiting) return null
-                ask = when {
-                    result is CompanionDirectResult.Outgoing && result.state == CompanionOutgoingState.WAITING -> ask
+                when {
+                    result is CompanionDirectResult.Outgoing && result.state == CompanionOutgoingState.WAITING -> Unit
+                    // The device says this only once the chat's keys are agreed; the start came before it.
                     result is CompanionDirectResult.Outgoing && result.state == CompanionOutgoingState.ANSWERED ->
-                        V1PersonAsk.Answered(name)
-                    result is CompanionDirectResult.Outgoing -> V1PersonAsk.NoAnswer(name)
+                        askOver(V1PersonAsk.Answered(name))
+                    result is CompanionDirectResult.Outgoing -> askOver(V1PersonAsk.NoAnswer(name))
                     // The device holds no request (it restarted, or forgot it with this phone's last connection).
-                    status == CompanionDirectStatus.BUSY -> V1PersonAsk.NoAnswer(name)
-                    else -> ask
+                    status == CompanionDirectStatus.BUSY -> askOver(V1PersonAsk.NoAnswer(name))
+                    else -> Unit
                 }
             }
             else -> Unit
@@ -352,8 +439,9 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
             againEnded(false)
             return
         }
-        if (command is CompanionDirectCommand.Ask && ask is V1PersonAsk.Sending) {
-            ask = null
+        if (ask is V1PersonAsk.Sending && (command is CompanionDirectCommand.Ask ||
+                command is CompanionDirectCommand.Search && refresh != null)) {
+            askOver(null)
             notice = "Your device didn't answer. Try again."
         }
     }
@@ -362,7 +450,7 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
     fun linkChanged() {
         searchUntil = 0L
         heard.fill(null)
-        if (ask is V1PersonAsk.Sending || ask is V1PersonAsk.Waiting) ask = ask?.name?.let(V1PersonAsk::NoAnswer)
+        if (ask is V1PersonAsk.Sending || ask is V1PersonAsk.Waiting || askRunning) askOver(ask?.name?.let(V1PersonAsk::NoAnswer))
         if (againActive) { log(V1RestartStep.LINK_CHANGED); againEnded(false) }
     }
 
