@@ -47,8 +47,12 @@ enum class Feature : std::uint8_t {
     // I-501: Group Admin (group operation 19) answers whether this board is a
     // group's administrator, for a phone that lost its own record of it.
     group_admin = 17,
+    // Kept for groups nearby (OT-0658), which no normal build has.
+    groups_nearby = 18,
+    // I-538: End chat leaves location sharing alone (OTDC 30, 31, read state 5).
+    location_after_end = 19,
 };
-inline constexpr std::size_t kFeatureCount = 18;
+inline constexpr std::size_t kFeatureCount = 20;
 
 [[nodiscard]] constexpr std::uint64_t feature_bit(Feature feature) {
     return std::uint64_t{1} << static_cast<unsigned>(feature);
@@ -61,7 +65,7 @@ inline constexpr std::uint64_t kStandaloneFeatures =
     feature_bit(Feature::region_configuration) | feature_bit(Feature::factory_reset) |
     feature_bit(Feature::board_gnss);
 // What a board with the radio runtime (the Link Test build today) serves.
-inline constexpr std::uint64_t kRadioFeatures = kKnownFeatures;
+inline constexpr std::uint64_t kRadioFeatures = kKnownFeatures & ~feature_bit(Feature::groups_nearby);
 
 // The compatibility exchange: the app's first configuration command in every
 // session (kind 0x0d), answered with kind 0x91. Both payloads start with the

@@ -16,6 +16,8 @@ enum class CompanionDirectOperation(val wire: Int) {
     AGAIN(28),
     /** D-309 (I-340): Block from Contacts without an open chat, by the device's key. */
     BLOCK_KEY(29),
+    /** I-538: end a chat and keep its location link while either person shares; open such a chat again. */
+    END_CHAT(30), REOPEN(31),
 }
 
 /** D-295 CONTACTS_ONLY: read the setting, or turn it off or on. */
@@ -50,6 +52,8 @@ enum class CompanionDirectStatus(val wire: Int) {
 
 enum class CompanionDirectState(val wire: Int) {
     EMPTY(0), WAITING_FOR_PEER(1), ACCEPTED(2), READY(3), ENDING(4),
+    /** I-538: the chat has ended and at least one of the two still shares location. Not a chat to list. */
+    ENDED(5),
 }
 
 /** DELIVERED: the other board has it. COLLECTED (I-213): the other phone stored it; final. */
@@ -96,7 +100,13 @@ sealed interface CompanionDirectCommand {
     data object Decline : CompanionDirectCommand
     data class Finish(val binding: CompanionDirectBinding) : CompanionDirectCommand
     data class Read(val slot: Int) : CompanionDirectCommand
-    data class End(val binding: CompanionDirectBinding) : CompanionDirectCommand
+    /**
+     * [keepLocation] (I-538): the chat ends and its location link stays while either person shares; without it the
+     * board deletes the chat's keys at once.
+     */
+    data class End(val binding: CompanionDirectBinding, val keepLocation: Boolean = false) : CompanionDirectCommand
+    /** I-538: open an ended chat again, without pairing. OK; STALE: no ended chat with that binding. */
+    data class Reopen(val binding: CompanionDirectBinding) : CompanionDirectCommand
     data class Block(val binding: CompanionDirectBinding) : CompanionDirectCommand
     class Unblock(peer: ByteArray) : CompanionDirectCommand {
         private val key = peer.copyOf()
@@ -439,7 +449,9 @@ object CompanionDirectConfigurationCodec {
         CompanionDirectCommand.Decline -> header(HEADER, CompanionDirectOperation.DECLINE)
         is CompanionDirectCommand.Accept -> bindingCommand(CompanionDirectOperation.ACCEPT, command.binding)
         is CompanionDirectCommand.Finish -> bindingCommand(CompanionDirectOperation.FINISH, command.binding)
-        is CompanionDirectCommand.End -> bindingCommand(CompanionDirectOperation.END, command.binding)
+        is CompanionDirectCommand.End -> bindingCommand(
+            if (command.keepLocation) CompanionDirectOperation.END_CHAT else CompanionDirectOperation.END, command.binding)
+        is CompanionDirectCommand.Reopen -> bindingCommand(CompanionDirectOperation.REOPEN, command.binding)
         is CompanionDirectCommand.Block -> bindingCommand(CompanionDirectOperation.BLOCK, command.binding)
         is CompanionDirectCommand.Unblock -> command.peer.takeIf { it.size == ID && it.any { b -> b != 0.toByte() } }
             ?.let { peer -> header(HEADER + ID, CompanionDirectOperation.UNBLOCK).also { peer.copyInto(it, HEADER) } }
@@ -526,6 +538,8 @@ object CompanionDirectConfigurationCodec {
             CompanionDirectOperation.ACCEPT -> readBinding(bytes)?.let { CompanionDirectCommand.Accept(it) }
             CompanionDirectOperation.FINISH -> readBinding(bytes)?.let { CompanionDirectCommand.Finish(it) }
             CompanionDirectOperation.END -> readBinding(bytes)?.let { CompanionDirectCommand.End(it) }
+            CompanionDirectOperation.END_CHAT -> readBinding(bytes)?.let { CompanionDirectCommand.End(it, keepLocation = true) }
+            CompanionDirectOperation.REOPEN -> readBinding(bytes)?.let { CompanionDirectCommand.Reopen(it) }
             CompanionDirectOperation.BLOCK -> readBinding(bytes)?.let { CompanionDirectCommand.Block(it) }
             CompanionDirectOperation.UNBLOCK ->
                 if (bytes.size != HEADER + ID) null
@@ -798,9 +812,11 @@ object CompanionDirectConfigurationCodec {
             return CompanionDirectResult.Conversation(slot, state, 0uL, null)
         }
         val binding = CompanionDirectBinding(peer, scope).takeIf { it.valid() } ?: return null
-        if ((state == CompanionDirectState.READY) != (generation != 0uL)) return null
+        // An ended chat may have live keys (its location goes on) or none since the board started.
+        if (state != CompanionDirectState.ENDED && (state == CompanionDirectState.READY) != (generation != 0uL)) return null
         val name = if (nameSize == 0) null else {
-            if (state != CompanionDirectState.ACCEPTED && state != CompanionDirectState.READY) return null
+            if (state != CompanionDirectState.ACCEPTED && state != CompanionDirectState.READY &&
+                state != CompanionDirectState.ENDED) return null
             claimedName(bytes, READ_RESULT, nameSize, PEER_NAME_BYTES, nameSize) ?: return null
         }
         return CompanionDirectResult.Conversation(slot, state, generation, binding, name)

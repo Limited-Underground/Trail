@@ -42,6 +42,8 @@ internal class BleConfigurationSession(
     private val onDirectReceived: (V1DirectChatEntry, V1DirectMessage) -> Unit = { _, _ -> },
     /** I-501: this phone's own record says whether its device administers the group; the device is then not asked. */
     private val groupAdministratorKnown: (ULong) -> Boolean = { true },
+    /** I-542: a group's members as the device just listed them; empty once the group is cleared. */
+    private val groupMembersRead: (ULong, List<V1BoardGroupMember>) -> Unit = { _, _ -> },
 ) {
     private val names = V1NameTransaction(V1NameAuthoritySource {
         V1NameAuthority(if(isCurrent()) V1NamePhase.READY else V1NamePhase.DISCONNECTED,context)
@@ -89,7 +91,8 @@ internal class BleConfigurationSession(
             compatibility != null && compatibility.verdict != V1CompatibilityVerdict.CHECKING &&
                 compatibility.has(CompanionFeature.GROUP_ADMIN) && !groupAdministratorKnown(group)
         },
-        onCleared = { groupChat?.groupCleared(it) },
+        onCleared = { groupChat?.groupCleared(it); groupMembersRead(it, emptyList()) },
+        onMembers = groupMembersRead,
         lanePressed = { directGoesFirst(false) },
     ) else null
 

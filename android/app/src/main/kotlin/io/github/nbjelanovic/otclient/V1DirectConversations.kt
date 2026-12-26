@@ -72,6 +72,8 @@ internal const val DIRECT_SEEN_IDS = 256
 internal const val DIRECT_COLLECTED_WAITING = 32
 /** A board that is busy (sending a text or receipt) is asked again this soon. */
 internal const val DIRECT_BUSY_RETRY_MILLIS = 5_000L
+/** I-538: how long an ended chat the device opened by itself waits for its first text before it is shown without. */
+internal const val DIRECT_HELD_MILLIS = 30_000L
 /**
  * D-276 (I-320): a sent text left without an answer this long counts toward the send pause even when the device
  * never reported it failed: the device took it and still calls it queued (its own tries end within 30 s), or the
@@ -136,6 +138,10 @@ data class V1DirectConversation(
 ) {
     /** Text may be sent only on a Ready conversation with a live traffic generation from the board. */
     val composerEnabled: Boolean get() = state == CompanionDirectState.READY && generation != 0uL
+    /** I-538: the chat has ended; only its location sharing goes on. */
+    val ended: Boolean get() = state == CompanionDirectState.ENDED
+    /** Positions may go both ways: a Ready chat, or an ended one with live keys. */
+    val locationReady: Boolean get() = composerEnabled || (ended && generation != 0uL)
     override fun toString() = "V1DirectConversation(slot=$slot, state=$state)"
 }
 
@@ -227,6 +233,14 @@ class V1DirectConversations(
      * then. Not kept across a restart.
      */
     private val heardAt = HashMap<CompanionDirectBinding, Long>()
+    /** I-538: chats the device had as ended on this run; one it opens by itself is held back ([held]) first. */
+    private val wasEnded = HashSet<CompanionDirectBinding>()
+    private class Held(val at: Long, var oldText: Boolean = false)
+    /**
+     * I-538: an ended chat the device opened by itself, until its first text is read. A copy of a text this phone
+     * already has also opens it (the sender had no receipt): that is no new chat, and it is ended again.
+     */
+    private val held = HashMap<CompanionDirectBinding, Held>()
     private val heardGeneration = HashMap<CompanionDirectBinding, ULong>()
     /** D-324: when this phone last asked for the other device's position (Request location the device took). */
     private val requestedAt = HashMap<CompanionDirectBinding, Long>()
@@ -246,7 +260,14 @@ class V1DirectConversations(
     private val restored = LinkedHashSet<CompanionDirectBinding>()
     private val slotsRead = BooleanArray(CompanionDirectConfigurationCodec.CONVERSATIONS)
 
-    val conversations: List<V1DirectConversation> get() = slots.filterNotNull()
+    /** The chats. An ended one whose location sharing goes on (I-538) is not a chat: [endedSharing]. */
+    val conversations: List<V1DirectConversation> get() = slots.filterNotNull().filter { !it.ended }
+
+    /** I-538: ended chats the device keeps because either person still shares location. */
+    val endedSharing: List<V1DirectConversation> get() = slots.filterNotNull().filter { it.ended }
+
+    /** Every place in use on the device: the chats and [endedSharing]. */
+    val rows: List<V1DirectConversation> get() = slots.filterNotNull()
 
     /**
      * I-419: chats the device dropped by itself while it starts them again with the same device (D-295, D-306), whose
@@ -284,7 +305,30 @@ class V1DirectConversations(
     fun heardAfter(peer: ByteArray, sinceMillis: Long): Boolean =
         heardAt.any { (binding, at) -> at > sinceMillis && binding.peer.contentEquals(peer) }
 
-    fun conversation(binding: CompanionDirectBinding) = slots.firstOrNull { it?.binding == binding }
+    fun conversation(binding: CompanionDirectBinding) = conversations.firstOrNull { it.binding == binding }
+    fun row(binding: CompanionDirectBinding) = slots.firstOrNull { it?.binding == binding }
+    /** I-538: not shown as a chat yet, for at most [DIRECT_HELD_MILLIS]. */
+    fun heldBack(binding: CompanionDirectBinding) =
+        held[binding]?.let { elapsedMillis() - it.at in 0..DIRECT_HELD_MILLIS } == true
+
+    /** I-538: only an old text opened this chat; the End that closes it again was not asked for by the person. */
+    fun openedByOldText(binding: CompanionDirectBinding) = held[binding]?.oldText == true
+
+    /** I-538: no more texts wait in this chat. Its End when only old ones opened it and their receipts have gone. */
+    fun endAgain(slot: Int): CompanionDirectCommand? {
+        val binding = slots.getOrNull(slot)?.binding ?: return null
+        if (!openedByOldText(binding) || !collected[binding].isNullOrEmpty()) return null
+        return end(binding)
+    }
+
+    /** The person asked for the chat with [peer]: a held one is shown now. True when there was one. */
+    fun showHeld(peer: ByteArray): Boolean {
+        val binding = held.keys.firstOrNull { it.peer.contentEquals(peer) && conversation(it) != null } ?: return false
+        held.remove(binding)
+        return true
+    }
+
+    fun endedWith(peer: ByteArray) = endedSharing.firstOrNull { it.binding.peer.contentEquals(peer) }
     fun messages(binding: CompanionDirectBinding): List<V1DirectMessage> {
         // I-238: the resend window also ends for a chat that is not Ready (the other device stays off, the chat
         // never reconnects), so its texts stop saying "Will retry" after 24 hours.
@@ -476,6 +520,37 @@ class V1DirectConversations(
         endedHere += binding
         save()
         return CompanionDirectCommand.Block(binding)
+    }
+
+    /**
+     * I-538: the device ended the chat and keeps its location link if either person shares; its next read says which.
+     * From now on it is no chat on this phone, so what the other person writes next opens a new, empty one.
+     */
+    fun chatEnded(binding: CompanionDirectBinding) {
+        val index = slots.indexOfFirst { it?.binding == binding }.takeIf { it >= 0 } ?: return
+        slots[index] = slots[index]?.copy(state = CompanionDirectState.ENDED)
+        wasEnded += binding
+        held.remove(binding)
+        clearHistory(binding)
+        save()
+    }
+
+    /** I-538: the device opened an ended chat again; its next read says whether it is Ready. */
+    fun reopened(binding: CompanionDirectBinding) {
+        val index = slots.indexOfFirst { it?.binding == binding && it.ended }.takeIf { it >= 0 } ?: return
+        slots[index] = slots[index]?.copy(state = CompanionDirectState.ACCEPTED, generation = 0uL)
+        wasEnded.remove(binding)
+        endedHere.remove(binding)
+        save()
+    }
+
+    /** I-538: the device forgot or blocked [peer]: nothing is shared with it any more. */
+    fun endedGone(peer: ByteArray) {
+        for (i in slots.indices) slots[i]?.takeIf { it.ended && it.binding.peer.contentEquals(peer) }?.let {
+            slots[i] = null
+            forget(it.binding)
+        }
+        save()
     }
 
     /** I-388: an End or Block the device never confirmed: the chat is no longer marked as ended here. */
@@ -882,11 +957,12 @@ class V1DirectConversations(
                     val known = seen.getOrPut(binding) { LinkedHashSet() }
                     // D-264: the same text came again (the other phone had no receipt yet): show it once.
                     if (sender == 0u || known.add(sender)) {
+                        held.remove(binding)  // I-538: something new: a chat again
                         messages.getOrPut(binding) { mutableListOf() } +=
                             V1DirectMessage(result.text.messageId, false, result.text.text, null, nowMillis(), senderId = sender)
                         trace.tell { received(group = false) }
                         while (known.size > DIRECT_SEEN_IDS) known.remove(known.first())
-                    }
+                    } else held[binding]?.oldText = true
                     if (sender != 0u) {
                         val waiting = collected.getOrPut(binding) { LinkedHashSet() }
                         waiting += sender
@@ -961,6 +1037,10 @@ class V1DirectConversations(
                     invite = V1DirectInvite.Ended(V1DirectOutcome.DECLINED)
                 }
             CompanionDirectOperation.FINISH -> (invite as? V1DirectInvite.Finishing)?.takeIf { status != CompanionDirectStatus.BUSY }?.let {
+                // I-538, I-539: both people just started this chat, so it is not held back as one an old text opened.
+                if (status == CompanionDirectStatus.OK && (wasEnded.remove(it.binding) or (held.remove(it.binding) != null))) {
+                    endedHere.remove(it.binding)
+                }
                 invite = when (status) {
                     // I-326: the screen opens this chat once the device lists it.
                     CompanionDirectStatus.OK -> V1DirectInvite.Ended(V1DirectOutcome.CONNECTED, it.binding)
@@ -1015,12 +1095,30 @@ class V1DirectConversations(
         slotsRead[result.slot] = true
         if (binding == null) {
             slots[result.slot] = null
-            previous?.let { park(it.binding, now) }
+            previous?.let { if (it.ended) forget(it.binding) else park(it.binding, now) }
             settleRestored(now)
             return
         }
         if (previous != null && previous.binding != binding) {
-            if (previous.binding.peer.contentEquals(binding.peer)) park(previous.binding, now) else forget(previous.binding)
+            if (!previous.ended && previous.binding.peer.contentEquals(binding.peer)) park(previous.binding, now) else forget(previous.binding)
+        }
+        // I-538: no chat any more, only a person location is still shared with. What this phone has read stays noted,
+        // so none of it comes back should the other person write again.
+        if (result.state == CompanionDirectState.ENDED) {
+            restored.remove(binding)
+            wasEnded += binding
+            held.remove(binding)
+            clearHistory(binding)
+            slots[result.slot] = V1DirectConversation(result.slot, result.state, result.generation, binding,
+                result.peerName?.takeIf { MeshTrailPublicName.valid(it, CompanionDirectConfigurationCodec.PEER_NAME_BYTES) }
+                    ?: previous?.takeIf { it.binding == binding }?.deviceName)
+            settleRestored(now)
+            return
+        }
+        // I-538: the other person wrote, or this phone opened it again: a new chat, no longer one ended here.
+        if (wasEnded.remove(binding)) {
+            endedHere.remove(binding)
+            held[binding] = Held(now)
         }
         // D-295: the same device's chat under new keys (started again): its messages continue here.
         carried.remove(hex(binding.peer))?.let { (old, _) -> if (old != binding) adopt(old, binding) }
@@ -1106,7 +1204,7 @@ class V1DirectConversations(
         // I-395 (2026-12-16 bench): the same device's new chat is already listed (started again, in another place):
         // the messages move there now. Carried, they moved only at that chat's next read, so it showed "No messages
         // yet" for a while.
-        slots.firstOrNull { it != null && it.binding != binding && it.binding.peer.contentEquals(binding.peer) }
+        slots.firstOrNull { it != null && !it.ended && it.binding != binding && it.binding.peer.contentEquals(binding.peer) }
             ?.let { adopt(binding, it.binding); return }
         carried.put(hex(binding.peer), binding to now)?.let { (older, _) -> if (older != binding) forget(older) }
     }
@@ -1127,11 +1225,26 @@ class V1DirectConversations(
         requestedAt.remove(old)
     }
 
+    /** I-538: what the chat showed goes; the notes of which texts were read here stay ([cursors], [seen]). */
+    private fun clearHistory(binding: CompanionDirectBinding) {
+        heardAt.remove(binding)
+        heardGeneration.remove(binding)
+        requestedAt.remove(binding)
+        drafts.remove(binding)
+        messages.remove(binding)
+        collectedPause.remove(binding)
+        deliveryTurns.remove(binding)
+        lateAsk.keys.removeAll { it.first == binding }
+        if (lastSend?.first == binding) lastSend = null
+    }
+
     private fun forget(binding: CompanionDirectBinding) {
         heardAt.remove(binding)
         heardGeneration.remove(binding)
         requestedAt.remove(binding)
         endedHere.remove(binding)
+        wasEnded.remove(binding)
+        held.remove(binding)
         drafts.remove(binding)
         messages.remove(binding)
         cursors.remove(binding)

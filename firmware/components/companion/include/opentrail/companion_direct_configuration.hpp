@@ -31,10 +31,10 @@ enum class DirectConfigurationOperation : std::uint8_t {
     // slot: conversation state and current traffic generation. ok: slot,
     // state, name size, 1 reserved, u64 generation, binding, then (D-287) the
     // other device's own name when this board holds one for exactly that
-    // binding (accepted or ready only): 0 to 44 bytes, so 84 to 128 bytes in
-    // all. The name came inside the conversation's authenticated session.
+    // binding (accepted, ready or ended only): 0 to 44 bytes, so 84 to 128
+    // bytes in all. The name came inside the conversation's authenticated session.
     read = 6,
-    end = 7,           // binding
+    end = 7,           // binding: the keys are deleted at once
     block = 8,         // binding
     unblock = 9,       // peer
     read_blocked = 10, // block slot
@@ -126,6 +126,14 @@ enum class DirectConfigurationOperation : std::uint8_t {
     // (also when blocked already); refused, a device this board does not
     // know; full, the block list is full; unavailable, not saved.
     block_key = 29,
+    // I-538 (D-416, feature bit 19): End chat that leaves location sharing
+    // alone. Binding. Plain answer: ok, ended (also when it was already): with
+    // either person sharing the chat's link stays, for location only, and read
+    // shows state 5; else the keys are deleted as by end. Others as end.
+    end_chat = 30,
+    // I-538: open an ended chat again on its own link. Binding. Plain answer:
+    // ok; stale, no ended chat with that binding (start it again, 28).
+    reopen = 31,
 };
 
 // Same order as DirectResult.
@@ -137,6 +145,10 @@ enum class DirectConfigurationStatus : std::uint8_t {
 
 enum class DirectConfigurationState : std::uint8_t {
     empty = 0, waiting_for_peer = 1, accepted = 2, ready = 3, ending = 4,
+    // I-538: ended by the person; its link carries location until both have
+    // stopped. Only toward an app with feature bit 19 (others read 2 or 3).
+    // The generation is 0 while the link has no keys yet.
+    ended = 5,
 };
 
 // delivered: the other board ACKed it. collected (I-213): the other phone

@@ -8,6 +8,7 @@ import io.github.nbjelanovic.otprotocol.CompanionGroupJoinStep
 import io.github.nbjelanovic.otprotocol.CompanionLocationStatus
 import io.github.nbjelanovic.otprotocol.CompanionPositionSharingState
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -22,6 +23,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -58,16 +63,27 @@ class V1BoardGroupPanelUiTest {
         endProgressSupported: Boolean = false,
     ) {
         ui.setContent {
-            CompositionLocalProvider(
+            val tabs = rememberSaveableStateHolder()
+            if (tabShown.value) tabs.SaveableStateProvider("group") { CompositionLocalProvider(
+                LocalLifecycleOwner provides lifecycleOwner,
                 LocalV1GroupNames provides names,
                 LocalV1PhoneGps provides { active -> if (active) gps.value else V1PhoneGpsReading(V1PhoneGpsState.OFF) },
             ) {
                 MaterialTheme {
                     V1BoardGroupPanel(state.value, connected, actions::add, authority, locations,
+                        onOpenChat = if (chatReady.value) { group -> openedChats += group.groupId } else null,
                         endProgressSupported = endProgressSupported)
                 }
-            }
+            } }
         }
+    }
+
+    /** As the app's tabs: a tab that is left keeps its saved state and is not on screen. */
+    private val tabShown = mutableStateOf(true)
+    private val chatReady = mutableStateOf(true)
+    private val openedChats = mutableListOf<ULong>()
+    private val lifecycleOwner = object : LifecycleOwner {
+        override val lifecycle = LifecycleRegistry.createUnsafe(this).apply { currentState = Lifecycle.State.RESUMED }
     }
 
     @Test fun tabReadsGroupsByItselfAndCreatesANamedGroup() {
@@ -401,6 +417,47 @@ class V1BoardGroupPanelUiTest {
         }
     }
 
+    @Test fun aNoticeStaysOnItsPageAndGoesWhenThePersonLeaves() {
+        // I-543 (2026-12-26 bench): "Cleared..." still showed 15 minutes later on another group's page, on Join a group
+        // and on Create a group.
+        names.save(GROUP, "Crew", administrator = false)
+        names.save(GROUP + 1uL, "Home", administrator = false)
+        val crew = sampleRoster(distrusted = true)
+        val home = sampleRoster().copy(slot = 1, groupId = GROUP + 1uL)
+        val both = readState(crew).copy(groups = listOf(crew, home), canCreate = true)
+        val state = mutableStateOf(both)
+        val cleared = "Cleared. Its place on this device is free for another group."
+        show(state, mutableListOf())
+        fun clear() {
+            openGroup("Crew")
+            ui.onNodeWithText("Clear").performScrollTo().performClick()
+            ui.onNode(hasText("Clear") and hasAnyAncestor(isDialog())).performClick()
+            ui.runOnIdle { state.value = both.copy(busy = true, groups = emptyList()) }
+            ui.waitForIdle()
+        }
+        val after = both.copy(groups = listOf(home), notice = cleared)
+        clear()
+        ui.runOnIdle { state.value = after }
+        // The app went back to the list by itself, and says it there.
+        ui.onNodeWithText(cleared).assertExists()
+        openGroup("Home")
+        ui.onNodeWithText(cleared).assertDoesNotExist()
+        ui.onNodeWithContentDescription("Back to groups").performClick()
+        ui.onNodeWithText(cleared).assertDoesNotExist()
+        ui.onNodeWithText("Join group").performClick()
+        ui.onNodeWithText(cleared).assertDoesNotExist()
+        ui.onNodeWithContentDescription("Back to groups").performClick()
+        // The next one shows again; one that comes after the person went elsewhere does not follow them.
+        ui.runOnIdle { state.value = both }
+        clear()
+        ui.onNodeWithContentDescription("Back to groups").performClick()
+        ui.runOnIdle { state.value = after }
+        ui.onNodeWithText(cleared).assertDoesNotExist()
+        // Why the groups cannot be read shows everywhere.
+        ui.runOnIdle { state.value = after.copy(available = false, groups = emptyList(), notice = "Couldn't read") }
+        ui.onNodeWithText("Couldn't read").assertExists()
+    }
+
     @Test fun busyRosterBlocksChanges() {
         names.save(GROUP, "Crew", administrator = true)
         val state = mutableStateOf(readState(sampleRoster(), busy = true))
@@ -478,6 +535,82 @@ class V1BoardGroupPanelUiTest {
         ui.mainClock.advanceTimeBy(2_100)
         ui.runOnIdle { assertEquals(1, board.ons) }
         ui.onNodeWithText("Stop sharing").performScrollTo()
+    }
+
+    /** The device finished this join: it says Joined, and then lists the group. */
+    private fun joinFinishes(bytes: ByteArray, rule: Int = 0): ULong {
+        val id = assertNotNullGroup(bytes)
+        val joined = V1BoardGroupJoinProgress(CompanionGroupJoinStep.JOINED, admin = false, groupId = id)
+        ui.runOnIdle { reviewState.value = reviewState.value.copy(joinProgress = joined) }
+        ui.runOnIdle { assertTrue(openedChats.isEmpty()) }
+        ui.runOnIdle {
+            reviewState.value = readState(sampleRoster().copy(groupId = id, locationRule = rule))
+                .copy(canCreate = true, joinProgress = joined)
+        }
+        return id
+    }
+
+    /** D-418 (I-541): the bench phone stayed on the Groups list with "Joined." after a join. */
+    @Test fun aFinishedJoinOpensTheGroupsChatOnce() {
+        val (bytes, _) = review(rule = 0)
+        ui.onNodeWithText("Join group").performClick()
+        val id = joinFinishes(bytes)
+        ui.runOnIdle { assertEquals(listOf(id), openedChats) }
+        // Back on the tab, or the groups read again: the chat does not open a second time.
+        ui.runOnIdle { tabShown.value = false }
+        ui.runOnIdle { tabShown.value = true }
+        ui.runOnIdle { reviewState.value = reviewState.value.copy(groups = emptyList()) }
+        ui.runOnIdle { reviewState.value = readState(sampleRoster().copy(groupId = id)).copy(joinProgress = reviewState.value.joinProgress) }
+        ui.runOnIdle { assertEquals(listOf(id), openedChats) }
+    }
+
+    @Test fun aJoinWaitsForTheChatAndForSharingToStart() {
+        chatReady.value = false
+        val (bytes, _) = review(rule = 1)
+        ui.onNodeWithText("Share and join").performClick()
+        val id = joinFinishes(bytes, rule = 1)
+        ui.runOnIdle { chatReady.value = true }
+        ui.runOnIdle { assertTrue("sharing starts first", openedChats.isEmpty()) }
+        ui.runOnIdle {
+            linkAuthority = V1GroupLocationAuthority(LocationBinding(LocationAudience(LocationAudienceKind.GROUP, 9, 4), 1),
+                board) { true }
+            reviewState.value = reviewState.value.copy()
+        }
+        ui.mainClock.advanceTimeBy(2_100)
+        ui.runOnIdle {
+            assertEquals(1, board.ons)
+            assertEquals(listOf(id), openedChats)
+        }
+    }
+
+    @Test fun someoneWhoWentToAnotherPageIsNotPulledIntoTheChat() {
+        val (bytes, _) = review(rule = 0)
+        ui.onNodeWithText("Join group").performClick()
+        ui.onNodeWithText("Create group").performClick()
+        ui.onNodeWithContentDescription("Back to groups").performClick()
+        joinFinishes(bytes)
+        ui.runOnIdle { assertTrue(openedChats.isEmpty()) }
+        ui.onNodeWithText("Crew").assertExists()
+    }
+
+    @Test fun someoneWhoWentToAnotherTabIsNotPulledIntoTheChat() {
+        val (bytes, _) = review(rule = 0)
+        ui.onNodeWithText("Join group").performClick()
+        ui.runOnIdle { tabShown.value = false }
+        joinFinishes(bytes)
+        ui.runOnIdle { tabShown.value = true }
+        ui.onNodeWithText("Crew").assertExists()
+        ui.runOnIdle { assertTrue(openedChats.isEmpty()) }
+    }
+
+    @Test fun someoneWhoLeftTheAppIsNotPulledIntoTheChat() {
+        val (bytes, _) = review(rule = 0)
+        ui.onNodeWithText("Join group").performClick()
+        ui.runOnIdle { lifecycleOwner.lifecycle.currentState = Lifecycle.State.CREATED }
+        ui.runOnIdle { lifecycleOwner.lifecycle.currentState = Lifecycle.State.RESUMED }
+        joinFinishes(bytes)
+        ui.onNodeWithText("Crew").assertExists()
+        ui.runOnIdle { assertTrue(openedChats.isEmpty()) }
     }
 
     private var linkAuthority: V1GroupLocationAuthority? = null

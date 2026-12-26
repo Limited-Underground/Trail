@@ -117,7 +117,8 @@ public:
 
 class DirectConversationRadio final : public DirectPacketPort,
                                       public DirectTextStoragePort,
-                                      public DirectTrafficPort {
+                                      public DirectTrafficPort,
+                                      public DirectSharePort {
 public:
     using Rekey = security_evaluation::F5RekeySession;
     static constexpr std::size_t kInbox = 8;
@@ -182,6 +183,17 @@ public:
     // comes within kAnswerWaitMs, and only while it shares.
     static constexpr std::uint64_t kRequestWindowMs = 60000;
     static constexpr std::uint64_t kAnswerWaitMs = 45000;
+    // I-538: "stopped" goes again when the other board did not acknowledge
+    // it, at most this often in all, this far apart. The other side keeps an
+    // ended chat's link until it hears it.
+    static constexpr std::uint8_t kStopAttempts = 3;
+    static constexpr std::uint64_t kStopRetryMs = 30000;
+    // I-538: an ended chat's link goes this long after both sides stopped, so
+    // the last acknowledgement still leaves and a Stop taken back at once
+    // finds the link. With a "stopped" that cannot go (the other board is
+    // away) it waits kRemovePinMs at most: no position shows any longer then.
+    static constexpr std::uint64_t kEndedSettleMs = 5000;
+    static constexpr std::uint64_t kEndedCheckMs = 1000;
     enum class LocationRequest : std::uint8_t { sent, not_sharing, too_soon, unavailable };
     struct PeerLocation {
         bool shares{false};  // a position from the other person, not stopped, not expired
@@ -266,6 +278,10 @@ public:
         if (location_ != nullptr)
             location_->conversation_replaced(direct_location_scope_id(from.scope), direct_location_scope_id(to.scope));
     }
+    // DirectSharePort (called by the consent owner), I-538.
+    bool link_needed(std::size_t slot, const DirectBinding&) override;
+    bool known_to_share(std::size_t slot, const DirectBinding&) override;
+    void chat_ended(std::size_t slot, const DirectBinding&) override;
     // End or Block: give the slot's scope back before it is cleared. `ending`
     // (End or Block) also ends the person's sharing choice for that chat.
     void release_slot(std::size_t slot, const DirectBinding* ending = nullptr);
@@ -401,9 +417,11 @@ private:
     // when it went. It outlives new keys, so the interval does too.
     struct Sent {
         DirectBinding binding{};
-        bool out{};     // a position went and no stop since
+        bool out{};     // a position went (or may have) and no stop was acknowledged since
         bool any{};     // a position went under this sharing (the interval runs)
         std::uint64_t at_ms{};
+        std::uint8_t stops{};  // stops sent since the last position (I-538)
+        std::uint64_t next_stop_ms{};
     };
     // Request location, per chat: this board's last request, and its answer
     // to the other board's.
@@ -487,6 +505,11 @@ private:
     // I-537: the peer may still show a position from before this start.
     [[nodiscard]] bool sent_before_start(std::size_t slot, std::uint64_t now) const;
     [[nodiscard]] bool still_sharing(std::uint64_t now);
+    // I-538: this person shares with that chat, or the choices cannot be read yet.
+    [[nodiscard]] bool may_share(const DirectBinding& binding, std::uint64_t now);
+    // I-538: ends the link of an ended chat once both sides have stopped.
+    void settle_ended(std::uint64_t now);
+    void note_peer_shares(bool shares);
     bool current(std::size_t slot, std::uint64_t generation, DirectBinding& binding) const;
 
     DirectRadioPort& port_;
@@ -582,7 +605,21 @@ private:
     std::uint32_t location_sequence_{0};
     // The location DATA the text session carries now is a position (not a stop).
     bool position_in_flight_{false};
+    bool stop_in_flight_{false};  // or a stop (I-538)
+    // I-538: since when neither side of an ended chat shares.
+    std::array<std::optional<std::uint64_t>, DirectConversationOwner::kConversations> idle_since_{};
+    std::uint64_t next_settle_ms_{0};
     std::array<Receipt, kReceipts> receipts_{};
+    // I-538: the last texts the phone said it collected, so a copy that comes
+    // again (the receipt was lost) does not open an ended chat. RAM only.
+    struct Collected {
+        std::uint64_t scope{};
+        std::uint32_t id{};
+    };
+    std::array<Collected, 16> collected_{};
+    std::size_t next_collected_{0};
+    DirectResult hold_receipt(std::size_t slot, const DirectBinding& binding, std::uint32_t sender_id);
+    [[nodiscard]] bool was_collected(std::uint64_t scope, std::uint32_t id) const;
     ReceiptCounters receipt_counters_{};
     std::uint32_t receipt_sequence_{0};
     // The sender id of the receipt the text session carries now, 0 for none.

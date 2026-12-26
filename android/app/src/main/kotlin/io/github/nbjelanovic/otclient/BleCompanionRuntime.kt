@@ -557,6 +557,8 @@ class BleCompanionRuntime(
     private val stayDisconnected: StayDisconnectedChoice = NoSavedStayDisconnected,
     /** I-501: whether this phone has its own record of who administers a group; the service passes the app's store. */
     private val groupAdministratorKnown: (ULong) -> Boolean = { true },
+    /** I-542: a group's members as the device just listed them; empty once the group is cleared. */
+    private val groupMembersRead: (ULong, List<V1BoardGroupMember>) -> Unit = { _, _ -> },
 ) : AutoCloseable {
     private val benchTextPins = F7BenchPins.decode(benchTextRecord)
     private val benchQuickStatus = benchTextPins?.quickStatus == true
@@ -3080,7 +3082,7 @@ class BleCompanionRuntime(
      * queued (Share off goes first). It is let go only once the device answered it.
      */
     private fun sendPendingStops(session: BleConfigurationSession) {
-        val due = V1PendingStops.due(directChatStore.model.conversations.map { it.binding }, session.locationKeys())
+        val due = V1PendingStops.due(directChatStore.model.rows.map { it.binding }, session.locationKeys())
         if (due.isEmpty()) return
         for ((id, key) in due) {
             locationStaysOn.turnedOff(key)
@@ -3092,7 +3094,7 @@ class BleCompanionRuntime(
     /** The other device of the chat this direct location key belongs to; null for a group or an unknown chat. */
     private fun directPeer(key: V1LocationKey): ByteArray? =
         if (key.kind != LocationAudienceKind.DIRECT) null
-        else directChatStore.model.conversations.firstOrNull { V1PendingStops.directKey(it.binding) == key }?.binding?.peer
+        else directChatStore.model.rows.firstOrNull { V1PendingStops.directKey(it.binding) == key }?.binding?.peer
 
     /**
      * D-346: the chats (by location key and generation) whose remembered sharing was turned on on this link, and when a
@@ -3266,6 +3268,7 @@ class BleCompanionRuntime(
             directChat = directChatStore.takeIf { directChatEnabled },
             onDirectReceived = { chat, message -> onDirectChatReceived(chat, message) },
             groupAdministratorKnown = groupAdministratorKnown,
+            groupMembersRead = groupMembersRead,
             sendImmediateLocation = { bytes ->
                 info.minorVersion == CompanionPublicProfileCodec.PROFILE &&
                     gattLease?.writeImmediateCommandWithResponse(bytes) == true

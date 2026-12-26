@@ -271,7 +271,41 @@ DirectBinding contact(std::uint8_t peer, std::uint8_t scope = 1) {
     return binding;
 }
 
+// I-538: the ended chats' own record (default NVS on the board).
+struct EndedStore final : DirectEndedChatsStorage {
+    std::optional<std::array<std::uint8_t, DirectEndedChats::kRecordBytes>> durable;
+    bool fail_save{false}, fail_load{false}, cut{false};
+    unsigned saves{0};
+    Load load(std::uint8_t* out, std::size_t size) override {
+        CHECK(size == DirectEndedChats::kRecordBytes);
+        if (fail_load) return Load::failed;
+        if (!durable) return Load::absent;
+        std::copy(durable->begin(), durable->end(), out);
+        return Load::present;
+    }
+    bool save(const std::uint8_t* bytes, std::size_t size) override {
+        CHECK(size == DirectEndedChats::kRecordBytes);
+        if (fail_save) return false;
+        durable.emplace();
+        std::copy_n(bytes, size, durable->begin());
+        ++saves;
+        return !cut;  // cut: written, but the board stops before it knows
+    }
+};
+
+// I-538: what the radio side would say about each chat's sharing.
+struct Shares final : DirectSharePort {
+    std::map<DirectIdentity, bool> needed, known;
+    unsigned ended{0};
+    bool link_needed(std::size_t, const DirectBinding& b) override { return needed[b.scope]; }
+    bool known_to_share(std::size_t, const DirectBinding& b) override { return known[b.scope]; }
+    void chat_ended(std::size_t, const DirectBinding&) override { ++ended; }
+};
+
 struct Fixture {
+    EndedStore ended_store;
+    Shares shares;
+    std::optional<DirectEndedChats> ended;
     Kv storage;
     Pairing pairing;
     Packets packets;
@@ -287,6 +321,8 @@ struct Fixture {
         trust.emplace(trust_store);
         owner.emplace(storage, pairing, packets);
         owner->bind_trust(&*trust);
+        ended.emplace(ended_store);
+        owner->bind_ended(&*ended, &shares);
         CHECK(owner->load());
     }
 
@@ -322,6 +358,9 @@ struct Fixture {
         trust.emplace(trust_store);
         owner.emplace(storage, pairing, packets);
         owner->bind_trust(&*trust);
+        ended_store.cut = false;
+        ended.emplace(ended_store);
+        owner->bind_ended(&*ended, &shares);
         CHECK(owner->load());
         ++authority.context.runtime;
         ++authority.context.session_nonce;
@@ -1753,6 +1792,154 @@ void a_quiet_chat_keeps_its_generation() {
     CHECK(f.owner->held_generation(quiet) == 0);
 }
 
+// I-538 (D-416): End chat while someone shares location keeps the chat's link
+// and marks it ended; nothing shared is the full End.
+void ended_chat_keeps_its_link_while_shared() {
+    Fixture f;
+    const auto a = contact(1), b = contact(2);
+    f.accept(a);
+    f.accept(b);
+    for (const auto& c : {a, b}) {
+        f.pairing.sessions[c.scope] = 1;
+        CHECK(f.owner->activate(c) == DirectResult::ok);
+    }
+    // Nobody shares: the keys go at once, and no mark is written.
+    CHECK(f.owner->end_chat(b) == DirectResult::ok);
+    CHECK(f.owner->entry(1).state == DirectEntryState::empty && f.pairing.retired_scope->second == b);
+    CHECK(f.ended_store.saves == 0 && f.shares.ended == 0);
+    CHECK(f.owner->end_chat(b) == DirectResult::stale);
+
+    f.shares.needed[a.scope] = true;
+    const auto commits = f.storage.commits;
+    const auto generation = f.owner->held_generation(a);
+    CHECK(f.owner->end_chat(a) == DirectResult::ok);
+    CHECK(f.owner->ended(0) && !f.owner->ended(1) && f.shares.ended == 1);
+    CHECK(f.owner->entry(0).state == DirectEntryState::accepted && f.owner->entry(0).binding == a);
+    CHECK(f.owner->held_generation(a) == generation && f.packets.claims.size() == 1);
+    CHECK(f.storage.commits == commits);  // the catalog says nothing an older firmware refuses
+    CHECK(f.owner->end_chat(a) == DirectResult::ok && f.shares.ended == 1);  // already ended
+    CHECK(f.owner->trusted(a.peer));
+    f.restart();
+    CHECK(f.owner->ended(0) && f.owner->held_generation(a) == generation);
+
+    // Opened again, by the person or by the other one's text: the same chat.
+    auto other = a;
+    other.scope[9] ^= 1;
+    CHECK(f.owner->reopen(other) == DirectResult::stale && f.owner->ended(0));
+    CHECK(f.owner->reopen(a) == DirectResult::ok && !f.owner->ended(0));
+    CHECK(f.owner->reopen(a) == DirectResult::stale);
+    f.restart();
+    CHECK(!f.owner->ended(0) && f.owner->held_generation(a) == generation);
+    CHECK(f.owner->end_chat(a) == DirectResult::ok);
+    f.owner->text_arrived(0);
+    CHECK(!f.owner->ended(0));
+    // end (OTDC 7) stays the full End, of an ended chat too.
+    CHECK(f.owner->end_chat(a) == DirectResult::ok && f.owner->ended(0));
+    CHECK(f.owner->end(a) == DirectResult::ok);
+    CHECK(f.owner->entry(0).state == DirectEntryState::empty && !f.owner->ended(0));
+    CHECK(f.packets.claims.empty() && f.pairing.retired_scope->second == a);
+    // The old mark is not the next chat's in that slot.
+    const auto next = contact(3);
+    f.accept(next);
+    CHECK(f.owner->scope_slot(next) == 0 && !f.owner->ended(0) && !f.owner->peer_shares(0));
+}
+
+void ended_chat_across_power_cuts() {
+    // The one write of End: never made, then made just before the cut.
+    for (const bool written : {false, true}) {
+        Fixture f;
+        const auto a = contact(1);
+        f.accept(a);
+        f.shares.needed[a.scope] = true;
+        f.ended_store.fail_save = !written;
+        f.ended_store.cut = written;
+        CHECK(f.owner->end_chat(a) == DirectResult::unavailable);
+        CHECK(!f.owner->ended(0) && f.shares.ended == 0);
+        f.ended_store.fail_save = false;
+        f.restart();
+        CHECK(f.owner->ended(0) == written);
+        CHECK(f.owner->entry(0).state == DirectEntryState::accepted && f.owner->entry(0).binding == a);
+        CHECK(f.owner->end_chat(a) == DirectResult::ok && f.owner->ended(0));
+    }
+    // The link of an ended chat goes: every stop inside that leaves the chat
+    // ended with its link, or ending and finished after the restart.
+    for (const auto fault : {Kv::Fault::write, Kv::Fault::before_commit, Kv::Fault::after_commit}) {
+        Fixture f;
+        const auto a = contact(1);
+        f.accept(a);
+        f.shares.needed[a.scope] = true;
+        CHECK(f.owner->end_chat(a) == DirectResult::ok);
+        f.storage.fault = fault;
+        CHECK(f.owner->end(a) == DirectResult::unavailable);
+        f.restart();
+        const auto state = f.owner->entry(0).state;
+        CHECK(fault == Kv::Fault::after_commit ? state == DirectEntryState::empty
+                                               : state == DirectEntryState::accepted && f.owner->ended(0));
+    }
+    // A cleared mark that was not saved is made good by the next change.
+    Fixture f;
+    const auto a = contact(1), b = contact(2);
+    f.accept(a);
+    f.accept(b);
+    f.shares.needed[a.scope] = true;
+    CHECK(f.owner->end_chat(a) == DirectResult::ok);
+    f.ended_store.fail_save = true;
+    f.owner->text_arrived(0);
+    CHECK(!f.owner->ended(0));
+    f.ended_store.fail_save = false;
+    f.owner->set_peer_shares(1, true);
+    f.restart();
+    CHECK(!f.owner->ended(0) && f.owner->peer_shares(1) && !f.owner->peer_shares(0));
+    // A record that cannot be read is not written over; a damaged one marks nothing.
+    f.shares.needed[b.scope] = true;
+    f.ended_store.fail_load = true;
+    f.restart();
+    const auto saves = f.ended_store.saves;
+    CHECK(!f.owner->peer_shares(1) && f.owner->end_chat(b) == DirectResult::unavailable);
+    CHECK(f.ended_store.saves == saves);
+    f.ended_store.fail_load = false;
+    CHECK(f.owner->end_chat(b) == DirectResult::ok && f.owner->ended(1) && f.owner->peer_shares(1));
+    (*f.ended_store.durable)[4] = 2;
+    f.restart();
+    CHECK(!f.owner->ended(1) && f.owner->entry(1).state == DirectEntryState::accepted);
+}
+
+void ended_chat_remove_block_and_places() {
+    Fixture f;
+    for (std::uint8_t i = 1; i <= DirectConversationOwner::kConversations; ++i) {
+        f.accept(contact(i));
+        f.shares.needed[contact(i).scope] = true;
+    }
+    // Remove: an open chat is refused as before, an ended one's link goes.
+    CHECK(f.owner->forget(contact(1).peer) == DirectResult::refused);
+    CHECK(f.owner->end_chat(contact(1)) == DirectResult::ok);
+    CHECK(f.owner->forget(contact(1).peer) == DirectResult::ok);
+    CHECK(f.owner->entry(0).state == DirectEntryState::empty && !f.owner->trusted(contact(1).peer));
+    CHECK(f.pairing.retired_scope->second == contact(1));
+    // Block, both ways.
+    CHECK(f.owner->end_chat(contact(2)) == DirectResult::ok && f.owner->end_chat(contact(3)) == DirectResult::ok);
+    CHECK(f.owner->block(contact(2)) == DirectResult::ok && f.owner->block_key(contact(3).peer) == DirectResult::ok);
+    CHECK(f.owner->blocked(contact(2).peer) && f.owner->blocked(contact(3).peer));
+    CHECK(f.owner->entry(1).state == DirectEntryState::empty && f.owner->entry(2).state == DirectEntryState::empty);
+
+    // All eight places taken: an ended chat gives up its place only when
+    // neither side is known to share, the one ended first before the others.
+    for (std::uint8_t i = 21; i <= 23; ++i) f.accept(contact(i));
+    f.pairing.review = contact(99);
+    CHECK(f.begin() == DirectResult::full);
+    for (const std::uint8_t i : {6, 5, 4}) {
+        CHECK(f.owner->end_chat(contact(i)) == DirectResult::ok);
+        f.shares.known[contact(i).scope] = true;
+    }
+    CHECK(f.begin() == DirectResult::full);
+    CHECK(f.owner->ended(3) && f.owner->ended(4) && f.owner->ended(5));
+    f.shares.known.clear();
+    f.shares.known[contact(6).scope] = true;
+    f.restart();  // the order outlives a restart
+    f.accept(contact(99));
+    CHECK(f.owner->scope_slot(contact(99)) == 4 && f.owner->ended(3) && f.owner->ended(5));
+}
+
 int main() {
     const std::pair<const char*, void (*)()> tests[] = {
         {"I-333 a quiet chat keeps its generation", &a_quiet_chat_keeps_its_generation},
@@ -1783,6 +1970,9 @@ int main() {
         {"block by key from Contacts (D-309)", &block_by_key_from_contacts},
         {"again counters are saved and only rise (D-304)", &again_counters_are_saved_and_only_rise},
         {"starting again replaces only the same device (D-295)", &starting_again_replaces_only_the_same_device},
+        {"an ended chat keeps its link while shared (I-538)", &ended_chat_keeps_its_link_while_shared},
+        {"an ended chat across power cuts (I-538)", &ended_chat_across_power_cuts},
+        {"an ended chat: Remove, Block and places (I-538)", &ended_chat_remove_block_and_places},
         {"people nearby reads the catalog and trust (D-295)", &people_nearby_reads_the_catalog_and_trust},
     };
     for (const auto& test : tests) {

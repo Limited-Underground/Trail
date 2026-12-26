@@ -2,6 +2,7 @@
 
 package io.github.nbjelanovic.otclient
 
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
@@ -45,6 +46,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import io.github.nbjelanovic.otprotocol.CompanionFeature
 import io.github.nbjelanovic.otprotocol.CompanionGroupConfigurationCodec
 import io.github.nbjelanovic.otprotocol.CompanionGroupInvite
@@ -109,7 +112,12 @@ internal fun V1BoardGroupPanel(
     var clearingKey by remember(connected) { mutableStateOf<V1GroupDialogKey?>(null) }
     val clearing = clearingKey?.let { key -> groups.firstOrNull(key::matches) }
     var actionDidNotStart by remember(state, connected) { mutableStateOf(false) }
+    var pageKey by rememberSaveable { mutableStateOf(V1GroupPage.List.key) }
+    // I-543: the page a device answer's notice belongs to: where the action was tapped, or where the app went by
+    // itself after it. Empty once the person left that page; null for what the app asked without a tap.
+    var noticePage by rememberSaveable { mutableStateOf<String?>(null) }
     fun send(action: V1BoardGroupAction) {
+        noticePage = pageKey
         actionDidNotStart = !onAction(action)
     }
 
@@ -150,6 +158,7 @@ internal fun V1BoardGroupPanel(
     // the tab while one is shown leaves it in place.
     val latestAction by rememberUpdatedState(onAction)
     val latestBusy by rememberUpdatedState(state.busy)
+    fun refreshQuietly() = latestAction(V1BoardGroupAction.Refresh).also { if (it) noticePage = null }
     val latestInvite by rememberUpdatedState(state.invite)
     val joined = state.joinProgress?.step == CompanionGroupJoinStep.JOINED
     val latestJoinedMissing by rememberUpdatedState(joinedGroupMissing(state))
@@ -161,7 +170,7 @@ internal fun V1BoardGroupPanel(
         if (live && !joined) return@LaunchedEffect
         if (!joined) {
             repeat(AUTO_REFRESH_TRIES) {
-                if (!latestBusy && latestAction(V1BoardGroupAction.Refresh)) return@LaunchedEffect
+                if (!latestBusy && refreshQuietly()) return@LaunchedEffect
                 delay(AUTO_REFRESH_RETRY_MS)
             }
             return@LaunchedEffect
@@ -173,7 +182,7 @@ internal fun V1BoardGroupPanel(
             var read = false
             repeat(JOINED_REFRESH_TRIES) {
                 if (read && !latestJoinedMissing) return@LaunchedEffect
-                if (!latestBusy && (!read || latestJoinedMissing) && latestAction(V1BoardGroupAction.Refresh)) {
+                if (!latestBusy && (!read || latestJoinedMissing) && refreshQuietly()) {
                     read = true
                     delay(JOINED_REFRESH_PAUSE_MS)
                 } else delay(AUTO_REFRESH_RETRY_MS)
@@ -208,7 +217,7 @@ internal fun V1BoardGroupPanel(
         while (waitingForLeave) {
             delay(LEAVE_POLL_MS)
             val live = latestInvite?.let { System.currentTimeMillis() < it.expiresAtMs } == true
-            if (!latestBusy && !live) latestAction(V1BoardGroupAction.Refresh)
+            if (!latestBusy && !live) refreshQuietly()
         }
     }
 
@@ -216,9 +225,17 @@ internal fun V1BoardGroupPanel(
     V1KeepScreenOnWhile(watching)
 
     // Visual Batch 2 items 2.6 and 2.7 (D-349): a list of groups; Join, Create and each group open their own page.
-    var pageKey by rememberSaveable { mutableStateOf(V1GroupPage.List.key) }
     val page = V1GroupPage.parse(pageKey)
-    fun open(target: V1GroupPage) { pageKey = target.key }
+    /** The person goes to [target]: a notice stays behind and is dropped. */
+    fun open(target: V1GroupPage) {
+        if (noticePage == pageKey || (noticePage == null && state.notice != null)) noticePage = ""
+        pageKey = target.key
+    }
+    /** The app goes to [target] by itself: the notice goes along. */
+    fun move(target: V1GroupPage) {
+        if (noticePage == pageKey) noticePage = target.key
+        pageKey = target.key
+    }
     BackHandler(enabled = page != V1GroupPage.List) { open(page.parent) }
     val listed = page.owner?.let { target -> groups.firstOrNull(target::matches) }
     // 2026-12-21 bench: each action (Invite, Accept, Leave, Refresh) empties the groups until the device answers. The
@@ -232,17 +249,41 @@ internal fun V1BoardGroupPanel(
     LaunchedEffect(page, opened, known, currentRoster, state.busy) {
         if (!currentRoster || state.busy) return@LaunchedEffect
         when {
-            page.owner != null && opened == null -> open(V1GroupPage.List)
-            page is V1GroupPage.Member && opened != null && page.index !in opened.members.indices -> open(page.group)
+            page.owner != null && opened == null -> move(V1GroupPage.List)
+            page is V1GroupPage.Member && opened != null && page.index !in opened.members.indices -> move(page.group)
             page is V1GroupPage.Settings && opened != null &&
-                (!opened.active || known[opened.groupId]?.administrator != true) -> open(page.group)
+                (!opened.active || known[opened.groupId]?.administrator != true) -> move(page.group)
         }
     }
     // Create waits on its page for the device's answer, then the new group shows on the list.
     LaunchedEffect(state.createdGroup) {
-        if (state.createdGroup != null && page == V1GroupPage.Create) open(V1GroupPage.List)
+        if (state.createdGroup != null && page == V1GroupPage.Create) move(V1GroupPage.List)
     }
-    val notice = state.notice ?: when {
+    // D-418 (I-541): once the join finishes and the device lists the group, its chat opens by itself, once. Only for
+    // someone still on the list where Join left them: another page, another tab or leaving the app ends the wait.
+    var openAfterJoin by rememberAcrossRotation<ULong?> { null }
+    LaunchedEffect(page) { if (page != V1GroupPage.List) openAfterJoin = null }
+    val activity = LocalActivity.current
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        if (activity?.isChangingConfigurations != true) openAfterJoin = null
+    }
+    val latestOpenChat by rememberUpdatedState(onOpenChat)
+    val joinedChat = openAfterJoin?.takeIf { joined && state.joinProgress?.admin == false && canChange }?.let { id ->
+        groups.firstOrNull { it.groupId == id && it.active && it.groupId == state.joinProgress?.groupId }
+    }?.takeIf {
+        // "Share and join" starts sharing from this tab first.
+        it.locationRule !in 1..2 || shareAfterJoin != it.groupId.toLong()
+    }
+    LaunchedEffect(joinedChat?.groupId, onOpenChat != null) {
+        val openChat = latestOpenChat
+        if (joinedChat != null && openChat != null) {
+            openAfterJoin = null
+            openChat(joinedChat)
+        }
+    }
+    // While the groups cannot be read, the reason shows on every page.
+    val ownNotice = state.notice?.takeIf { !currentRoster || noticePage == null || noticePage == pageKey }
+    val notice = ownNotice ?: when {
         !connected -> "Connect to your device to see groups."
         state.busy -> "Waiting for your device."
         !currentRoster -> "Reading groups from your device."
@@ -309,7 +350,10 @@ internal fun V1BoardGroupPanel(
                     watchJoinUntil = System.currentTimeMillis() + JOIN_WATCH_MS
                     send(V1BoardGroupAction.Join(request.bytes))
                     // The join's progress and then the new group show on the list.
-                    if (!actionDidNotStart) open(V1GroupPage.List)
+                    if (!actionDidNotStart) {
+                        openAfterJoin = request.invite.groupId
+                        move(V1GroupPage.List)
+                    }
                 }
             }
             V1GroupPage.Create -> {

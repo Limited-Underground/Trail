@@ -221,7 +221,8 @@ private fun EndedCard(
         onOpenChat(chat)
     }
     DirectCard(stringResource(if (started) R.string.direct_done else R.string.direct_not_started)) {
-        Text(V1DirectChatRules.outcomeText(invite.outcome))
+        Text(if (invite.outcome == V1DirectOutcome.FULL) V1DirectChatRules.fullText(state.endedSharing.map { it.name })
+            else V1DirectChatRules.outcomeText(invite.outcome))
         Button(onClick = {
             onAction(V1DirectAction.DismissOutcome)
             when {

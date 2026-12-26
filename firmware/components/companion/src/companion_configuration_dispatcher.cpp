@@ -418,6 +418,7 @@ ConfigurationDispatchResult ConfigurationDispatcher::execute() {
             if (!refresh() || !ready_ || authority_.context != request_context_ ||
                 authority_.now_ms < request_admitted_ms_ ||
                 authority_.now_ms - request_admitted_ms_ >= 5000) return finish(nullptr);
+            direct_->app_features(app_known_ && app_context_ == request_context_ ? app_.app_features : 0);
             result = direct_->execute(request_context_, command.value, request_admitted_ms_);
             if (!direct_result_matches(command.value, result)) return finish(nullptr);
         }

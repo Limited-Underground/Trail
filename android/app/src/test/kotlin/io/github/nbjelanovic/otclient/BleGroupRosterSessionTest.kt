@@ -30,6 +30,7 @@ class BleGroupRosterSessionTest {
         h.missing(3)
 
         val group = h.session.state.groups.single()
+        assertEquals(listOf(group.groupId to group.members), h.listed)
         assertEquals(1, group.slot)
         assertEquals(wire.GROUP_ID, group.groupId)
         assertEquals(1u, group.version)
@@ -587,7 +588,10 @@ class BleGroupRosterSessionTest {
             changed = {},
             asksAdministrator = asksAdministrator,
             onCleared = { cleared += it },
+            onMembers = { id, members -> listed += id to members },
         )
+        /** I-542: the members handed on to name senders later. */
+        val listed = mutableListOf<Pair<ULong, List<V1BoardGroupMember>>>()
         /** I-504: the groups whose texts are no longer kept. */
         val cleared = mutableListOf<ULong>()
 
