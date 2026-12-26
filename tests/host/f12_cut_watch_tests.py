@@ -80,6 +80,21 @@ def test_cut_evidence_required():
     assert any("power-on" in f for f in run(cut([hold(1, 16)], [hold(1, 32)], reason=3))[0])
 
 
+def test_paths_that_only_log_stay_in_the_record():
+    def logged(n, value, **k):
+        return hold(n, value, **k).replace("hold_ms=8000", "hold_ms=0")
+
+    assert w.parse_hold(logged(1, 48))["hold_ms"] == 0
+    assert not w.matches(w.parse_hold(logged(1, 48)), "group_qr_pair", "send_counter", "committed")
+    introduced = {"path": "group_introduced", "owner": 500007}
+    ok = cut([logged(1, 48), hold(2, 256, **introduced)], [logged(1, 64), hold(2, 256, path="group_introduced",
+                                                                               owner=500008)])
+    assert run(ok)[0] == [], run(ok)
+    # A fault on a path that only logs is still found.
+    bad = cut([logged(1, 48), hold(2, 256, **introduced)], [logged(1, 48), hold(2, 512, **introduced)])
+    assert any("send counter reserved again: group_qr_pair" in f for f in run(bad)[0]), run(bad)
+
+
 def test_parse_matches_firmware_format():
     firmware = Path(__file__).resolve().parents[2] / "firmware/targets/heltec_v4_bench/main/f12_cut_hold.cpp"
     text = firmware.read_text(encoding="utf-8")
@@ -92,7 +107,7 @@ def test_parse_matches_firmware_format():
     assert '"chat lanes claimed generation=%llu"' in (main / "board_direct_runtime.cpp").read_text(encoding="utf-8")
     parsed = w.parse_hold(hold(7, 48, "body", "group_introduced", "receive_floor", 3, 0))
     assert parsed == {"n": 7, "path": "group_introduced", "owner": 0, "lane": 3, "slot": 0,
-                      "kind": "receive_floor", "step": "body", "value": 48}
+                      "kind": "receive_floor", "step": "body", "value": 48, "hold_ms": 8000}
     assert w.matches(parsed, "group_introduced", "receive_floor", "body", 3)
     assert not w.matches(parsed, "group_introduced", "receive_floor", "committed")
 

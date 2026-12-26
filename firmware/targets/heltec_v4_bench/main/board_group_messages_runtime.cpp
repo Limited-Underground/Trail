@@ -387,6 +387,7 @@ bool BoardGroupMessagesRuntime::on_receive(const std::uint8_t* frame, std::size_
         BoardGroupMessagesRuntime& owner;
         const std::size_t size;
         const std::uint32_t opened;
+        bool asked{false};  // the messenger was given the frame
         const std::int64_t started{esp_timer_get_time()};
         SlowFrame(BoardGroupMessagesRuntime& o, std::size_t bytes)
             : owner(o), size(bytes), opened(o.messenger_->counters().links_opened) {
@@ -400,13 +401,20 @@ bool BoardGroupMessagesRuntime::on_receive(const std::uint8_t* frame, std::size_
             const auto at = [&](Step step) {
                 return static_cast<unsigned long>(owner.step_pass_[static_cast<std::size_t>(step)] / 1000);
             };
+            // The pair link's own steps: lanes is part of links (introduced
+            // pairs), admit is part of receive. Zero when the introducer took
+            // the frame and the messenger never saw it.
+            const auto link = asked ? owner.messenger_->frame_times() : companion::GroupMemberMessenger::FrameTimes{};
+            const auto ms = [](std::int64_t us) { return static_cast<unsigned long>(us / 1000); };
             ESP_LOGI(kTag,
                      "rx slow bytes=%u ms=%lu introduced=%lu local=%lu pairs=%lu owns=%lu views=%lu rosters=%lu "
-                     "links=%lu opened=%u",
+                     "links=%lu opened=%u lanes=%lu history=%lu counters=%lu floors=%lu receive=%lu admit=%lu",
                      static_cast<unsigned>(size), static_cast<unsigned long>(took / 1000), at(Step::introduced),
                      at(Step::local), at(Step::pairs), at(Step::owns), at(Step::views), at(Step::rosters),
                      at(Step::links),
-                     static_cast<unsigned>(owner.messenger_->counters().links_opened - opened));
+                     static_cast<unsigned>(owner.messenger_->counters().links_opened - opened), ms(link.lanes),
+                     ms(link.history), ms(link.opening.counters), ms(link.opening.floors), ms(link.receive),
+                     ms(link.admit));
         }
     } slow(*this, size);
     {
@@ -418,6 +426,7 @@ bool BoardGroupMessagesRuntime::on_receive(const std::uint8_t* frame, std::size_
         }
     }
     const auto before = messenger_->counters();
+    slow.asked = true;
     const bool taken = messenger_->on_receive(frame, size, now_ms);
     if (taken) {
         const auto& after = messenger_->counters();
@@ -431,6 +440,8 @@ bool BoardGroupMessagesRuntime::on_receive(const std::uint8_t* frame, std::size_
     }
     return taken;
 }
+
+std::int64_t BoardGroupMessagesRuntime::clock_us() { return esp_timer_get_time(); }
 
 BoardGroupMessagesRuntime::Timed::Timed(BoardGroupMessagesRuntime& o, Step s)
     : owner(o), step(s), started(esp_timer_get_time()) {}

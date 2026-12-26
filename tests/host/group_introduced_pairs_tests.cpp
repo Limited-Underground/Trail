@@ -220,6 +220,22 @@ struct Node final : public companion::IntroducedPairsPort, public companion::Gro
     void introduced_opened(std::size_t index, const roster::Digest& transaction) override {
         intro->link_opened(index, transaction);
     }
+    bool sharing{false};
+    location::v1::Share position(std::uint64_t group, std::uint64_t) override {
+        companion::GroupMemberView held{};
+        if (!sharing || !view(group, held)) return {};
+        location::v1::Frame frame{};
+        frame.scope.kind = location::v1::ScopeKind::group;
+        frame.scope.id = group;
+        frame.scope.roster_version = held.version;
+        frame.scope.roster_digest = held.digest;
+        frame.event = location::v1::Event::position;
+        frame.position = {100000, 200000};
+        frame.fix_age_ms = 1500;
+        return {true, frame, location::v1::Source::board};
+    }
+    std::int64_t ticks{0};
+    std::int64_t clock_us() override { return ++ticks; }
 };
 
 struct Group {
@@ -228,9 +244,9 @@ struct Group {
     roster::Roster current{};
     std::vector<std::uint8_t> bytes;
 
-    explicit Group(Node& admin) : a(admin) {
+    explicit Group(Node& admin, roster::LocationRule rule = roster::LocationRule::off) : a(admin) {
         a.admin = true;
-        expect(roster::create_first(kGroup, a.key, "Admin", roster::LocationRule::off, current), "first roster");
+        expect(roster::create_first(kGroup, a.key, "Admin", rule, current), "first roster");
         expect(roster::sign(current, a.id), "sign first");
         bytes = encoded(current);
         a.roster_bytes = bytes;
@@ -361,9 +377,9 @@ bool connected(Node& x, Node& y) {
 
 struct Three {
     Node a{1}, b{2}, c{3};
-    Group group{a};
+    Group group;
     World world{std::vector<Node*>{&a, &b, &c}};
-    Three() {
+    explicit Three(roster::LocationRule rule = roster::LocationRule::off) : group(a, rule) {
         group.add(b, "Bea");
         group.add(c, "Cal");
     }
@@ -769,6 +785,131 @@ void test_replay_after_commit() {
     std::fprintf(stderr, "  replay after commit refused: ok\n");
 }
 
+// ---- I-524: an introduced pair's full flash checks ----
+
+std::uint64_t alias(const roster::PublicKey& key) {
+    std::uint64_t value = 0;
+    for (unsigned i = 0; i < 8; ++i) value = (value << 8) | key[i];
+    return value;
+}
+
+// Runs until `from` puts a pair packet of `type` (1 DATA, 2 ACK) for `to` on the
+// air, and returns it. `to` hears none of `from`'s frames meanwhile.
+std::vector<std::uint8_t> hold_back(World& w, std::size_t from, std::size_t to, std::uint8_t type) {
+    std::vector<std::uint8_t> held;
+    w.filter = [&](std::size_t f, std::size_t t, const std::vector<std::uint8_t>& frame) {
+        if (f != from || t != to) return true;
+        std::uint64_t recipient = 0;
+        for (unsigned i = 0; frame.size() > 30 && i < 8; ++i) recipient = (recipient << 8) | frame[22 + i];
+        if (held.empty() && frame.size() > 30 && frame[2] == 1 && frame[3] == type &&
+            recipient == alias(w.nodes[to]->key))
+            held = frame;
+        return false;
+    };
+    expect(w.run_until(400, [&] { return !held.empty(); }), "the frame goes out");
+    w.filter = nullptr;
+    return held;
+}
+
+// One full check reads the pair record once, so its reads count the checks.
+unsigned checks(const Node& n) {
+    const auto found = n.kv.reads.find("ot_group_ipr");
+    return found == n.kv.reads.end() ? 0 : found->second;
+}
+
+std::map<std::string, std::vector<std::uint8_t>> lanes_of(const Node& n) {
+    std::map<std::string, std::vector<std::uint8_t>> out;
+    for (const auto& [name, bytes] : n.kv.committed)
+        if (name.rfind("ot_group_ipl/", 0) == 0) out[name] = bytes;
+    return out;
+}
+
+void connect_and_settle(Three& t) {
+    expect(t.world.run_until(1500, [&] { return connected(t.b, t.c); }), "paired");
+    t.world.run(30);
+    expect(say(t.c, "first", t.world.now).recipients == 2, "C's text goes to both");
+    t.world.run(200);
+    expect(inbox_has(t.b, "first"), "B has it");
+}
+
+void test_full_checks_per_frame() {
+    Three t;
+    connect_and_settle(t);
+    // B's link is closed and its pair stays, as when another link took its place.
+    t.b.messenger = std::make_unique<Messenger>(static_cast<companion::GroupMessengerPort&>(t.b), t.b.air);
+    Messenger::FrameTimes times{};
+    const auto receive = [&](std::string_view text) {
+        expect(say(t.c, text, t.world.now).recipients == 2, "C sends");
+        const auto frame = hold_back(t.world, 2, 1, 1);
+        const auto before = checks(t.b);
+        expect(t.b.messenger->on_receive(frame.data(), frame.size(), t.world.now), "B takes the frame");
+        const auto used = checks(t.b) - before;
+        times = t.b.messenger->frame_times();
+        expect(inbox_has(t.b, text), "B has the text");
+        t.world.run(200);
+        return used;
+    };
+    const auto opening = receive("on a closed link");
+    expect(times.lanes > 0 && times.opening.counters > 0 && times.opening.floors > 0 && times.receive > times.admit &&
+               times.admit > 0,
+           "the opening is timed step by step");
+    const auto normal = receive("on an open link");
+    std::fprintf(stderr, "  full checks: first frame %u, normal frame %u\n", opening, normal);
+    expect(opening == 4, "first frame: the opening, two counters, one floor");
+    expect(normal == 1, "normal frame: one floor");
+    expect(times.lanes == 0 && times.opening.counters == 0 && times.receive > 0, "a normal frame opens nothing");
+}
+
+// The group owner writes a roster without C to B's flash. Nothing in memory
+// has looked yet, and B's link with C is open.
+void test_removed_member_with_link_open() {
+    enum class Kind { text, position, ack };
+    for (const auto kind : {Kind::text, Kind::position, Kind::ack}) {
+        for (const bool view_told : {true, false}) {
+            Three t(roster::LocationRule::preferred);
+            connect_and_settle(t);
+            std::uint32_t asked = 0;
+            if (kind == Kind::text) (void)say(t.c, "after removal", t.world.now);
+            if (kind == Kind::position) t.c.sharing = true;
+            if (kind == Kind::ack) asked = say(t.b, "B asks", t.world.now).number;
+            const auto frame = hold_back(t.world, 2, 1, kind == Kind::ack ? 2 : 1);
+
+            roster::Roster next{};
+            expect(roster::remove_member(t.group.current, g_crypto, t.c.key, next) && roster::sign(next, t.a.id),
+                   "removal signed");
+            const auto bytes = encoded(next);
+            expect(t.b.owner(t.a.key, 2, false)->roster.offer(bytes.data(), bytes.size()).error ==
+                       roster::DurableRosterError::none, "another owner stores it");
+            if (view_told) {
+                t.b.roster_bytes = bytes;
+                t.b.messenger->invalidate();
+            }
+            (void)t.b.air.take();
+            const auto lanes = lanes_of(t.b);
+            const auto before = t.b.messenger->counters();
+            const auto delivered = kind == Kind::ack ? t.b.messenger->delivery(kGroup, asked)->delivered : 0;
+            (void)t.b.messenger->on_receive(frame.data(), frame.size(), t.world.now);
+            const auto after = t.b.messenger->counters();
+            expect(after.received == before.received && after.positions_received == before.positions_received &&
+                       t.b.messenger->pin_count(kGroup, t.world.now) == 0,
+                   "nothing is delivered from the removed member");
+            expect(after.links_opened == before.links_opened, "no link opens for it");
+            expect(lanes_of(t.b) == lanes, "no counter reserved and no floor written");
+            t.b.messenger->service(t.world.now + 100);
+            for (const auto& out : t.b.air.take())
+                expect(out[3] != 2, "no ACK goes out");
+            if (kind == Kind::ack)
+                expect(t.b.messenger->delivery(kGroup, asked)->delivered == delivered, "its ACK does not count");
+            // A text is kept at admission, before its floor is written. The group
+            // owner tells the messenger of a new roster at once, and the text is
+            // then refused there. Without that the lanes only withhold its ACK.
+            if (kind == Kind::text && view_told)
+                expect(!inbox_has(t.b, "after removal"), "its text is refused");
+        }
+    }
+    std::fprintf(stderr, "  removed member, link still open: ok\n");
+}
+
 }  // namespace
 
 int main() {
@@ -783,6 +924,8 @@ int main() {
     test_no_identity_no_handshake();
     test_start_backoff();
     test_replay_after_commit();
-    std::printf("PASS 11 I-159 introduced pair groups\n");
+    test_removed_member_with_link_open();
+    test_full_checks_per_frame();
+    std::printf("PASS 13 I-159 introduced pair groups\n");
     return 0;
 }

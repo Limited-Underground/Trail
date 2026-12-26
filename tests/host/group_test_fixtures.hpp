@@ -31,6 +31,7 @@ public:
     std::map<std::string, std::vector<std::uint8_t>> committed;
     std::map<std::string, std::vector<std::uint8_t>> staged;
     unsigned writes{0}, commits{0};
+    std::map<std::string, unsigned> reads;  // per space, tried reads included
     bool fail_writes{false}, fail_reads{false};
     unsigned fail_after_writes{~0U};
 
@@ -38,6 +39,7 @@ public:
 
     Error read_blob(const char*, const char* space, const char* key, std::uint8_t* out, std::size_t capacity,
                     std::size_t& actual) override {
+        ++reads[space];
         if (fail_reads) return Error::io_failure;
         const auto found = committed.find(name(space, key));
         if (found == committed.end()) return Error::not_found;

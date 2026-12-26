@@ -135,6 +135,8 @@ public:
     [[nodiscard]] virtual bool offer_roster(std::uint64_t group, const identity::roster::PublicKey& admin,
                                             const std::uint8_t* bytes, std::size_t size) = 0;
     [[nodiscard]] virtual persistence::PersistentKvBackend& lane_storage() = 0;
+    // I-524: a microsecond clock for frame_times(); 0 when the platform has none.
+    [[nodiscard]] virtual std::int64_t clock_us() { return 0; }
     [[nodiscard]] virtual persistence::PersistentKvBackend& number_storage() = 0;
     [[nodiscard]] virtual persistence::PersistentKvBackend& receive_storage() = 0;
     // I-212 and D-286: whether this board shares with that group (the person's
@@ -333,6 +335,15 @@ public:
         // I-524: pair links opened (flash: about 700 ms each on the board).
         std::uint32_t links_opened{0};
     };
+    // I-524: where the last on_receive() spent its time on pair links, in
+    // microseconds (port clock_us). Opening a link: its lanes read and checked,
+    // a first pair's receive history, both send counters, both receive floors.
+    // Then the frame itself: `receive` in all, of which `admit` is taking the
+    // plaintext (a text is kept there).
+    struct FrameTimes {
+        std::int64_t lanes{0}, history{0}, receive{0}, admit{0};
+        GroupPairChannel::OpenTimes opening{};
+    };
     // A member's last received position (I-212).
     struct Pin {
         std::uint64_t group{0};
@@ -423,6 +434,7 @@ public:
     }
     [[nodiscard]] bool has_work() const;
     [[nodiscard]] const Counters& counters() const { return counters_; }
+    [[nodiscard]] const FrameTimes& frame_times() const { return frame_times_; }
     // The radio took a frame from this messenger's current pair (called by the
     // port's radio when it accepts a frame). data: a Packet-v1 DATA, which is
     // that pair's flight; an ACK the board owes is never held back.
@@ -643,6 +655,10 @@ private:
     std::uint32_t next_id_{1}, next_serial_{1}, inbox_head_{0};
     std::uint32_t sent_clock_{0};
     Counters counters_{};
+    FrameTimes frame_times_{};
+    [[nodiscard]] GroupPairChannel::Clock clock() {
+        return {[](void* port) { return static_cast<GroupMessengerPort*>(port)->clock_us(); }, &port_};
+    }
     // The pair whose link is handing frames to the radio now, and the
     // position DATA the radio holds (which pair, group and member it was for).
     std::optional<std::size_t> handing_;

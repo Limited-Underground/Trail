@@ -156,6 +156,7 @@ private:
     bool offer_roster(std::uint64_t group, const identity::roster::PublicKey& admin, const std::uint8_t* bytes,
                       std::size_t size) override;
     persistence::PersistentKvBackend& lane_storage() override { return lanes_; }
+    std::int64_t clock_us() override;
     persistence::PersistentKvBackend& number_storage() override { return numbers_; }
     persistence::PersistentKvBackend& receive_storage() override { return receive_; }
     // D-377 (I-465): received texts kept until the phone collects them.
