@@ -1226,6 +1226,7 @@ public:
         ++asked;
         asked_scope = scope_id;
         asked_generation = generation;
+        if (!known) return {false, std::nullopt, location::v1::Source::none, false};
         if (!sharing || scope_id != scope || (!kept && generation != this->generation)) return {};
         location::v1::Share share{true, std::nullopt, location::v1::Source::board};
         if (has_fix)
@@ -1234,7 +1235,7 @@ public:
         return share;
     }
     void conversation_ended(std::uint64_t scope_id) override { ended = scope_id; }
-    bool sharing{false}, kept{false}, has_fix{true};
+    bool sharing{false}, kept{false}, has_fix{true}, known{true};
     std::uint64_t scope{0}, generation{0}, asked_scope{0}, asked_generation{0}, ended{0};
     std::int32_t latitude{515074};
     unsigned asked{0};
@@ -1461,7 +1462,9 @@ void radio_conversation() {
     CHECK(radio_b->location(slot_b, gen_b1, pin) == DirectResult::busy);
     air.run(3000);
     CHECK(where_a.asked && where_a.asked_scope == scope_id && where_a.asked_generation == gen_a1);
-    CHECK(radio_a.location_counters().sent == 0);  // no lease: nothing, not even a stop
+    // No lease: no position. This chat was there when A's radio started, so B
+    // may hold one from before: one stop (I-537).
+    CHECK(radio_a.location_counters().sent == 0 && radio_a.location_counters().stops == 1);
     where_a.sharing = true;
     air.run(3000);
     CHECK(radio_a.location_counters().sent == 1 && radio_b->location_counters().received == 1);
@@ -1484,7 +1487,7 @@ void radio_conversation() {
     f5_test::active_case = "D-286: sharing on with no fix sends nothing, not even a stop";
     where_a.has_fix = false;
     air.skip(DirectConversationRadio::kLocationIntervalMs + 3000);
-    CHECK(radio_a.location_counters().sent == 2 && radio_a.location_counters().stops == 0);
+    CHECK(radio_a.location_counters().sent == 2 && radio_a.location_counters().stops == 1);
     CHECK(radio_b->location(slot_b, gen_b1, pin) == DirectResult::ok);  // the pin there only ages
     where_a.has_fix = true;
     air.run(3000);  // a fix again, the interval long past: at once
@@ -1533,7 +1536,7 @@ void radio_conversation() {
     air.tick(100);
     CHECK(radio_a.location_counters().dropped_at_launch == 1 && radio_b->location_counters().received == received_before);
     air.run(12000);  // the single attempt ends (no key renewal), then one stop clears B's pin
-    CHECK(radio_a.location_counters().stops >= 1 && radio_b->location(slot_b, gen_b1, pin) == DirectResult::busy);
+    CHECK(radio_a.location_counters().stops >= 2 && radio_b->location(slot_b, gen_b1, pin) == DirectResult::busy);
     CHECK(!radio_a.renewing_beside_live_keys() && generation(owner_a, *binding_a) == gen_a1);
     where_a.sharing = true;
     air.run(3000);
@@ -2340,6 +2343,68 @@ void radio_restart_unreachable_and_end() {
         CHECK(owner_a->load());
         air = std::make_unique<Air>(Air{*radio_a, radio_b, queue_a, queue_b, a, b});
     };
+    {
+        // I-537 (bench 2026-12-26): A shared, restarted, then turned sharing
+        // off: B kept A's last position until its age limit.
+        FakeLocation where_a;
+        where_a.scope = direct_location_scope_id(binding_a->scope);
+        where_a.sharing = where_a.kept = true;
+        DirectLocationPin pin{};
+        const auto b_holds = [&] {
+            return radio_b.location(slot_b, generation(owner_b, *binding_b), pin) == DirectResult::ok;
+        };
+        const auto share_then_restart = [&] {
+            where_a.sharing = where_a.has_fix = where_a.known = true;
+            air->run(3000);
+            CHECK(b_holds());
+            restart_a();
+            radio_a->bind_location(&where_a);
+        };
+        const auto ready_again = [&] {
+            CHECK(air->until_ready(*owner_a, *binding_a, owner_b, *binding_b, 150000));
+            air->run(5000);
+        };
+        radio_a->bind_location(&where_a);
+
+        f5_test::active_case = "I-537: sharing turned off after a restart: B is told, once";
+        share_then_restart();
+        where_a.has_fix = false;  // as on the bench: no position had gone yet
+        ready_again();
+        CHECK(b_holds() && radio_a->location_counters().stops == 0);
+        where_a.sharing = false;
+        air->run(3000);
+        CHECK(!b_holds() && radio_a->location_counters().stops == 1);
+        air->run(20000);
+        CHECK(radio_a->location_counters().stops == 1);
+
+        f5_test::active_case = "I-537: sharing already off when A starts: B is told";
+        share_then_restart();
+        where_a.sharing = false;
+        ready_again();
+        CHECK(!b_holds() && radio_a->location_counters().stops == 1);
+
+        f5_test::active_case = "I-537: choices not read yet are not an off";
+        share_then_restart();
+        where_a.known = false;
+        ready_again();
+        CHECK(b_holds() && radio_a->location_counters().stops == 0);
+        where_a.known = true;
+        where_a.sharing = true;
+        air->run(3000);
+        CHECK(b_holds() && radio_a->location_counters().stops == 0 && radio_a->location_counters().sent == 1);
+
+        f5_test::active_case = "I-537: past the age limit no stop is needed";
+        share_then_restart();
+        where_a.has_fix = false;
+        ready_again();
+        air->skip(DirectConversationRadio::kRemovePinMs);
+        CHECK(!b_holds());
+        where_a.sharing = false;
+        air->run(3000);
+        CHECK(radio_a->location_counters().stops == 0);
+        restart_a();  // the cases below start from a restarted board without sharing
+        CHECK(air->until_ready(*owner_a, *binding_a, owner_b, *binding_b, 150000));
+    }
     std::uint32_t next_id = 300;
     const Packet note{'h', 'i'};
     const Packet assistance{'N', 'e', 'e', 'd', ' ', 'a', 's', 's', 'i', 's', 't', 'a', 'n', 'c', 'e'};

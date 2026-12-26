@@ -337,7 +337,8 @@ loc::Share ConfigurationLocationOwner::group_share(std::uint64_t group_id, std::
             break;
         }
     }
-    if (!known() || !choices_.on(loc::ScopeKind::group, group_id)) return share;
+    share.known = known();
+    if (!share.known || !choices_.on(loc::ScopeKind::group, group_id)) return share;
     share.sharing = true;
     if (const auto fix = own_fix(now)) {
         share.frame = loc::Frame{{loc::ScopeKind::group, group_id}, loc::Event::position, fix->position, fix->age_ms};
@@ -362,7 +363,8 @@ loc::Share ConfigurationLocationOwner::direct_share(std::uint64_t scope_id, std:
             break;
         }
     }
-    if (!known() || !choices_.on(loc::ScopeKind::direct, scope_id)) return share;
+    share.known = known();
+    if (!share.known || !choices_.on(loc::ScopeKind::direct, scope_id)) return share;
     share.sharing = true;
     if (const auto fix = own_fix(now)) {
         share.frame = loc::Frame{{loc::ScopeKind::direct, scope_id}, loc::Event::position, fix->position, fix->age_ms};

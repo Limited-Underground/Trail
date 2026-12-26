@@ -278,11 +278,12 @@ public:
     // D-286: sharing_on with no frame is a kept choice with no fresh fix.
     std::optional<location::v1::Frame> sharing;
     bool sharing_on{false};
+    bool sharing_known{true};  // I-537: false while the kept choices cannot be read
     unsigned position_reads{0};
     location::v1::Share position(std::uint64_t group, std::uint64_t) override {
         ++position_reads;
         if (group != kGroup) return {};
-        return {sharing.has_value() || sharing_on, sharing, location::v1::Source::board};
+        return {sharing.has_value() || sharing_on, sharing, location::v1::Source::board, sharing_known};
     }
     // The frame this board's phone would share under its current roster.
     location::v1::Frame frame_here(std::int32_t lat, std::int32_t lon, std::uint32_t age_ms = 1000) {
@@ -2018,6 +2019,117 @@ void test_position_kept_choice_follows_the_roster() {
     std::fprintf(stderr, "  kept choice follows the roster: ok\n");
 }
 
+// I-537 (bench 2026-12-26): board A shared, restarted, and its sharing is (or
+// is then turned) off: the member still showed A's last position until its age
+// limit. What a member may hold from before the restart gets one "stopped".
+void test_stop_after_a_restart() {
+    const auto shared = [](Board& a, Board& b, World& w, bool a_is_admin) {
+        auto& admin = a_is_admin ? a : b;
+        auto& member = a_is_admin ? b : a;
+        admin.port->admin = true;
+        admin.port->hold(make_roster(2, {admin.key, member.key}, roster::LocationRule::preferred));
+        pair_up(admin, member, random_digest());
+        w.run(40);
+        a.port->sharing = a.port->frame_here(100, 200);
+        w.run(20);
+        expect(pins(b, w.now) == 1, "shared before the restart");
+        a.save();
+    };
+    for (const bool a_is_admin : {true, false}) {
+        // Off already when the board starts (the stop had not gone yet, or the
+        // kept choice went with the group's rule).
+        Board a(130), b(140);
+        World w{{&a, &b}};
+        shared(a, b, w, a_is_admin);
+        a.restart();
+        w.run(60);
+        expect(pins(b, w.now) == 0, "off at the start: the member is told");
+        const auto frames = w.first_sent;
+        w.run(600);
+        expect(w.first_sent == frames, "once");
+        // Sharing afterwards still starts at once.
+        a.port->sharing = a.port->frame_here(300, 400);
+        w.run(20);
+        expect(pins(b, w.now) == 1, "sharing again goes at once");
+    }
+    {
+        // The bench case: still on at the start, no fix yet, then turned off.
+        Board a(131), b(141);
+        World w{{&a, &b}};
+        shared(a, b, w, true);
+        a.restart();
+        a.port->sharing_on = true;
+        w.run(60);
+        expect(pins(b, w.now) == 1, "sharing on without a fix: no stop");
+        a.port->sharing_on = false;
+        w.run(20);
+        expect(pins(b, w.now) == 0, "turned off after the restart: the member is told");
+    }
+    {
+        // The kept choices cannot be read yet: that is not an off.
+        Board a(132), b(142);
+        World w{{&a, &b}};
+        shared(a, b, w, true);
+        a.restart();
+        a.port->sharing_known = false;
+        w.run(60);
+        expect(pins(b, w.now) == 1, "choices not read yet: no stop");
+        a.port->sharing_known = true;
+        w.run(20);
+        expect(pins(b, w.now) == 0, "read, and off: the member is told");
+    }
+    {
+        // Older than any position a member can still show: nothing goes.
+        Board a(133), b(143);
+        World w{{&a, &b}};
+        shared(a, b, w, true);
+        a.restart();
+        a.port->sharing_on = true;
+        w.run(60);
+        w.now += Messenger::kRemovePinMs;
+        w.run(60);
+        const auto frames = w.first_sent;
+        a.port->sharing_on = false;
+        w.run(60);
+        expect(w.first_sent == frames, "past the age limit: no stop");
+    }
+    {
+        // Several members: one link is opened at a time, and each is told.
+        Board a(135), b(145), c(155);
+        World w{{&a, &b, &c}};
+        a.port->admin = true;
+        a.port->hold(make_roster(3, {a.key, b.key, c.key}, roster::LocationRule::preferred));
+        pair_up(a, b, random_digest());
+        pair_up(a, c, random_digest());
+        w.run(80);
+        a.port->sharing = a.port->frame_here(100, 200);
+        w.run(40);
+        expect(pins(b, w.now) == 1 && pins(c, w.now) == 1, "shared with both");
+        a.save();
+        a.restart();
+        a.port->sharing_on = true;
+        w.run(100);
+        a.port->sharing_on = false;
+        w.step();
+        expect(a.messenger->counters().restart_stops == 1, "one at a time");
+        w.run(60);
+        expect(a.messenger->counters().restart_stops == 2 && pins(b, w.now) == 0 && pins(c, w.now) == 0,
+               "both are told");
+    }
+    {
+        // A pair made on this boot holds nothing from before it.
+        Board a(134), b(144);
+        World w{{&a, &b}};
+        a.port->admin = true;
+        a.port->hold(make_roster(2, {a.key, b.key}, roster::LocationRule::preferred));
+        w.run(40);
+        pair_up(a, b, random_digest());
+        w.run(80);
+        expect(b.port->held && a.messenger->counters().restart_stops == 0, "a new pair gets no stop");
+    }
+    std::fprintf(stderr, "  one stop after a restart: ok\n");
+}
+
 // Stop wins at launch: a position handed to the link before sharing ended is
 // refused at the last check before the radio sends it.
 void test_position_stop_wins_at_launch() {
@@ -2370,12 +2482,13 @@ int main() {
     test_position_kept_choice_follows_the_roster();
     test_position_stop_wins_at_launch();
     test_position_with_texts();
+    test_stop_after_a_restart();
     test_member_leave();
     test_member_leave_replay_after_rejoin();
     test_member_leave_restart_and_stop_trust();
     test_member_leave_unseen_removal_then_readded();
     test_member_leave_removal_fails_then_works();
     test_member_leave_ends_on_own_rejoin();
-    std::printf("PASS 46 F8 member message groups\n");
+    std::printf("PASS 47 F8 member message groups\n");
     return 0;
 }

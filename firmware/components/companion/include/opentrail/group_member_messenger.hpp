@@ -256,6 +256,9 @@ public:
     // the admin question 223-240 ms with four groups): 10 minutes now.
     static constexpr std::uint64_t kViewMs = 600000;
     static constexpr std::uint64_t kRetryMs = 15000;
+    // I-537: after a restart the "stopped" goes to one member at a time; each
+    // may open that member's link (about 700 ms on the board).
+    static constexpr std::uint64_t kRestartStopGapMs = 2000;
     // I-212 positions (GROUP_PAIRWISE_V1.md rules 4 and 6): the first at once,
     // then one per interval while sharing is on and there is a fresh fix (none:
     // nothing goes); one "stopped" when it ends. D-288: every 5 minutes.
@@ -320,6 +323,9 @@ public:
         std::uint32_t sent{0}, delivered{0}, failed{0}, received{0}, refused{0}, rosters_sent{0},
             rosters_received{0}, storage_errors{0}, positions_sent{0}, positions_received{0},
             positions_dropped_at_launch{0};
+        // I-537: "stopped" sent for a position that went before a restart (not
+        // in positions_sent).
+        std::uint32_t restart_stops{0};
         // D-337: leave requests sent and acknowledged (member), taken (admin).
         std::uint32_t leaves_sent{0}, leaves_acknowledged{0}, leaves_taken{0};
         // D-377 (I-465): texts refused (no ACK) because every kept slot holds
@@ -475,6 +481,9 @@ private:
         // I-212 positions to this member.
         bool position_live{false};  // its board holds a position from us (acknowledged)
         bool position_maybe{false}; // a position went out; it may hold one
+        // I-537: kept from before this start: its board may show a position
+        // from then, until one position or stop goes (or kRemovePinMs passes).
+        bool from_before{false};
         bool flight_stop{false};
         std::uint64_t position_at{0};  // last position sent (attempted)
         std::uint64_t heard_at{0};     // last authentic frame or ACK from it
@@ -615,6 +624,9 @@ private:
     GroupMessengerPort& port_;
     radio::RadioTransport& radio_;
     std::array<Pair, kPairs> pairs_{};
+    // I-537: when the kept pairs were first read after this start.
+    std::optional<std::uint64_t> started_ms_;
+    std::uint64_t next_restart_stop_ms_{0};
     std::array<std::optional<Live>, kLive> live_{};
     std::array<Sent, kSent> sent_{};
     std::array<Inbound, kInbox> inbox_{};
