@@ -42,9 +42,23 @@ class CompanionCompatibilityTest {
         assertNull(CompanionCompatibilityCodec.decodeReply(reply.copyOf(reply.size - 1)))
         assertNull(CompanionCompatibilityCodec.decodeReply(reply.copyOf().also { it[0] = 0 }))
         assertNull(CompanionCompatibilityCodec.decodeReply(reply.copyOf().also { it[4] = 2 }))
-        assertNull(CompanionCompatibilityCodec.decodeReply(reply.copyOf().also { it[6] = 1 }))
         assertNull(CompanionCompatibilityCodec.decodeReply(reply.copyOf().also { it[8] = 3 }))
         assertNull(CompanionCompatibilityCodec.decodeRequest(CompanionCompatibilityCodec.encodeRequest()!!.copyOf(19)))
+    }
+
+    @Test
+    fun theThreeBytesAfterTheVersionAreIgnored() {
+        // I-485: COMPATIBILITY.md keeps them for later; an app that refused them would take the device for one from
+        // before the version check.
+        val reply = CompanionCompatibilityCodec.encodeReply(CompanionCompatibilityReply(CompanionCompatibilityStatus.OK, 2, 1, 0x700uL))!!
+        val request = CompanionCompatibilityCodec.encodeRequest()!!
+        for (at in 5..7) for (value in listOf(1, 0x7f, 0xff)) {
+            assertEquals(CompanionCompatibilityCodec.decodeReply(reply),
+                assertNotNull(CompanionCompatibilityCodec.decodeReply(reply.copyOf().also { it[at] = value.toByte() })))
+            assertEquals(CompanionCompatibilityCodec.APP,
+                CompanionCompatibilityCodec.decodeRequest(request.copyOf().also { it[at] = value.toByte() }))
+        }
+        assertContentEquals(ByteArray(3), request.copyOfRange(5, 8), "this app still sends zeros")
     }
 
     @Test
