@@ -1,6 +1,6 @@
 # ThinkNode G3 target for the gateway build (design note)
 
-**Status:** board layer built and host-tested 2026-12-23 (OT-0640); never run on the G3. With D-396 (2026-12-23) I started the ELECROW ThinkNode G3 as the real gateway hardware, in parallel with the Heltec V4 gateway (`GATEWAY_BUILD_PROFILE.md`). Nothing in this note has been tried on the device. It makes its own board identity at first start (OT-0660). **It cannot run a group yet:** the saved region still needs a way in without a phone (see [Set-up without a phone](#set-up-without-a-phone)).
+**Status:** board layer built and host-tested 2026-12-23 (OT-0640); never run on the G3. With D-396 (2026-12-23) I started the ELECROW ThinkNode G3 as the real gateway hardware, in parallel with the Heltec V4 gateway (`GATEWAY_BUILD_PROFILE.md`). Nothing in this note has been tried on the device. It makes its own board identity at first start (OT-0660) and takes its region from the build's settings file (OT-0665; see [Set-up without a phone](#set-up-without-a-phone)), so it has what a group needs.
 
 The G3 (ELECROW SKU ILM13103D, PCB `ThinkNode-G3-V1.0`) is a single-channel LoRaWAN gateway: ESP32-S3-WROOM-1 N8R8 module, ELECROW LR1262 radio module (SX1262 family), Ethernet, a CH340 USB-to-serial bridge, separate BOOT and RESET buttons, 5 V 1 A input. It has no screen, no GNSS and no battery input. One unit is on the bench.
 
@@ -10,7 +10,7 @@ It is a third `OPENTRAIL_BOARD` value of the Heltec V4 bench target, beside `hel
 
 ```
 idf.py -B <build dir outside the checkout> -DSDKCONFIG=<build dir>/sdkconfig \
-  -DOPENTRAIL_BOARD=thinknode_g3 -DOPENTRAIL_GATEWAY=ON \
+  -DIDF_TARGET=esp32s3 -DOPENTRAIL_BOARD=thinknode_g3 -DOPENTRAIL_GATEWAY=ON \
   -DOPENTRAIL_GATEWAY_SETTINGS=<settings file outside the checkout> build
 ```
 
@@ -86,7 +86,7 @@ Pairing a phone needs the random six-digit code the board shows on its screen (`
 | Group name and rule | In the command | Ready |
 | Administrator's name in the roster | The board's public name, else `Admin` | Works as `Admin`; the gateway's own name would be clearer |
 | **Board identity** (the key that signs rosters and invites) | On other boards the paired phone's first question about groups, or the first pairing with another board or person, creates it; both need a phone. The G3 makes it at its first start (below) | Built, not run on a board. Without it `group.create` and `group.list` answer `unavailable` |
-| **Saved region** (US915) | Only a phone command saves it. Transmit is held until US915 is saved (decision 0104) | **Missing:** the board receives but never sends, so nobody can finish joining |
+| **Saved region** (US915) | On other boards only a phone command saves it. The G3 takes it from the settings file (below). Transmit is held until US915 is saved (decision 0104) | Built, not run on a board. Without it the board receives but never sends, so nobody can finish joining |
 
 ### Board identity at first start (OT-0660)
 
@@ -104,13 +104,28 @@ Only the G3 does this at its start; a board with a screen waits for its phone (O
 
 **The start check changed with it.** A board with stored data but no paired phone used to stop at its next start, since on a phone board that means damaged pairing data. A board without a screen never has a phone, so its identity, region and groups would have stopped it on the second start. It now accepts exactly that case, and only with no Bluetooth bond stored. Every other board keeps the strict check.
 
-### Region
+### Region from the settings file (OT-0665)
 
-**Proposed, not built.** A `region=us915` line in the gateway settings file, stored through the same region record a phone writes, only when none is stored. Without the line transmit stays held. The person who builds the image chooses the region, in place of the person holding the phone.
+A `region=us915` line in the gateway settings file sets the region. The person who builds the image chooses it, in place of the person holding the phone. `us915` is the only value; anything else stops the build. A Heltec build ignores the line, because its region comes from its paired phone.
+
+The board stores it once, right after the identity step, in the record a phone writes and with the same content as a phone's first choice.
+
+| Found at start | What the board does | Serial line |
+|---|---|---|
+| A stored region, whatever it is | Uses it, writes nothing | `saved region: kept` |
+| None, and the image has the line | Saves it and reads it back | `saved region: stored` |
+| None, and the image has no line | Writes nothing; transmit stays held | `saved region: not-set` |
+| None, and the board has no identity | Writes nothing. A stored region would make the board count as used, and a used board never makes its first identity | `saved region: no-identity` |
+| A read failure, or a damaged or unknown record | Writes nothing; transmit stays held | `saved region: unreadable` |
+| The save did not read back | Goes on to the next start, which reads what is there | `saved region: failed` |
+
+An image built without the line can be replaced by one with it: the next start stores the region. The other way round changes nothing, since a stored region stays until a factory reset or a full erase. After a full erase the image sets it again. After a factory reset the board has no identity, so it needs `erase-flash` and the image again (above).
+
+**Later: a set-up page.** A settings file suits a bench image, not a gateway someone else sets up. Once the bench below passes, the G3 gets a set-up page in the browser for the Wi-Fi network, the server address and the region, and the image no longer carries them. Not designed or built yet.
 
 ### Limits
 
-Neither opens a new way in: the identity is made on the board and the region would come from the image, not from the radio or the link. The gateway build is a development build only (release generation 0, refused with V1 production), so neither can reach a release. A code on the USB console is not needed on this route. Who may command the gateway is still open question G-1 in the [build profile](GATEWAY_BUILD_PROFILE.md): the link has no sign-in, for a G3 as for a Heltec.
+Neither opens a new way in: the identity is made on the board and the region comes from the image, not from the radio or the link. The gateway build is a development build only (release generation 0, refused with V1 production), so neither can reach a release. A code on the USB console is not needed on this route. Who may command the gateway is still open question G-1 in the [build profile](GATEWAY_BUILD_PROFILE.md): the link has no sign-in, for a G3 as for a Heltec.
 
 **Could Bluetooth be off?** Yes on this route, since nothing uses it, but not by a setting alone: the start-up that brings up Bluetooth also opens NVS, finishes an interrupted factory reset and builds the group owner, so it has to be split first. It would free about 23 KB of static internal RAM (Bluetooth libraries in the map file) plus the 8 KB host task stack and the controller's own heap, which only a board can show. The G3 has 233 KB of static room, so this is a later clean-up, not a condition for the bench.
 
@@ -141,16 +156,16 @@ The LR1262 comes in EU868 and US915 variants that look alike, and the label show
 
 ## Bench plan for the first G3 session
 
-I am present and have approved the session; the G3 is marked in use for it. esptool 5.3.1 at 460800 baud with its RAM helper (proven on this unit); BOOT/RESET by hand (automatic entry failed in September). Enumerate the CH340 port fresh; record no port, MAC or address here.
+I am present and have approved the session; the G3 is marked in use for it. esptool 5.3.1 at 460800 baud with its RAM helper (proven on this unit); BOOT and RESET by hand every time: automatic entry failed in September, and on 2026-12-23 a reset pulse on RTS gave no start-up messages. Enumerate the CH340 port fresh; record no port, MAC or address here.
 
 | Step | Device | Action | Info |
 |---|---|---|---|
 | 1 | G3 | Hold BOOT, press and release RESET, release BOOT. `esptool --chip esp32s3 -b 460800 --before no-reset --after no-reset get-security-info` and `flash-id`. | Expect secure boot and flash encryption off, 8 MB flash, 8 MB PSRAM (as 2026-09-16). Stop if anything differs. |
 | 2 | G3 | Full read-only read, twice: `read-flash 0 0x800000` to two files in the G3 backup folder. SHA-256 both. | Both must match each other. Compare with the verified factory image of 2026-09-16 (SHA-256 `cc9a404c…eb86ba23`). Expected: equal outside NVS (0x9000-0xD000), since stock NVS changes in normal use; the same ranges check as 2026-09-20. Both reads hold the Wi-Fi settings saved on the factory page: private, never published. |
 | 3 | G3 | Restore rehearsal: write the whole factory image `stock-read-1.bin` at 0x0 (`write-flash 0 …`), read 8 MB back, SHA-256. Then `watchdog_reset()` and 30 s of serial. | Readback must equal `cc9a404c…`. Stock `lorahub` Wi-Fi logging must come back. This proves the full-image restore (never tried) before any change. If it fails, stop: the G3 stays on stock. |
-| 4 | G3 | Manual BOOT/RESET. `erase-flash`, then write the G3 gateway image: bootloader 0x0, table 0x8000, app 0x10000, from one build folder. Read back the three ranges and compare. Reset. | Image built from the PR's merge commit with the bench's own settings file; never committed or backed up (it holds the Wi-Fi password). Boot log: `lu_ident … board=thinknode-g3 profile=gateway`, `board_check g3 … -> g3`, `lora_link … board=thinknode-g3 radio=lr1262 tx_setpoint_dbm=2`, `lora_link start ok`, `board identity: created`. Restart once: the board starts again and says `board identity: kept`. Stop on a panic or boot loop, or on any other identity line. |
+| 4 | G3 | Manual BOOT/RESET. `erase-flash`, then write the G3 gateway image: bootloader 0x0, table 0x8000, app 0x10000, from one build folder. Read back the three ranges and compare. Reset. | Image built from the PR's merge commit with the bench's own settings file; never committed or backed up (it holds the Wi-Fi password). Boot log: `lu_ident … board=thinknode-g3 profile=gateway`, `board_check g3 … -> g3`, `lora_link … board=thinknode-g3 radio=lr1262 tx_setpoint_dbm=2`, `lora_link start ok`, `board identity: created`, `saved region: stored`, `lora_link transmit allowed region=1`. The settings file needs the `region=us915` line, and the antenna is on before power. Press RESET once: the board starts again and says `kept` for both. Stop on a panic or boot loop, or on any other identity or region line. |
 | 5 | G3 | Memory: read the heartbeat for 15 minutes idle with Wi-Fi joined. | `internal_minimum` ≥ 16 KB, `dma_largest` ≥ 8 KB, `spi_failed=0`, no panic or `Failed to allocate`. |
-| 6 | PC + G3 | Start `tools/gateway_link_client.py --port 8090 --server <TS-002>` on the PC (the image's `server_host` is the PC, port 8090). `list`, then `create "G3 bench" optional`, then `invite "G3 bench"`. No phone has touched the G3. | The client shows the board connected as dev-1; `create` answers OK, version 1; a QR code opens. `unavailable` means no identity. Serial: `lora_link transmit allowed region=1`; `held` means no saved region. |
+| 6 | PC + G3 | Start `tools/gateway_link_client.py --port 8090 --server <TS-002>` on the PC (the image's `server_host` is the PC, port 8090). `list`, then `create "G3 bench" optional`, then `invite "G3 bench"`. No phone has touched the G3. | The client shows the board connected as dev-1; `create` answers OK, version 1; a QR code opens. `unavailable` means no identity. Serial: `lora_link transmit allowed region=1`; `held` means no saved region (see `saved region:` at start). |
 | 7 | Phone + its Heltec board, G3 | Scan the QR code within 3 minutes and join, with sharing on, the Heltec board a few metres from the G3. Then `roster`, and `send "G3 bench" Hello`. This is the radio check in both directions: a join needs both. | `member.joined` in the client, `connected` in the roster, the text on the phone, `delivery` 1 of 1. G3 heartbeat: `rx` rising, `tx` completed equal to attempts. On a failure, use the table below. |
 | 8 | Phone, TS-002 | Send a group text from the phone; wait for a position with a GPS fix. | Both show in the client and on TS-002. |
 | 9 | G3 | Restore: manual BOOT/RESET, `erase-flash`, write the whole factory image at 0x0, read back 8 MB, SHA-256 `cc9a404c…`; `watchdog_reset()`, 30 s serial. Unless I decide to leave the Trail image on it. | Stock Wi-Fi logging back. Delete the gateway image and its build folder. Mark the boards free. Record the session in the device record. |
@@ -174,17 +189,16 @@ The table comes from the driver code and the LR1262 datasheet; no fault has been
 |---|---|
 | 1. Target boundary | Recorded above: board and revision, MCU, flash and PSRAM, radio, table, app offset, inputs, console, reset (manual BOOT/RESET), toolchain ESP-IDF 6.0.2. Radio region US915 (confirmed when the unit was bought). Capabilities not present are left out, not advertised. |
 | 2. Reproducible bytes | The target's reproducible-build settings apply unchanged. A second clean build and a byte comparison were not run for this increment (no image is being released); the bench builds from the merge commit. |
-| 3. Boot, USB, serial, reset | The console is the CH340 on UART0, not native USB, so opening the port does not restart the board through USB re-enumeration; the CH340's DTR/RTS reset wiring is unknown (automatic entry failed once). The bench uses manual entry and keeps the log port open for each step. |
+| 3. Boot, USB, serial, reset | The console is the CH340 on UART0, not native USB, so opening the port does not restart the board through USB re-enumeration; the CH340's DTR/RTS reset wiring is unknown (automatic entry failed once; a reset pulse on RTS showed no start-up messages). The bench uses manual entry and keeps the log port open for each step. |
 | 4. Concurrency | Same tasks as the Heltec gateway build. The G3 adds no callback or task; at Bluetooth start it leaves the pairing window closed. |
-| 5. Persistence | The identity made at first start uses the existing record and is never written over a stored, damaged or lost one; host tests cut the power before and after each storage call of the first save. `ot_state` only moves; the storage code checks the found partition against the expected address and size. First boot on an erased chip, so no stock data is read as Trail data. |
+| 5. Persistence | The identity made at first start uses the existing record and is never written over a stored, damaged or lost one; host tests cut the power before and after each storage call of the first save. The region uses the record a phone writes and never replaces a stored, damaged or unknown one. `ot_state` only moves; the storage code checks the found partition against the expected address and size. First boot on an erased chip, so no stock data is read as Trail data. |
 | 6. Composed target | Host tests: the LoRa driver built for the G3 (every shared driver group, G3 pins and RF switch, memory check), the board selection rules, the target file inventory. The G3 gateway image builds with DIO / 8 MB / 40 MHz flash arguments, octal PSRAM, UART console and the 8 MB table (checked in the generated sdkconfig and flash arguments). |
 | 7. Hardware | Not yet; the bench plan above. Restoration route: the verified 8 MB factory image, rehearsed in step 3 before any change. |
 
 ## Open
 
-- Region without a phone, as proposed above; the bench waits for it.
 - DIO1 15, VDD_SW 45 and DIO2 to TX/RX_EN routing: the radio check (step 7) tests them.
 - The TCXO voltage on the PCB (1.8 V starts the oscillator).
 - Ethernet pins, if Ethernet is ever wanted instead of Wi-Fi.
-- Whether automatic bootloader entry through the CH340 works.
+- Whether automatic reset or bootloader entry through the CH340 works at all; two tries showed nothing.
 - No ELECROW schematic or GPIO table exists that we have found; a request to ELECROW would settle most of the above.

@@ -122,7 +122,7 @@ set(OPENTRAIL_GATEWAY_REQUIRES)
 if(OPENTRAIL_GATEWAY)
     include("${CMAKE_CURRENT_LIST_DIR}/gateway_settings.cmake")
     opentrail_gateway_settings_header("${OPENTRAIL_GATEWAY_SETTINGS}" "${OPENTRAIL_COMPONENT_ROOT}/../.."
-        "${CMAKE_CURRENT_BINARY_DIR}/gateway_generated/gateway_settings.h")
+        "${CMAKE_CURRENT_BINARY_DIR}/gateway_generated/gateway_settings.h" "${OPENTRAIL_BOARD}")
     list(APPEND OPENTRAIL_GATEWAY_SOURCES "gateway_link_runtime.cpp"
         "${OPENTRAIL_COMPONENT_ROOT}/gateway/src/gateway_link_dev0.cpp"
         "${OPENTRAIL_COMPONENT_ROOT}/gateway/src/gateway_commands.cpp"
@@ -132,9 +132,11 @@ if(OPENTRAIL_GATEWAY)
     list(APPEND OPENTRAIL_GATEWAY_REQUIRES esp_wifi esp_netif esp_event lwip)
 endif()
 # D-396: the G3 board check reads the PSRAM size; the app's statics go to PSRAM.
+# OT-0665: its region comes from the settings file.
 set(OPENTRAIL_BOARD_LDFRAGMENTS)
 if(OPENTRAIL_BOARD STREQUAL "thinknode_g3")
     list(APPEND OPENTRAIL_GATEWAY_REQUIRES esp_psram)
+    list(APPEND OPENTRAIL_GATEWAY_SOURCES "first_region.cpp")
     list(APPEND OPENTRAIL_BOARD_LDFRAGMENTS "thinknode_g3_extram.lf")
 endif()
 

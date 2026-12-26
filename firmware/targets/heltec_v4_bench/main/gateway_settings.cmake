@@ -9,7 +9,10 @@
 #   server_host=<host name or IPv4 address of the Trail-Server>
 #   server_port=<optional, default 80>
 #   name=<optional gateway name shown by the server, 1 to 32 bytes>
-function(opentrail_gateway_settings_header settings_file checkout_root output)
+#   region=us915   (optional, ThinkNode G3 only: stored at a start that finds no
+#                   region; without the line the G3 never transmits. A Heltec
+#                   gets its region from its paired phone and ignores the line.)
+function(opentrail_gateway_settings_header settings_file checkout_root output board)
     if(NOT settings_file)
         message(FATAL_ERROR "The gateway build needs -DOPENTRAIL_GATEWAY_SETTINGS=<file outside the checkout>")
     endif()
@@ -30,6 +33,7 @@ function(opentrail_gateway_settings_header settings_file checkout_root output)
     set(server_host "")
     set(server_port "80")
     set(name "MeshTrail gateway")
+    set(region_id 0)
     file(STRINGS "${settings_real}" lines)
     foreach(line IN LISTS lines)
         string(STRIP "${line}" line)
@@ -41,12 +45,19 @@ function(opentrail_gateway_settings_header settings_file checkout_root output)
         endif()
         set(key "${CMAKE_MATCH_1}")
         set(value "${CMAKE_MATCH_2}")
-        if(NOT key MATCHES "^(wifi_ssid|wifi_password|server_host|server_port|name)$")
+        if(NOT key MATCHES "^(wifi_ssid|wifi_password|server_host|server_port|name|region)$")
             message(FATAL_ERROR "Gateway settings: unknown key ${key}")
         endif()
         # Printable ASCII without quote or backslash, so it goes into C as is.
         if(value MATCHES "[\"\\\\]" OR NOT value MATCHES "^[ -~]*$")
             message(FATAL_ERROR "Gateway settings: ${key} holds a quote, backslash or non-ASCII byte")
+        endif()
+        if(key STREQUAL "region")
+            if(NOT value STREQUAL "us915")
+                message(FATAL_ERROR "Gateway settings: region must be us915, or leave the line out")
+            endif()
+            set(region_id 1)  # US915 in the region catalog
+            continue()
         endif()
         set(${key} "${value}")
     endforeach()
@@ -68,6 +79,14 @@ function(opentrail_gateway_settings_header settings_file checkout_root output)
     if(name_bytes LESS 1 OR name_bytes GREATER 32)
         message(FATAL_ERROR "Gateway settings: name must be 1 to 32 bytes")
     endif()
+    if(board STREQUAL "thinknode_g3")
+        if(region_id EQUAL 0)
+            message(STATUS "Gateway build: no region line, so this board will not transmit")
+        endif()
+    elseif(NOT region_id EQUAL 0)
+        message(STATUS "Gateway build: the region line is for the ThinkNode G3 only; ignored")
+        set(region_id 0)
+    endif()
     file(CONFIGURE OUTPUT "${output}" CONTENT "#pragma once
 // Generated from the gateway settings file outside the checkout. Never commit.
 #define OPENTRAIL_GATEWAY_WIFI_SSID \"${wifi_ssid}\"
@@ -75,6 +94,7 @@ function(opentrail_gateway_settings_header settings_file checkout_root output)
 #define OPENTRAIL_GATEWAY_SERVER_HOST \"${server_host}\"
 #define OPENTRAIL_GATEWAY_SERVER_PORT ${server_port}
 #define OPENTRAIL_GATEWAY_NAME \"${name}\"
+#define OPENTRAIL_GATEWAY_REGION_ID ${region_id}
 " @ONLY)
     message(STATUS "Gateway build: server ${server_host}:${server_port}, name ${name}")
 endfunction()
