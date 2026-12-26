@@ -4271,6 +4271,11 @@ def test_f12_cut_hold_surface() -> None:
     require(bool(re.search(r'option\(OPENTRAIL_F12_CUT_INTRODUCED_ONLY "[^"]+" OFF\)', cmake)) and
             "if(OPENTRAIL_F12_CUT_INTRODUCED_ONLY AND NOT OPENTRAIL_F12_CUT_TEST)" in cmake,
             "holding on introduced pairs only must be a default-off choice of the F12 cut image")
+    require('set(OPENTRAIL_F12_CUT_HOLD_MS "8000" CACHE STRING' in cmake and
+            "OPENTRAIL_F12_CUT_HOLD_MS LESS 500 OR OPENTRAIL_F12_CUT_HOLD_MS GREATER 60000" in cmake and
+            "OPENTRAIL_F12_CUT_HOLD_MS=${OPENTRAIL_F12_CUT_HOLD_MS}U" in component and
+            "kF12CutHoldMs = OPENTRAIL_F12_CUT_HOLD_MS;" in hold,
+            "the F12 hold must last 8 s unless the build sets another bounded time")
     require("opentrail::target::heltec_v4_bench::install_f12_cut_hold();" in app and
             "OPENTRAIL_F12_CUT_TEST" not in app,
             "app_main registers the hold only through the Link Test block")
