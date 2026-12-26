@@ -4745,6 +4745,89 @@ class BleCompanionRuntimeTest {
     }
 
     @Test
+    fun textTurnsNeverHoldUpGroupLocationOrStatusReads() {
+        // I-527: texts now take every other chat poll and each one read asks for the next. With a text always waiting
+        // (more than any device holds) and every answer taking 0.2 s, the other reads still get the lane, one request
+        // at a time.
+        val wire = GroupRosterResponseFixture
+        var clock: () -> Long = { 0L }
+        val store = V1DirectChatStore { clock() }.also { it.elapsedMillis = { clock() } }
+        val f = ConfigurationFixture(profile = 5, withSessionOwner = true, groupChat = {}, directChat = { _, _ -> },
+            directStore = store, groupStore = V1GroupChatStore { clock() })
+        clock = { f.scheduler.nowMillis }
+        f.name(); f.clock()
+        val owner = assertNotNull(f.owner)
+        val observation = checkNotNull(owner.observe {})
+        val asked = mutableListOf<Pair<Long, String>>()
+        fun result(size: Int, op: CompanionDirectOperation, status: CompanionDirectStatus = CompanionDirectStatus.OK) =
+            ByteArray(size).also {
+                "OTDC".encodeToByteArray().copyInto(it); it[4] = 1; it[5] = op.wire.toByte(); it[6] = status.wire.toByte()
+            }
+        fun le(bytes: ByteArray) = java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        fun board(c: CompanionDirectCommand): ByteArray = when (c) {
+            is CompanionDirectCommand.Read -> if (c.slot != 0) BleDirectSessionTest.readEmpty(c.slot)
+                else result(8 + 12 + 64, CompanionDirectOperation.READ).also {
+                    it[9] = CompanionDirectState.READY.wire.toByte(); le(it).putLong(12, 3L)
+                    ByteArray(32) { i -> (i + 1).toByte() }.copyInto(it, 20)
+                    ByteArray(32) { i -> (i + 0x41).toByte() }.copyInto(it, 52)
+                }
+            is CompanionDirectCommand.ReadBlocked -> BleDirectSessionTest.blocked(c.slot, null)
+            is CompanionDirectCommand.PollReceived -> "again".encodeToByteArray().let { body ->
+                result(28 + body.size, CompanionDirectOperation.RECEIVED).also {
+                    val id = c.after.toInt() + 1
+                    le(it).putLong(12, 3L).putInt(20, id).putInt(24, id)
+                    body.copyInto(it, 28)
+                }
+            }
+            is CompanionDirectCommand.PollLocation -> result(8, CompanionDirectOperation.LOCATION, CompanionDirectStatus.BUSY)
+            is CompanionDirectCommand.Collected -> result(8, CompanionDirectOperation.COLLECTED)
+            else -> error("unexpected $c")
+        }
+        fun group(payload: ByteArray): ByteArray = when (val op = payload[5].toInt()) {
+            wire.DISCOVER -> wire.message(wire.DISCOVER)
+            wire.READ_ROSTER -> if (payload[8].toInt() != 0) wire.message(wire.READ_ROSTER, wire.MISSING)
+                else wire.rosterResult(0, le(payload).getShort(10).toInt())
+            else -> wire.message(op, wire.MISSING)  // no text, no position
+        }
+        var served: UInt? = null
+        val start = f.scheduler.nowMillis
+        while (f.scheduler.nowMillis < start + 120_000L) {
+            f.scheduler.advanceBy(200)
+            val frame = f.last()
+            if (served == frame.exchangeId) continue
+            val writes = f.gatt.commands.size
+            served = frame.exchangeId
+            when (frame.kind) {
+                0x0c -> {
+                    val c = checkNotNull(CompanionDirectConfigurationCodec.decodeCommand(frame.payload))
+                    asked += f.scheduler.nowMillis to c.javaClass.simpleName
+                    f.respond(0x90, board(c))
+                }
+                0x0b -> {
+                    asked += f.scheduler.nowMillis to "group ${frame.payload[5]}"
+                    f.respond(0x8f, group(frame.payload))
+                }
+                1 -> {
+                    asked += f.scheduler.nowMillis to "status"
+                    f.readySession().snapshot.let { f.statusReply(it.copy(revision = it.revision + 1)) }
+                }
+                else -> error("unexpected request kind ${frame.kind}")
+            }
+            assertTrue(f.gatt.commands.size <= writes + 1, "one request at a time")
+        }
+        fun longestGap(name: String): Long {
+            val times = listOf(start) + asked.filter { it.second == name }.map { it.first } + (start + 120_000L)
+            return times.zipWithNext { a, b -> b - a }.max()
+        }
+        assertTrue(asked.count { it.second == "Collected" } > 50, "texts keep coming")
+        assertTrue(longestGap("group 11") <= 15_000L, "group texts: ${longestGap("group 11")} ms at worst")
+        assertTrue(longestGap("group 13") <= 25_000L, "group positions: ${longestGap("group 13")} ms at worst")
+        assertTrue(longestGap("status") <= STATUS_REFRESH_INTERVAL_MILLIS + 5_000L, "status: ${longestGap("status")} ms at worst")
+        observation.close()
+        owner.close()
+    }
+
+    @Test
     fun endChatTappedWhileTheBoardStatusIsReadGoesOnceTheReadEnds() {
         // I-332 (found with I-330): End chat, Block, Accept and the other chat actions tapped while the phone read
         // the board's status (about 3 s every half minute) were turned away by the runtime with no word.
