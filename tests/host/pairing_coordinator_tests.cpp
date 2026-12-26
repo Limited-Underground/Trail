@@ -1495,6 +1495,129 @@ void test_queued_launch_groups() {
     test_expired_queued_copy_refunds_exactly_once();
 }
 
+// I-463: group frames between the copies of a pairing that stands still. The
+// person answers the consent question late or never.
+struct WaitingSession : FakeSession {
+    using FakeSession::FakeSession;
+    std::uint64_t consent_at_ms{0};
+    LocalResult local(LocalStep s, std::uint64_t now) {
+        if (s == LocalStep::direct_consent)
+            return consent_at_ms != 0 && now >= consent_at_ms ? LocalResult::done : LocalResult::pending;
+        return FakeSession::local(s, now);
+    }
+};
+
+struct GroupRoom {
+    WaitingSession a{1, 2}, b{2, 1};
+    std::uint64_t b_gone_ms{~std::uint64_t{0}};  // B's radio is off from here
+    bool groups{true};                           // both boards have group frames waiting all the time
+    unsigned seed{1};
+    std::uint64_t longest_wait_ms{0};  // A's longest time without a chance for a group frame
+    int group_sent_a{0}, group_sent_b{0};
+    Outcome out_a{}, out_b{};
+
+    // Half-duplex radios polled every 100 ms, as the board's main loop does:
+    // frames that overlap on the air are lost. A 163-byte group frame, then
+    // 1.5 s for its ACK before the next.
+    void go(std::uint64_t until_ms) {
+        Limits l{};
+        l.peer_confirmed_completion = l.direct_completion = l.one_step_per_service = true;
+        PairingCoordinator<WaitingSession> ca(a, true, 123456, l), cb(b, false, 123456, l);
+        EXPECT(ca.begin(0) && cb.begin(0));
+        struct Side {
+            PairingCoordinator<WaitingSession>& c;
+            FrameBuffer bytes{};
+            std::size_t n{0};
+            std::uint64_t start{0}, end{0}, next_group{0};
+            bool on_air{false}, lost{false};
+        } sa{ca}, sb{cb};
+        std::mt19937 random(seed);
+        sa.next_group = random() % 1500;
+        sb.next_group = random() % 1500;
+        const std::uint64_t phase = random() % 100;
+        std::uint64_t last_room = 0;
+        const auto poll = [&](Side& s, Side& o, bool from_a, std::uint64_t now) {
+            if (s.on_air && now >= s.end) {
+                s.on_air = false;
+                if (!s.lost && s.n != 0 && now < b_gone_ms) o.c.on_receive(s.bytes.data(), s.n);
+            }
+            FrameBuffer f{};
+            std::size_t n = 0;
+            const bool offered = s.c.service(now, f, n) && n != 0;
+            const auto launch = [&](std::size_t air_bytes) {
+                s.start = now;
+                s.end = now + Run::airtime_ms(air_bytes);
+                s.on_air = true;
+                s.lost = o.on_air && o.end > now;
+                if (s.lost) o.lost = true;
+            };
+            if (offered) {
+                s.c.sent(!s.on_air, now);
+                if (!s.on_air) {
+                    s.bytes = f;
+                    s.n = n;
+                    launch(n);
+                }
+                return;
+            }
+            // A paired board answers repeats first (I-419).
+            const bool room = s.c.outcome() == Outcome::paired ? s.c.linger_done(now) : s.c.leaves_room(now);
+            if (from_a && room) {
+                longest_wait_ms = std::max(longest_wait_ms, now - last_room);
+                last_room = now;
+            }
+            if (!groups || !room || s.on_air || now < s.next_group) return;
+            s.n = 0;  // not a pairing frame
+            launch(163);
+            s.next_group = now + 1500 + random() % 500;
+            ++(from_a ? group_sent_a : group_sent_b);
+        };
+        for (std::uint64_t now = 0; now < until_ms; ++now) {
+            if (now % 100 == 0) poll(sa, sb, true, now);
+            if (now % 100 == phase && now < b_gone_ms) poll(sb, sa, false, now);
+        }
+        longest_wait_ms = std::max(longest_wait_ms, until_ms - last_room);
+        out_a = ca.outcome();
+        out_b = cb.outcome();
+    }
+};
+
+void test_waiting_pairing_leaves_room() {
+    {   // Nobody answers: room all the time, as since OT-0633.
+        GroupRoom r;
+        r.b_gone_ms = 0;
+        r.go(290000);
+        EXPECT(r.out_a == Outcome::running && r.longest_wait_ms <= 1000 && r.group_sent_a > 100);
+    }
+    for (const std::uint64_t gone : {2000U, 5000U, 9000U, 20000U}) {
+        for (unsigned seed = 1; seed <= 20; ++seed) {  // the other board answers, then goes away
+            GroupRoom r;
+            r.b_gone_ms = gone;
+            r.seed = seed;
+            r.go(290000);
+            EXPECT(r.out_a == Outcome::running && r.longest_wait_ms <= 60000 && r.group_sent_a > 80);
+        }
+    }
+    int paired = 0, paired_quiet = 0;
+    for (unsigned seed = 1; seed <= 200; ++seed) {  // both people approve, minutes later
+        for (const bool groups : {false, true}) {
+            GroupRoom r;
+            r.groups = groups;
+            r.seed = seed;
+            r.a.consent_at_ms = 120000 + seed * 137;
+            r.b.consent_at_ms = 150000 + seed * 211 % 60000;
+            r.go(290000);
+            const bool both = r.out_a == Outcome::paired && r.out_b == Outcome::paired;
+            (groups ? paired : paired_quiet) += both ? 1 : 0;
+            if (groups) EXPECT(r.longest_wait_ms <= 60000 && r.group_sent_a > 40 && r.group_sent_b > 40);
+        }
+    }
+    std::cout << "waiting pairing: paired " << paired << " of 200 with group frames, " << paired_quiet
+              << " without\n";
+    EXPECT(paired_quiet == 200);
+    EXPECT(paired == 200);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1531,10 +1654,11 @@ int main(int argc, char** argv) {
     test_commit_waits_for_final_frame_acceptance();
     test_held_transmit_spends_nothing();
     test_queued_launch_groups();
+    test_waiting_pairing_leaves_room();
     if (failures != 0) {
         std::cerr << failures << " pairing coordinator check(s) failed\n";
         return EXIT_FAILURE;
     }
-    std::cout << "PASS: 34 pairing coordinator scenario groups\n";
+    std::cout << "PASS: 35 pairing coordinator scenario groups\n";
     return EXIT_SUCCESS;
 }
