@@ -2,6 +2,7 @@
 
 package io.github.nbjelanovic.otclient
 
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
@@ -45,6 +46,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import io.github.nbjelanovic.otprotocol.CompanionFeature
 import io.github.nbjelanovic.otprotocol.CompanionGroupConfigurationCodec
 import io.github.nbjelanovic.otprotocol.CompanionGroupInvite
@@ -242,6 +245,28 @@ internal fun V1BoardGroupPanel(
     LaunchedEffect(state.createdGroup) {
         if (state.createdGroup != null && page == V1GroupPage.Create) open(V1GroupPage.List)
     }
+    // D-418 (I-541): once the join finishes and the device lists the group, its chat opens by itself, once. Only for
+    // someone still on the list where Join left them: another page, another tab or leaving the app ends the wait.
+    var openAfterJoin by rememberAcrossRotation<ULong?> { null }
+    LaunchedEffect(page) { if (page != V1GroupPage.List) openAfterJoin = null }
+    val activity = LocalActivity.current
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        if (activity?.isChangingConfigurations != true) openAfterJoin = null
+    }
+    val latestOpenChat by rememberUpdatedState(onOpenChat)
+    val joinedChat = openAfterJoin?.takeIf { joined && state.joinProgress?.admin == false && canChange }?.let { id ->
+        groups.firstOrNull { it.groupId == id && it.active && it.groupId == state.joinProgress?.groupId }
+    }?.takeIf {
+        // "Share and join" starts sharing from this tab first.
+        it.locationRule !in 1..2 || shareAfterJoin != it.groupId.toLong()
+    }
+    LaunchedEffect(joinedChat?.groupId, onOpenChat != null) {
+        val openChat = latestOpenChat
+        if (joinedChat != null && openChat != null) {
+            openAfterJoin = null
+            openChat(joinedChat)
+        }
+    }
     val notice = state.notice ?: when {
         !connected -> "Connect to your device to see groups."
         state.busy -> "Waiting for your device."
@@ -309,7 +334,10 @@ internal fun V1BoardGroupPanel(
                     watchJoinUntil = System.currentTimeMillis() + JOIN_WATCH_MS
                     send(V1BoardGroupAction.Join(request.bytes))
                     // The join's progress and then the new group show on the list.
-                    if (!actionDidNotStart) open(V1GroupPage.List)
+                    if (!actionDidNotStart) {
+                        openAfterJoin = request.invite.groupId
+                        open(V1GroupPage.List)
+                    }
                 }
             }
             V1GroupPage.Create -> {

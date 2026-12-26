@@ -97,6 +97,37 @@ class V1GroupChatUiTest {
         ui.onNodeWithContentDescription("1 unread").assertDoesNotExist()
     }
 
+    /** I-542 (2026-12-26 bench): with the device off, a member's text said "Someone in the group". */
+    @Test fun aSenderKeepsTheirNameWhileTheDeviceIsNotConnected() {
+        check(app.getSharedPreferences("v1-group-names", 0).edit().clear().commit())
+        val kept = AndroidV1GroupNames(app)
+        kept.save(GROUP, "Crew", administrator = false)
+        kept.keepMembers(GROUP, group.members)
+        val state = androidx.compose.runtime.mutableStateOf(groups)
+        val texts = listOf(incoming, V1GroupChatMessage(2, GROUP, true, ADMIN, "Hello", earlier, 4u))
+        ui.setContent {
+            // A new store each time, as after an app restart.
+            CompositionLocalProvider(LocalV1GroupNames provides AndroidV1GroupNames(app)) {
+                MaterialTheme {
+                    V1MessagesScreen("Device connected", {}, groupChat = V1GroupChatState(available = true, messages = texts),
+                        groups = state.value)
+                }
+            }
+        }
+        ui.onNodeWithText("Admin · Administrator: Hello", substring = true).assertExists()
+        ui.runOnIdle { state.value = V1BoardGroupState() }
+        ui.onNodeWithText("Admin · Administrator: Hello", substring = true).assertExists()
+        ui.onNodeWithText("Crew").performClick()
+        ui.onNodeWithText("Admin · Administrator").assertExists()
+        ui.onNodeWithText("Member 2").assertExists()
+        ui.onNodeWithText("Someone in the group").assertDoesNotExist()
+        // Sending still needs the device.
+        ui.onNodeWithText("Connect to your device to send to this group.").assertExists()
+        // A cleared group's members are forgotten.
+        kept.keepMembers(GROUP, emptyList())
+        assertEquals(emptyList<V1BoardGroupMember>(), AndroidV1GroupNames(app).members(GROUP))
+    }
+
     @Test fun sendingFromTheBoxAndFromAQuickMessage() {
         val sent = mutableListOf<Pair<ULong, String>>()
         messages(V1GroupChatState(available = true), sent)

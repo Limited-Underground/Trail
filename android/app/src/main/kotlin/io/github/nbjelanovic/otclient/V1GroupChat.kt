@@ -200,9 +200,13 @@ internal object V1GroupChatRules {
 
     fun tag(sender: ByteArray) = sender.joinToString("") { "%02x".format(it) }
 
-    /** The member a sender tag belongs to, named as the Group tab names members. */
-    fun senderName(tag: String, group: V1BoardGroupSummary?, thisPhoneAdministers: Boolean?): String {
-        val member = group?.members?.firstOrNull { it.senderTag.isNotEmpty() && it.senderTag == tag }
+    /**
+     * The member a sender tag belongs to, named as the Group tab names members. I-542: without the device's list (not
+     * connected, or being read again) by the members it last listed, [lastMembers].
+     */
+    fun senderName(tag: String, group: V1BoardGroupSummary?, thisPhoneAdministers: Boolean?,
+                   lastMembers: List<V1BoardGroupMember> = emptyList()): String {
+        val member = (group?.members ?: lastMembers).firstOrNull { it.senderTag.isNotEmpty() && it.senderTag == tag }
             ?: return "Someone in the group"
         return groupMemberLine(member, thisPhoneAdministers)
     }

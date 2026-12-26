@@ -237,7 +237,7 @@ internal class AndroidV1MessageNotifications(
         val group = groups.groups.firstOrNull { it.groupId == message.groupId }
         val administers = V1GroupNameRules.administrator(message.groupId, names, groups)
         val content = V1MessageNotificationContent.of(message, V1GroupNameRules.shown(group, message.groupId, names),
-            V1GroupChatRules.senderName(message.senderTag, group, administers))
+            V1GroupChatRules.senderName(message.senderTag, group, administers, names.members(message.groupId)))
         post(content, key, GROUP_NOTIFICATION_TAG, message.id, message.atMillis)
     }
 

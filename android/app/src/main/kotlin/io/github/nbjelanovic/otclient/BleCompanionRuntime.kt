@@ -557,6 +557,8 @@ class BleCompanionRuntime(
     private val stayDisconnected: StayDisconnectedChoice = NoSavedStayDisconnected,
     /** I-501: whether this phone has its own record of who administers a group; the service passes the app's store. */
     private val groupAdministratorKnown: (ULong) -> Boolean = { true },
+    /** I-542: a group's members as the device just listed them; empty once the group is cleared. */
+    private val groupMembersRead: (ULong, List<V1BoardGroupMember>) -> Unit = { _, _ -> },
 ) : AutoCloseable {
     private val benchTextPins = F7BenchPins.decode(benchTextRecord)
     private val benchQuickStatus = benchTextPins?.quickStatus == true
@@ -3266,6 +3268,7 @@ class BleCompanionRuntime(
             directChat = directChatStore.takeIf { directChatEnabled },
             onDirectReceived = { chat, message -> onDirectChatReceived(chat, message) },
             groupAdministratorKnown = groupAdministratorKnown,
+            groupMembersRead = groupMembersRead,
             sendImmediateLocation = { bytes ->
                 info.minorVersion == CompanionPublicProfileCodec.PROFILE &&
                     gattLease?.writeImmediateCommandWithResponse(bytes) == true
