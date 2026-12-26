@@ -343,7 +343,7 @@ def run(output, cached_component=None, part="all"):
                   # I-191: the scope's verified record names another chat: not opened.
                   # I-511: three boards, a chat between each two, after a range walk.
                   cases=("", "cut-restart", "cut-leave", "restart-end", "silent-peer", "peer-name",
-                         "late-ack", "renewal-loss", "silent-block", "scope-mismatch", "three-boards",
+                         "late-ack", "renewal-loss", "silent-block", "scope-mismatch", "ended-share", "three-boards",
                          "paired-first"),
                   defines=("-DOPENTRAIL_HOST_F5_NVS_FIXTURE=1",))
             # F8 member messages: pair links over the kept QR pair keys, the
@@ -405,7 +405,8 @@ def run(output, cached_component=None, part="all"):
                   [f5_components / "companion/src/companion_direct_configuration.cpp",
                    ROOT / "tests/host/companion_direct_configuration_tests.cpp"],
                   [f5_components / "companion/include", *base], (), " direct configuration vectors",
-                  [str(ROOT / "tests/fixtures/companion_direct_configuration_v1.tsv")])
+                  [str(ROOT / "tests/fixtures/companion_direct_configuration_v1.tsv"),
+                   str(ROOT / "tests/fixtures/companion_direct_ended_chat_v1.tsv")])
             # Group member message records (OTGC 10 to 12): the vectors the Console simulator also reads.
             suite("companion_group_messages_vectors_tests",
                   [f5_components / "companion/src/companion_configuration_codec.cpp",

@@ -197,6 +197,7 @@ void DirectConversationRadio::drop_text() {
     text_generation_ = 0;
     // D-286: sharing and pins outlive new keys; only the frame in flight goes.
     position_in_flight_ = false;
+    stop_in_flight_ = false;
 }
 
 void DirectConversationRadio::clear_location(std::size_t slot) {
@@ -264,6 +265,7 @@ void DirectConversationRadio::release_slot(std::size_t slot, const DirectBinding
         if (receipt.used && receipt.slot == slot) receipt = {};
     if (slot < peer_names_.size()) peer_names_[slot] = {};
     if (slot < heard_.size()) {
+        idle_since_[slot].reset();
         heard_[slot].reset();
         waiting_next_ms_[slot] = 0;
     }
@@ -607,6 +609,80 @@ void DirectConversationRadio::take_inbound(std::uint64_t now) {
     free->sender = sender;
     free->size = static_cast<std::uint8_t>(text->size);
     std::copy_n(text->bytes.begin(), text->size, free->bytes.begin());
+    // I-538: the other person writes in a chat this person ended: it opens
+    // again. (Lost in a power cut, the text comes again: it is not collected.)
+    if (owner_->ended(live_->slot)) {
+        const bool in_pass = rekey_ && rekey_->in_pass();
+        if (in_pass) rekey_->end_pass();  // I-396: a write; later checks read afresh
+        owner_->text_arrived(live_->slot);
+        if (in_pass && rekey_) rekey_->begin_pass();
+    }
+}
+
+// ---- I-538: chats ended while someone still shares ----
+
+bool DirectConversationRadio::may_share(const DirectBinding& binding, std::uint64_t now) {
+    if (location_ == nullptr) return false;
+    const auto share = location_->direct_share(direct_location_scope_id(binding.scope),
+                                               owner_->held_generation(binding), now);
+    return share.sharing || !share.known;
+}
+
+bool DirectConversationRadio::link_needed(std::size_t slot, const DirectBinding& binding) {
+    if (owner_ == nullptr || slot >= sent_.size()) return false;
+    return may_share(binding, port_.now_ms()) || owner_->peer_shares(slot) ||
+           (sent_[slot].out && sent_[slot].binding == binding);
+}
+
+bool DirectConversationRadio::known_to_share(std::size_t slot, const DirectBinding& binding) {
+    if (owner_ == nullptr || slot >= pins_.size()) return false;
+    const auto now = port_.now_ms();
+    const auto& pin = pins_[slot];
+    return may_share(binding, now) ||
+           (pin.held && pin.binding == binding && now >= pin.received_ms &&
+            std::uint64_t{pin.fix_age_ms} + (now - pin.received_ms) < kRemovePinMs);
+}
+
+void DirectConversationRadio::chat_ended(std::size_t slot, const DirectBinding& binding) {
+    // A text the phone has not taken comes again from the other phone (D-264)
+    // and then opens a new chat; one that waits here never goes.
+    for (auto& in : inbox_)
+        if (in.used && in.slot == slot && in.binding == binding) in = {};
+    drop_stale_held();
+}
+
+void DirectConversationRadio::note_peer_shares(bool shares) {
+    if (owner_ == nullptr || !live_ || owner_->peer_shares(live_->slot) == shares) return;
+    const bool in_pass = rekey_ && rekey_->in_pass();
+    if (in_pass) rekey_->end_pass();  // I-396: a write; later checks read afresh
+    owner_->set_peer_shares(live_->slot, shares);
+    if (in_pass && rekey_) rekey_->begin_pass();
+}
+
+void DirectConversationRadio::settle_ended(std::uint64_t now) {
+    if (now < next_settle_ms_) return;
+    next_settle_ms_ = now + kEndedCheckMs;
+    for (std::size_t slot = 0; slot < idle_since_.size(); ++slot) {
+        if (!owner_->ended(slot)) {
+            idle_since_[slot].reset();
+            continue;
+        }
+        const auto binding = owner_->entry(slot).binding;
+        if (may_share(binding, now) || owner_->peer_shares(slot)) {
+            idle_since_[slot].reset();
+            continue;
+        }
+        if (!idle_since_[slot]) idle_since_[slot] = now;
+        const auto idle = now - *idle_since_[slot];
+        const bool stop_waits = (sent_[slot].out && sent_[slot].binding == binding) ||
+                                (from_before_[slot] && *from_before_[slot] == binding && started_ms_ &&
+                                 now - *started_ms_ < kRemovePinMs);
+        if (idle < (stop_waits ? kRemovePinMs : kEndedSettleMs)) continue;
+        // An acknowledgement still on its way out goes first.
+        if (live_ && live_->slot == slot && queued_ != Queued::none) continue;
+        (void)owner_->end(binding);
+        return;  // at most one per check: it writes several records
+    }
 }
 
 void DirectConversationRadio::keep_location(const location::v1::Frame& frame, std::uint64_t now) {
@@ -645,10 +721,12 @@ void DirectConversationRadio::keep_location(const location::v1::Frame& frame, st
     }
     if (frame.event == loc::Event::stop) {
         pin = {};
+        note_peer_shares(false);
         return;
     }
     pin = Pin{true, live_->binding, frame.position, frame.fix_age_ms, now};
     ++location_counters_.received;
+    note_peer_shares(true);
     // I-412: a position answers whatever "no position" said before.
     if (asked_[live_->slot].binding == live_->binding) asked_[live_->slot].no_fix = false;
 }
@@ -656,7 +734,8 @@ void DirectConversationRadio::keep_location(const location::v1::Frame& frame, st
 // This board's own position (requirement 7, D-286 to D-288): at once when
 // sharing starts, then every kLocationIntervalMs while there is a fresh fix
 // (none: nothing goes, the other pin ages); one stop once sharing ends if a
-// position went, or may have gone before a restart (I-537). Sharing and its interval outlive new keys. Text goes first:
+// position went, or may have gone before a restart (I-537). A stop the other
+// board did not acknowledge goes again, kStopAttempts in all (I-538). Sharing and its interval outlive new keys. Text goes first:
 // nothing starts while a DATA waits.
 void DirectConversationRadio::share_location(std::uint64_t now) {
     namespace loc = location::v1;
@@ -691,7 +770,7 @@ void DirectConversationRadio::share_location(std::uint64_t now) {
         if (++location_sequence_ >= kDirectIdSequenceLimit) location_sequence_ = 1;
         const loc::Frame none{{loc::ScopeKind::direct, scope}, loc::Event::none, {}, 0};
         if (!text_->send_location(kDirectLocationIdBit | location_sequence_, none, now)) return;
-        position_in_flight_ = false;
+        position_in_flight_ = stop_in_flight_ = false;
         answer.due = false;
         answer.any = true;
         answer.last_ms = now;
@@ -703,11 +782,27 @@ void DirectConversationRadio::share_location(std::uint64_t now) {
         // Off: the next on sends at once.
         sent.any = false;
         // Choices that cannot be read yet are not an off.
-        if (!sent.out && !(share.known && sent_before_start(live_->slot, now))) return;
+        if (!sent.out) {
+            if (!share.known || !sent_before_start(live_->slot, now)) return;
+            sent.out = true;
+            sent.stops = 0;
+        }
+        if (sent.stops != 0 && now < sent.next_stop_ms) return;
+        if (sent.stops >= kStopAttempts) {
+            sent.out = false;
+            return;
+        }
         frame = loc::Frame{{loc::ScopeKind::direct, scope}, loc::Event::stop, {}, 0};
-    } else if (!frame || (!answering && sent.any && now >= sent.at_ms && now - sent.at_ms < kLocationIntervalMs)) {
-        return;
+    } else if (from_before_[live_->slot] && *from_before_[live_->slot] == live_->binding) {
+        // Shared before this start and still on: the other board counts on a
+        // stop whenever it ends, also when no position went since (I-538).
+        sent.out = true;
+        sent.stops = 0;
+        from_before_[live_->slot].reset();
     }
+    if (share.sharing &&
+        (!frame || (!answering && sent.any && now >= sent.at_ms && now - sent.at_ms < kLocationIntervalMs)))
+        return;
     // Location IDs stay below the receipt space (I-213).
     if (++location_sequence_ >= kDirectIdSequenceLimit) location_sequence_ = 1;
     const auto id = kDirectLocationIdBit | location_sequence_;
@@ -716,12 +811,16 @@ void DirectConversationRadio::share_location(std::uint64_t now) {
     frame.reset();
     if (!queued) return;
     position_in_flight_ = !stop;
-    sent.out = !stop;
+    stop_in_flight_ = stop;
+    sent.out = true;  // until a stop is acknowledged
     from_before_[live_->slot].reset();
     if (stop) {
+        ++sent.stops;
+        sent.next_stop_ms = now + kStopRetryMs;
         ++location_counters_.stops;
         return;
     }
+    sent.stops = 0;
     sent.any = true;
     sent.at_ms = now;  // an answer restarts the interval too
     ++location_counters_.sent;
@@ -740,7 +839,7 @@ bool DirectConversationRadio::send_request(std::uint64_t scope, std::uint64_t no
     if (++location_sequence_ >= kDirectIdSequenceLimit) location_sequence_ = 1;
     const loc::Frame request{{loc::ScopeKind::direct, scope}, loc::Event::request, {}, 0};
     if (!text_->send_location(kDirectLocationIdBit | location_sequence_, request, now)) return false;
-    position_in_flight_ = false;
+    position_in_flight_ = stop_in_flight_ = false;
     ++location_counters_.requests_sent;
     return true;
 }
@@ -962,6 +1061,7 @@ void DirectConversationRadio::service(bool allowed, bool may_send) {
         if (entry.state != DirectEntryState::accepted || !(entry.binding == live_->binding)) close_live();
     }
     drop_stale_held();
+    settle_ended(now);
     // I-511 (range walk 2026-12-23): texts for one chat waited without end
     // while an idle chat with someone else held the radio: the other board
     // still held keys it thought good and so sent no START.
@@ -1149,6 +1249,8 @@ bool DirectConversationRadio::on_receive(const std::uint8_t* frame, std::size_t 
         return true;
     case DirectTextSession::Ingress::location_acknowledged:
         // A location frame never enters the phone's delivery records.
+        if (stop_in_flight_ && live_) sent_[live_->slot].out = false;
+        stop_in_flight_ = false;
         return true;
     case DirectTextSession::Ingress::receipt_acknowledged:
         // I-213: the other board has it; this receipt is done.
@@ -1247,12 +1349,13 @@ void DirectConversationRadio::send_held(std::uint64_t now) {
     *next = {};
 }
 
-// A held text of a chat that ended, was blocked or changed never goes.
+// A held text of a chat that ended (I-538: its link may stay), was blocked or
+// changed never goes.
 void DirectConversationRadio::drop_stale_held() {
     for (auto& h : held_) {
         if (!h.used) continue;
         const auto entry = owner_->entry(h.slot);
-        if (entry.state == DirectEntryState::accepted && entry.binding == h.binding) continue;
+        if (entry.state == DirectEntryState::accepted && entry.binding == h.binding && !owner_->ended(h.slot)) continue;
         if (auto* sent = find_sent(h.slot, h.binding, h.id)) sent->phase = DirectConfigurationDelivery::failed;
         sodium_memzero(h.bytes.data(), h.bytes.size());
         h = {};
@@ -1264,6 +1367,7 @@ DirectResult DirectConversationRadio::send(std::size_t slot, std::uint64_t gener
     if (owner_ == nullptr || !owner_->healthy()) return DirectResult::unavailable;
     DirectBinding binding{};
     if (!current(slot, generation, binding)) return DirectResult::stale;
+    if (owner_->ended(slot)) return DirectResult::stale;  // I-538: the phone opens it again first
     // IDs with the top bit belong to the board's own frames.
     if (!direct_text_id(id) || bytes == nullptr || size == 0 || size > kDirectConfigurationMaxTextBytes)
         return DirectResult::refused;

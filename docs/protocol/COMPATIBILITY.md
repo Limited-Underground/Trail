@@ -68,10 +68,14 @@ The firmware advertises a bit only when its build serves that feature. The radio
 | 15 | an ended group's end progress: Group Delivery with number 0 (I-158) |
 | 16 | Group Coming: group operation 18, the texts each member still has coming (D-377 part 3) |
 | 17 | Group Admin: group operation 19, whether this board is a group's administrator (I-501) |
+| 18 | groups nearby (OT-0658), group operations 20 to 28; no normal build has it |
+| 19 | location after End chat: chat operations 30 and 31 and the chat state "ended" (I-538) |
 
-Bits 18–63 are free. A new feature takes the next free bit, in this table, in the same pull request as its code.
+Bits 20–63 are free. A new feature takes the next free bit, in this table, in the same pull request as its code.
 
-One of them is kept for a feature that no released build has: 18, groups nearby (OT-0658), with group operations 20 to 28. A development build with `OPENTRAIL_GROUPS_NEARBY` advertises it. It moves into the table when a normal build has it. The next new feature takes 19.
+Bit 18 is kept for groups nearby. Only a development build with `OPENTRAIL_GROUPS_NEARBY` advertises it; a normal build leaves it out until the feature is in it.
+
+For bit 19 the board also looks at the app's bits: an app that does not advertise it never sees the state "ended" (it reads such a chat as an open one), see [End chat while someone shares location](../security/DIRECT_CONVERSATIONS_V1.md#end-chat-while-someone-shares-location-i-538).
 
 **A command the board does not understand.** A board refuses at the GATT write any command it cannot decode, so the app must only send what the board's feature bits say it has. From OT-0632 the refusal tells two cases apart:
 - ATT error **0x06** (request not supported) is for a well-formed command of the current session (right envelope, version and session nonce) whose kind or operation the board does not have, such as a newer group operation. The app should treat it as "this board lacks that feature" and keep the link.

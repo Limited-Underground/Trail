@@ -37,6 +37,7 @@ public:
     ConfigurationDirectOwner& operator=(const ConfigurationDirectOwner&) = delete;
 
     [[nodiscard]] bool available() const noexcept override { return true; }
+    void app_features(std::uint64_t features) noexcept override { app_features_ = features; }
     [[nodiscard]] DirectConfigurationResult execute(
         const DeviceNameContext&, const DirectConfigurationCommand&, std::uint64_t admitted_ms) noexcept override;
 
@@ -51,6 +52,8 @@ private:
     DirectTrafficPort* traffic_;
     PhoneApprovalAuthority* approvals_;
     DirectDiscoveryPort* discovery_;
+    [[nodiscard]] bool app_has(Feature feature) const { return (app_features_ & feature_bit(feature)) != 0; }
+    std::uint64_t app_features_{0};
     std::uint64_t delivery_{0};
     std::uint32_t exchange_{0};
 };

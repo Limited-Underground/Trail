@@ -906,6 +906,84 @@ void discovery_ops_reach_the_discovery_port() {
     CHECK(port.calls == 7 && f.pairing.begins == 0 && f.storage.commits == 0);
 }
 
+// I-538: End chat while someone shares: the read says ended only to an app
+// that knows it; an older app sees an open chat, and its text opens it again.
+void an_ended_chat_reads_as_the_app_understands() {
+    scenario = "an ended chat reads as the app understands";
+    struct Store final : DirectEndedChatsStorage {
+        Load load(std::uint8_t*, std::size_t) override { return Load::absent; }
+        bool save(const std::uint8_t*, std::size_t) override { return true; }
+    } store;
+    struct Shares final : DirectSharePort {
+        bool needed{true};
+        bool link_needed(std::size_t, const DirectBinding&) override { return needed; }
+        bool known_to_share(std::size_t, const DirectBinding&) override { return needed; }
+        void chat_ended(std::size_t, const DirectBinding&) override {}
+    } shares;
+    struct Traffic final : DirectTrafficPort {
+        unsigned sent{0};
+        DirectResult send(std::size_t, std::uint64_t, std::uint32_t, const std::uint8_t*, std::size_t) override {
+            ++sent;
+            return DirectResult::ok;
+        }
+        DirectResult received(std::size_t, std::uint64_t, std::uint32_t, DirectReceivedText&) override {
+            return DirectResult::busy;
+        }
+        DirectResult delivery(std::size_t, std::uint64_t, std::uint32_t, DirectConfigurationDelivery&) override {
+            return DirectResult::refused;
+        }
+        DirectResult location(std::size_t, std::uint64_t, DirectLocationPin&) override { return DirectResult::busy; }
+        DirectResult collected(std::size_t, std::uint64_t, std::uint32_t) override { return DirectResult::busy; }
+    } traffic;
+    Fixture f;
+    DirectEndedChats ended{store};
+    f.owner.bind_ended(&ended, &shares);
+    ConfigurationDirectOwner routed{f.authority, f.owner, f.link, &traffic};
+    const auto run = [&](const DirectConfigurationCommand& c) {
+        ++f.authority.value.now_ms;
+        const auto result = routed.execute(f.authority.value.context, c, f.authority.value.now_ms);
+        std::array<std::uint8_t, kConfigurationPayloadBytes> bytes{};
+        CHECK(encode_direct_configuration_result(result, bytes.data(), bytes.size()).encoded());
+        return result;
+    };
+    const auto b = contact(0x51);
+    const auto named = [&](Op op) {
+        DirectConfigurationCommand c{op};
+        c.binding = wire(b);
+        return run(c).status;
+    };
+    const auto state = [&] { return run({Op::read}).state; };
+    f.accepted(b);
+    constexpr auto knows = feature_bit(Feature::location_after_end);
+    routed.app_features(knows);
+    CHECK(named(Op::reopen) == Status::stale);
+    CHECK(named(Op::end_chat) == Status::ok && named(Op::end_chat) == Status::ok);
+    CHECK(state() == State::ended);  // no keys yet: generation 0
+    routed.app_features(0);
+    CHECK(state() == State::accepted);
+    f.pairing.sessions[b.scope] = 1;
+    CHECK(f.owner.activate(b) == DirectResult::ok);
+    CHECK(state() == State::ready);
+    routed.app_features(knows);
+    const auto read = run({Op::read});
+    CHECK(read.state == State::ended && read.generation != 0 && read.binding == wire(b));
+    CHECK(named(Op::reopen) == Status::ok && state() == State::ready);
+    CHECK(named(Op::end_chat) == Status::ok && state() == State::ended);
+    DirectConfigurationCommand send{Op::send};
+    send.text.generation = read.generation + 1;
+    send.text.message_id = 1;
+    send.text.size = 1;
+    send.text.bytes[0] = 'x';
+    routed.app_features(0);
+    (void)run(send);
+    CHECK(f.owner.ended(0));  // another generation is not this chat
+    send.text.generation = read.generation;
+    CHECK(run(send).status == Status::ok && traffic.sent == 2 && !f.owner.ended(0));
+    routed.app_features(knows);
+    shares.needed = false;
+    CHECK(named(Op::end_chat) == Status::ok && state() == State::empty);
+}
+
 int main() {
     void (*const tests[])() = {
         attachment_and_storage_gate_every_command,
@@ -928,6 +1006,7 @@ int main() {
         discovery_ops_reach_the_discovery_port,
         a_people_nearby_begin_needs_its_start,
         remove_contacts_only_and_start_again,
+        an_ended_chat_reads_as_the_app_understands,
     };
     for (const auto test : tests) test();
     std::cout << "PASS " << std::size(tests) << " direct configuration backend groups\n";

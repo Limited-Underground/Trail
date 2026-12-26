@@ -133,6 +133,7 @@ bool DirectConversationOwner::decode(const Bytes& bytes, Records& records,
 bool DirectConversationOwner::load() {
     if (loaded_) return healthy_;
     loaded_ = true;
+    if (ended_ != nullptr) (void)ended_->load();
     Bytes bytes{};
     std::size_t size = 0;
     const auto result = backend_.read_blob(kPartition, kNamespace, kCatalogKey,
@@ -247,7 +248,14 @@ DirectResult DirectConversationOwner::forget(const DirectIdentity& peer) {
     if (!healthy_) return DirectResult::unavailable;
     if (!nonzero(peer)) return DirectResult::refused;
     const auto index = find(peer);
-    if (index && *index < kConversations) return DirectResult::refused;
+    if (index && *index < kConversations) {
+        if (!ended(*index)) return DirectResult::refused;
+        // I-538: an ended chat whose link stayed for location. Saved as ending
+        // first; a retirement that cannot finish now is finished later.
+        const auto binding = records_[*index].binding;
+        if (end(binding) != DirectResult::ok &&
+            (!healthy_ || records_[*index].state != State::retiring_end)) return DirectResult::unavailable;
+    }
     if (trust_ == nullptr) return DirectResult::unavailable;
     // D-328 (I-415): no longer a contact, but its request to start again is
     // still recognized and shown to the person as a chat request.
@@ -297,9 +305,11 @@ DirectResult DirectConversationOwner::begin(
     // Reserve the conversation's storage slot before any radio work: the
     // pairing records of this attempt live in that slot's scope.
     const auto end = records_.begin() + kConversations;
-    const auto slot = std::find_if(records_.begin(), end, [](const Record& r) {
-        return r.state == State::empty;
-    });
+    const auto empty_slot = [&] {
+        return std::find_if(records_.begin(), end, [](const Record& r) { return r.state == State::empty; });
+    };
+    auto slot = empty_slot();
+    if (slot == end && drop_idle_ended()) slot = empty_slot();
     if (slot == end) {
         // The pairing never saw this request: release it here only.
         (void)request_.cancel_exact(request_.request());
@@ -754,6 +764,71 @@ DirectResult DirectConversationOwner::block_key(const DirectIdentity& peer) {
 
 DirectResult DirectConversationOwner::end(const DirectBinding& binding) {
     return retire(binding, State::retiring_end);
+}
+
+std::optional<std::size_t> DirectConversationOwner::accepted_slot(const DirectBinding& binding) const {
+    const auto slot = scope_slot(binding);
+    if (!slot || records_[*slot].state != State::accepted) return std::nullopt;
+    return slot;
+}
+
+bool DirectConversationOwner::ended(std::size_t slot) const {
+    return ended_ != nullptr && healthy() && slot < kConversations && records_[slot].state == State::accepted &&
+           ended_->ended(slot, records_[slot].binding.scope);
+}
+
+DirectResult DirectConversationOwner::end_chat(const DirectBinding& binding) {
+    const auto slot = accepted_slot(binding);
+    if (!slot || ended_ == nullptr || shares_ == nullptr) return end(binding);
+    if (ended(*slot)) return DirectResult::ok;
+    if (!shares_->link_needed(*slot, binding)) return end(binding);
+    if (replacing_ && *replacing_ == *slot) cancel();
+    remember(binding.peer);
+    // One write: after a power cut the chat is either still open or ended.
+    if (!ended_->set_ended(*slot, binding.scope)) return DirectResult::unavailable;
+    shares_->chat_ended(*slot, binding);
+    return DirectResult::ok;
+}
+
+DirectResult DirectConversationOwner::reopen(const DirectBinding& binding) {
+    if (!healthy_) return DirectResult::unavailable;
+    const auto slot = accepted_slot(binding);
+    if (!slot || !ended(*slot)) return DirectResult::stale;
+    ended_->clear_ended(*slot, binding.scope);
+    return DirectResult::ok;
+}
+
+void DirectConversationOwner::text_arrived(std::size_t slot) {
+    if (ended(slot)) ended_->clear_ended(slot, records_[slot].binding.scope);
+}
+
+bool DirectConversationOwner::peer_shares(std::size_t slot) const {
+    return ended_ != nullptr && healthy() && slot < kConversations && records_[slot].state == State::accepted &&
+           ended_->peer_shares(slot, records_[slot].binding.scope);
+}
+
+void DirectConversationOwner::set_peer_shares(std::size_t slot, bool shares) {
+    if (ended_ == nullptr || !healthy() || slot >= kConversations || records_[slot].state != State::accepted) return;
+    ended_->set_peer_shares(slot, records_[slot].binding.scope, shares);
+}
+
+// I-538: all places taken: the oldest ended chat where neither side is known
+// to share gives up its place. A share is never stopped silently.
+bool DirectConversationOwner::drop_idle_ended() {
+    if (ended_ == nullptr || shares_ == nullptr) return false;
+    std::optional<std::size_t> oldest;
+    std::uint32_t lowest = 0;
+    for (std::size_t slot = 0; slot < kConversations; ++slot) {
+        if (!ended(slot) || shares_->known_to_share(slot, records_[slot].binding)) continue;
+        const auto order = ended_->order(slot, records_[slot].binding.scope);
+        if (!oldest || order < lowest) {
+            oldest = slot;
+            lowest = order;
+        }
+    }
+    if (!oldest) return false;
+    const auto binding = records_[*oldest].binding;
+    return end(binding) == DirectResult::ok;
 }
 
 DirectResult DirectConversationOwner::block(const DirectBinding& binding) {

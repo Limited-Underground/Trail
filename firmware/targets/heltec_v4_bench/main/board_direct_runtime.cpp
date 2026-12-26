@@ -9,6 +9,7 @@
 #include "companion_group_runtime.hpp"
 #include "companion_nimble_gatt.hpp"
 #include "direct_nvs_storage.hpp"
+#include "direct_ended_storage.hpp"
 #include "direct_trust_storage.hpp"
 #include "nvs.h"
 #include "enrollment_identity_nvs_storage.hpp"
@@ -750,6 +751,9 @@ companion::ConfigurationDirectBackend& companion_direct_backend(
     }
     static companion::discovery::ConversationPeerPolicy policy{owner};
     owner.bind_trust(trust);
+    // I-538: ended chats whose link stays for location, read with the catalog.
+    static companion::DirectEndedChats ended{targets::heltec_v4_bench::direct_ended_storage()};
+    owner.bind_ended(&ended, &radio);
     discovery_holder().bind_policy(policy);
     g_owner = &owner;
     // I-288: a chat renewal takes one durable step per main-loop pass.

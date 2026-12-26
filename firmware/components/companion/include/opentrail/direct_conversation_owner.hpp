@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <optional>
 
+#include "opentrail/direct_ended_chats.hpp"
 #include "opentrail/direct_trust.hpp"
 #include "opentrail/persistent_storage_kv.hpp"
 #include "opentrail/selected_enrollment_request_owner.hpp"
@@ -105,6 +106,19 @@ public:
                                     std::uint64_t generation) = 0;
 };
 
+// I-538: who shares location in a chat, as the radio side knows it.
+class DirectSharePort {
+public:
+    virtual ~DirectSharePort() = default;
+    // Either side shares, may share, or this board's "stopped" has not gone:
+    // End keeps the chat's link.
+    [[nodiscard]] virtual bool link_needed(std::size_t slot, const DirectBinding&) = 0;
+    // This side shares, or a position from the other one is still held.
+    [[nodiscard]] virtual bool known_to_share(std::size_t slot, const DirectBinding&) = 0;
+    // The chat was ended and its link stays: texts not sent or read yet go.
+    virtual void chat_ended(std::size_t slot, const DirectBinding&) = 0;
+};
+
 // Instantiate once with an exclusive, serialized catalog backend. Only the
 // protected app owner and the board-owned F5 adapter may call these methods.
 class DirectConversationOwner final {
@@ -151,7 +165,8 @@ public:
     // the trust list, or with an accepted chat here.
     [[nodiscard]] bool trusted(const DirectIdentity& peer) const;
     // Remove from contacts (OTDC 26): forget the trust. Refused while a chat
-    // with that device is on this board (the phone ends it first).
+    // with that device is on this board (the phone ends it first). I-538: the
+    // link of an ended chat is deleted here, at once.
     DirectResult forget(const DirectIdentity& peer);
 
     // Read-only views for the protected app. Empty when the catalog is not healthy.
@@ -183,6 +198,19 @@ public:
     std::uint64_t send_generation(const DirectBinding&) const;
     bool blocked(const DirectIdentity&) const;
     DirectResult end(const DirectBinding&);
+    // I-538 (D-416): End chat that leaves location sharing alone. While either
+    // side shares, the chat is marked ended and its link stays, for location
+    // only; else this is end(). The radio side ends the link once both stopped.
+    void bind_ended(DirectEndedChats* ended, DirectSharePort* shares) { ended_ = ended; shares_ = shares; }
+    DirectResult end_chat(const DirectBinding&);
+    // The ended chat is an open one again, on the same link (no pairing).
+    DirectResult reopen(const DirectBinding&);
+    [[nodiscard]] bool ended(std::size_t slot) const;
+    // A text from the other person opens an ended chat again.
+    void text_arrived(std::size_t slot);
+    // Whether the other person shared when last heard, kept over a restart.
+    [[nodiscard]] bool peer_shares(std::size_t slot) const;
+    void set_peer_shares(std::size_t slot, bool shares);
     // Also blocks the reviewed peer of a pending invitation before consent.
     DirectResult block(const DirectBinding&);
     // D-309 (I-340): Block from Contacts, by the device's key alone. With a
@@ -222,6 +250,9 @@ private:
     bool finish_retirement(std::size_t slot);
     DirectResult activation_step(std::size_t index, const DirectBinding&);
     bool has_chat(const DirectIdentity& peer) const;
+    // The slot of exactly this accepted chat.
+    std::optional<std::size_t> accepted_slot(const DirectBinding&) const;
+    bool drop_idle_ended();
     void seed_trust();
     void remember(const DirectIdentity& peer);
 
@@ -249,6 +280,8 @@ private:
     // new chat before then, so the catalog never holds two rows for a peer).
     std::optional<std::size_t> replacing_;
     DirectTrust* trust_{nullptr};
+    DirectEndedChats* ended_{nullptr};
+    DirectSharePort* shares_{nullptr};
     std::array<bool, kConversations + kBlocked> live_{};
     Records records_{};
     std::uint64_t sequence_{};
