@@ -32,6 +32,8 @@
 #include "opentrail/enrollment_session_review_device_port.hpp"
 #include "opentrail/pairing_coordinator.hpp"
 #include "opentrail/pairing_session_adapter.hpp"
+#include "opentrail/direct_code_attempts.hpp"
+#include "opentrail/direct_conversation_owner.hpp"
 #include "opentrail/discovery_pairing_filter.hpp"
 #include "opentrail/phone_review_approver.hpp"
 
@@ -145,6 +147,12 @@ public:
     // I-414: the direct attempt for exactly this request ended because the
     // other board's signed abort vote arrived.
     bool direct_declined(const companion::SelectedEnrollmentRequest&) const;
+    // I-539: what this chat by code found out about the code. Older firmware
+    // is known already while the attempt runs, but must not end it early:
+    // ending would tell a stranger that the code it called out was right.
+    companion::DirectCodeOutcome direct_code_outcome(const companion::SelectedEnrollmentRequest&) const;
+    // I-539: at most 5 wrong codes in 30 minutes; people nearby is not limited.
+    bool code_attempt_allowed(std::uint64_t now_ms) const { return code_attempts_.allowed(now_ms); }
 
 private:
     using Session = security_evaluation::EnrollmentCandidateSession;
@@ -207,6 +215,15 @@ private:
     std::optional<companion::SelectedEnrollmentRequest> direct_failed_;
     std::optional<companion::SelectedEnrollmentRequest> direct_declined_;  // I-414
     bool peer_declined_{false};  // the attempt ending now: the other board declined
+    // I-539: the running direct attempt is a chat by code.
+    bool by_code_{false};
+    bool old_board_heard_{false};  // with this code, before the code was proven
+    companion::DirectCodeAttempts code_attempts_;
+    struct CodeOutcome {
+        companion::SelectedEnrollmentRequest request{};
+        companion::DirectCodeOutcome outcome{};
+    };
+    std::optional<CodeOutcome> code_outcome_;
 };
 
 }  // namespace opentrail::target::heltec_v4_bench

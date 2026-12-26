@@ -19,6 +19,7 @@ static_assert(static_cast<int>(DirectResult::ok) == static_cast<int>(Status::ok)
               static_cast<int>(DirectResult::unavailable) == static_cast<int>(Status::unavailable) &&
               static_cast<int>(DirectResult::declined) == static_cast<int>(Status::declined),
               "OTDC status order follows DirectResult");
+static_assert(static_cast<int>(DirectResult::try_later) == static_cast<int>(Status::try_later));
 static_assert(DirectConversationOwner::kConversations == kDirectConfigurationConversations &&
               DirectConversationOwner::kBlocked == kDirectConfigurationBlocked);
 
@@ -64,7 +65,17 @@ DirectConfigurationResult ConfigurationDirectOwner::execute(
     // A ready protected attachment is also a connected one for the pending
     // invitation request, which binds the same context and handle.
     authority.phase = DeviceNamePhase::connected;
-    return run(authority, command);
+    result = run(authority, command);
+    // I-539: an app without the feature bit keeps the statuses it knows.
+    if (!app_has(Feature::chat_code_proof)) {
+        if (result.status == Status::wrong_code || result.status == Status::other_needs_update)
+            result.status = Status::refused;
+        else if (result.status == Status::try_later)
+            result.status = Status::busy;
+    } else if (result.status == Status::other_needs_update && command.operation != Op::review) {
+        result.status = Status::expired;  // the time of an accept or finish ran out
+    }
+    return result;
 }
 
 DirectResult ConfigurationDirectOwner::reviewed_exactly(const DeviceNameAuthority& authority,

@@ -6,8 +6,8 @@ Design for F9/A6 and requirement 5. D-155 accepts the direct-conversation decisi
 
 | Stage | Proposed behavior |
 | --- | --- |
-| Find and invite | People nearby shows the chosen public name and fresh presence only. Visibility defaults on. Turning it off cancels queued and future presence transmissions. Exchange a short-lived invite code in person. Both owners verify the same attempt and the expected peer boards. Bind the durable identity during the verified invitation. Freeze discovery freshness, work and airtime limits after measurement. Discovery, a shared group, a name match and a code alone grant no permission. |
-| Accept or decline | The recipient explicitly accepts or declines. The boards persist matching consent and reconcile the committed results using the existing pairing recovery pattern. Show Finishing connection while only the local result is known. Enable the composer and release any staged draft only after both boards have confirmed and fresh protected F5 traffic is ready. Decline, cancel, expiry or a changed peer keeps content gated. |
+| Find and invite | People nearby shows the chosen public name and fresh presence only. Visibility defaults on. Turning it off cancels queued and future presence transmissions. Exchange a short-lived invite code in person. Both owners verify the same attempt and the expected peer boards. Bind the durable identity during the verified invitation. Freeze discovery freshness, work and airtime limits after measurement. Discovery, a shared group and a name match grant no permission. A code one person showed and the other entered does, once the two boards have proven it to each other (I-539); see [Chats by code](#chats-by-code-the-boards-prove-the-code-i-539). |
+| Accept or decline | The recipient of a request from People nearby explicitly accepts or declines. In a chat by code both people already chose, one by showing the code and one by entering it, so no Accept follows (I-539). The boards persist matching consent and reconcile the committed results using the existing pairing recovery pattern. Show Finishing connection while only the local result is known. Enable the composer and release any staged draft only after both boards have confirmed and fresh protected F5 traffic is ready. Decline, cancel, expiry or a changed peer keeps content gated. |
 | Reconnect | The board owns the exact conversation, peer and current session. The app reads live state over the protected link and binds responses to the current attachment. Rekey accepted peers after restart under D-059. Retire the old traffic and queued work before admitting the successor. A pending invitation cannot inherit prior consent. |
 | End or block | Ending retires local conversation authority and cancels queued messages and positions. Blocking persists a denial for the verified peer that covers direct discovery actions, invites, traffic and recovery. Report success after durable readback. Require a fresh invite after End or Unblock. While either person shares location, End chat keeps the chat's keys for location only (I-538). Group membership follows its own authorization. D-295 refines End, Remove from contacts and Block; see [End, Remove from contacts and Block](#end-remove-from-contacts-and-block-d-295) and [End chat while someone shares location](#end-chat-while-someone-shares-location-i-538). |
 
@@ -52,7 +52,7 @@ Host acceptance exercises both owners and the protected app boundary, including 
 
 D-271 removes every button press between people. Pairing a phone with its own board (the Bluetooth PIN, the protected link, factory reset) is unchanged. The board review pages stay as the place where the exact peer, attempt and transcript are bound, but nothing on the board waits for the button any more: each review owner gets an approver for its pages (`EnrollmentReviewApprover`), bound together with its review context.
 
-- **Chats by code (F9).** The pages are approved by the route itself. Each phone already accepts the exact authenticated binding (peer key and transcript-derived scope) before anything is committed (OTDC 3 `accept`, the pairing's direct-consent step), so that Accept is the consent. The app shows the other device's Device ID (below). When the board's attempt ends without pairing (a refused review, no reply, expiry), OTDC 2 `review` answers refused, and OTDC 5 `finish` answers refused if it ended after this phone's Accept; the request ends at once and the app says the devices couldn't connect.
+- **Chats by code (F9).** The pages are approved by the route itself. Each phone accepts the exact authenticated binding (peer key and transcript-derived scope) before anything is committed (OTDC 3 `accept`, the pairing's direct-consent step). Since I-539 the boards prove the code first and the app sends that accept by itself; with firmware or an app from before it, a person taps Accept. The app shows the other device's Device ID (below). When the board's attempt ends without pairing (a refused review, no reply, expiry), OTDC 2 `review` answers refused, and OTDC 5 `finish` answers refused if it ended after this phone's Accept; the request ends at once and the app says the devices couldn't connect.
 - **QR group join (F8).** The pages are approved by the route itself: showing and scanning the invitation is the consent, and the join session's peer is fixed by the signed invitation and the Start. The invitation screen is secure (no screenshots or screen recording).
 - **Pair two boards (F5, Debug builds).** The PEER ID page opens an approval slot on the board naming the full peer key. Only this board's own phone can approve it, over the protected link, by naming the slot exactly. The COMPARE CODE page is then approved by the board, because the handshake reached exactly the key the phone approved. Both phones show both Device IDs so two people standing together can compare them.
 
@@ -124,3 +124,46 @@ The limits of this:
 - In state 5, OTDC 11 `send` answers stale. Location State, Share off, Request location and OTDC 14 `location` work as in an open chat. So the list of people I share with is Location State for each place in state 2, 3 or 5, and Stop for one person is Share off for that chat.
 - An app that does not advertise bit 19 sees an ended chat as an open one, and a text it sends opens it again.
 - Vectors: `tests/fixtures/companion_direct_ended_chat_v1.tsv`.
+
+## Chats by code: the boards prove the code (I-539)
+
+One person shows a 6-digit code and the other enters it. That is the consent of both, so no Accept follows (D-417). For that the code has to be more than a label: the two boards prove to each other that they know the same code, and the code is never sent. People nearby keeps its one request and one Accept.
+
+**How the proof works.** It is CPace, as in the [group PIN join](GROUP_BROADCAST_PIN_JOIN_V1.md): [draft-irtf-cfrg-cpace-21](https://datatracker.ietf.org/doc/draft-irtf-cfrg-cpace/21/), suite CPACE-RISTR255-SHA512, initiator and responder, with the draft's explicit key confirmation (HMAC-SHA-512). The group and hash functions are libsodium's, already on the board; `cpace_ristretto255.hpp` only puts them together and is tested against the draft's published vectors.
+
+- **When.** After the Noise handshake and before the confirmation: three frames of 106 bytes. The initiator sends its share; the responder sends its share and tag; the initiator checks that tag and only then sends its own.
+- **Tied to this link.** The session ID is the transcript of the finished handshake. The channel identifier holds both boards' identity keys, initiator first. So a proof made on another link, or with another board in the middle, does not fit. The password is the six ASCII digits.
+- **What waits for it.** Until the proof is complete the session offers nothing for review, confirms nothing and saves no pairing record. An earlier saved attempt cannot be resumed in place of a proof.
+- **What is on air.** Frame version 4. The three header bytes that held the code hold a random number of this attempt. They only sort frames; they prove nothing.
+
+**One guess per attempt.** Each side makes one share per attempt and checks one tag. A wrong code ends the attempt on both boards, and both phones hear it. Someone who records the exchange cannot test codes afterwards.
+
+**What chance a stranger has.** The app picks each code at random from 900,000 (100000 to 999999), a new one for each attempt.
+
+| Case | Chance |
+| --- | --- |
+| One attempt | 1 in 900,000 |
+| A stranger between the two boards, one guess at each | about 1 in 450,000 |
+| All 5 tries a board allows in 30 minutes | about 1 in 180,000 |
+| A whole day at that limit, 240 tries | about 1 in 3,750 |
+
+The last two rows need the person to start a new chat by code each time: a board answers only while its own person has a code open, for at most 5 minutes. A stranger cannot make it try.
+
+**The limit.** After 5 spent guesses in 30 minutes the board starts no chat by code until the oldest is 30 minutes old. A guess is spent when the other board could test a code and did not prove the right one, also when it just went away or the person cancelled. People nearby still works. The count is in RAM, so a restart clears it; that needs someone at the board or its own phone.
+
+**A blocked device stays refused,** also with the right code.
+
+**What the proof does not do**
+- It shows that the other board was given this code. Someone who reads the code over a shoulder, or gets it passed on, can use it first.
+- If two pairs of people nearby start at the same moment, a board can meet the wrong one. That attempt ends as a wrong code; start again with a new code.
+- Someone with a radio can disturb an attempt or use up the 5 tries while a person keeps trying. They cannot open a chat that way.
+
+**Older firmware.** A board from before this change sends its code in the clear and never pairs by code with a board that proves it. If my board hears its own code from such a board before the proof, anyone near could have heard it too, so this attempt opens no chat. My board shows nothing of this on air, because a stranger could otherwise call out codes and see which one it reacts to. The phone hears it when the attempt's time is over: the other device needs an update. Use a new code after the update.
+
+**Toward the phone** (feature bit 20)
+- OTDC 2 `review` answers ok for a chat by code only when the code is proven. The app then sends 3 `accept` with that binding and 5 `finish`, with nothing to tap. Before that it answers busy.
+- Status 9 `wrong_code` (review, accept, finish): the two boards did not have the same code. It comes up to about 10 seconds after they met, because the board first tells the other one.
+- Status 10 `other_needs_update` (review): as above, at the end of the attempt.
+- Status 11 `try_later` (1 `begin`): the limit is reached.
+- An app without the bit reads refused for 9 and 10 and busy for 11, and still shows its Accept.
+- Vectors: `tests/fixtures/companion_direct_code_proof_v1.tsv`.

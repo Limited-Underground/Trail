@@ -98,7 +98,13 @@ struct Pairing final : DirectPairingPort {
     bool peer_committed(const SelectedEnrollmentRequest& r, const DirectBinding& b) override {
         return matches(r) && review && *review == b && peer_vote;
     }
-    bool failed(const SelectedEnrollmentRequest&) override { return false; }
+    bool ended{false}, attempt_allowed{true};
+    DirectCodeOutcome outcome{DirectCodeOutcome::none};
+    bool failed(const SelectedEnrollmentRequest& r) override { return ended && matches(r); }
+    DirectCodeOutcome code_outcome(const SelectedEnrollmentRequest& r) override {
+        return matches(r) ? outcome : DirectCodeOutcome::none;
+    }
+    bool code_attempt_allowed() override { return attempt_allowed; }
     void cancel(const SelectedEnrollmentRequest& r) override {
         if (!matches(r)) return;
         ++cancellations;
@@ -984,6 +990,45 @@ void an_ended_chat_reads_as_the_app_understands() {
     CHECK(named(Op::end_chat) == Status::ok && state() == State::empty);
 }
 
+// I-539: the statuses of a code that was not proven, and what an app without
+// feature bit 20 reads instead.
+void a_code_not_proven_as_the_app_understands() {
+    scenario = "a code not proven as the app understands";
+    for (const bool knows : {false, true}) {
+        Fixture f;
+        f.backend.app_features(knows ? feature_bit(Feature::chat_code_proof) : ~feature_bit(Feature::chat_code_proof));
+        const auto b = contact(0x31);
+        const auto start = [&] {
+            f.pairing.ended = false;
+            f.pairing.outcome = DirectCodeOutcome::none;
+            f.pairing.review.reset();
+            CHECK(f.begin().status == Status::ok);
+        };
+        const auto end = [&](DirectCodeOutcome outcome) {
+            f.pairing.outcome = outcome;
+            f.pairing.ended = true;
+        };
+        start();
+        end(DirectCodeOutcome::wrong_code);
+        CHECK(f.run({Op::review}).status == (knows ? Status::wrong_code : Status::refused));
+        CHECK(f.run({Op::review}).status == Status::stale);
+        start();
+        f.pairing.review = b;
+        CHECK(f.with_binding(Op::accept, b).status == Status::ok);
+        end(DirectCodeOutcome::wrong_code);
+        CHECK(f.with_binding(Op::finish, b).status == (knows ? Status::wrong_code : Status::refused));
+        start();
+        end(DirectCodeOutcome::other_needs_update);
+        CHECK(f.run({Op::review}).status == (knows ? Status::other_needs_update : Status::refused));
+        // Only review carries it (every result here must encode).
+        start();
+        end(DirectCodeOutcome::other_needs_update);
+        CHECK(f.with_binding(Op::accept, b).status == (knows ? Status::expired : Status::refused));
+        f.pairing.attempt_allowed = false;
+        CHECK(f.begin().status == (knows ? Status::try_later : Status::busy));
+    }
+}
+
 int main() {
     void (*const tests[])() = {
         attachment_and_storage_gate_every_command,
@@ -1007,6 +1052,7 @@ int main() {
         a_people_nearby_begin_needs_its_start,
         remove_contacts_only_and_start_again,
         an_ended_chat_reads_as_the_app_understands,
+        a_code_not_proven_as_the_app_understands,
     };
     for (const auto test : tests) test();
     std::cout << "PASS " << std::size(tests) << " direct configuration backend groups\n";

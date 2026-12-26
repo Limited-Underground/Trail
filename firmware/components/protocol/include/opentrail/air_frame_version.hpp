@@ -50,7 +50,7 @@ struct FrameVersion {
 // The highest version of each family this firmware speaks.
 inline constexpr std::uint8_t kLinkTestVersion = 1;
 inline constexpr std::uint8_t kDiscoveryVersion = 1;
-inline constexpr std::uint8_t kPairingVersion = 3;  // 1 pairing, 2 completion, 3 direct completion
+inline constexpr std::uint8_t kPairingVersion = 4;  // 1 pairing, 2 completion, 3 direct completion, 4 code proof
 inline constexpr std::uint8_t kQrJoinVersion = 1;
 inline constexpr std::uint8_t kQrNoiseVersion = 1;
 inline constexpr std::uint8_t kIntroducedPairsVersion = 1;

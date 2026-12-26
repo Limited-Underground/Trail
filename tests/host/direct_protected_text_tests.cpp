@@ -273,7 +273,7 @@ Packet offer(Text& session, QueuedRadio& radio, std::uint32_t id, const Packet& 
 
 // The direct pairing writes its live records, completion included, into the
 // conversation's own scope on the target storage, and End clears them.
-void native_scope_pairing() {
+void native_scope_pairing(bool code_proof) {
     f5_test::active_case = "direct pairing over a native conversation scope";
     fake::reset();
     target::DirectNvsStorage native;
@@ -282,9 +282,11 @@ void native_scope_pairing() {
     const pairing_adapter_test::SessionStores stores{&scope.external(Store::journal),
         &scope.external(Store::binding), &scope.external(Store::boot), &scope.external(Store::completion),
         &scope, &scope, scope.archive_capacity()};
+    // I-539: a chat by code, as the board makes it, proves the code first.
+    const std::uint32_t proof = code_proof ? f5_test::pairing_code : 0;
     MemoryCatalog catalog_a, catalog_b;
-    Board board_a(InvitationRole::initiator, 1, 100, true, &stores);
-    Board board_b(InvitationRole::responder, 81, 50100, true);
+    Board board_a(InvitationRole::initiator, 1, 100, true, &stores, proof);
+    Board board_b(InvitationRole::responder, 81, 50100, true, nullptr, proof);
     Side a(board_a, 31), b(board_b, 131);
     QueuedRadio radio_a, radio_b;
     PacketClaims lanes_a(radio_a, nullptr), lanes_b(radio_b, nullptr);
@@ -296,11 +298,13 @@ void native_scope_pairing() {
     std::optional<DirectBinding> binding_a, binding_b;
     Limits limits{};
     limits.direct_completion = true;
+    limits.code_proof = code_proof;
     const auto result = pairing_adapter_test::drive(board_a, board_b, -1, -1, f5_test::pairing_code,
         pairing_adapter_test::TailFault::none, limits, false, [&](std::uint64_t) {
             if (binding_a) return;
             const auto review_a = pairing_a.reviewed(ticket_a), review_b = pairing_b.reviewed(ticket_b);
             if (!review_a || !review_b) return;
+            CHECK(!code_proof || (board_a.session->code_proven() && board_b.session->code_proven()));
             CHECK(owner_a.accept(board_a.authority.value, ticket_a) == DirectResult::ok);
             CHECK(owner_b.accept(board_b.authority.value, ticket_b) == DirectResult::ok);
             binding_a = review_a;
@@ -3950,7 +3954,8 @@ int main(int argc, char** argv) {
     if (argc != 1) return 2;
     direct_text_test::native_scope_pairing_bounded();
     direct_text_test::native_scope_interrupted_commit();
-    direct_text_test::native_scope_pairing();
+    direct_text_test::native_scope_pairing(false);
+    direct_text_test::native_scope_pairing(true);
     direct_text_test::exercise();
     direct_text_test::radio_conversation();
     std::cout << "PASS 7 direct protected text groups\n";

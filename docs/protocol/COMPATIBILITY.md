@@ -70,8 +70,9 @@ The firmware advertises a bit only when its build serves that feature. The radio
 | 17 | Group Admin: group operation 19, whether this board is a group's administrator (I-501) |
 | 18 | groups nearby (OT-0658), group operations 20 to 28; no normal build has it |
 | 19 | location after End chat: chat operations 30 and 31 and the chat state "ended" (I-538) |
+| 20 | chat by code: the boards prove the code; chat statuses 9 to 11 (I-539) |
 
-Bits 20–63 are free. A new feature takes the next free bit, in this table, in the same pull request as its code.
+Bits 21–63 are free. A new feature takes the next free bit, in this table, in the same pull request as its code.
 
 Bit 18 is kept for groups nearby. Only a development build with `OPENTRAIL_GROUPS_NEARBY` advertises it; a normal build leaves it out until the feature is in it.
 
@@ -96,7 +97,7 @@ Every family of frames one board sends another carries its own version: there is
 |---|---|---|---|
 | Link-test beacon | `OTLT` | byte 4 | 1 |
 | People nearby | `O D` | byte 2 | 1 |
-| F5 board pairing | `O P` | high nibble of byte 2 | 1 (pairing), 2 and 3 (completions) |
+| F5 board pairing | `O P` | high nibble of byte 2 | 1 (pairing), 2 and 3 (completions), 4 (chat by code with the code proof, I-539) |
 | QR join | `OTGJ` | byte 4 | 1 |
 | QR join Noise | `OTGN` | byte 4 | 1 |
 | Introduced pairs | `OTGP` | byte 4 | 1 |
@@ -116,5 +117,5 @@ Inner payloads travel inside an authenticated pair packet and are checked after 
   - A person cancelling during the 15 s in which a board keeps offering its admission is still reported with the update reason.
   - No behaviour depends on the other board's claimed step apart from this window check.
 - F5 board pairing and introduced pairs (`OTGP`) carry no step exchange in V1 (owner's coordinator, 2026-12-21). Two binding rules keep D-352 (current plus previous release) true without it:
-  1. A later release keeps speaking F5 pairing v1 and `OTGP` v1 to a board that only has v1, so a V1 board is never refused pairing or an introduced pair by a newer one. New versions of either are additive and app-first, with new frame kinds.
+  1. A later release keeps speaking F5 pairing v1 and `OTGP` v1 to a board that only has v1, so a V1 board is never refused pairing or an introduced pair by a newer one. New versions of either are additive and app-first, with new frame kinds. Version 4 replaces version 3 for chats by code before the V1 release, so every V1 board has it: a board that would also accept version 3 there could be talked out of the code proof.
   2. A release that raises the oldest board step must first add the step exchange to F5 pairing and `OTGP`, together with persisting each partner's step and features in the pair records.

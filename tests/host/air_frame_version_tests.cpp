@@ -87,14 +87,15 @@ void families_and_versions() {
     }
     namespace pf = opentrail::protocol::pairing;
     const std::array<std::uint8_t, 40> candidate{};
-    for (const std::uint8_t version : {pf::kVersion, pf::kCompletionVersion, pf::kDirectCompletionVersion}) {
+    for (const std::uint8_t version : {pf::kVersion, pf::kCompletionVersion, pf::kDirectCompletionVersion,
+                                       pf::kCodeProofVersion}) {
         pf::FrameBuffer frame{};
         std::size_t size = 0;
         CHECK(pf::encode(pf::FrameType::candidate, 123456, candidate.data(), candidate.size(), frame, size, version));
         v = air::classify(frame.data(), size);
         CHECK(v.family == air::Family::pairing && v.version == version && !v.newer());
     }
-    std::array<std::uint8_t, 3> pairing{'O', 'P', static_cast<std::uint8_t>((4u << 4) | 1u)};
+    std::array<std::uint8_t, 3> pairing{'O', 'P', static_cast<std::uint8_t>((5u << 4) | 1u)};
     CHECK(air::classify(pairing.data(), pairing.size()).newer());
 
     // Unknown families are not "newer": they are simply not ours.

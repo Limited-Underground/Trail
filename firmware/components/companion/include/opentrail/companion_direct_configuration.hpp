@@ -141,6 +141,14 @@ enum class DirectConfigurationStatus : std::uint8_t {
     ok = 0, busy = 1, refused = 2, blocked = 3, full = 4, expired = 5, stale = 6, unavailable = 7,
     // I-414: review, accept or finish of a chat by code the other person declined.
     declined = 8,
+    // I-539, only toward an app with feature bit 20 (another app reads refused,
+    // and busy for try_later).
+    // Review, accept, finish: the two boards did not have the same code.
+    wrong_code = 9,
+    // Review: only a board with older firmware answered this code.
+    other_needs_update = 10,
+    // Begin of a chat by code: too many wrong codes in the last 30 minutes.
+    try_later = 11,
 };
 
 enum class DirectConfigurationState : std::uint8_t {

@@ -147,6 +147,9 @@ bool BoardPairingRuntime::start_direct(const companion::SelectedEnrollmentReques
     direct_failed_.reset();
     direct_declined_.reset();
     peer_declined_ = false;
+    code_outcome_.reset();
+    by_code_ = !phone.people_nearby;
+    old_board_heard_ = false;
     discovery_.begin(direct_source_ != nullptr ? direct_source_->discovery_start(phone) : std::nullopt, now_ms);
     if (discovery_.active()) ESP_LOGI(kTag, "direct start from people nearby: candidates checked against the picked key");
     successful_start_ = false;
@@ -183,6 +186,15 @@ bool BoardPairingRuntime::start_direct(const companion::SelectedEnrollmentReques
         return false;
     }
     const bool initiator = phone.role == companion::CompanionEnrollmentRole::initiator;
+    // I-539: the code never goes on air; frames carry a random attempt number.
+    std::array<std::uint8_t, 3> attempt{};
+    if (by_code_) {
+        const auto filled = random_.fill(attempt.data(), attempt.size());
+        if (!session_->require_code_proof() || !filled.ok() || filled.bytes_written != attempt.size()) {
+            ESP_LOGW(kTag, "direct start refused: no secure random bytes for the code proof");
+            return false;
+        }
+    }
     if (!session_->start_direct_pairing(initiator ? InvitationRole::initiator : InvitationRole::responder,
                                         phone.pairing_code)) {
         ESP_LOGW(kTag, "direct start refused: session reason=%u allocator=%u",
@@ -195,8 +207,10 @@ bool BoardPairingRuntime::start_direct(const companion::SelectedEnrollmentReques
     protocol::pairing::Limits limits{};
     limits.peer_confirmed_completion = true;
     limits.direct_completion = true;
+    limits.code_proof = by_code_;
     limits.one_step_per_service = true;  // I-255: the main task answers the phone between saves
-    coordinator_.emplace(*adapter_, initiator, phone.pairing_code, limits);
+    const std::uint32_t attempt_number = attempt[0] | (std::uint32_t{attempt[1]} << 8) | (std::uint32_t{attempt[2]} << 16);
+    coordinator_.emplace(*adapter_, initiator, by_code_ ? attempt_number : phone.pairing_code, limits);
     successful_start_ = coordinator_->begin(now_ms);
     return successful_start_;
 }
@@ -208,6 +222,7 @@ std::optional<BoardPairingRuntime::DirectEvidence> BoardPairingRuntime::direct_r
     const auto reviewed = session_->direct_reviewed();
     // A people-nearby attempt never shows the phone a peer it did not pick.
     if (reviewed && !discovery_.key_allowed(reviewed->peer)) return std::nullopt;
+    if (by_code_ && old_board_heard_) return std::nullopt;  // I-539: the code was on air in the clear
     return reviewed;
 }
 
@@ -217,6 +232,7 @@ bool BoardPairingRuntime::commit_direct_vote(const companion::SelectedEnrollment
     // DESIGN.md 3.3 "at the end": nothing is committed unless the key the
     // handshake reached is the one picked.
     if (!discovery_.key_allowed(evidence.peer)) return false;
+    if (by_code_ && old_board_heard_) return false;
     return same_direct(r) && session_ && !busy_ && session_->commit_direct_vote(evidence);
 }
 
@@ -242,7 +258,15 @@ bool BoardPairingRuntime::direct_declined(const companion::SelectedEnrollmentReq
     return direct_declined_ && same_request(*direct_declined_, r);
 }
 
+companion::DirectCodeOutcome BoardPairingRuntime::direct_code_outcome(
+    const companion::SelectedEnrollmentRequest& r) const {
+    if (code_outcome_ && same_request(code_outcome_->request, r)) return code_outcome_->outcome;
+    return same_direct(r) && by_code_ && old_board_heard_
+        ? companion::DirectCodeOutcome::other_needs_update : companion::DirectCodeOutcome::none;
+}
+
 void BoardPairingRuntime::cancel_direct(const companion::SelectedEnrollmentRequest& r) {
+    if (code_outcome_ && same_request(code_outcome_->request, r)) code_outcome_.reset();
     if (direct_done_ && same_request(direct_done_->request, r)) direct_done_.reset();
     if (direct_failed_ && same_request(*direct_failed_, r)) direct_failed_.reset();
     if (direct_declined_ && same_request(*direct_declined_, r)) direct_declined_.reset();
@@ -302,6 +326,22 @@ void BoardPairingRuntime::end(Phase result) {
                  static_cast<unsigned long>(s.scan_ms));
     }
     direct_storage_ = nullptr;
+    if (direct_ && by_code_) {
+        // I-539: every attempt in which the other board could test a code and
+        // did not prove the right one counts, also when it just went away or
+        // the phone cancelled.
+        if (session_ && session_->code_guess_spent()) {
+            code_attempts_.spent(last_ms_);
+            ESP_LOGW(kTag, "the other board did not prove the code; chats by code allowed=%u",
+                     static_cast<unsigned>(code_attempts_.allowed(last_ms_)));
+        }
+        if (result == Phase::failed && !direct_cancel_requested_) {
+            const auto outcome = coordinator_ && coordinator_->reason() == protocol::pairing::FailReason::wrong_code
+                ? companion::DirectCodeOutcome::wrong_code : direct_code_outcome(phone_);
+            if (outcome != companion::DirectCodeOutcome::none) code_outcome_ = CodeOutcome{phone_, outcome};
+        }
+    }
+    by_code_ = false;
     lingering_ = false;
     coordinator_.reset();
     adapter_.reset();
@@ -534,6 +574,24 @@ void BoardPairingRuntime::on_receive(const std::uint8_t* data, std::size_t size)
     if (busy_ || !active() || !coordinator_) return;
     busy_ = true;
     protocol::pairing::Frame frame{};
+    if (direct_ && by_code_) {
+        // I-539: a hello of older firmware that carries this code in the clear,
+        // so whoever proves the code after it may only have heard it: this
+        // attempt opens no chat. On air nothing changes, or a stranger could
+        // call out codes and learn from the silence which one was right.
+        if (!old_board_heard_ && session_ && !session_->code_proven() &&
+            protocol::pairing::decode(data, size, phone_.pairing_code, frame,
+                                      protocol::pairing::kDirectCompletionVersion) ==
+                protocol::pairing::DecodeResult::ok &&
+            frame.type == protocol::pairing::FrameType::candidate) {
+            old_board_heard_ = true;
+            ESP_LOGW(kTag, "a board with older firmware has this code");
+        }
+        coordinator_->on_receive(data, size);
+        saw_peer_ = saw_peer_ || coordinator_->heard_peer();
+        busy_ = false;
+        return;
+    }
     const auto version = direct_ ? protocol::pairing::kDirectCompletionVersion
                                  : protocol::pairing::kCompletionVersion;
     if (protocol::pairing::decode(data, size, phone_.pairing_code, frame, version) ==
