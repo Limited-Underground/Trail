@@ -519,7 +519,7 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
     fun state(busy: Boolean = false) = V1DirectChatState(
         available = available,
         invite = model.invite,
-        chats = model.conversations.map {
+        chats = model.conversations.filterNot { model.heldBack(it.binding) }.map {
             V1DirectChatEntry(it, model.messages(it.binding).takeLast(V1DirectChatRules.HISTORY_LIMIT),
                 pin(it),
                 it.binding in shareWhenReady,
@@ -546,7 +546,9 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
                 peerName = V1DirectChatRules.peerName(binding, null, contacts.all()), restarting = true)
         },
         requests = requests.cards(),
-        endedSharing = model.endedSharing.map {
+        // I-538: a held back one is shown as it was, ended, until its first text says otherwise.
+        endedSharing = (model.endedSharing + model.conversations.filter { model.heldBack(it.binding) }
+            .map { it.copy(state = CompanionDirectState.ENDED) }).map {
             V1DirectChatEntry(it, emptyList(), pin(it), peerName = peerName(it))
         },
     )
@@ -889,6 +891,7 @@ internal class BleDirectSession(
                 // from now on; another contact's quiet one gives way.
                 if (store.people.takeOver(action.contact)) { changed(); return true }
                 // I-538: a chat that ended while location is still shared only needs opening; no pairing.
+                if (model.showHeld(action.contact.key)) { changed(); return true }
                 val ended = model.endedWith(action.contact.key)
                 if (store.available != true) null
                 else if (ended != null) { reopening = action; CompanionDirectCommand.Reopen(ended.binding) }
@@ -1212,6 +1215,7 @@ internal class BleDirectSession(
             }
             result is CompanionDirectResult.Plain && command is CompanionDirectCommand.PollReceived -> {
                 if (result.status == CompanionDirectStatus.STALE) readAgain(command.slot)
+                if (result.status == CompanionDirectStatus.BUSY) model.endAgain(command.slot)?.let { queue.addFirst(it) }
             }
             result is CompanionDirectResult.Plain && command is CompanionDirectCommand.Collected -> {
                 val chat = model.conversations.firstOrNull { it.slot == command.slot }
@@ -1524,6 +1528,7 @@ internal class BleDirectSession(
 
     private fun notEnded(binding: CompanionDirectBinding, notice: String) {
         store.model.endUndone(binding)
+        if (store.model.openedByOldText(binding)) return  // I-538: not the person's End; it goes again by itself
         notify(notice, binding.takeIf { store.model.conversation(it) != null })
     }
 

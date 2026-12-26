@@ -155,7 +155,7 @@ internal object V1ChatOptionsText {
     fun removeTitle(name: String?) = if (name != null) "Remove $name from contacts?" else "Remove this device from contacts?"
     // D-295: as if the two never talked. The other person is not told.
     const val REMOVE_TEXT = "Your device and this phone forget this device and its nickname, as if you never talked. " +
-        "A new chat needs both of you to accept again. They aren't told."
+        "To talk again, start a new chat. They aren't told."
     /** I-538: location was still shared after the chat ended. */
     fun removeText(sharing: Boolean) = if (sharing) "Location sharing with them stops now. $REMOVE_TEXT" else REMOVE_TEXT
     const val REMOVE_CONFIRM = "Remove"

@@ -50,7 +50,7 @@ class V1LocationAfterEndTest {
                 automatic()
             }
         }
-        private fun automatic() = when (val c = sent.last()) {
+        fun automatic() = when (val c = sent.last()) {
             is CompanionDirectCommand.Read -> answer(if (c.slot == 0) row else empty(c.slot))
             is CompanionDirectCommand.ReadBlocked -> answer(header(44, CompanionDirectOperation.READ_BLOCKED).also { it[8] = c.slot.toByte() })
             is CompanionDirectCommand.PollReceived -> answer(plain(CompanionDirectOperation.RECEIVED, CompanionDirectStatus.BUSY))
@@ -60,15 +60,16 @@ class V1LocationAfterEndTest {
         }
         fun polls(count: Int) = repeat(count) { now += 3_000L; if (session.poll()) automatic() }
         fun connect() { session.connected(); reads() }
-        fun text(serial: Int, body: String) {
+        fun text(serial: Int, body: String) { textAgain(serial, serial, body); reads() }
+        /** [sentAs]: the sender's own number of the text, the same on every copy. */
+        fun textAgain(serial: Int, sentAs: Int, body: String) {
             while (sent.last() !is CompanionDirectCommand.PollReceived || !session.busy) {
                 if (session.busy) automatic()
                 now += 3_000L
                 check(sent.size < 500)
                 session.poll()
             }
-            answer(textResult(serial, body))
-            reads()
+            answer(textResult(serial, sentAs, body))
         }
         fun end() {
             assertTrue(session.submit(V1DirectAction.End(binding)))
@@ -112,8 +113,9 @@ class V1LocationAfterEndTest {
         b.end(); b.reads()
         b.row = conversation(CompanionDirectState.READY, 7uL)
         b.polls(6)
-        assertEquals(1, b.session.state().chats.size, "read again soon")
-        assertTrue(b.session.state().chats.single().messages.isEmpty())
+        // Read again soon, and held back until its first text is here.
+        assertTrue(b.session.state().chats.isEmpty())
+        assertEquals(CompanionDirectState.ENDED, b.session.state().endedSharing.single().conversation.state)
         // The old text is not asked for again.
         val before = b.sent.size
         b.text(2, "Hello again")
@@ -121,6 +123,50 @@ class V1LocationAfterEndTest {
         assertEquals(listOf("Hello again"), b.session.state().chats.single().messages.map { it.text })
         // It is a chat like any other: dropped by the device later, it is not one ended here.
         assertFalse(b.store.model.endedHere(binding))
+    }
+
+    @Test fun anOldTextThatComesAgainOpensNoChat() {
+        // The sender had no receipt for it, so its device sent it again and this one opened the ended chat.
+        val b = Board(); b.connect(); b.text(1, "Before the end")
+        b.row = conversation(CompanionDirectState.ENDED, 7uL)
+        b.end(); b.reads()
+        b.row = conversation(CompanionDirectState.READY, 7uL)
+        b.polls(6)
+        val before = b.sent.size
+        val told = b.received.size
+        b.textAgain(serial = 2, sentAs = 1, "Before the end")
+        val ends = { b.sent.drop(before).filterIsInstance<CompanionDirectCommand.End>() }
+        for (i in 1..20) {
+            if (ends().isNotEmpty()) break
+            if (!b.session.busy) { b.now += 1_000L; b.session.poll() }
+            assertTrue(b.session.state().chats.isEmpty())
+            if (b.session.busy && b.sent.last() !is CompanionDirectCommand.End) b.automatic()
+        }
+        assertEquals(listOf(CompanionDirectCommand.End(binding, keepLocation = true)), ends())
+        val collected = b.sent.indexOfLast { it is CompanionDirectCommand.Collected }
+        assertTrue(collected in before until b.sent.lastIndex, "the receipt goes first")
+        b.row = conversation(CompanionDirectState.ENDED, 7uL)
+        b.answer(plain(CompanionDirectOperation.END_CHAT)); b.reads()
+        assertTrue(b.session.state().chats.isEmpty())
+        assertEquals(1, b.session.state().endedSharing.size)
+        assertEquals(told, b.received.size, "not announced")
+        assertNull(b.session.state().notice)
+    }
+
+    @Test fun aChatOpenedWithoutATextIsShownAfterAWhileOrWhenAskedFor() {
+        for (asked in listOf(true, false)) {
+            val b = Board(); b.connect()
+            b.row = conversation(CompanionDirectState.ENDED, 7uL)
+            b.end(); b.reads()
+            b.row = conversation(CompanionDirectState.READY, 7uL)
+            b.polls(6)
+            assertTrue(b.session.state().chats.isEmpty())
+            if (asked) assertTrue(b.session.submit(V1DirectAction.StartAgain(ana, "Ana")))
+            else b.now += DIRECT_HELD_MILLIS
+            assertEquals(1, b.session.state().chats.size)
+            assertTrue(b.session.state().endedSharing.isEmpty())
+            assertTrue(b.sent.none { it is CompanionDirectCommand.Reopen })
+        }
     }
 
     @Test fun startAChatOpensTheEndedOneWithoutPairing() {
@@ -246,10 +292,10 @@ class V1LocationAfterEndTest {
         it[9] = 1
         ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putLong(12, 7).putInt(20, 10).putInt(24, 451_234).putInt(28, 191_234)
     }
-    private fun textResult(serial: Int, body: String): ByteArray {
+    private fun textResult(serial: Int, sentAs: Int, body: String): ByteArray {
         val bytes = body.encodeToByteArray()
         return header(28 + bytes.size, CompanionDirectOperation.RECEIVED).also {
-            ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putLong(12, 7).putInt(20, serial).putInt(24, 0x1000 + serial)
+            ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putLong(12, 7).putInt(20, serial).putInt(24, 0x1000 + sentAs)
             bytes.copyInto(it, 28)
         }
     }
