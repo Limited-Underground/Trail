@@ -530,6 +530,9 @@ void unreadable_store_keeps_its_choices() {
     f.audiences.direct_active = true;
     const auto now = [&] { return f.authority.active.now_ms; };
     CHECK(!f.owner.direct_share(kDirect.id, kDirect.generation, now()).sharing);
+    // I-537: not sharing because nothing could be read is not an off.
+    CHECK(!f.owner.direct_share(kDirect.id, kDirect.generation, now()).known);
+    CHECK(!f.owner.group_share(kGroup.id, now()).known);
     CHECK(stays_on(f, Operation::share_on, kDirect).status == Status::unavailable);
     CHECK(stays_on(f, Operation::share_off, kNamedGroup).status == Status::unavailable);
     f.authority.active.now_ms += ConfigurationLocationOwner::kMaintainMs;
@@ -540,6 +543,9 @@ void unreadable_store_keeps_its_choices() {
     f.authority.active.now_ms += ConfigurationLocationOwner::kMaintainMs;
     f.owner.maintain(now());
     CHECK(f.owner.shares(loc::ScopeKind::direct, kDirect.id) && !f.owner.shares(loc::ScopeKind::group, kGroup.id));
+    CHECK(f.owner.direct_share(kDirect.id, kDirect.generation, now()).known);
+    const auto off = f.owner.group_share(kGroup.id, now());
+    CHECK(off.known && !off.sharing);
     loc::SharingChoices stored;
     CHECK(stored.decode(f.storage.bytes.data(), f.storage.bytes.size()) &&
           stored.on(loc::ScopeKind::direct, kDirect.id) && !stored.on(loc::ScopeKind::group, kGroup.id));

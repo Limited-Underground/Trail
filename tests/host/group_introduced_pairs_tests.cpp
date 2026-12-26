@@ -221,8 +221,10 @@ struct Node final : public companion::IntroducedPairsPort, public companion::Gro
         intro->link_opened(index, transaction);
     }
     bool sharing{false};
+    bool sharing_known{true};  // I-537: false while the kept choices cannot be read
     location::v1::Share position(std::uint64_t group, std::uint64_t) override {
         companion::GroupMemberView held{};
+        if (!sharing_known) return {false, std::nullopt, location::v1::Source::none, false};
         if (!sharing || !view(group, held)) return {};
         location::v1::Frame frame{};
         frame.scope.kind = location::v1::ScopeKind::group;
@@ -836,6 +838,8 @@ void test_full_checks_per_frame() {
     Three t;
     connect_and_settle(t);
     // B's link is closed and its pair stays, as when another link took its place.
+    // A new messenger would open it for its "stopped" after a start (I-537).
+    t.b.sharing_known = false;
     t.b.messenger = std::make_unique<Messenger>(static_cast<companion::GroupMessengerPort&>(t.b), t.b.air);
     Messenger::FrameTimes times{};
     const auto receive = [&](std::string_view text) {

@@ -44,6 +44,9 @@ struct Share {
     bool sharing{false};
     std::optional<Frame> frame;
     Source source{Source::none};
+    // I-537: false while the kept choices cannot be read: not sharing then is
+    // not yet an off.
+    bool known{true};
 };
 
 // A fix from the board's GNSS at board monotonic time, already rounded to
