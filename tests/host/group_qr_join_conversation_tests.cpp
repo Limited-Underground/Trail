@@ -1286,6 +1286,143 @@ void board_review_and_storage_failures() {
 }
 
 
+// A display that never becomes available: every bind is refused (I-552).
+class DeadDisplayPort final : public se::EnrollmentSessionDevicePort {
+public:
+    bool bind_context(const se::FingerprintReviewContext&) override { ++asks; return false; }
+    bool release_context(const se::FingerprintReviewContext&) override { return true; }
+    se::FingerprintReviewSample sample() override { return {}; }
+    bool show(const se::FingerprintReviewFrame&) override { CHECK(false); return false; }
+    unsigned asks{};
+};
+class DeadPorts final : public GroupQrJoinReviewPorts {
+public:
+    se::EnrollmentSessionDevicePort* open() override { return &port; }
+    void close() override {}
+    DeadDisplayPort port;
+};
+// As the board runtime on a board without a display: a fresh port per review.
+class NoDisplayPorts final : public GroupQrJoinReviewPorts {
+public:
+    explicit NoDisplayPorts(const std::uint64_t& clock) : clock_(clock) {}
+    se::EnrollmentSessionDevicePort* open() override { ++opens; return &port.emplace(clock_); }
+    void close() override { ++closes; port.reset(); }
+    std::optional<se::NoDisplayReviewPort> port;
+    unsigned opens{}, closes{};
+private:
+    const std::uint64_t& clock_;
+};
+void run_reviewed(Boards&, std::uint64_t&, GroupQrJoinConversation&, GroupQrJoinConversation&,
+                  GroupQrJoinReviewDesk&, GroupQrJoinReviewDesk&);
+void attach_reviews(Boards&, GroupQrJoinReviewDesk&, GroupQrJoinReviewDesk&);
+
+// I-552 (bench 2026-12-26): a whole join whose admin board has no display.
+void join_on_a_board_without_a_display() {
+    // What the bench saw: a review that waits for a display that never comes.
+    // The admin stops after the handshake and only the invite's end ends it.
+    {
+        Boards b;
+        std::uint64_t now = b.clock;
+        FakeReviewPort jport{now};
+        DeadPorts aports;
+        FakePorts jports{jport};
+        GroupQrJoinReviewDesk adesk{aports, bytes<16>(41)}, jdesk{jports, bytes<16>(42)};
+        attach_reviews(b, adesk, jdesk);
+        CHECK(b.joiner_side.open(b.invite, b.joiner_timing, 1));
+        for (int i = 0; i < 300; ++i) {
+            now = b.clock;
+            adesk.poll();
+            jdesk.poll();
+            Boards::exchange(b.joiner_side, b.admin_side);
+            Boards::exchange(b.admin_side, b.joiner_side);
+            b.clock += 100;
+        }
+        CHECK(b.admin_side.phase() == Phase::admission && aports.port.asks > 100);
+        CHECK(adesk.not_ready() && !adesk.refused());  // the board logs this wait
+        adesk.reset();
+        CHECK(!adesk.not_ready());
+    }
+    // Each side in turn without a display, then both.
+    for (const int without : {1, 2, 3}) {
+        Boards b;
+        std::uint64_t now = b.clock;
+        FakeReviewPort aport{now}, jport{now};
+        aport.settle = jport.settle = true;
+        FakePorts ashown{aport}, jshown{jport};
+        NoDisplayPorts anone{now}, jnone{now};
+        const bool a = without & 1, j = without & 2;
+        GroupQrJoinReviewDesk adesk{a ? static_cast<GroupQrJoinReviewPorts&>(anone) : ashown, bytes<16>(43)};
+        GroupQrJoinReviewDesk jdesk{j ? static_cast<GroupQrJoinReviewPorts&>(jnone) : jshown, bytes<16>(44)};
+        attach_reviews(b, adesk, jdesk);
+        CHECK(b.joiner_side.open(b.invite, b.joiner_timing, 1));
+        run_reviewed(b, now, b.admin_side, b.joiner_side, adesk, jdesk);
+        CHECK(b.admin_side.phase() == Phase::committed && b.joiner_side.phase() == Phase::committed);
+        const auto admin_kept = b.kept(b.akv, b.admin);
+        const auto joiner_kept = b.kept(b.jkv, b.joiner);
+        CHECK(admin_kept && admin_kept->decision.kind == Kind::committed && admin_kept->peer == b.joiner.public_key());
+        CHECK(joiner_kept && joiner_kept->decision.kind == Kind::committed && joiner_kept->peer == b.admin.public_key());
+        // Both reviews ran (identities, then the code), and nothing was drawn.
+        CHECK(!a || (anone.opens == 2 && anone.closes == 2 && aport.frames.empty()));
+        CHECK(!j || (jnone.opens == 2 && jnone.closes == 2 && jport.frames.empty()));
+        CHECK(a || aport.frames.size() == 3);
+        CHECK(j || jport.frames.size() == 3);
+    }
+    // A joiner that refuses the code still ends the join on both boards.
+    {
+        Boards b;
+        std::uint64_t now = b.clock;
+        FakeReviewPort jport{now};
+        jport.refuse_code = true;
+        NoDisplayPorts aports{now};
+        FakePorts jports{jport};
+        GroupQrJoinReviewDesk adesk{aports, bytes<16>(45)}, jdesk{jports, bytes<16>(46)};
+        attach_reviews(b, adesk, jdesk);
+        CHECK(b.joiner_side.open(b.invite, b.joiner_timing, 1));
+        run_reviewed(b, now, b.admin_side, b.joiner_side, adesk, jdesk);
+        CHECK(b.admin_side.phase() == Phase::aborted && b.joiner_side.phase() == Phase::aborted);
+    }
+    // The pass covers exactly the request asked about, inside its deadline.
+    std::uint64_t clock = 1000;
+    NoDisplayPorts ports{clock};
+    GroupQrJoinReviewDesk desk{ports, bytes<16>(47)};
+    const GroupQrJoinReview::Request asked{qr::Review::fingerprints, Side::admin, bytes<32>(1), bytes<32>(2),
+                                           bytes<32>(3), 0x55, 90000};
+    CHECK(!desk.approve(asked));  // never before its review ran
+    for (int i = 0; i < 5 && !desk.approve(asked); ++i) { clock += 100; desk.poll(); }
+    CHECK(desk.approve(asked) && !desk.refused());
+    for (int field = 0; field < 7; ++field) {
+        auto other = asked;
+        if (field == 0) other.review = qr::Review::transcript;
+        if (field == 1) other.side = Side::joiner;
+        if (field == 2) other.local = bytes<32>(9);
+        if (field == 3) other.peer = bytes<32>(9);
+        if (field == 4) other.value = bytes<32>(9);
+        if (field == 5) other.group = 0x56;
+        if (field == 6) other.deadline_ms = 90001;
+        CHECK(!desk.approve(other));
+    }
+    desk.reset();
+    auto late = asked;
+    late.deadline_ms = clock;
+    CHECK(!desk.approve(late));
+    for (int i = 0; i < 5; ++i) { desk.poll(); CHECK(!desk.approve(late)); }
+    CHECK(desk.refused());
+    desk.reset();
+    auto bad = asked;
+    bad.peer = bad.local;
+    CHECK(!desk.approve(bad));
+    desk.poll();
+    CHECK(desk.refused() && !desk.approve(bad));
+    desk.reset();
+    CHECK(ports.opens == ports.closes);
+    // The port itself: one use, pages in order, nothing approved before a page.
+    se::NoDisplayReviewPort port{clock};
+    const se::FingerprintReviewContext context{bytes<16>(4), 1, 1};
+    CHECK(!port.bind_context({}) && !port.show({}) && port.bind_context(context) && !port.sample().approved);
+    CHECK(!port.show({}) && !port.release_context({bytes<16>(4), 2, 1}));
+    CHECK(port.release_context(context) && !port.bind_context(context));
+}
+
 // I-201 (bench 2026-12-02): the board's input owner wants a settled button
 // release after the PEER ID review lets go, so the COMPARE CODE review cannot
 // bind in the same poll. That is not a refusal: the desk asks again, and a
@@ -1457,11 +1594,12 @@ int main() {
     noise_three_goes_again_only_when_needed();
     join_pace();
     board_review_and_storage_failures();
+    join_on_a_board_without_a_display();
     dropped_copy_is_offered_again();
     review_screens_and_gestures();
     join_with_board_reviews();
     code_page_waits_for_the_button_owner();
     cancel_at_code_then_join_again();
-    std::cout << "PASS 26 QR join conversation groups (pinned libsodium)\n";
+    std::cout << "PASS 27 QR join conversation groups (pinned libsodium)\n";
     return EXIT_SUCCESS;
 }

@@ -7,6 +7,7 @@
 
 #include "board_direct_runtime.hpp"
 #include "board_messaging_runtime.hpp"
+#include "board_kind.hpp"
 #include "board_pairing_runtime.hpp"
 #include "companion_group_runtime.hpp"
 #include "esp_log.h"
@@ -35,6 +36,9 @@ using Phase = GroupQrJoinConversation::Phase;
 constexpr std::uint64_t kPrepareRetryMs = 5000;
 // A finished join keeps answering the peer's repeats of its last receipt.
 constexpr std::uint64_t kLingerMs = 10000;
+// A review not ready for this long is logged once (I-552); after a page it is
+// normally ready again within a few passes (I-201).
+constexpr std::uint64_t kReviewWaitLogMs = 2000;
 
 // The time now, not the pass's: a pass can take a second.
 std::uint64_t clock_ms() { return static_cast<std::uint64_t>(esp_timer_get_time() / 1000); }
@@ -104,8 +108,29 @@ struct BoardGroupJoinRuntime::Parts final : security_evaluation::GroupQrJoinBoar
     // pages (showing and scanning the invitation is the consent; the session's
     // peer is fixed by the signed invitation and the Start). No button.
     using Device = security_evaluation::EnrollmentSessionReviewDevicePort<ApprovingReviewInput>;
-    security_evaluation::EnrollmentSessionDevicePort* open() override { return &device.emplace(input); }
-    void close() override { device.reset(); }
+    // I-552: a board without a display has no page to wait for.
+    security_evaluation::EnrollmentSessionDevicePort* open() override {
+        if constexpr (!board_has_display(kBuiltBoard)) return &no_display.emplace(owner.now_);
+        else return &device.emplace(input);
+    }
+    void close() override {
+        device.reset();
+        no_display.reset();
+    }
+
+    // I-552: a join that waits for its review says so, once per wait.
+    void log_review_wait() {
+        if (!desk->not_ready()) {
+            review_wait_since.reset();
+            review_wait_logged = false;
+        } else if (!review_wait_since) {
+            review_wait_since = owner.now_;
+        } else if (!review_wait_logged && owner.now_ - *review_wait_since >= kReviewWaitLogMs) {
+            review_wait_logged = true;
+            ESP_LOGW(kTag, "review not ready for %u ms; the join waits for it",
+                     static_cast<unsigned>(owner.now_ - *review_wait_since));
+        }
+    }
 
     // GroupQrJoinBoardState
     std::uint64_t now() const override { return owner.now_; }
@@ -237,6 +262,9 @@ struct BoardGroupJoinRuntime::Parts final : security_evaluation::GroupQrJoinBoar
     std::optional<GroupQrJoinConversation> conversation;
     roster::BootToken boot{};
     std::optional<Device> device;
+    std::optional<security_evaluation::NoDisplayReviewPort> no_display;
+    std::optional<std::uint64_t> review_wait_since;
+    bool review_wait_logged{false};
     mutable std::optional<security_evaluation::GroupQrJoinReviewDesk> desk;
     std::optional<companion::GroupQrMemberRecovery> recovery;
     // Admin board, roster N+1 (add_member): static storage, not the task stack.
@@ -332,6 +360,7 @@ void BoardGroupJoinRuntime::advance(std::uint64_t now_ms) {
         auto& conversation = *parts.conversation;
         // The board review runs between session operations, never inside one.
         parts.desk->poll();
+        parts.log_review_wait();
         if (parts.desk->refused()) {
             ESP_LOGI(kTag, "review refused or ended; cancelling the join");
             parts.desk->reset();
