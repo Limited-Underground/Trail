@@ -236,9 +236,13 @@ RequestResult PeerRequestOwner::on_request(const wire::Request& request, std::ui
     for (const auto& r : incoming_) {
         if (live(r, now_ms) && r.frame.own == request.own && r.frame.nonce == request.nonce) return RequestResult::repeat;
     }
-    // A free place, or the oldest request still waiting for the phone.
+    // A free place, or a removed device's card (I-415), or the oldest request
+    // still waiting for the phone.
     IncomingRequest* slot = nullptr;
     for (auto& r : incoming_) if (!live(r, now_ms)) { slot = &r; break; }
+    if (slot == nullptr) {
+        for (auto& r : incoming_) if (r.frame.kind == wire::RequestKind::again) { slot = &r; break; }
+    }
     if (slot == nullptr) {
         for (auto& r : incoming_) if (slot == nullptr || r.order < slot->order) slot = &r;
     }
@@ -380,21 +384,25 @@ RequestResult PeerRequestOwner::on_removed_again(const wire::Request& request, s
     for (const auto& r : incoming_) {
         if (live(r, now_ms) && r.frame.own == request.own && r.frame.nonce == request.nonce) return RequestResult::repeat;
     }
-    // One card per device: a newer request from it replaces the one waiting.
+    // One card for all removed devices: a newer request from the same device
+    // replaces it. Another device's request, or one that finds no free place,
+    // is not taken now and never pushes a card out. Its counter is not used
+    // up, so a repeat of it is shown if there is room by then.
     IncomingRequest* slot = nullptr;
     for (auto& r : incoming_) {
-        if (live(r, now_ms) && r.frame.kind == wire::RequestKind::again &&
-            token_matches(*asker, r.probe, r.frame.own_salt, r.frame.own)) { slot = &r; break; }
+        if (!live(r, now_ms) || r.frame.kind != wire::RequestKind::again) continue;
+        if (!token_matches(*asker, r.probe, r.frame.own_salt, r.frame.own)) return RequestResult::ignored;
+        slot = &r;
+        break;
+    }
+    const bool newer = slot != nullptr;
+    if (!newer) {
+        for (auto& r : incoming_) if (!live(r, now_ms)) { slot = &r; break; }
+        if (slot == nullptr) return RequestResult::ignored;
     }
     // D-304: each request's counter is taken (and saved) once.
     if (!policy_->accept_removed_counter(*asker, again_counter(request.nonce))) return RequestResult::ignored;
-    if (slot == nullptr) {
-        for (auto& r : incoming_) if (!live(r, now_ms)) { slot = &r; break; }
-        if (slot == nullptr) {
-            for (auto& r : incoming_) if (slot == nullptr || r.order < slot->order) slot = &r;
-        }
-        if (slot == nullptr || !take_new(now_ms)) return RequestResult::ignored;
-    }
+    if (!newer && !take_new(now_ms)) return RequestResult::ignored;
     *slot = {};
     slot->id = next_id_++;
     if (next_id_ == 0) next_id_ = 1;
