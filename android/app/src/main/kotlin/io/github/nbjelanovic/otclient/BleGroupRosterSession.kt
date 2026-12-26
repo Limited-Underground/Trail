@@ -38,6 +38,8 @@ internal class BleGroupRosterSession(
     private val asksAdministrator: (ULong) -> Boolean = { false },
     /** I-504: the device confirmed that it forgot this group (Clear). */
     private val onCleared: (ULong) -> Unit = {},
+    /** I-542: a group's members as the device just listed them. */
+    private val onMembers: (ULong, List<V1BoardGroupMember>) -> Unit = { _, _ -> },
     /** I-511: something more urgent waits for the lane; a read of all groups lets it go between two places. */
     private val lanePressed: () -> Boolean = { false },
 ) {
@@ -651,6 +653,7 @@ internal class BleGroupRosterSession(
             else -> null
         }
         confirmed = discovered.toList()
+        confirmed.forEach { onMembers(it.summary.groupId, it.summary.members) }
         if (intent is V1BoardGroupAction.Join) joinNotice = message
         val invite = issued.takeIf { intent is V1BoardGroupAction.Invite }
         val created = match?.groupId?.takeIf { intent is V1BoardGroupAction.Create }
