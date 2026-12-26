@@ -39,6 +39,7 @@ The GNSS module stays powered all the time. Sleeping it between fixes is a batte
 - A position goes at once when sharing is turned on (and after a restart), then every 5 minutes, at the first moment the interval has passed and a fresh fix is held (D-288).
 - A received position shows as current until it is 12.5 minutes old, as old until 20 minutes, and then disappears. These keep today's ratios to the interval (2.5 and 4 intervals).
 - When sharing ends, the device sends one "stopped" frame to each person who may hold its position. The pin is cleared on receipt. If that frame is lost, the pin ages out.
+- A restart does not lose that (I-537). A device keeps no record of whom it sent a position. So in its first 20 minutes after a start, every chat and group member it already had gets one "stopped" if sharing with them is off, or is turned off before a new position went. After 20 minutes nobody shows a position from before the start. While the stored choices cannot be read, sharing counts as unknown, not as off, and nothing is sent.
 - Pins and the interval survive new keys. Before this change a key renewal cleared them.
 
 ## Stop always wins

@@ -203,8 +203,14 @@ void DirectConversationRadio::clear_location(std::size_t slot) {
     if (slot >= pins_.size()) return;
     pins_[slot] = {};
     sent_[slot] = {};
+    from_before_[slot].reset();
     asked_[slot] = {};
     answers_[slot] = {};
+}
+
+bool DirectConversationRadio::sent_before_start(std::size_t slot, std::uint64_t now) const {
+    return from_before_[slot] && live_ && *from_before_[slot] == live_->binding && started_ms_ &&
+           now >= *started_ms_ && now - *started_ms_ < kRemovePinMs;
 }
 
 void DirectConversationRadio::close_live() {
@@ -650,7 +656,7 @@ void DirectConversationRadio::keep_location(const location::v1::Frame& frame, st
 // This board's own position (requirement 7, D-286 to D-288): at once when
 // sharing starts, then every kLocationIntervalMs while there is a fresh fix
 // (none: nothing goes, the other pin ages); one stop once sharing ends if a
-// position went. Sharing and its interval outlive new keys. Text goes first:
+// position went, or may have gone before a restart (I-537). Sharing and its interval outlive new keys. Text goes first:
 // nothing starts while a DATA waits.
 void DirectConversationRadio::share_location(std::uint64_t now) {
     namespace loc = location::v1;
@@ -696,7 +702,8 @@ void DirectConversationRadio::share_location(std::uint64_t now) {
     if (!share.sharing) {
         // Off: the next on sends at once.
         sent.any = false;
-        if (!sent.out) return;
+        // Choices that cannot be read yet are not an off.
+        if (!sent.out && !(share.known && sent_before_start(live_->slot, now))) return;
         frame = loc::Frame{{loc::ScopeKind::direct, scope}, loc::Event::stop, {}, 0};
     } else if (!frame || (!answering && sent.any && now >= sent.at_ms && now - sent.at_ms < kLocationIntervalMs)) {
         return;
@@ -710,6 +717,7 @@ void DirectConversationRadio::share_location(std::uint64_t now) {
     if (!queued) return;
     position_in_flight_ = !stop;
     sent.out = !stop;
+    from_before_[live_->slot].reset();
     if (stop) {
         ++location_counters_.stops;
         return;
@@ -936,6 +944,13 @@ void DirectConversationRadio::service(bool allowed, bool may_send) {
     }
     step_begin();
     if (!owner_->load()) return;
+    if (!started_ms_) {
+        started_ms_ = now;
+        for (std::size_t slot = 0; slot < from_before_.size(); ++slot) {
+            const auto entry = owner_->entry(slot);
+            if (entry.state == DirectEntryState::accepted) from_before_[slot] = entry.binding;
+        }
+    }
     // I-323: an End or Block that could not finish (its lanes or scope were
     // not available then) finishes here without the phone asking again.
     if (owner_->retirement_pending() && now >= next_retire_ms_) {

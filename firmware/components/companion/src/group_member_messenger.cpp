@@ -124,6 +124,7 @@ void GroupMemberMessenger::refresh(std::uint64_t now_ms) {
                 pair.transaction = entry.transaction;
                 // The silent-member clock (I-212) starts when the pair is seen.
                 pair.heard_at = now_ms;
+                pair.from_before = !started_ms_;
             }
             if (kept && local_readable_) {
                 auto slot = std::find_if(owned.begin(), owned.end(),
@@ -157,9 +158,11 @@ void GroupMemberMessenger::refresh(std::uint64_t now_ms) {
             pair.transaction = link.transaction;
             pair.local_is_admin = false;
             pair.heard_at = now_ms;
+            pair.from_before = !started_ms_;
         }
         sodium_memzero(&link, sizeof link);
     }
+    if (!started_ms_ && pairs_readable_ && local_readable_) started_ms_ = now_ms;
     settle_sent();
 }
 
@@ -1017,7 +1020,14 @@ bool GroupMemberMessenger::position_due(std::size_t pair, const GroupMemberView&
         // Sharing ended: tell a member that may hold our position (its ACK
         // may have been lost), at once and once (an unanswered "stopped" is
         // given up in finish()).
-        if (!state.position_live && !state.position_maybe) return false;
+        // I-537: what it holds from before a restart counts too, but choices
+        // that cannot be read yet are not an off, and an ended group shows none.
+        const bool before = state.from_before && share.known && !view.ended && started_ms_ &&
+                            since(*started_ms_) < kRemovePinMs;
+        if (!state.position_live && !state.position_maybe) {
+            if (!before || now_ms < next_restart_stop_ms_) return false;
+            next_restart_stop_ms_ = now_ms + kRestartStopGapMs;
+        }
         frame = loc::Frame{{loc::ScopeKind::group, state.group, view.version, view.digest}, loc::Event::stop, {}, 0};
         return true;
     }
@@ -1106,8 +1116,12 @@ void GroupMemberMessenger::pump(std::size_t pair, std::uint64_t now_ms) {
     std::array<std::uint8_t, wire::kPositionPlaintext> plain{};
     plain[0] = wire::kPosition;
     const auto size = loc::encode_frame(*position, plain.data() + 1, plain.size() - 1);
-    // Counted as an attempt either way, so a refused frame is not retried at once.
-    state.position_at = now_ms;
+    const bool stop = position->event == loc::Event::stop;
+    const bool restart_stop = stop && !state.position_live && !state.position_maybe;
+    state.from_before = false;
+    // Counted as an attempt either way, so a refused frame is not retried at
+    // once. A stop after a restart is no position: sharing still starts at once.
+    if (!restart_stop) state.position_at = now_ms;
     if (size == 0) return;
     const auto id = next_id_++;
     if (next_id_ == 0) next_id_ = 1;
@@ -1116,9 +1130,9 @@ void GroupMemberMessenger::pump(std::size_t pair, std::uint64_t now_ms) {
     if (!sent) return;
     state.flight = Flight::position;
     state.flight_id = id;
-    state.flight_stop = position->event == loc::Event::stop;
-    if (!state.flight_stop) state.position_maybe = true;
-    ++counters_.positions_sent;
+    state.flight_stop = stop;
+    if (!stop) state.position_maybe = true;
+    ++(restart_stop ? counters_.restart_stops : counters_.positions_sent);
 }
 
 // ---- Gap check (D-377 part 3) ----

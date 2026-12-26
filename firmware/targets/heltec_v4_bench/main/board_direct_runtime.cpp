@@ -513,7 +513,8 @@ public:
     location::v1::Share direct_share(std::uint64_t scope_id, std::uint64_t generation,
                                      std::uint64_t now_ms) override {
         auto* owner = companion_location_owner_started();
-        return owner ? owner->direct_share(scope_id, generation, now_ms) : location::v1::Share{};
+        if (owner) return owner->direct_share(scope_id, generation, now_ms);
+        return {false, std::nullopt, location::v1::Source::none, false};  // not known yet (I-537)
     }
     void conversation_ended(std::uint64_t scope_id) override {
         if (auto* owner = companion_location_owner_started()) owner->conversation_ended(scope_id);

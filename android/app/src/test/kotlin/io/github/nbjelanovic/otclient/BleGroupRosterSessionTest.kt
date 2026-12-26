@@ -206,8 +206,9 @@ class BleGroupRosterSessionTest {
         assertTrue(active.active && !active.ended)
         assertTrue(h.session.submit(V1BoardGroupAction.EndGroup(active)))
         h.expect(wire.message(wire.END_GROUP) + wire.scope())
-        h.deliver(wire.message(wire.END_GROUP) + wire.scope())
-        h.roster(0, state = wire.ENDED)
+        // I-540: the device answers with the ended roster's own scope (a new version, so a new digest).
+        h.deliver(wire.message(wire.END_GROUP) + wire.scopeFor(wire.endedRoster()))
+        h.roster(0, state = wire.ENDED, bytes = wire.endedRoster(), scope = wire.scopeFor(wire.endedRoster()))
         (1..3).forEach(h::missing)
         val ended = h.session.state.groups.single()
         assertTrue(ended.ended && !ended.active && !ended.distrusted)
@@ -216,7 +217,36 @@ class BleGroupRosterSessionTest {
         assertFalse(h.session.submit(V1BoardGroupAction.EndGroup(ended)))
         assertFalse(h.session.submit(V1BoardGroupAction.Invite(ended, "Crew")))
         assertTrue(h.session.submit(V1BoardGroupAction.Forget(ended)))
-        h.expect(wire.message(wire.FORGET_GROUP) + wire.scope())
+        h.expect(wire.message(wire.FORGET_GROUP) + wire.scopeFor(wire.endedRoster()))
+    }
+
+    @Test
+    fun anEndAnswerForAnotherGroupOrAGroupStillLiveIsNotTakenAsEnded() {
+        // I-540: only the roster digest may differ in the answer, and the read must find that ended roster.
+        val otherGroup = wire.scopeFor(wire.endedRoster()).also { it[32] = 9 }
+        val otherAdmin = wire.scopeFor(wire.endedRoster()).also { it[0] = 9 }
+        for (answer in listOf(otherGroup, otherAdmin)) {
+            val h = Harness()
+            h.refresh()
+            h.roster(0)
+            (1..3).forEach(h::missing)
+            assertTrue(h.session.submit(V1BoardGroupAction.EndGroup(h.session.state.groups.single())))
+            h.deliver(wire.message(wire.END_GROUP) + answer)
+            assertFalse(h.session.state.busy)
+            assertEquals("Couldn't read groups from your device. Try refreshing.", h.session.state.notice)
+        }
+        val h = Harness()
+        h.refresh()
+        h.roster(0)
+        (1..3).forEach(h::missing)
+        assertTrue(h.session.submit(V1BoardGroupAction.EndGroup(h.session.state.groups.single())))
+        h.deliver(wire.message(wire.END_GROUP) + wire.scopeFor(wire.endedRoster()))
+        repeat(2) {
+            h.roster(0)
+            (1..3).forEach(h::missing)
+        }
+        assertFalse(h.session.state.busy)
+        assertTrue(h.session.state.notice != GROUP_ENDED_NOTICE)
     }
 
     @Test
@@ -228,13 +258,14 @@ class BleGroupRosterSessionTest {
         h.roster(0)
         (1..3).forEach(h::missing)
         assertTrue(h.session.submit(V1BoardGroupAction.EndGroup(h.session.state.groups.single())))
-        h.deliver(wire.message(wire.END_GROUP) + wire.scope())
+        val endedScope = wire.scopeFor(wire.endedRoster())
+        h.deliver(wire.message(wire.END_GROUP) + endedScope)
         // The device answers the first read with a fragment of the roster it is still rewriting.
-        h.deliver(wire.rosterResult(slot = 0, offset = 0, state = wire.ENDED))
+        h.deliver(wire.rosterResult(slot = 0, offset = 0, state = wire.ENDED, scope = endedScope, bytes = wire.endedRoster()))
         h.deliver(wire.rosterResult(slot = 0, offset = 42))
         assertTrue(h.session.state.busy)
         assertNull(h.session.state.notice)
-        h.roster(0, state = wire.ENDED)
+        h.roster(0, state = wire.ENDED, bytes = wire.endedRoster(), scope = endedScope)
         (1..3).forEach(h::missing)
         assertTrue(h.session.state.groups.single().ended)
         assertEquals(GROUP_ENDED_NOTICE, h.session.state.notice)
@@ -632,6 +663,12 @@ internal object GroupRosterResponseFixture {
         "4f54475201f10203040506070800000001" + "00".repeat(32) +
             "01010100000001" + "23".repeat(32) + "0541646d696e" + "5a".repeat(64),
     )
+
+    /** Version 2 of the sample group, following version 1. This older layout has no ended mark; the read's state says it. */
+    fun endedRoster(): ByteArray = rosterBytes().also {
+        it[16] = 2
+        scope().copyInto(it, 17, 40)
+    }
 
     fun readRequest(slot: Int, offset: Int = 0, state: Int = ACTIVE, scope: ByteArray = scope()): ByteArray =
         message(READ_ROSTER) + position(slot, if (offset == 0) 0 else state, offset) +

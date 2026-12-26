@@ -484,6 +484,8 @@ private:
     [[nodiscard]] bool send_request(std::uint64_t scope, std::uint64_t now);
     [[nodiscard]] bool peer_shares(std::size_t slot, std::uint64_t now) const;
     void clear_location(std::size_t slot);
+    // I-537: the peer may still show a position from before this start.
+    [[nodiscard]] bool sent_before_start(std::size_t slot, std::uint64_t now) const;
     [[nodiscard]] bool still_sharing(std::uint64_t now);
     bool current(std::size_t slot, std::uint64_t generation, DirectBinding& binding) const;
 
@@ -570,6 +572,11 @@ private:
     LocationCounters location_counters_{};
     std::array<Pin, DirectConversationOwner::kConversations> pins_{};
     std::array<Sent, DirectConversationOwner::kConversations> sent_{};
+    // I-537: sent_ is lost at a restart, the pin the peer holds is not. The
+    // chats accepted when this board started, until each got a position or a
+    // stop; after kRemovePinMs no peer shows an earlier position any more.
+    std::array<std::optional<DirectBinding>, DirectConversationOwner::kConversations> from_before_{};
+    std::optional<std::uint64_t> started_ms_;
     std::array<Asked, DirectConversationOwner::kConversations> asked_{};
     std::array<Answer, DirectConversationOwner::kConversations> answers_{};
     std::uint32_t location_sequence_{0};

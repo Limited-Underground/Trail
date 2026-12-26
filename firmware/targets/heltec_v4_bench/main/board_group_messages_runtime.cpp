@@ -463,6 +463,7 @@ void BoardGroupMessagesRuntime::service(std::uint64_t now_ms, bool may_send) {
         log_introduced(before);
     }
     const auto before = messenger_->counters().positions_sent;
+    const auto stops_before = messenger_->counters().restart_stops;
     {
         Timed timed(*this, Step::messenger);
         messenger_->service(now_ms);
@@ -473,6 +474,9 @@ void BoardGroupMessagesRuntime::service(std::uint64_t now_ms, bool may_send) {
     // I-212: a position (or "stopped") went to a member's pair link.
     const auto after = messenger_->counters().positions_sent;
     if (after != before) ESP_LOGI(kTag, "location sent total=%u", static_cast<unsigned>(after));
+    // I-537: a "stopped" for a position from before this start.
+    const auto stops = messenger_->counters().restart_stops;
+    if (stops != stops_before) ESP_LOGI(kTag, "location stop after restart total=%u", static_cast<unsigned>(stops));
 }
 
 bool BoardGroupMessagesRuntime::launch_allowed() {
@@ -655,7 +659,8 @@ companion::GroupConfigurationResult BoardGroupMessagesRuntime::group_coming(
 location::v1::Share BoardGroupMessagesRuntime::position(std::uint64_t group, std::uint64_t now_ms) {
     Timed timed(*this, Step::positions);
     auto* owner = companion_location_owner_started();
-    return owner ? owner->group_share(group, now_ms) : location::v1::Share{};
+    if (owner) return owner->group_share(group, now_ms);
+    return {false, std::nullopt, location::v1::Source::none, false};  // not known yet (I-537)
 }
 
 bool BoardGroupMessagesRuntime::local(roster::PublicKey& out) {
