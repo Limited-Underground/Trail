@@ -43,6 +43,11 @@ struct CutPoint {
     // group slot * 16 + peer slot; group_introduced
     // pair slot * 100000 + pair epoch;
     // direct_chat scope slot * 1000 + generation.
+    // Introduced pairs: pair slots stay below 20, so 32 bits hold every slot
+    // with epochs up to 99999. An epoch rises by one or two when the pair makes
+    // new keys. From epoch 100000 on, a pair's owner equals that of the next
+    // slot at epoch - 100000. The cut check then reads two links as one: it may
+    // report a fault that is not there, but it does not hide one.
     unsigned owner{0};
     CutKind kind{CutKind::send_counter};
     CutStep step{CutStep::body};
