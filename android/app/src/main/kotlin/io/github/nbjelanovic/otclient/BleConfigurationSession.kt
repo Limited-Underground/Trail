@@ -90,6 +90,7 @@ internal class BleConfigurationSession(
                 compatibility.has(CompanionFeature.GROUP_ADMIN) && !groupAdministratorKnown(group)
         },
         onCleared = { groupChat?.groupCleared(it) },
+        lanePressed = { directGoesFirst(false) },
     ) else null
 
     private val groupMessages: BleGroupMessageSession? = if (groups != null && groupChat != null) BleGroupMessageSession(
@@ -123,6 +124,13 @@ internal class BleConfigurationSession(
     /** Follow-up questions about chats are waiting; the runtime asks again at once. */
     val directWaiting: Boolean get() = direct?.waiting == true
     fun directPollDelayMillis(): Long? = direct?.pollDelayMillis()
+    /** I-511: a chat restart, and right after connecting the chats, go before the group reads. */
+    fun directGoesFirst(groupsWaiting: Boolean): Boolean = !closed && direct?.goesFirst(groupsWaiting) == true
+    fun pollDirectFirst(groupsWaiting: Boolean): Boolean = !closed && !busy && direct?.pollFirst(groupsWaiting) == true
+    val directStartingAgain: Boolean get() = direct?.startingAgain == true
+    /** The read of the groups that let a chat question go first. */
+    val groupReadHeld: Boolean get() = !closed && groups?.readHeld == true
+    fun resumeGroupRead() { if (!closed && !busy) groups?.resumeRead() }
 
     /** Set when the board has more texts waiting; the runtime asks again at once. */
     var groupMessagesWaiting = false
@@ -151,7 +159,7 @@ internal class BleConfigurationSession(
     }
 
     val busy: Boolean get() = compatibilityExchange != null || namePending != null || timeExchange != null || regionPending != null ||
-        publicPending != null || groups?.busy == true || locationPending != null || groupMessages?.busy == true ||
+        publicPending != null || groups?.laneBusy == true || locationPending != null || groupMessages?.busy == true ||
             groupLocations?.busy == true || direct?.busy == true
 
     fun groupChatState(): V1GroupChatState = groupMessages?.state() ?: V1GroupChatState(available = groupChat?.available,

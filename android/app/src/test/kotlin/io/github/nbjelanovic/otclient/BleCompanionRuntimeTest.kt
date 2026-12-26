@@ -4827,6 +4827,118 @@ class BleCompanionRuntimeTest {
         owner.close()
     }
 
+    /**
+     * I-511: the first [seconds] of a connection with one Ready chat and one group. A chat answer takes 0.2 s, a group
+     * answer 0.6 s. The other side's chat restart reaches the device [restartAt] ms after connecting; [texts]: a text
+     * always waits. What was asked and when, from connecting.
+     */
+    private fun afterReconnect(restartAt: Long?, texts: Boolean, seconds: Int = 40): List<Pair<Long, String>> {
+        val wire = GroupRosterResponseFixture
+        var clock: () -> Long = { 0L }
+        val store = V1DirectChatStore { clock() }.also { it.elapsedMillis = { clock() }; it.startReads = true }
+        val f = ConfigurationFixture(profile = 5, withSessionOwner = true, groupChat = {}, directChat = { _, _ -> },
+            directStore = store, groupStore = V1GroupChatStore { clock() })
+        clock = { f.scheduler.nowMillis }
+        f.name(); f.clock()
+        val owner = assertNotNull(f.owner)
+        val observation = checkNotNull(owner.observe {})
+        val start = f.scheduler.nowMillis
+        fun since() = f.scheduler.nowMillis - start
+        fun result(size: Int, op: CompanionDirectOperation, status: CompanionDirectStatus = CompanionDirectStatus.OK) =
+            ByteArray(size).also {
+                "OTDC".encodeToByteArray().copyInto(it); it[4] = 1; it[5] = op.wire.toByte(); it[6] = status.wire.toByte()
+            }
+        fun le(bytes: ByteArray) = java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        var begun = false
+        fun board(c: CompanionDirectCommand, payload: ByteArray): ByteArray = when (c) {
+            is CompanionDirectCommand.Read -> if (c.slot != 0) BleDirectSessionTest.readEmpty(c.slot)
+                else result(8 + 12 + 64, CompanionDirectOperation.READ).also {
+                    it[9] = CompanionDirectState.READY.wire.toByte(); le(it).putLong(12, 3L)
+                    ByteArray(32) { i -> (i + 1).toByte() }.copyInto(it, 20)
+                    ByteArray(32) { i -> (i + 0x41).toByte() }.copyInto(it, 52)
+                }
+            is CompanionDirectCommand.ReadBlocked -> BleDirectSessionTest.blocked(c.slot, null)
+            CompanionDirectCommand.ReadStart -> if (restartAt == null || begun || since() < restartAt)
+                result(8, CompanionDirectOperation.START, CompanionDirectStatus.BUSY)
+                else result(8 + 32, CompanionDirectOperation.START).also {
+                    it[8] = CompanionDirectRole.JOIN.wire.toByte(); it[9] = 3; it[10] = 1
+                    le(it).putInt(12, 482913).putInt(16, 60_000); "Ana".encodeToByteArray().copyInto(it, 20)
+                }
+            is CompanionDirectCommand.Begin -> { begun = true; result(8, CompanionDirectOperation.BEGIN) }
+            is CompanionDirectCommand.PollReceived -> if (!texts) result(8, CompanionDirectOperation.RECEIVED, CompanionDirectStatus.BUSY)
+                else "again".encodeToByteArray().let { body ->
+                    result(28 + body.size, CompanionDirectOperation.RECEIVED).also {
+                        val id = c.after.toInt() + 1
+                        le(it).putLong(12, 3L).putInt(20, id).putInt(24, id)
+                        body.copyInto(it, 28)
+                    }
+                }
+            is CompanionDirectCommand.Collected -> result(8, CompanionDirectOperation.COLLECTED)
+            // Nothing yet: the pairing goes on, no position, no request card.
+            else -> result(8, CompanionDirectOperation.entries.first { it.wire == payload[5].toInt() }, CompanionDirectStatus.BUSY)
+        }
+        fun group(payload: ByteArray): ByteArray = when (val op = payload[5].toInt()) {
+            wire.DISCOVER -> wire.message(wire.DISCOVER)
+            wire.READ_ROSTER -> if (payload[8].toInt() != 0) wire.message(wire.READ_ROSTER, wire.MISSING)
+                else wire.rosterResult(0, le(payload).getShort(10).toInt())
+            else -> wire.message(op, wire.MISSING)
+        }
+        val asked = mutableListOf<Pair<Long, String>>()
+        var served: UInt? = null
+        while (since() < seconds * 1_000L) {
+            val frame = f.last()
+            if (served == frame.exchangeId) { f.scheduler.advanceBy(200); continue }
+            served = frame.exchangeId
+            val name = when (frame.kind) {
+                0x0c -> checkNotNull(CompanionDirectConfigurationCodec.decodeCommand(frame.payload)).javaClass.simpleName
+                0x0b -> "group ${frame.payload[5]}"
+                1 -> "status"
+                else -> error("unexpected request kind ${frame.kind}")
+            }
+            asked += since() to name
+            val writes = f.gatt.commands.size
+            f.scheduler.advanceBy(if (frame.kind == 0x0b) 600L else 200L)
+            assertEquals(writes, f.gatt.commands.size, "one request at a time")
+            when (frame.kind) {
+                0x0c -> f.respond(0x90, board(checkNotNull(CompanionDirectConfigurationCodec.decodeCommand(frame.payload)), frame.payload))
+                0x0b -> f.respond(0x8f, group(frame.payload))
+                else -> f.readySession().snapshot.let { f.statusReply(it.copy(revision = it.revision + 1)) }
+            }
+        }
+        observation.close()
+        owner.close()
+        return asked
+    }
+
+    @Test
+    fun aChatRestartIsBegunBeforeAndDuringTheGroupReadsAfterAReconnect() {
+        // I-511 (2026-12-25 bench): B's phone connected, read the groups for 14 s, then the rest, and began its half
+        // of the chat restart 25 s after the other side. The request can be there at once or come while the groups
+        // are read.
+        for (restartAt in listOf(0L) + (1_000L..16_000L step 500L)) {
+            val asked = afterReconnect(restartAt, texts = false)
+            val begin = asked.firstOrNull { it.second == "Begin" }?.first ?: error("no Begin for $restartAt: $asked")
+            assertTrue(begin - restartAt <= 5_000L, "asked at $restartAt, begun at $begin")
+            if (restartAt == 0L) assertTrue(begin < asked.first { it.second.startsWith("group") }.first, "before the groups: $asked")
+            // The groups are read all the same: the last place, then their texts.
+            assertTrue(asked.count { it.second == "group 4" } >= 4, "$asked")
+            val texts = asked.firstOrNull { it.second == "group 11" }?.first ?: error("no group texts: $asked")
+            assertTrue(texts <= 25_000L, "restart at $restartAt: group texts first at $texts")
+        }
+    }
+
+    @Test
+    fun theChatsTextsAreReadBeforeTheGroupsWhichStillGetTheirTurn() {
+        for (texts in listOf(false, true)) {
+            val asked = afterReconnect(restartAt = null, texts = texts)
+            val group = asked.first { it.second.startsWith("group") }.first
+            assertTrue(asked.first { it.second == "PollReceived" }.first < group, "texts first: $asked")
+            assertTrue(group <= DIRECT_OPENING_MILLIS + 1_000L, "groups first read at $group")
+            val groupTexts = asked.firstOrNull { it.second == "group 11" }?.first ?: error("no group texts: $asked")
+            assertTrue(groupTexts <= 25_000L, "group texts first at $groupTexts")
+        }
+    }
+
     @Test
     fun endChatTappedWhileTheBoardStatusIsReadGoesOnceTheReadEnds() {
         // I-332 (found with I-330): End chat, Block, Accept and the other chat actions tapped while the phone read

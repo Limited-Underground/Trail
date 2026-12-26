@@ -564,6 +564,15 @@ internal const val DIRECT_SETTLE_MILLIS = 120_000L
 internal const val DIRECT_IDLE_POLL_MILLIS = 6_000L
 /** D-295: among the automatic reads, the device's start is asked every this many polls. */
 internal const val DIRECT_START_EVERY_POLLS = 3
+/**
+ * I-511 (2026-12-25 bench): a device that was off comes back to a chat restart the other side begins some seconds later,
+ * while this phone still reads the groups. For this long after connecting the device's start is asked for every
+ * [DIRECT_START_CHECK_MILLIS], before the group reads.
+ */
+internal const val DIRECT_START_WATCH_MILLIS = 60_000L
+internal const val DIRECT_START_CHECK_MILLIS = 3_000L
+/** The chats and their waiting texts are read before the groups after connecting, for at most this long. */
+internal const val DIRECT_OPENING_MILLIS = 10_000L
 
 internal fun restartId(peer: ByteArray) = peer.joinToString("") { "%02x".format(it) }
 /** I-342: how long after a nearby request was answered or accepted its new contact counts as from people nearby. */
@@ -649,6 +658,59 @@ internal class BleDirectSession(
         return true
     }
 
+    /** I-511: until when the start check and the first chat reads go before the groups (store elapsed clock); 0: not. */
+    private var startWatchUntil = 0L
+    private var startCheckAt = 0L
+    private var openingUntil = 0L
+    /** When the running restart's next step may be asked about before the groups. */
+    private var startStepAt = 0L
+    /** This poll belongs to the first reads: the chats' texts go before the blocked devices. */
+    private var opening = false
+
+    private fun startCheckDue(): Boolean {
+        val now = store.elapsedMillis()
+        return now < startWatchUntil && now >= startCheckAt && store.startReads && store.available == true &&
+            startHeld == null && store.people.againKey == null && !store.requests.accepted &&
+            store.model.invite.let { it is V1DirectInvite.None || it is V1DirectInvite.Ended }
+    }
+
+    /** A restart is running: its next step waits, or is due to be asked about (once a second). */
+    private fun startStepDue() = store.model.startingAgain && (store.elapsedMillis() >= startStepAt ||
+        queue.firstOrNull().let { it is CompanionDirectCommand.Begin || it is CompanionDirectCommand.Accept ||
+            it is CompanionDirectCommand.Finish })
+
+    private fun readyChats() = store.model.conversations.count { it.composerEnabled }
+
+    private fun openingDue() = store.elapsedMillis() < openingUntil &&
+        (queue.isNotEmpty() || turnNext.isNotEmpty() || textTurn < readyChats())
+
+    /** The first text turns go before the blocked devices are read. */
+    private fun textsBeforeBlocked() = opening && turnNext.isEmpty() && textTurn < readyChats() &&
+        queue.firstOrNull() is CompanionDirectCommand.ReadBlocked
+
+    /** I-511: a chat question that goes before the group reads. [groupsWaiting]: the connection's first group read. */
+    fun goesFirst(groupsWaiting: Boolean): Boolean = !closed && isCurrent() && store.available != false &&
+        (startCheckDue() || startStepDue() || groupsWaiting && openingDue())
+
+    /** Sends the question [goesFirst] is about. When nothing went, none is due any more for now. */
+    fun pollFirst(groupsWaiting: Boolean): Boolean {
+        if (closed || busy || !isCurrent()) return false
+        val now = store.elapsedMillis()
+        val check = startCheckDue()
+        val step = startStepDue()
+        if (check) startCheckAt = now + DIRECT_START_CHECK_MILLIS
+        if (step) startStepAt = now + DIRECT_POLL_FAST_MILLIS
+        val tapped = userNext != null || statusNext.isNotEmpty() || textNext.isNotEmpty()
+        if (check && !tapped) return request(CompanionDirectCommand.ReadStart, user = false)
+        opening = groupsWaiting && !step
+        val sent = try { poll() } finally { opening = false }
+        if (!sent && !step) openingUntil = 0L
+        return sent
+    }
+
+    /** I-511: a restart is running, so the timer's own poll adds nothing to [pollFirst]'s. */
+    val startingAgain get() = store.model.startingAgain
+
     val busy get() = pending != null
     val pendingExchange get() = pending?.exchange
     /** Follow-up questions are waiting; the runtime asks again at once. */
@@ -700,6 +762,10 @@ internal class BleDirectSession(
         queue.clear()
         turnNext.clear()
         startHeld = null
+        val now = store.elapsedMillis()
+        startWatchUntil = now + DIRECT_START_WATCH_MILLIS
+        startCheckAt = now
+        openingUntil = now + DIRECT_OPENING_MILLIS
         readAll()
         readBlocked()
     }
@@ -840,7 +906,7 @@ internal class BleDirectSession(
             }
         }
         nextTypedText()?.let { return request(it, user = true) }
-        nextOfTurn()?.let { return request(it, user = false) }
+        if (!textsBeforeBlocked()) nextOfTurn()?.let { return request(it, user = false) }
         // I-267: a cancelled attempt's open request is answered Reject, again after each read that still shows it.
         if (cancelWatch) store.approval?.takeIf { it.kind == CompanionApprovalKind.BOARD_PAIR }
             ?.let { return request(it.reject(), user = false) }
@@ -884,7 +950,7 @@ internal class BleDirectSession(
         // I-527 (2026-12-23 bench): "Delivered" came about a minute late, because the routine reads took most polls and
         // texts got what was left. Now they take at most every other poll, all that are due together (I-393: none waits
         // behind another), and every other poll is for texts.
-        if (!routineLast || ready.isEmpty()) {
+        if (!textsBeforeBlocked() && (!routineLast || ready.isEmpty())) {
             if (readDue) readAll()
             else if (unreadyDue) unready.forEach { queue.addLast(CompanionDirectCommand.Read(it.slot)) }
             readDue = false
@@ -920,7 +986,9 @@ internal class BleDirectSession(
         return nextOfTurn()?.let { request(it, user = false) } ?: false
     }
 
-    private fun nextOfTurn(): CompanionDirectCommand? = queue.removeFirstOrNull() ?: turnNext.removeFirstOrNull()
+    private fun nextOfTurn(): CompanionDirectCommand? =
+        if (opening && turnNext.isNotEmpty() && queue.firstOrNull() is CompanionDirectCommand.ReadBlocked) turnNext.removeFirst()
+        else queue.removeFirstOrNull() ?: turnNext.removeFirstOrNull()
 
     /** The device has new keys for the chat in [slot]: read it again, and drop what the turn still asks under the old ones. */
     private fun readAgain(slot: Int) {
@@ -1025,6 +1093,9 @@ internal class BleDirectSession(
             return true
         }
         val command = request.command
+        // A device that has no starts to give is not asked early again on this connection.
+        if (command == CompanionDirectCommand.ReadStart && result is CompanionDirectResult.Plain &&
+            result.status != CompanionDirectStatus.BUSY) startWatchUntil = 0L
         // D-271: an approval answer says nothing about chats (an older board may refuse the operation).
         val approvalCommand = command is CompanionDirectCommand.ReadApproval ||
             command is CompanionDirectCommand.Approve || command is CompanionDirectCommand.Reject
@@ -1404,6 +1475,7 @@ internal class BleDirectSession(
 
     private fun finish(request: Pending) {
         val command = request.command
+        if (command == CompanionDirectCommand.ReadStart) startWatchUntil = 0L
         store.people.lost(command)
         if (command is CompanionDirectCommand.Begin) store.model.inviteNotSent()
         // I-388: an End or Block with no answer is not marked as done; the device's next read shows the chat.
