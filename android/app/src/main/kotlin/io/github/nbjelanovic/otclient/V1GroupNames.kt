@@ -5,11 +5,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalContext
+import org.json.JSONArray
 
 /**
  * Group names typed at Create (D-221 Q-4). The device keeps no group name yet (D-229), so this
  * phone keeps the name for each group it created or joined, and the invitation carries it to the
- * person joining. Only the name and whether this phone's device created the group are kept.
+ * person joining. Kept are the name, whether this phone's device created the group, and the members as last read.
  */
 internal object V1GroupNameRules {
     const val MAX_CHARS = 40
@@ -55,6 +56,10 @@ internal interface V1GroupNameStore {
     /** True when this phone's device created the group, false when it joined, null when unknown. */
     fun administrator(groupId: ULong): Boolean?
     fun save(groupId: ULong, name: String, administrator: Boolean): Boolean
+    /** I-542: the members as the device last listed them, to name senders while it is not connected. */
+    fun members(groupId: ULong): List<V1BoardGroupMember> = emptyList()
+    /** An empty list forgets them (the group was cleared). */
+    fun keepMembers(groupId: ULong, members: List<V1BoardGroupMember>) {}
 }
 
 internal class AndroidV1GroupNames(context: Context) : V1GroupNameStore {
@@ -74,6 +79,22 @@ internal class AndroidV1GroupNames(context: Context) : V1GroupNameStore {
             .putString("name-" + key(groupId), clean)
             .putBoolean("admin-" + key(groupId), administrator)
             .commit()
+    }
+
+    override fun members(groupId: ULong): List<V1BoardGroupMember> = runCatching {
+        val rows = JSONArray(preferences.getString("members-" + key(groupId), null) ?: return emptyList())
+        List(rows.length()) { index ->
+            val row = rows.getJSONArray(index)
+            V1BoardGroupMember(row.getString(2), administrator = row.getBoolean(1), senderTag = row.getString(0))
+        }
+    }.getOrDefault(emptyList())
+
+    override fun keepMembers(groupId: ULong, members: List<V1BoardGroupMember>) {
+        val name = "members-" + key(groupId)
+        val value = if (members.isEmpty()) null else JSONArray(members.map {
+            JSONArray(listOf(it.senderTag, it.administrator, it.alias))
+        }).toString()
+        if (value != preferences.getString(name, null)) preferences.edit().putString(name, value).apply()
     }
 
     private fun key(groupId: ULong) = groupId.toString(16)

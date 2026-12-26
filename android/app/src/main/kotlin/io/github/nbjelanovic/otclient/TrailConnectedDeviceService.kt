@@ -163,6 +163,8 @@ class TrailConnectedDeviceService : Service() {
                 stayDisconnected = AndroidStayDisconnectedChoice(applicationContext),
                 // I-501: without a record of its own the app asks the device whether it runs the group.
                 groupAdministratorKnown = { groupNames.administrator(it) != null },
+                // I-542: the group chat names senders while the device is not connected too.
+                groupMembersRead = groupNames::keepMembers,
             ).apply {
                 // Task 3 (D-221 Q-8): one notification per newly received message or status.
                 val notifications = AndroidV1MessageNotifications(applicationContext)

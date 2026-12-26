@@ -78,8 +78,11 @@ internal class V1GroupConversationEntry(
     val name: String,
     val group: V1BoardGroupSummary?,
     val administrator: Boolean?,
+    /** I-542: the members as last read, used while [group] is not known. */
+    private val lastMembers: List<V1BoardGroupMember> = emptyList(),
 ) {
     val key get() = V1ConversationKey.Group(groupId)
+    fun senderName(tag: String) = V1GroupChatRules.senderName(tag, group, administrator, lastMembers)
 }
 
 @Composable
@@ -95,7 +98,7 @@ internal fun V1GroupConversationCard(
     val urgent = V1GroupChatUnread.pendingAssistance(messages, seen) != null
     val preview = when {
         last == null -> "Group chat · no messages yet"
-        last.incoming -> V1GroupChatRules.senderName(last.senderTag, entry.group, entry.administrator) + ": " + last.text
+        last.incoming -> entry.senderName(last.senderTag) + ": " + last.text
         else -> "You: ${last.text}"
     }
     Card(onClick = onOpen, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
@@ -192,7 +195,7 @@ internal fun V1GroupConversationScreen(
             // D-377 part 3: texts from a member the device knows were sent but has not received yet.
             chat.coming[entry.groupId]?.forEach { (tag, count) ->
                 Text(pluralStringResource(R.plurals.group_texts_coming, count, count,
-                    V1GroupChatRules.senderName(tag, entry.group, entry.administrator)),
+                    entry.senderName(tag)),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (chat.sending) Text("Sending to your device…", style = MaterialTheme.typography.bodySmall)
@@ -259,7 +262,7 @@ private fun V1GroupMessageBubble(message: V1GroupChatMessage, entry: V1GroupConv
                 else -> MaterialTheme.colorScheme.primaryContainer
             }) {
                 Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(if (message.incoming) V1GroupChatRules.senderName(message.senderTag, entry.group, entry.administrator)
+                    Text(if (message.incoming) entry.senderName(message.senderTag)
                         else "You", style = MaterialTheme.typography.labelMedium)
                     Text(message.text, style = MaterialTheme.typography.bodyLarge, fontWeight = if (urgent) FontWeight.Bold else null)
                     val meta = listOfNotNull(
