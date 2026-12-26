@@ -11,9 +11,11 @@ import kotlin.test.assertTrue
 class CompanionDirectConfigurationTest {
     private data class Row(val name: String, val type: String, val accepted: Boolean, val bytes: ByteArray)
 
-    private val rows: List<Row> by lazy {
-        val stream = assertNotNull(javaClass.getResourceAsStream("/companion_direct_configuration_v1.tsv"))
-        stream.bufferedReader().readLines().filter { it.isNotBlank() && !it.startsWith("#") }.map { line ->
+    private val rows: List<Row> by lazy { read("companion_direct_configuration_v1.tsv") }
+
+    private fun read(file: String): List<Row> {
+        val stream = assertNotNull(javaClass.getResourceAsStream("/$file"), file)
+        return stream.bufferedReader().readLines().filter { it.isNotBlank() && !it.startsWith("#") }.map { line ->
             val f = line.split('\t')
             Row(f[0], f[1], f[2] == "1", f[3].chunked(2).map { it.toInt(16).toByte() }.toByteArray())
         }
@@ -28,7 +30,10 @@ class CompanionDirectConfigurationTest {
     @Test
     fun sharedVectorsMatchTheBoardCodec() {
         assertTrue(rows.size >= 115)
-        for (r in rows) {
+        // I-538 and I-539 have files of their own.
+        val ended = read("companion_direct_ended_chat_v1.tsv").also { assertTrue(it.size >= 22) }
+        val proof = read("companion_direct_code_proof_v1.tsv").also { assertTrue(it.size >= 26) }
+        for (r in rows + ended + proof) {
             when (r.type) {
                 "command" -> {
                     val decoded = CompanionDirectConfigurationCodec.decodeCommand(r.bytes)

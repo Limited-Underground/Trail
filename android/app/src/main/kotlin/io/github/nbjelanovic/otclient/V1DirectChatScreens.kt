@@ -148,8 +148,8 @@ internal fun V1DirectChatCard(
 }
 
 /**
- * Start a chat (this phone shows a code) or Enter code (this phone types the other one), then the
- * device check, Accept and the result. [enterCode] picks the first page when nothing is under way.
+ * Start a chat (this phone shows a code) or Enter code (this phone types the other one), then the chat opens by
+ * itself: typing the code is the agreement (D-417). [enterCode] picks the first page when nothing is under way.
  */
 @Composable
 internal fun V1DirectStartScreen(
@@ -175,7 +175,8 @@ internal fun V1DirectStartScreen(
         val invite = state.invite.takeUnless { !opened && it is V1DirectInvite.Ended } ?: V1DirectInvite.None
         V1PageHeader(stringResource(when (invite) {
             is V1DirectInvite.Waiting -> if (invite.role == CompanionDirectRole.START) R.string.direct_start else R.string.direct_enter_code
-            is V1DirectInvite.Review, is V1DirectInvite.Finishing -> R.string.direct_title_check
+            is V1DirectInvite.Review, is V1DirectInvite.Finishing ->
+                if (enterCode) R.string.direct_enter_code else R.string.direct_start
             is V1DirectInvite.Ended -> if (invite.outcome == V1DirectOutcome.CONNECTED) R.string.direct_title_started
                 else R.string.direct_title_not_started
             V1DirectInvite.None -> if (enterCode) R.string.direct_enter_code else R.string.direct_start
@@ -184,12 +185,15 @@ internal fun V1DirectStartScreen(
             !connected -> Text(stringResource(R.string.direct_connect_first))
             state.available == false -> Text(stringResource(R.string.direct_unavailable))
             else -> when (invite) {
-                V1DirectInvite.None -> if (enterCode) EnterCodeCard(state, onAction) else StartCard(state, onAction)
+                // I-539: a device that cannot prove a code starts no chat by code, and the page says what to do.
+                V1DirectInvite.None -> if (LocalV1DeviceCompatibility.current.lacks(CompanionFeature.CODE_PROOF))
+                    DirectCard(stringResource(R.string.version_update_device_title)) {
+                        Text(stringResource(R.string.direct_code_needs_update))
+                    }
+                else if (enterCode) EnterCodeCard(state, onAction) else StartCard(state, onAction)
                 is V1DirectInvite.Waiting -> WaitingCard(invite, state, onAction)
-                is V1DirectInvite.Review -> ReviewCard(invite, state, onAction)
-                is V1DirectInvite.Finishing -> DirectCard(stringResource(R.string.direct_waiting_title)) {
-                    Text(stringResource(R.string.direct_waiting_body, invite.binding.peerCheckCode()))
-                }
+                is V1DirectInvite.Review, is V1DirectInvite.Finishing ->
+                    DirectCard(stringResource(R.string.direct_found_title)) { Text(stringResource(R.string.direct_found_body)) }
                 is V1DirectInvite.Ended -> EndedCard(invite, state, onAction, onOpenChats, onOpenChat)
             }
         }
@@ -239,6 +243,7 @@ private fun EndedCard(
 private fun StartCard(state: V1DirectChatState, onAction: (V1DirectAction) -> Boolean) {
     DirectCard(stringResource(R.string.direct_meet_title)) {
         Text(stringResource(R.string.direct_meet_body))
+        Text(stringResource(R.string.direct_code_note))
         V1FeatureGate(CompanionFeature.TIMED_LOCATION_SHARING) {
             ShareChoice(stringResource(R.string.direct_share_on_accept), state, onAction)
         }
@@ -254,6 +259,7 @@ private fun EnterCodeCard(state: V1DirectChatState, onAction: (V1DirectAction) -
     val code = V1DirectChatRules.parseCode(value)
     DirectCard(stringResource(R.string.direct_type_code_title)) {
         Text(stringResource(R.string.direct_type_code_body))
+        Text(stringResource(R.string.direct_type_code_note))
         ShareChoice(stringResource(R.string.direct_share_back), state, onAction)
         OutlinedTextField(value, { next -> if (next.count { it.isDigit() } <= V1DirectChatRules.CODE_DIGITS) value = next.filter { it.isDigit() } },
             label = { Text(stringResource(R.string.direct_code_label)) }, singleLine = true,
@@ -288,7 +294,7 @@ private fun WaitingCard(invite: V1DirectInvite.Waiting, state: V1DirectChatState
     } else {
         DirectCard(stringResource(R.string.direct_connecting)) { Text(stringResource(R.string.direct_connecting_body)) }
     }
-    // D-271: nothing to press on the devices; each phone accepts the other device when they find each other.
+    // D-271: nothing to press on the devices; the chat opens once they find each other (D-417).
     DirectCard(stringResource(R.string.direct_keep_close_title)) {
         Text(stringResource(R.string.direct_keep_close_body))
         if (notFound) Text(
@@ -299,38 +305,6 @@ private fun WaitingCard(invite: V1DirectInvite.Waiting, state: V1DirectChatState
     }
     OutlinedButton(onClick = { onAction(V1DirectAction.Decline) }, enabled = !state.busy,
         modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.direct_cancel)) }
-}
-
-@Composable
-private fun ReviewCard(invite: V1DirectInvite.Review, state: V1DirectChatState, onAction: (V1DirectAction) -> Boolean) {
-    DirectCard(stringResource(R.string.direct_found_title)) {
-        Text(stringResource(R.string.direct_other_device, invite.checkCode), style = MaterialTheme.typography.titleLarge)
-        // I-349: chats take the other device's own name once it arrives (D-287); until then they show this ID.
-        Text(V1DirectChatRules.REVIEW_HELP)
-        // Bench 2026-12-15: a chat with that device is already here (the other person ended or removed theirs). The
-        // new chat takes its place once both accept, and its messages stay (no dead end).
-        // #457 review: true in every case. A chat ending (this phone ended it) is forgotten, so nothing carries over.
-        val existing = state.chats.firstOrNull { it.binding != invite.binding &&
-            it.binding.peer.contentEquals(invite.binding.peer) &&
-            it.conversation.state != CompanionDirectState.WAITING_FOR_PEER }
-        if (existing != null) {
-            Text(if (existing.conversation.state == CompanionDirectState.ENDING) V1DirectChatRules.NEW_CHAT_AFTER_END
-                else V1DirectChatRules.REPLACES_CHAT)
-        }
-        V1FeatureGate(CompanionFeature.TIMED_LOCATION_SHARING) {
-            ShareChoice(stringResource(R.string.direct_share_in_chat), state, onAction)
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { onAction(V1DirectAction.Accept) }, enabled = !state.busy,
-                modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.direct_accept)) }
-            OutlinedButton(onClick = { onAction(V1DirectAction.Decline) }, enabled = !state.busy,
-                modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.direct_decline)) }
-        }
-        V1FeatureGate(CompanionFeature.CONTACTS_ONLY_BLOCKED) {
-            TextButton(onClick = { onAction(V1DirectAction.BlockInvite) }, enabled = !state.busy,
-                modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.direct_block_device)) }
-        }
-    }
 }
 
 /**

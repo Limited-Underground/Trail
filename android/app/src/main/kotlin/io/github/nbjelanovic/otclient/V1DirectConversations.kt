@@ -28,10 +28,8 @@ sealed interface V1DirectInvite {
     ) : V1DirectInvite {
         override fun toString() = "Waiting(role=$role, again=$again, code=redacted)"
     }
-    /** Both people compare [checkCode] before either accepts. */
-    data class Review(val binding: CompanionDirectBinding, val again: Boolean = false) : V1DirectInvite {
-        val checkCode: String get() = binding.peerCheckCode()
-    }
+    /** The device named the other one; this phone's Accept is on its way, without asking the person (I-539, D-295). */
+    data class Review(val binding: CompanionDirectBinding, val again: Boolean = false) : V1DirectInvite
     /** This board said yes; waiting for the other board to confirm. */
     data class Finishing(val binding: CompanionDirectBinding, val again: Boolean = false) : V1DirectInvite
     /**
@@ -118,8 +116,13 @@ enum class V1DirectSendGuard(val notice: String) {
 /**
  * [REFUSED]: the device would not begin a code chat at all (it was paired by "Pair two boards"). [ENDED_EARLY]: the
  * attempt had begun and the device ended it without saying why (the code ran out of time, or the other side stopped).
+ * I-539: [WRONG_CODE]: the two devices did not have the same code. [OTHER_NEEDS_UPDATE], [NEEDS_UPDATE]: the other
+ * device, or this one, cannot prove the code. [TRY_LATER]: too many wrong codes.
  */
-enum class V1DirectOutcome { CONNECTED, DECLINED, THEY_DECLINED, BLOCKED, FULL, EXPIRED, STALE, REFUSED, UNAVAILABLE, NOT_CONNECTED, ALREADY, ENDED_EARLY }
+enum class V1DirectOutcome {
+    CONNECTED, DECLINED, THEY_DECLINED, BLOCKED, FULL, EXPIRED, STALE, REFUSED, UNAVAILABLE, NOT_CONNECTED, ALREADY,
+    ENDED_EARLY, WRONG_CODE, OTHER_NEEDS_UPDATE, NEEDS_UPDATE, TRY_LATER,
+}
 
 data class V1DirectConversation(
     val slot: Int,
@@ -496,9 +499,6 @@ class V1DirectConversations(
     /** Ask the board which peer the authenticated attempt reached. Repeat while it is busy. */
     fun pollReview(): CompanionDirectCommand? = CompanionDirectCommand.Review.takeIf { invite is V1DirectInvite.Waiting }
 
-    fun accept(): CompanionDirectCommand? =
-        (invite as? V1DirectInvite.Review)?.let { CompanionDirectCommand.Accept(it.binding) }
-
     fun decline(): CompanionDirectCommand? =
         if (invite is V1DirectInvite.Waiting || invite is V1DirectInvite.Review) CompanionDirectCommand.Decline else null
 
@@ -848,6 +848,11 @@ class V1DirectConversations(
         if (invite !is V1DirectInvite.Ended) invite = V1DirectInvite.None
     }
 
+    /** I-539: this phone's device cannot prove a code, so a chat by code is not begun. */
+    fun codeNeedsUpdate() {
+        if (invite is V1DirectInvite.None || invite is V1DirectInvite.Ended) invite = V1DirectInvite.Ended(V1DirectOutcome.NEEDS_UPDATE)
+    }
+
     /** The invitation's request never reached the board. */
     fun inviteNotSent() {
         if (invite is V1DirectInvite.Waiting) invite = V1DirectInvite.Ended(V1DirectOutcome.UNAVAILABLE)
@@ -926,11 +931,12 @@ class V1DirectConversations(
                     invite = V1DirectInvite.Ended(V1DirectOutcome.NOT_CONNECTED)
                     CompanionDirectCommand.Decline
                 }
-                waiting.again -> {
-                    invite = V1DirectInvite.Review(result.binding, again = true)
+                // I-539: a chat by code too. The device names the other one only once both proved they know the
+                // code, and a device that cannot is never asked to begin ([codeNeedsUpdate]).
+                else -> {
+                    invite = V1DirectInvite.Review(result.binding, again = waiting.again)
                     CompanionDirectCommand.Accept(result.binding)
                 }
-                else -> { invite = V1DirectInvite.Review(result.binding); null }
             }
         }
         is CompanionDirectResult.Conversation -> {
@@ -1031,6 +1037,10 @@ class V1DirectConversations(
                     invite = V1DirectInvite.Ended(V1DirectOutcome.DECLINED)
                 }
             CompanionDirectOperation.FINISH -> (invite as? V1DirectInvite.Finishing)?.takeIf { status != CompanionDirectStatus.BUSY }?.let {
+                // I-538, I-539: both people just started this chat, so it is not held back as one an old text opened.
+                if (status == CompanionDirectStatus.OK && (wasEnded.remove(it.binding) or (held.remove(it.binding) != null))) {
+                    endedHere.remove(it.binding)
+                }
                 invite = when (status) {
                     // I-326: the screen opens this chat once the device lists it.
                     CompanionDirectStatus.OK -> V1DirectInvite.Ended(V1DirectOutcome.CONNECTED, it.binding)
@@ -1283,6 +1293,9 @@ class V1DirectConversations(
         // I-414: said within seconds, not as "ran out of time" minutes later.
         CompanionDirectStatus.DECLINED -> V1DirectOutcome.THEY_DECLINED
         CompanionDirectStatus.STALE -> V1DirectOutcome.STALE
+        CompanionDirectStatus.WRONG_CODE -> V1DirectOutcome.WRONG_CODE
+        CompanionDirectStatus.OTHER_NEEDS_UPDATE -> V1DirectOutcome.OTHER_NEEDS_UPDATE
+        CompanionDirectStatus.TRY_LATER -> V1DirectOutcome.TRY_LATER
         CompanionDirectStatus.UNAVAILABLE -> V1DirectOutcome.UNAVAILABLE
         else -> V1DirectOutcome.REFUSED
     }

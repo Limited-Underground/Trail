@@ -42,6 +42,22 @@ enum class CompanionDirectStatus(val wire: Int) {
     OK(0), BUSY(1), REFUSED(2), BLOCKED(3), FULL(4), EXPIRED(5), STALE(6), UNAVAILABLE(7),
     /** I-414: the other person declined this chat by code. */
     DECLINED(8),
+    /** I-539: the other device did not know this code. The attempt is over. */
+    WRONG_CODE(9),
+    /** I-539: a device that cannot prove the code answered with it. The attempt is over. */
+    OTHER_NEEDS_UPDATE(10),
+    /** I-539: too many wrong codes; chats by code wait. People nearby still works. */
+    TRY_LATER(11),
+    ;
+
+    /** The code's own answers come only from the steps of a chat by code that can find them out. */
+    internal fun answers(op: CompanionDirectOperation): Boolean = when (this) {
+        WRONG_CODE -> op == CompanionDirectOperation.REVIEW || op == CompanionDirectOperation.ACCEPT ||
+            op == CompanionDirectOperation.FINISH
+        OTHER_NEEDS_UPDATE -> op == CompanionDirectOperation.REVIEW
+        TRY_LATER -> op == CompanionDirectOperation.BEGIN
+        else -> true
+    }
 }
 
 enum class CompanionDirectState(val wire: Int) {
@@ -615,6 +631,7 @@ object CompanionDirectConfigurationCodec {
     fun decodeResult(bytes: ByteArray): CompanionDirectResult? {
         val op = operation(bytes) ?: return null
         val status = CompanionDirectStatus.entries.firstOrNull { it.wire == u8(bytes[6]) } ?: return null
+        if (!status.answers(op)) return null
         val event = op == CompanionDirectOperation.RECEIVED || op == CompanionDirectOperation.DELIVERY ||
             op == CompanionDirectOperation.LOCATION
         if (status != CompanionDirectStatus.OK || bytes.size == HEADER) {

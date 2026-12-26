@@ -64,7 +64,7 @@ internal object V1DirectChatRules {
     /** I-254: a minute into a chat by code with no device found. */
     const val CODE_NOT_FOUND_TYPED = "No device with this code found yet. Check the code."
     const val CODE_NOT_FOUND_SHOWN = "No device with this code found yet. Check the other person typed this code."
-    /** I-332: an action the person tapped (End chat, Block, Accept and the like) that could not go to the device. */
+    /** I-332: an action the person tapped (End chat, Block and the like) that could not go to the device. */
     const val ACTION_NOT_CONNECTED = "Your device isn't connected. Try again when it is."
     const val ACTION_APP_BUSY = "MeshTrail was busy. Try again."
     /** D-354: the version check found the app or the device must be updated first. */
@@ -74,9 +74,6 @@ internal object V1DirectChatRules {
     /** I-388: an End chat or Block the link dropped before the device confirmed it; the chat stays as it was. */
     const val END_NOT_SENT = "Not sent: the chat was not ended. Try again when your device is connected."
     const val BLOCK_NOT_SENT = "Not sent: the device was not blocked. Try again when your device is connected."
-    /** I-349: under the other device's ID on the chat-by-code review card. */
-    const val REVIEW_HELP = "This is the other device's ID. The chat shows their device's name once it arrives. " +
-        "Accept to start the chat; the other person accepts on their phone too."
 
     /** What the chat says under its messages: the app's reason, or [NOT_SENT] after a Send turned away without one. */
     fun notice(state: V1DirectChatState, chat: CompanionDirectBinding, sendRefused: Boolean): String? =
@@ -102,11 +99,6 @@ internal object V1DirectChatRules {
             ?: deviceName?.takeIf { it.isNotEmpty() }
 
     fun tag(peer: ByteArray) = peer.copyOfRange(0, 6).joinToString("") { "%02x".format(it) }
-
-    /** Bench 2026-12-15: a new chat with a device this phone already has a chat with takes that chat's place. */
-    const val REPLACES_CHAT = "You already have a chat with this device. Accepting starts it again; your messages stay."
-    /** #457 review: the chat with that device is ending (this phone ended it): its messages do not carry over. */
-    const val NEW_CHAT_AFTER_END = "Your earlier chat with this device is ending. Accepting starts a new, empty chat."
 
     fun stateText(state: CompanionDirectState): String = when (state) {
         CompanionDirectState.READY -> "Connected"
@@ -210,6 +202,10 @@ internal object V1DirectChatRules {
         V1DirectOutcome.NOT_CONNECTED -> "The devices couldn't connect. Keep them close and start again with a new code."
         V1DirectOutcome.ALREADY -> "Your earlier chat with this device is still ending. Try again in a moment."
         V1DirectOutcome.ENDED_EARLY -> "No chat was started. The code ran out of time or the other person stopped. Start again with a new code."
+        V1DirectOutcome.WRONG_CODE -> "The codes didn't match. No chat was started. Start again with a new code."
+        V1DirectOutcome.OTHER_NEEDS_UPDATE -> "The other device needs an update to chat by code. No chat was started."
+        V1DirectOutcome.NEEDS_UPDATE -> "Your device needs an update to chat by code. No chat was started."
+        V1DirectOutcome.TRY_LATER -> "Too many wrong codes. Try a code again in 30 minutes, or use Add a person."
     }
 
     internal val assistanceLabel = V1QuickStatusComposer.label(CompanionQuickStatus.NEED_ASSISTANCE)
@@ -351,11 +347,8 @@ sealed interface V1DirectAction {
     data class EnterCode(val code: Int) : V1DirectAction {
         override fun toString() = "EnterCode(redacted)"
     }
-    data object Accept : V1DirectAction
-    /** Cancel while waiting, or say no after the devices found each other. */
+    /** Cancel a chat by code that has not started. */
     data object Decline : V1DirectAction
-    /** Refuse the device just found, now and later. */
-    data object BlockInvite : V1DirectAction
     data object DismissOutcome : V1DirectAction
     data class Send(val binding: CompanionDirectBinding, val text: String) : V1DirectAction {
         override fun toString() = "Send(redacted)"
@@ -842,12 +835,15 @@ internal class BleDirectSession(
         }
         val model = store.model
         notify(null)
+        // I-539: without the proof anyone nearby who heard the code could answer it, so nothing is begun.
+        if ((action is V1DirectAction.StartChat || action is V1DirectAction.EnterCode) && store.available == true &&
+            !deviceHas(CompanionFeature.CODE_PROOF)) {
+            model.codeNeedsUpdate(); store.shareChoice = false; changed(); return false
+        }
         val command: CompanionDirectCommand? = when (action) {
             V1DirectAction.StartChat -> if (store.available != true) null else model.start(CompanionDirectRole.START, newCode())
             is V1DirectAction.EnterCode -> if (store.available != true) null else model.start(CompanionDirectRole.JOIN, action.code)
-            V1DirectAction.Accept -> model.accept()
             V1DirectAction.Decline -> model.decline()
-            V1DirectAction.BlockInvite -> (model.invite as? V1DirectInvite.Review)?.let { model.block(it.binding) }
             V1DirectAction.DismissOutcome -> { model.clearOutcome(); changed(); return true }
             is V1DirectAction.Send -> {
                 val refusal = V1DirectChatRules.refusal(action.text)

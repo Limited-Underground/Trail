@@ -759,8 +759,8 @@ class BleCompanionRuntime(
 
     /** I-332: the person's actions that ask the device for something (the rest only change what this phone shows). */
     private fun directActionNeedsDevice(action: V1DirectAction): Boolean = when (action) {
-        V1DirectAction.StartChat, is V1DirectAction.EnterCode, V1DirectAction.Accept, V1DirectAction.Decline,
-        V1DirectAction.BlockInvite, is V1DirectAction.End, is V1DirectAction.Block, is V1DirectAction.Unblock,
+        V1DirectAction.StartChat, is V1DirectAction.EnterCode, V1DirectAction.Decline,
+        is V1DirectAction.End, is V1DirectAction.Block, is V1DirectAction.Unblock,
         is V1DirectAction.BlockContact, is V1DirectAction.Approve, is V1DirectAction.Reject,
         V1DirectAction.SearchPeople, is V1DirectAction.AskPerson, is V1DirectAction.StartAgain,
         is V1DirectAction.RemoveContact, is V1DirectAction.SetContactsOnly -> true

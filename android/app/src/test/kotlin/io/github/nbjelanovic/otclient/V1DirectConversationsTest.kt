@@ -30,8 +30,7 @@ class V1DirectConversationsTest {
         model.onResult(plain(CompanionDirectOperation.BEGIN))
         model.onResult(plain(CompanionDirectOperation.REVIEW, CompanionDirectStatus.BUSY))
         assertTrue(model.invite is V1DirectInvite.Waiting)
-        model.onResult(CompanionDirectResult.Reviewed(b))
-        assertEquals(CompanionDirectCommand.Accept(b), model.accept())
+        assertEquals(CompanionDirectCommand.Accept(b), model.onResult(CompanionDirectResult.Reviewed(b)), "no asking (I-539)")
         assertEquals(CompanionDirectCommand.Finish(b), model.onResult(plain(CompanionDirectOperation.ACCEPT)))
     }
 
@@ -86,14 +85,6 @@ class V1DirectConversationsTest {
     }
 
     @Test
-    fun checkCodeIsShownForReview() {
-        val model = V1DirectConversations()
-        model.start(CompanionDirectRole.JOIN, 42)
-        model.onResult(CompanionDirectResult.Reviewed(alice))
-        assertEquals("T9ZJ 6GH3 W2SK F2G6", (model.invite as V1DirectInvite.Review).checkCode)
-    }
-
-    @Test
     fun declineBlockedFullAndExpiredEndTheInvite() {
         val model = V1DirectConversations()
         model.start(CompanionDirectRole.JOIN, 42)
@@ -110,7 +101,6 @@ class V1DirectConversationsTest {
             model.clearOutcome()
             model.start(CompanionDirectRole.START, 7)
             model.onResult(CompanionDirectResult.Reviewed(bob))
-            model.accept()
             assertNull(model.onResult(plain(CompanionDirectOperation.ACCEPT, status)))
             assertEquals(V1DirectInvite.Ended(outcome), model.invite)
             assertNull(model.conversation(bob), "no conversation without consent")
@@ -128,7 +118,6 @@ class V1DirectConversationsTest {
         val finishing = V1DirectConversations()
         finishing.start(CompanionDirectRole.JOIN, 123456)
         finishing.onResult(CompanionDirectResult.Reviewed(bob))
-        finishing.accept()
         assertEquals(CompanionDirectCommand.Finish(bob), finishing.onResult(plain(CompanionDirectOperation.ACCEPT)))
         assertNull(finishing.onResult(plain(CompanionDirectOperation.FINISH, CompanionDirectStatus.DECLINED)))
         assertEquals(V1DirectInvite.Ended(V1DirectOutcome.THEY_DECLINED), finishing.invite)
@@ -145,7 +134,6 @@ class V1DirectConversationsTest {
         model.onResult(read(3, CompanionDirectState.ENDING, alice, 0uL))
         model.start(CompanionDirectRole.START, 123456)
         model.onResult(CompanionDirectResult.Reviewed(again))
-        model.accept()
         assertNull(model.onResult(plain(CompanionDirectOperation.ACCEPT, CompanionDirectStatus.STALE)))
         assertEquals(V1DirectInvite.Ended(V1DirectOutcome.ALREADY, alice), model.invite)
         assertEquals("Your earlier chat with this device is still ending. Try again in a moment.",
@@ -155,7 +143,6 @@ class V1DirectConversationsTest {
         ready.onResult(read(3, CompanionDirectState.READY, alice, 4uL))
         ready.start(CompanionDirectRole.START, 123456)
         ready.onResult(CompanionDirectResult.Reviewed(again))
-        ready.accept()
         ready.onResult(plain(CompanionDirectOperation.ACCEPT, CompanionDirectStatus.STALE))
         assertEquals(V1DirectInvite.Ended(V1DirectOutcome.STALE), ready.invite)
 
@@ -180,7 +167,7 @@ class V1DirectConversationsTest {
         assertNull(model.start(CompanionDirectRole.START, 1_000_000))
         assertNotNull(model.start(CompanionDirectRole.START, 1))
         assertNull(model.start(CompanionDirectRole.START, 2))
-        assertNull(model.accept(), "accept needs a reviewed peer")
+        assertNull(V1DirectConversations().onResult(CompanionDirectResult.Reviewed(alice)), "only an invitation of this phone is accepted")
     }
 
     @Test

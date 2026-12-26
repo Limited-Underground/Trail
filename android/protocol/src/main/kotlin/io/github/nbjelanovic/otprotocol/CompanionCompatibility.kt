@@ -29,6 +29,8 @@ enum class CompanionFeature(val bit: Int) {
     GROUP_ADMIN(17),
     /** I-538: End chat keeps location sharing on (OTDC 30, 31 and the state "ended"). Bit 18 is groups nearby. */
     LOCATION_AFTER_END(19),
+    /** I-539: the two devices prove to each other that they know a chat's code. Bit 18 is groups nearby. */
+    CODE_PROOF(20),
     ;
 
     val mask: ULong get() = 1uL shl bit
@@ -43,7 +45,7 @@ enum class CompanionFeature(val bit: Int) {
          */
         val BEFORE_VERSION_CHECK: ULong =
             ALL and GROUP_END_PROGRESS.mask.inv() and GROUP_COMING.mask.inv() and GROUP_ADMIN.mask.inv() and
-                LOCATION_AFTER_END.mask.inv()
+                LOCATION_AFTER_END.mask.inv() and CODE_PROOF.mask.inv()
     }
 }
 

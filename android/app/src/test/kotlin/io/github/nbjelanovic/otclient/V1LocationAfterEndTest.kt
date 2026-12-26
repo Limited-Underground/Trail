@@ -40,7 +40,7 @@ class V1LocationAfterEndTest {
         val session = BleDirectSession(store, { true }, { next++ }, { exchange, bytes ->
             id = exchange
             sent += checkNotNull(CompanionDirectConfigurationCodec.decodeCommand(bytes)); true
-        }, {}, { _, m -> received += m.text }, { 123456 }, { has && it == CompanionFeature.LOCATION_AFTER_END })
+        }, {}, { _, m -> received += m.text }, { 123456 }, { has && (it == CompanionFeature.LOCATION_AFTER_END || it == CompanionFeature.CODE_PROOF) })
 
         fun answer(payload: ByteArray) = assertTrue(session.receive(id, payload))
         /** Answers the reads that wait. */
@@ -167,6 +167,27 @@ class V1LocationAfterEndTest {
             assertTrue(b.session.state().endedSharing.isEmpty())
             assertTrue(b.sent.none { it is CompanionDirectCommand.Reopen })
         }
+    }
+
+    @Test fun aChatByCodeWithSomeoneWhoseChatEndedShowsAtOnce() {
+        // I-539: the proven code is accepted by itself, and the new chat is not held back for its first text.
+        val b = Board(); b.connect()
+        b.row = conversation(CompanionDirectState.ENDED, 7uL)
+        b.end(); b.reads()
+        assertTrue(b.session.submit(V1DirectAction.EnterCode(654321)))
+        b.answer(plain(CompanionDirectOperation.BEGIN))
+        assertTrue(b.session.poll())
+        b.answer(header(72, CompanionDirectOperation.REVIEW).also { peer.copyInto(it, 8); scope.copyInto(it, 40) })
+        if (!b.session.busy) assertTrue(b.session.poll())
+        assertEquals(CompanionDirectCommand.Accept(binding), b.sent.last())
+        b.answer(plain(CompanionDirectOperation.ACCEPT))
+        if (!b.session.busy) assertTrue(b.session.poll())
+        assertEquals(CompanionDirectCommand.Finish(binding), b.sent.last())
+        b.row = conversation(CompanionDirectState.READY, 8uL)
+        b.answer(plain(CompanionDirectOperation.FINISH)); b.reads()
+        assertEquals(binding, b.session.state().chats.single().binding)
+        assertTrue(b.session.state().endedSharing.isEmpty())
+        assertFalse(b.store.model.endedHere(binding))
     }
 
     @Test fun startAChatOpensTheEndedOneWithoutPairing() {
