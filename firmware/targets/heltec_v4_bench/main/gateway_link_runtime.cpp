@@ -8,6 +8,9 @@
 #include <new>
 
 #include "board_group_messages_runtime.hpp"
+#if OPENTRAIL_GROUPS_NEARBY
+#include "board_group_nearby_runtime.hpp"
+#endif
 #include "companion_group_runtime.hpp"
 #include "companion_nimble_runtime.hpp"
 #include "esp_event.h"
@@ -40,7 +43,7 @@ constexpr const char* kTag = "gateway";
 constexpr const char* kPath = "/api/gateway/link";
 // The contract: reconnect after 5 s, backing off to 60 s.
 constexpr std::uint32_t kFirstBackoffMs = 5000, kLongestBackoffMs = 60000;
-constexpr std::uint64_t kPositionScanMs = 5000, kPositionRepeatMs = 60000;
+constexpr std::uint64_t kPositionScanMs = 5000;
 constexpr std::size_t kReceiveBytes = 1024;
 constexpr std::size_t kFrameBytes = gw::kResultBytes + 14;
 constexpr std::uint64_t kRosterRetryMs = 5000;
@@ -52,9 +55,11 @@ std::atomic<bool> g_have_ip{false};
 std::atomic<bool> g_welcomed{false};
 // The last welcome said dev-1: the server takes events.
 std::atomic<bool> g_server_dev1{false};
+// A welcome came: the app task gives every position and stop again (D-414).
+std::atomic<bool> g_welcome_new{false};
 StaticSemaphore_t g_lock_control;
 SemaphoreHandle_t g_lock = nullptr;
-// Under g_lock. In PSRAM (about 10 KB): the board's internal RAM is the
+// Under g_lock. In PSRAM (about 38 KB): the board's internal RAM is the
 // radio's and Bluetooth's (bench 2026-12-23: with it in internal RAM the radio
 // SPI bus found no DMA memory at boot).
 gw::Outbox* g_outbox = nullptr;
@@ -74,6 +79,7 @@ struct CommandState {
     gw::CommandDesk desk{};
     gw::RosterWatch watch{};
     gw::SignalBook signals{};
+    gw::PositionBook positions{};
 };
 CommandState* g_commands = nullptr;
 std::atomic<std::uint32_t> g_commands_run{0};
@@ -188,6 +194,7 @@ bool handle_text(int sock, const char* json, std::size_t size) {
     case gw::ServerType::welcome:
         g_server_dev1.store(message.dev1);
         g_welcomed.store(true);
+        g_welcome_new.store(true);
         ESP_LOGI(kTag, "link welcome protocol=%s", message.dev1 ? "dev-1" : "dev-0");
         break;
     case gw::ServerType::command:
@@ -217,7 +224,8 @@ void run_link(int sock) {
     std::array<char, gw::kMessageBytes> hello{};
     char boot[9];
     std::snprintf(boot, sizeof boot, "%08lx", static_cast<unsigned long>(g_boot_tag));
-    const auto size = gw::encode_hello(hello.data(), hello.size(), OPENTRAIL_GATEWAY_NAME, "meshtrail-gateway dev-1", boot);
+    const auto size = gw::encode_hello(hello.data(), hello.size(), OPENTRAIL_GATEWAY_NAME, "meshtrail-gateway dev-1", boot,
+                                       true);
     if (size == 0 || !send_frame(sock, gw::kOpText, reinterpret_cast<const std::uint8_t*>(hello.data()), size)) return;
     g_links.fetch_add(1);
     std::uint64_t last_sent = now_ms();  // our last JSON message (WebSocket pongs do not count)
@@ -231,8 +239,7 @@ void run_link(int sock) {
             std::array<char, gw::kMessageBytes> json{};
             std::size_t json_size = 0;
             if (auto* entry = g_outbox->due(now_ms())) {
-                json_size = entry->size;
-                std::copy_n(entry->json.begin(), json_size, json.begin());
+                json_size = gw::Outbox::write(*entry, now_ms(), json.data(), json.size());
                 g_outbox->mark_sent(*entry, now_ms());
             }
             xSemaphoreGive(g_lock);
@@ -322,17 +329,12 @@ void link_task(void*) {
     }
 }
 
-// App task state: the last text handed to the link, and the last position
-// sent per member.
+// App task state: the last text handed to the link, and the last position or
+// stop given per member and group.
 std::uint32_t g_last_serial = 0;
 std::uint32_t g_position_count = 0;
 std::uint64_t g_positions_at = 0;
-struct Sent {
-    gw::MemberKey member{};
-    location::v1::Coordinates position{};
-    std::uint64_t at{0};
-};
-std::array<Sent, 16> g_positions{};
+static_assert(gw::Outbox::kPositions >= companion::GroupMemberMessenger::kPairs);
 
 // A roster changed (set from inside the group owner's call), or not yet read.
 bool g_rosters_changed = true;
@@ -359,7 +361,7 @@ void offer_texts(companion::GroupMemberMessenger& messenger, std::uint64_t now) 
     const auto lowest = g_outbox->lowest_text_serial();
     messenger.collect_inbound(lowest ? *lowest - 1 : g_last_serial);
     companion::GroupMemberMessenger::Inbound in{};
-    while (!g_outbox->full() && messenger.next_inbound(g_last_serial, in)) {
+    while (g_outbox->text_room() && messenger.next_inbound(g_last_serial, in)) {
         gw::MemberKey member{};
         std::copy_n(in.sender.begin(), member.size(), member.begin());
         std::array<char, gw::kNameBytes> name{};
@@ -376,36 +378,49 @@ void offer_texts(companion::GroupMemberMessenger& messenger, std::uint64_t now) 
     }
 }
 
+// The id of the next position or stop. They are never resent after a restart,
+// so a boot-unique prefix is enough.
+std::size_t position_id(char (&id)[gw::kIdBytes]) {
+    return static_cast<std::size_t>(std::snprintf(id, sizeof id, "p-%08lx-%lu", static_cast<unsigned long>(g_boot_tag),
+                                                  static_cast<unsigned long>(++g_position_count)));
+}
+
+// D-414: each member's last word in each group, its position or its stop.
 void offer_positions(companion::GroupMemberMessenger& messenger, std::uint64_t now) {
+    if (g_welcome_new.exchange(false)) {
+        g_commands->positions.welcomed();
+        g_positions_at = 0;
+    }
     if (g_positions_at != 0 && now - g_positions_at < kPositionScanMs) return;
     g_positions_at = now;
+    std::array<char, gw::kMessageBytes> json{};
+    char id[gw::kIdBytes];
+    gw::MemberKey member{};
     companion::GroupMemberMessenger::Pin pin{};
     for (std::size_t i = 0; messenger.any_pin_at(i, now, pin); ++i) {
         if (pin.stale) continue;
-        gw::MemberKey member{};
         std::copy_n(pin.member.begin(), member.size(), member.begin());
-        auto slot = std::find_if(g_positions.begin(), g_positions.end(), [&](const Sent& s) { return s.member == member; });
-        if (slot == g_positions.end())
-            slot = std::min_element(g_positions.begin(), g_positions.end(),
-                                    [](const Sent& a, const Sent& b) { return a.at < b.at; });
-        const bool moved = slot->member != member || slot->position.latitude_e4 != pin.position.latitude_e4 ||
-                           slot->position.longitude_e4 != pin.position.longitude_e4;
-        if (!moved && now - slot->at < kPositionRepeatMs) continue;
+        const auto lat = pin.position.latitude_e4, lon = pin.position.longitude_e4;
+        if (!g_commands->positions.position_due(pin.group, member, lat, lon, pin.heard_at, now)) continue;
         std::array<char, gw::kNameBytes> name{};
         const auto name_size = shown_name(pin.group, member, now, name);
         if (name_size == 0) continue;
-        char id[gw::kIdBytes];
-        // Positions are never resent after a restart, so a boot-unique prefix is enough.
-        const auto id_size = static_cast<std::size_t>(std::snprintf(
-            id, sizeof id, "p-%08lx-%lu", static_cast<unsigned long>(g_boot_tag),
-            static_cast<unsigned long>(++g_position_count)));
-        std::array<char, gw::kMessageBytes> json{};
+        const auto id_size = position_id(id);
         const auto size = gw::encode_position(json.data(), json.size(), {id, id_size}, member,
-                                              {name.data(), name_size}, pin.position.latitude_e4,
-                                              pin.position.longitude_e4);
-        if (size == 0 || !g_outbox->push(gw::Outbox::Kind::position, 0, member, {id, id_size}, json.data(), size))
-            continue;
-        *slot = {member, pin.position, now};
+                                              {name.data(), name_size}, lat, lon, pin.group);
+        if (size != 0 && g_outbox->push(gw::Outbox::Kind::position, 0, member, {id, id_size}, json.data(), size,
+                                        pin.group, pin.heard_at))
+            g_commands->positions.position_given(pin.group, member, lat, lon, pin.heard_at, now);
+    }
+    companion::GroupMemberMessenger::Stop stop{};
+    for (std::size_t i = 0; messenger.any_stop_at(i, now, stop); ++i) {
+        std::copy_n(stop.member.begin(), member.size(), member.begin());
+        if (!g_commands->positions.stop_due(stop.group, member, stop.heard_at)) continue;
+        const auto id_size = position_id(id);
+        const auto size = gw::encode_position_gone(json.data(), json.size(), {id, id_size}, member, stop.group);
+        if (size != 0 && g_outbox->push(gw::Outbox::Kind::position, 0, member, {id, id_size}, json.data(), size,
+                                        stop.group, stop.heard_at))
+            g_commands->positions.stop_given(stop.group, member, stop.heard_at, now);
     }
 }
 
@@ -426,6 +441,11 @@ public:
     std::optional<gw::Signal> signal(const gw::MemberKey& member) override {
         return g_commands->signals.find(member, now);
     }
+#if OPENTRAIL_GROUPS_NEARBY
+    void removed_by_admin(std::uint64_t group, const gw::MemberKey& member) override {
+        group_nearby_removed_by_admin(group, member);
+    }
+#endif
 };
 BoardLinks g_links_view;
 

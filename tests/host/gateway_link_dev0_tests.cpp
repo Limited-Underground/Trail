@@ -51,17 +51,25 @@ void test_messages() {
     auto id_size = text_id(id, sizeof id, 18446744073709551615ULL, member, 4294967295U);
     expect(text_of(id, id_size) == "t-18446744073709551615-10111213-4294967295", "the longest text id fits");
     expect(text_id(id, 10, 1, member, 1) == 0, "too small a buffer gives no id");
-    n = encode_position(buf, sizeof buf, "p-1", member, {name, name_size}, 363000, -847005);
+    n = encode_position(buf, sizeof buf, "p-1", member, {name, name_size}, 363000, -847005, 42);
     expect(text_of(buf, n) ==
                "{\"type\":\"position\",\"id\":\"p-1\",\"member\":\"101112131415161718191a1b1c1d1e1f"
-               "202122232425262728292a2b2c2d2e2f\",\"name\":\"Member 10111213\",\"lat\":36.3000,\"lon\":-84.7005}",
+               "202122232425262728292a2b2c2d2e2f\",\"name\":\"Member 10111213\",\"lat\":36.3000,\"lon\":-84.7005,\"group\":\"42\"}",
            "position");
-    n = encode_position(buf, sizeof buf, "p-2", member, "n", -5, 7);
-    expect(text_of(buf, n).find("\"lat\":-0.0005,\"lon\":0.0007}") != std::string::npos, "small coordinates");
-    expect(encode_position(buf, sizeof buf, "p-3", member, "n", 900001, 0) == 0, "latitude range");
-    expect(encode_position(buf, sizeof buf, "p-3", member, "n", 0, -1800001) == 0, "longitude range");
-    expect(encode_position(buf, sizeof buf, "", member, "n", 0, 0) == 0, "an id is required");
-    expect(encode_position(buf, sizeof buf, "a\"b", member, "n", 0, 0) == 0, "an id never needs escaping");
+    n = encode_position(buf, sizeof buf, "p-2", member, "n", -5, 7, 1);
+    expect(text_of(buf, n).find("\"lat\":-0.0005,\"lon\":0.0007,\"group\":\"1\"}") != std::string::npos, "small coordinates");
+    expect(encode_position(buf, sizeof buf, "p-3", member, "n", 900001, 0, 1) == 0, "latitude range");
+    expect(encode_position(buf, sizeof buf, "p-3", member, "n", 0, -1800001, 1) == 0, "longitude range");
+    expect(encode_position(buf, sizeof buf, "", member, "n", 0, 0, 1) == 0, "an id is required");
+    expect(encode_position(buf, sizeof buf, "a\"b", member, "n", 0, 0, 1) == 0, "an id never needs escaping");
+    expect(encode_position(buf, sizeof buf, "p-3", member, "n", 0, 0, 0) == 0, "a position needs its group");
+    n = encode_position_gone(buf, sizeof buf, "p-4", member, 18446744073709551615ULL);
+    expect(text_of(buf, n) ==
+               "{\"type\":\"position_gone\",\"id\":\"p-4\",\"member\":\"101112131415161718191a1b1c1d1e1f"
+               "202122232425262728292a2b2c2d2e2f\",\"group\":\"18446744073709551615\"}",
+           "position gone");
+    expect(encode_position_gone(buf, sizeof buf, "p-4", member, 0) == 0, "a stop needs its group");
+    expect(encode_position_gone(buf, sizeof buf, "", member, 1) == 0, "a stop needs an id");
 
     const std::uint8_t hello[] = {'h', 'i', ' ', '"', '\\', '\n', 0xc3, 0xa9};
     n = encode_group_text(buf, sizeof buf, "t-7", 12345678901234567890ULL, member, "Bench B", hello, sizeof hello);
@@ -202,11 +210,110 @@ void test_outbox() {
     e = box.due(1001);
     expect(e && e->id_view() == "t-6", "after a lost link, the oldest goes again");
     expect(box.ack("t-6") && box.ack("p-2") && box.used() == 0 && !box.lowest_text_serial(), "all acknowledged");
-    for (std::size_t i = 0; i < Outbox::kSlots; ++i)
+    for (std::size_t i = 0; i < Outbox::kTexts; ++i)
         expect(box.push(Outbox::Kind::text, static_cast<std::uint32_t>(i + 1), a, "t-" + std::to_string(i + 1), "{}", 2),
                "fill");
-    expect(box.full() && !box.push(Outbox::Kind::text, 99, a, "t-99", "{}", 2), "full refuses");
+    expect(!box.text_room() && !box.push(Outbox::Kind::text, 99, a, "t-99", "{}", 2), "no more texts");
+    // However many texts wait, every member and group has room for its last word.
+    for (std::size_t i = 0; i < Outbox::kPositions; ++i)
+        expect(box.push(Outbox::Kind::position, 0, key_of(static_cast<std::uint8_t>(i)), "p-" + std::to_string(i + 1),
+                        "{}", 2, i % 4 + 1),
+               "positions beside the texts");
+    expect(!box.full() && box.ack("t-1") && box.text_room(), "a text's place is free again");
+    while (!box.full())
+        expect(box.push(Outbox::Kind::event, 0, a, "e-" + std::to_string(box.used()), "{}", 2), "events fill the rest");
+    expect(!box.text_room() && !box.push(Outbox::Kind::event, 0, a, "e-x", "{}", 2), "full refuses");
     expect(!box.push(Outbox::Kind::text, 1, a, "", "{}", 2), "an id is required");
+    ++groups;
+}
+
+std::string sent(const Outbox::Entry* entry, std::uint64_t now) {
+    char buf[kMessageBytes];
+    return entry ? text_of(buf, Outbox::write(*entry, now, buf, sizeof buf)) : std::string();
+}
+
+// D-414: positions and stops per member and group, with their age at each send.
+void test_position_groups() {
+    Outbox box;
+    const auto a = key_of(1), b = key_of(2);
+    char buf[kMessageBytes];
+    const auto put = [&](std::string_view id, const MemberKey& m, std::uint64_t group, std::uint64_t heard) {
+        const auto n = encode_position(buf, sizeof buf, id, m, "Ana", 100100, 200100, group);
+        return box.push(Outbox::Kind::position, 0, m, id, buf, n, group, heard);
+    };
+    const auto stop = [&](std::string_view id, const MemberKey& m, std::uint64_t group, std::uint64_t heard) {
+        const auto n = encode_position_gone(buf, sizeof buf, id, m, group);
+        return box.push(Outbox::Kind::position, 0, m, id, buf, n, group, heard);
+    };
+    // The contract's examples.
+    const std::string hex = "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20";
+    expect(put("p-0a1b2c3d-1", a, 4611686018427387905ULL, 5000), "a position");
+    auto* e = box.due(40999);
+    expect(sent(e, 40999) == "{\"type\":\"position\",\"id\":\"p-0a1b2c3d-1\",\"member\":\"" + hex +
+                                 "\",\"name\":\"Ana\",\"lat\":10.0100,\"lon\":20.0100,"
+                                 "\"group\":\"4611686018427387905\",\"heardAgo\":35}",
+           "position with its age in whole seconds");
+    // The age is worked out at each send, with the same id.
+    box.mark_sent(*e, 40999);
+    box.link_lost();
+    e = box.due(7205000);
+    expect(sent(e, 7205000).find("\"id\":\"p-0a1b2c3d-1\"") != std::string::npos &&
+               sent(e, 7205000).find("\"heardAgo\":7200}") != std::string::npos,
+           "after a long outage the same id has its true age");
+    expect(sent(e, 4000).find("\"heardAgo\":0}") != std::string::npos, "never a negative age");
+    char small[40];
+    expect(Outbox::write(*e, 7205000, small, sizeof small) == 0, "too small a buffer gives nothing");
+    // The same member in another group, and another member, stand beside it.
+    expect(put("p-2", a, 7, 6000) && put("p-3", b, 7, 6000) && box.used() == 3, "one per member and group");
+    // A stop takes the place of the waiting position of that group only.
+    expect(stop("p-0a1b2c3d-2", a, 4611686018427387905ULL, 8000) && box.used() == 3, "the stop replaces it");
+    expect(!box.ack("p-0a1b2c3d-1"), "the replaced position is gone");
+    expect(box.ack("p-2") && box.ack("p-3"), "the other two were kept");
+    expect(sent(box.due(10000), 10000) == "{\"type\":\"position_gone\",\"id\":\"p-0a1b2c3d-2\",\"member\":\"" + hex +
+                                              "\",\"group\":\"4611686018427387905\",\"heardAgo\":2}",
+           "stop with its age");
+    // And a newer position the place of a waiting stop.
+    expect(put("p-4", a, 4611686018427387905ULL, 9000) && box.used() == 1 && !box.ack("p-0a1b2c3d-2") && box.ack("p-4"),
+           "sharing again replaces the stop");
+    // Texts go out as they are.
+    expect(box.push(Outbox::Kind::text, 1, a, "t-1", "{5}", 3) && sent(box.due(1), 1) == "{5}", "a text has no age");
+    expect(!box.push(Outbox::Kind::position, 0, a, "p-5", "{5", 2), "a position is a whole object");
+    ++groups;
+}
+
+void test_position_book() {
+    PositionBook book;
+    const auto a = key_of(1);
+    expect(book.position_due(1, a, 10, 20, 1000, 1000), "the first one is due");
+    book.position_given(1, a, 10, 20, 1000, 1000);
+    expect(!book.position_due(1, a, 10, 20, 1000, 1000 + PositionBook::kRepeatMs - 1), "not again at once");
+    expect(book.position_due(1, a, 10, 20, 1000, 1000 + PositionBook::kRepeatMs), "again after a minute");
+    expect(book.position_due(1, a, 11, 20, 2000, 2000) && book.position_due(1, a, 10, 21, 2000, 2000), "at once when moved");
+    expect(book.position_due(2, a, 10, 20, 1000, 1000), "the other group is on its own");
+    book.position_given(2, a, 30, 40, 1000, 1000);
+    expect(!book.position_due(1, a, 10, 20, 1000, 2000) && !book.position_due(2, a, 30, 40, 1000, 2000),
+           "two groups do not push each other out");
+    // A stop goes once, and again for a later stop.
+    expect(book.stop_due(1, a, 3000), "a stop is due");
+    book.stop_given(1, a, 3000, 3000);
+    expect(!book.stop_due(1, a, 3000) && book.stop_due(1, a, 4000), "once for each time it was heard");
+    expect(!book.position_due(1, a, 10, 20, 1000, 90000), "a position from before the stop is not due");
+    expect(book.position_due(1, a, 10, 20, 5000, 5000), "sharing again is due at once, at the same place too");
+    book.position_given(1, a, 10, 20, 5000, 5000);
+    expect(!book.stop_due(1, a, 3000) && book.stop_due(1, a, 6000), "nor is a stop from before the position");
+    // After a welcome the server gets every last word again.
+    book.stop_given(1, a, 6000, 6000);
+    book.welcomed();
+    expect(book.stop_due(1, a, 6000) && book.position_due(2, a, 30, 40, 1000, 6000), "all due after a welcome");
+    // Every pair the board can hold keeps its row; one more takes the oldest.
+    for (std::size_t i = 0; i < Outbox::kPositions; ++i)
+        book.position_given(i + 1, a, 1, 1, 1000, 1000 + i);
+    for (std::size_t i = 0; i < Outbox::kPositions; ++i)
+        expect(!book.position_due(i + 1, a, 1, 1, 1000, 2000), "every row kept");
+    book.position_given(99, a, 1, 1, 1000, 2000);
+    expect(book.position_due(1, a, 1, 1, 1000, 2000) && !book.position_due(2, a, 1, 1, 1000, 2000) &&
+               !book.position_due(99, a, 1, 1, 1000, 2000),
+           "the oldest row makes room");
     ++groups;
 }
 
@@ -217,6 +324,8 @@ int main() {
     test_server_messages();
     test_websocket();
     test_outbox();
+    test_position_groups();
+    test_position_book();
     std::printf("PASS: %u gateway link dev-0 groups\n", groups);
     return 0;
 }

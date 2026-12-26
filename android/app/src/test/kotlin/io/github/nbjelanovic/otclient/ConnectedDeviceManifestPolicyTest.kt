@@ -411,7 +411,9 @@ class ConnectedDeviceManifestPolicyTest {
             bondAction.indexOf("is AndroidSystemBondAction.Failed"),
         )
         assertTrue(bondedBranch.contains("bondPrerequisite.latchFreshAttemptProof()"))
-        assertTrue(bondedBranch.contains("discoverServicesOnOwnedGatt()"))
+        // I-028: on the same lease, but only after Android's own look at the services had time to end.
+        assertTrue(bondedBranch.contains("mainHandler.postDelayed(newBondSettled, ANDROID_NEW_BOND_SETTLE_MILLIS)"))
+        assertFalse(bondedBranch.contains("discoverServicesOnOwnedGatt()"))
         assertFalse(bondedBranch.contains("openGatt()"))
 
         val discovery = source.substring(

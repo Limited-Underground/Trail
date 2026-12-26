@@ -196,6 +196,10 @@ class CodecTests(unittest.TestCase):
         reply = codec.decode_compat_reply(b'OTCV\x01\x00\x00\x00\x00' + struct.pack('<HHQ', 2, 1, 0xff))
         self.assertEqual((reply.status, reply.device_step), ('ok', 2))
         self.assertIsNone(codec.decode_compat_reply(b'OTCV\x01\x00\x00\x00\x07' + bytes(12)))
+        # The three bytes after the version are ignored; another version is not.
+        later = b'OTCV\x01\x01\x7f\xff\x00' + struct.pack('<HHQ', 2, 1, 0xff)
+        self.assertEqual(codec.decode_compat_reply(later), reply)
+        self.assertIsNone(codec.decode_compat_reply(b'OTCV\x02' + later[5:]))
 
     def test_log_redaction(self):
         fields = redact({'passkey': '123456', 'invite_code': 'MESHTRAIL-INVITE-1:x', 'latitude_e4': 1,

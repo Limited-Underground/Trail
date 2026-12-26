@@ -18,7 +18,7 @@ The admin chooses the group's rule. The device applies the current signed roster
 | Preferred | Share and join, or join without sharing. Either choice completes the join. A member who does not share can still see the positions of those who do, and can start sharing later. |
 | Required | Agree to share or cancel. Refusing leaves the person outside the roster. |
 
-Sharing with a group stays on through roster updates. The admin-signed roster is the consent: a new member's device pairs with every other member's by itself, with no tap (D-375), and then gets the positions of those who share. When a member stops sharing under Required, their device stops sending at once; the roster entry stays and group participation pauses until they share again or leave.
+Sharing with a group stays on through roster updates. The admin adds each new member, and the admin-signed roster is the consent: the members' devices pair with the new one by themselves, with no tap (D-375, which replaced D-059 part 4), and it then gets the positions of those who share. When a member stops sharing under Required, their device stops sending at once; the roster entry stays and group participation pauses until they share again or leave.
 
 A device that has not heard from a member with the current roster for 10 minutes stops sending that member positions at the normal interval and sends one every 30 minutes instead, so two people who walk out of range and come back resume sharing by themselves; the full rate resumes once the member is heard (D-059 part 3, D-309 (5), D-313; built in [Trail PR #462](https://github.com/Limited-Underground/Trail/pull/462), I-338).
 

@@ -111,10 +111,12 @@ object CompanionCompatibilityCodec {
 
     private fun header(size: Int) = ByteArray(size).also { magic.copyInto(it); it[4] = VERSION.toByte() }
 
-    /** The header must match; the version byte is 1 and bytes 5..7 are 0. A longer payload is accepted. */
+    /**
+     * The magic must match and the version byte is 1. Bytes 5..7 are ignored (I-485), so a later device may use them;
+     * a longer payload is accepted.
+     */
     private fun validHeader(payload: ByteArray, minimum: Int) = payload.size in minimum..CompanionConfigurationCodec.MAX_PAYLOAD_BYTES &&
-        magic.indices.all { payload[it] == magic[it] } && payload[4].toInt() == VERSION &&
-        payload[5].toInt() == 0 && payload[6].toInt() == 0 && payload[7].toInt() == 0
+        magic.indices.all { payload[it] == magic[it] } && payload[4].toInt() == VERSION
 
     private fun getLe(bytes: ByteArray, offset: Int, count: Int): ULong {
         var value = 0uL

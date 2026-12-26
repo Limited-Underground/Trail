@@ -41,6 +41,11 @@ private const val BLUETOOTH_CONNECT_PERMISSION = "android.permission.BLUETOOTH_C
 internal const val ANDROID_SYSTEM_BOND_TIMEOUT_MILLIS = 60_000L
 internal const val ANDROID_SYSTEM_BOND_POLL_INTERVAL_MILLIS = 100L
 private const val ANDROID_SERVICE_CHANGED_FAILURE_GRACE_MILLIS = 250L
+/**
+ * I-028 (2026-11-12 bench): right after a new bond Android looks up the device's services by itself. Asked 30 ms after
+ * the bond, it answered with an empty list at once and the first connection failed. The app waits this long first.
+ */
+internal const val ANDROID_NEW_BOND_SETTLE_MILLIS = 1_000L
 
 internal object FactoryResetReceiptAdvertisementCodec {
     private val magic = byteArrayOf(0x4f, 0x54, 0x52, 0x52)
@@ -792,6 +797,15 @@ class AndroidBluetoothGattFacade(
                 fail(BleGattFailure.PLATFORM_FAILURE)
             }
         }
+        /** I-028: the first service discovery after a new bond is waiting for Android's own to end. */
+        private var newBondSettling = false
+        private val newBondSettled = Runnable {
+            if (!newBondSettling) return@Runnable
+            newBondSettling = false
+            if (leaseClosed || activeGatt !== this@PlatformGattLease) return@Runnable
+            if (!requireConnectCallbackPermission()) return@Runnable
+            if (!discoverServicesOnOwnedGatt()) fail(BleGattFailure.PLATFORM_FAILURE)
+        }
         private val serviceRediscovery = Runnable {
             val expectedGatt = serviceRediscoveryGatt
             serviceRediscoveryGatt = null
@@ -1229,7 +1243,11 @@ class AndroidBluetoothGattFacade(
                     bondPrerequisite.latchFreshAttemptProof()
                     bondRequiredAfterConnect = false
                     cleanupBondAttempt()
-                    if (!discoverServicesOnOwnedGatt()) fail(BleGattFailure.PLATFORM_FAILURE)
+                    newBondSettling = true
+                    if (!mainHandler.postDelayed(newBondSettled, ANDROID_NEW_BOND_SETTLE_MILLIS)) {
+                        newBondSettling = false
+                        fail(BleGattFailure.PLATFORM_FAILURE)
+                    }
                 }
                 is AndroidSystemBondAction.Failed -> {
                     cleanupBondAttempt()
@@ -1389,6 +1407,8 @@ class AndroidBluetoothGattFacade(
             profileReadyGate.close()
             mainHandler.removeCallbacks(serviceChangedFailureGrace)
             mainHandler.removeCallbacks(serviceRediscovery)
+            mainHandler.removeCallbacks(newBondSettled)
+            newBondSettling = false
             serviceChangedFailureGatt = null
             serviceRediscoveryGatt = null
             invalidatedOperation = null
@@ -1438,6 +1458,8 @@ class AndroidBluetoothGattFacade(
                     if (!bondAttemptGate.allows(systemBondGeneration) && !requestSystemBond()) {
                         fail(BleGattFailure.PLATFORM_FAILURE)
                     }
+                } else if (newBondSettling) {
+                    return  // the discovery is already on its way
                 } else if (!discoverServicesOnOwnedGatt()) {
                     fail(BleGattFailure.PLATFORM_FAILURE)
                 }
@@ -1479,6 +1501,8 @@ class AndroidBluetoothGattFacade(
         private fun handleServiceChanged(callbackGatt: BluetoothGatt) {
             if (!owns(callbackGatt)) return
             if (!requireConnectCallbackPermission()) return
+            // Nothing has been read yet that could be out of date.
+            if (newBondSettling) return
             when (serviceChangedDiscovery.onServiceChanged()) {
                 AndroidServiceChangedDiscoveryAction.WAIT -> Unit
                 AndroidServiceChangedDiscoveryAction.CANCEL_FAILURE_AND_SCHEDULE_REDISCOVERY -> {

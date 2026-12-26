@@ -102,6 +102,9 @@ struct Board final : GroupNearbyPorts {
     std::optional<DiscoverableRecord> record;
     bool load_fails{false}, save_fails{false};
     unsigned saves{0};
+    std::map<std::size_t, std::vector<std::uint8_t>> removed;  // as in flash
+    bool removed_load_fails{false}, removed_save_fails{false};
+    unsigned removed_saves{0};
 
     Board(std::uint8_t tag, std::string own) : id(tag), random(tag), name(std::move(own)) { start(); }
     // Again after a restart: only what is stored remains.
@@ -162,6 +165,30 @@ struct Board final : GroupNearbyPorts {
         record = value;
         return true;
     }
+
+    Load load_removed(std::size_t place, RemovedRecord& out, std::size_t& size) override {
+        CHECK(place < kRemovedGroups);
+        if (removed_load_fails) return Load::failed;
+        const auto at = removed.find(place);
+        if (at == removed.end()) return Load::absent;
+        std::copy(at->second.begin(), at->second.end(), out.begin());
+        size = at->second.size();
+        return Load::kept;
+    }
+    bool save_removed(std::size_t place, const RemovedRecord& value, std::size_t size) override {
+        CHECK(place < kRemovedGroups && size <= value.size());
+        if (removed_save_fails) return false;
+        ++removed_saves;
+        if (size == 0) removed.erase(place);
+        else removed[place].assign(value.begin(), value.begin() + static_cast<std::ptrdiff_t>(size));
+        return true;
+    }
+    // The gateway's group.remove, and a member's own Leave.
+    void remove_as_admin(GroupId g, const IdentityKey& member) {
+        CHECK(owner->messaging_remove_member(g, member));
+        nearby->removed_by_admin(g, member);
+    }
+    void take_leave(GroupId g, const IdentityKey& member) { CHECK(owner->messaging_remove_member(g, member)); }
 
     // One phone command, encoded both ways as over Bluetooth.
     GroupNearbyResult phone_command(GroupNearbyCommand command) {
@@ -444,6 +471,126 @@ void a_join_settled_later() {
         // The name is in RAM only: after a restart the default stands.
         CHECK(member(roster, j.id.key) == (restarted ? "Member 2" : "Dad"));
     }
+    ++groups_passed;
+}
+
+void end_group(Board& a, GroupId group) {
+    for (std::uint8_t index = 0; index < kConfigurationGroupSlots; ++index) {
+        GroupConfigurationCommand c{GroupConfigurationOperation::read_roster};
+        c.read.slot = index;
+        const auto found = a.group_command(c);
+        if (found.status != GroupConfigurationStatus::ok || found.scope.group_id != group) continue;
+        GroupConfigurationCommand end{GroupConfigurationOperation::end_group};
+        end.scope = found.scope;
+        CHECK(a.group_command(end).status == GroupConfigurationStatus::ok);
+        return;
+    }
+    CHECK(false);
+}
+
+// D-400: a device the admin removed asks again; one that left does not count.
+bool marked(Air& all, Board& a, Board& j) {
+    a.start();
+    j.start();
+    Air air{{&a, &j}, all.now};
+    air.run(100);
+    const auto card = ask_first_group(air, a, j);
+    CHECK(card.present && !card.already_member);
+    all.now = air.now;
+    return card.removed_before;
+}
+void removed_devices() {
+    scenario = "a device the admin removed is marked, one that left is not";
+    Board a{35, "Admin"}, j{101, "Eve"}, k{102, "Kim"};
+    Air air{{&a, &j, &k}};
+    const auto group = a.create();
+    CHECK(a.discoverable(group, GroupNearbyAction::on).status == NearbyStatus::ok);
+    for (auto* who : {&j, &k}) {
+        const auto card = ask_first_group(air, a, *who);
+        CHECK(!card.removed_before && a.approve_as(card.request).status == NearbyStatus::ok);
+        air.run(5000);
+        CHECK(!member(finish_join(air, a, *who), who->id.key).empty());
+        air.run(20000);
+    }
+    a.take_leave(group, k.id.key);
+    // Storage has no room: it still counts, and is written once there is some.
+    a.removed_save_fails = true;
+    a.remove_as_admin(group, j.id.key);
+    air.run(100);
+    CHECK(a.removed.empty());
+    a.removed_save_fails = false;
+    air.run(50000);
+    CHECK(a.removed.empty());
+    air.run(11000);
+    CHECK(a.removed.size() == 1 && a.removed_saves == 1 && a.removed[0].size() == 52);
+    // Both devices lost the group. Only what is in flash remains.
+    for (auto* who : {&j, &k}) {
+        who->rosters = MemoryStore{};
+        who->catalog = MemoryStore{};
+        who->joins = MemoryStore{};
+    }
+    CHECK(marked(air, a, j) && !marked(air, a, k));
+    // The list could not be read at first; a removal meanwhile counts too.
+    const auto kept = a.removed;
+    a.removed_load_fails = true;
+    a.start();
+    air.run(100);
+    a.nearby->removed_by_admin(group, k.id.key);
+    air.run(100);
+    CHECK(a.removed == kept);
+    a.removed_load_fails = false;
+    air.run(6000);
+    CHECK(a.removed[0].size() == 84 && marked(air, a, k) && marked(air, a, j));
+    // Any changed byte of the record: no list, and nothing else is wrong.
+    const auto two = a.removed;
+    for (std::size_t i = 0; i < two.at(0).size(); i += 7) {
+        a.removed = two;
+        a.removed[0][i] ^= 1;
+        CHECK(!marked(air, a, j));
+    }
+    a.removed = two;
+    a.removed[0].resize(80);
+    CHECK(!marked(air, a, j));
+    // The last eight; one removed again is the newest.
+    a.removed = two;
+    a.start();
+    air.run(100);
+    const auto stranger = [](std::uint8_t n) { IdentityKey key{}; key.fill(n); return key; };
+    for (std::uint8_t n = 1; n <= 6; ++n) a.nearby->removed_by_admin(group, stranger(n));
+    a.nearby->removed_by_admin(group, j.id.key);
+    air.run(100);
+    CHECK(a.removed[0].size() == kRemovedRecordMaxBytes);
+    a.nearby->removed_by_admin(group, stranger(7));
+    air.run(100);
+    CHECK(a.removed[0].size() == kRemovedRecordMaxBytes && !marked(air, a, k) && marked(air, a, j));
+    // Another group is not concerned, and keeps its own list.
+    a.start();
+    air.run(100);
+    const auto other = a.create("Ride");
+    a.nearby->removed_by_admin(other, k.id.key);
+    air.run(100);
+    CHECK(a.removed.size() == 2 && !marked(air, a, k));
+    // Discoverable off keeps the list. The group's end erases it.
+    CHECK(a.discoverable(group, GroupNearbyAction::off).status == NearbyStatus::ok);
+    air.run(100);
+    CHECK(a.removed.size() == 2);
+    a.platform.ready = false;
+    a.nearby->groups_changed();
+    air.run(100);
+    CHECK(a.removed.size() == 2);
+    a.platform.ready = true;
+    end_group(a, group);
+    a.nearby->groups_changed();
+    air.run(6000);
+    CHECK(a.removed.size() == 1 && a.removed.count(0) == 0);
+    a.start();
+    air.run(100);
+    CHECK(a.removed.size() == 1);
+    // Ended while the feature was not in the build: noticed at the next start.
+    end_group(a, other);
+    a.start();
+    air.run(100);
+    CHECK(a.removed.empty());
     ++groups_passed;
 }
 
@@ -854,6 +1001,7 @@ int main() {
     names_on_approval();
     a_join_settled_later();
     two_joins_settled_later();
+    removed_devices();
     not_readable_for_a_moment();
     one_join_at_a_time();
     full_and_no_place();

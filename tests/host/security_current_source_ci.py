@@ -603,7 +603,8 @@ def run(output, cached_component=None, part="all"):
             # Whole boards: the phone commands, the group owner and the join.
             board_sources = [ROOT / "firmware/components" / name for name in (
                 "companion/src/group_nearby.cpp", "companion/src/group_nearby_crypto.cpp",
-                "companion/src/group_nearby_board.cpp", "companion/src/companion_group_nearby_configuration.cpp",
+                "companion/src/group_nearby_board.cpp", "companion/src/group_nearby_removed.cpp",
+                "companion/src/companion_group_nearby_configuration.cpp",
                 "companion/src/companion_group_owner.cpp", "companion/src/discovery_tokens.cpp",
                 "companion/src/discovery_owner.cpp", "companion/src/companion_configuration_codec.cpp",
                 "companion/src/companion_direct_configuration.cpp", "companion/src/companion_public_profile_codec.cpp",

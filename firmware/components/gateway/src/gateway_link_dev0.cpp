@@ -58,7 +58,7 @@ bool string_field(std::string_view json, std::string_view name, std::string_view
 }  // namespace
 
 std::size_t encode_hello(char* out, std::size_t capacity, std::string_view gateway, std::string_view firmware,
-                         std::string_view boot) {
+                         std::string_view boot, bool position_groups) {
     if (!name_valid(gateway)) return 0;
     Writer w(out, capacity);
     w.ch('{');
@@ -73,6 +73,7 @@ std::size_t encode_hello(char* out, std::size_t capacity, std::string_view gatew
         w.raw(",\"protocol\":\"dev-1\",");
         w.field("boot", boot);
     }
+    if (position_groups) w.raw(",\"positionGroups\":true");
     w.ch('}');
     return w.done();
 }
@@ -84,8 +85,9 @@ std::size_t encode_ping(char* out, std::size_t capacity) {
 }
 
 std::size_t encode_position(char* out, std::size_t capacity, std::string_view id, const MemberKey& member,
-                            std::string_view name, std::int32_t latitude_e4, std::int32_t longitude_e4) {
-    if (!id_valid(id) || !name_valid(name) || latitude_e4 < -900000 || latitude_e4 > 900000 ||
+                            std::string_view name, std::int32_t latitude_e4, std::int32_t longitude_e4,
+                            std::uint64_t group) {
+    if (!id_valid(id) || !name_valid(name) || group == 0 || latitude_e4 < -900000 || latitude_e4 > 900000 ||
         longitude_e4 < -1800000 || longitude_e4 > 1800000)
         return 0;
     Writer w(out, capacity);
@@ -94,7 +96,25 @@ std::size_t encode_position(char* out, std::size_t capacity, std::string_view id
     w.degrees(latitude_e4);
     w.raw(",\"lon\":");
     w.degrees(longitude_e4);
-    w.ch('}');
+    w.raw(",\"group\":\"");
+    w.unsigned_number(group);
+    w.raw("\"}");
+    return w.done();
+}
+
+std::size_t encode_position_gone(char* out, std::size_t capacity, std::string_view id, const MemberKey& member,
+                                 std::uint64_t group) {
+    if (!id_valid(id) || group == 0) return 0;
+    Writer w(out, capacity);
+    w.ch('{');
+    w.field("type", "position_gone");
+    w.ch(',');
+    w.field("id", id);
+    w.raw(",\"member\":\"");
+    w.hex(member.data(), member.size());
+    w.raw("\",\"group\":\"");
+    w.unsigned_number(group);
+    w.raw("\"}");
     return w.done();
 }
 
@@ -238,12 +258,14 @@ FrameParse websocket_parse(const std::uint8_t* data, std::size_t size, std::uint
 }
 
 bool Outbox::push(Kind kind, std::uint32_t serial, const MemberKey& member, std::string_view id, const char* json,
-                  std::size_t size) {
+                  std::size_t size, std::uint64_t group, std::uint64_t heard_at) {
     if (!json || size == 0 || size > kMessageBytes || id.empty() || id.size() > kIdBytes) return false;
+    if (kind == Kind::position && json[size - 1] != '}') return false;  // write() adds to it
+    if (kind == Kind::text && !text_room()) return false;
     Entry* slot = nullptr;
     if (kind == Kind::position)
         for (auto& e : slots_)
-            if (e.used && e.kind == Kind::position && e.member == member) slot = &e;
+            if (e.used && e.kind == Kind::position && e.member == member && e.group == group) slot = &e;
     if (!slot)
         for (auto& e : slots_)
             if (!e.used) {
@@ -256,12 +278,28 @@ bool Outbox::push(Kind kind, std::uint32_t serial, const MemberKey& member, std:
     slot->kind = kind;
     slot->serial = serial;
     slot->member = member;
+    slot->group = group;
+    slot->heard_at = heard_at;
     std::copy(id.begin(), id.end(), slot->id.begin());
     slot->id_size = static_cast<std::uint8_t>(id.size());
     std::copy_n(json, size, slot->json.begin());
     slot->size = static_cast<std::uint16_t>(size);
     slot->order = next_order_++;
     return true;
+}
+
+std::size_t Outbox::write(const Entry& entry, std::uint64_t now_ms, char* out, std::size_t capacity) {
+    if (!entry.used) return 0;
+    Writer w(out, capacity);
+    if (entry.kind != Kind::position) {
+        w.raw({entry.json.data(), entry.size});
+        return w.done();
+    }
+    w.raw({entry.json.data(), static_cast<std::size_t>(entry.size - 1)});
+    w.raw(",\"heardAgo\":");
+    w.unsigned_number(now_ms > entry.heard_at ? (now_ms - entry.heard_at) / 1000 : 0);
+    w.ch('}');
+    return w.done();
 }
 
 Outbox::Entry* Outbox::due(std::uint64_t now_ms) {
@@ -299,8 +337,57 @@ std::optional<std::uint32_t> Outbox::lowest_text_serial() const {
     return lowest;
 }
 
+bool Outbox::text_room() const {
+    const auto texts = std::count_if(slots_.begin(), slots_.end(),
+                                     [](const Entry& e) { return e.used && e.kind == Kind::text; });
+    return static_cast<std::size_t>(texts) < kTexts && !full();
+}
+
 std::size_t Outbox::used() const {
     return static_cast<std::size_t>(std::count_if(slots_.begin(), slots_.end(), [](const Entry& e) { return e.used; }));
+}
+
+const PositionBook::Row* PositionBook::find(std::uint64_t group, const MemberKey& member) const {
+    for (const auto& row : rows_)
+        if (row.used && row.group == group && row.member == member) return &row;
+    return nullptr;
+}
+
+// Something heard before what was given last is never due: it is not the last
+// word any more.
+bool PositionBook::position_due(std::uint64_t group, const MemberKey& member, std::int32_t latitude_e4,
+                                std::int32_t longitude_e4, std::uint64_t heard_at, std::uint64_t now_ms) const {
+    const auto* row = find(group, member);
+    if (!row) return true;
+    if (heard_at < row->heard_at) return false;
+    return row->stop || row->latitude_e4 != latitude_e4 || row->longitude_e4 != longitude_e4 ||
+           now_ms - row->given_at >= kRepeatMs;
+}
+
+bool PositionBook::stop_due(std::uint64_t group, const MemberKey& member, std::uint64_t heard_at) const {
+    const auto* row = find(group, member);
+    if (!row) return true;
+    return row->stop ? heard_at > row->heard_at : heard_at >= row->heard_at;
+}
+
+void PositionBook::position_given(std::uint64_t group, const MemberKey& member, std::int32_t latitude_e4,
+                                  std::int32_t longitude_e4, std::uint64_t heard_at, std::uint64_t now_ms) {
+    keep({true, false, group, member, latitude_e4, longitude_e4, heard_at, now_ms});
+}
+
+void PositionBook::stop_given(std::uint64_t group, const MemberKey& member, std::uint64_t heard_at,
+                              std::uint64_t now_ms) {
+    keep({true, true, group, member, 0, 0, heard_at, now_ms});
+}
+
+void PositionBook::keep(const Row& row) {
+    // Its own row, else a free one, else the one given longest ago.
+    auto* slot = const_cast<Row*>(find(row.group, row.member));
+    if (!slot)
+        slot = &*std::min_element(rows_.begin(), rows_.end(), [](const Row& a, const Row& b) {
+            return a.used != b.used ? !a.used : a.given_at < b.given_at;
+        });
+    *slot = row;
 }
 
 }  // namespace opentrail::gateway

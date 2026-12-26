@@ -27,7 +27,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 
-/** Where the phone's own GPS reading is. It stays on the phone: it is never sent to the device. */
+/**
+ * Where the phone's own GPS reading is. This reading is only for the screen (how far away someone is) and is not sent.
+ * The position the phone gives its device while sharing is on and the device has no fix goes separately:
+ * [BleConfigurationSession.sendPhonePosition].
+ */
 internal enum class V1PhoneGpsState { OFF, ALLOW, TURN_ON, WAITING, READY }
 
 internal class V1PhonePosition(val latitude: Double, val longitude: Double) {
