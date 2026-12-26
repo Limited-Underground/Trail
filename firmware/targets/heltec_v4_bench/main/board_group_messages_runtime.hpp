@@ -43,6 +43,9 @@ public:
     bool on_receive(const std::uint8_t* frame, std::size_t size, std::uint64_t now_ms);
     // `may_send`: the app may queue a group frame on this poll.
     void service(std::uint64_t now_ms, bool may_send);
+    // I-550: a pass that leaves the group work for later (a join is exchanging
+    // frames). Only the clock moves on, for the phone's commands.
+    void skip_pass(std::uint64_t now_ms) { now_ms_ = now_ms; }
     // I-418 (bench 2026-12-19): where a service() call spends its time, for
     // the bench log: the introduced pairs' service, then the messenger's calls
     // into this runtime (its local key, pair keys, admin question, roster

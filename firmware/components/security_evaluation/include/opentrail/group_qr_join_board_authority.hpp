@@ -17,6 +17,8 @@
 // - on the admin board, the readback of the signed roster N+1 it stored.
 // Host model only: no radio callbacks, one app task.
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 
 #include "opentrail/group_invite_routes.hpp"
@@ -74,7 +76,7 @@ public:
             const auto* pending = state_.pending_join();
             qr::Descriptor live{};
             return joiner == local_ && d.admin != local_ && pending != nullptr &&
-                   qr::verify_descriptor(*pending, crypto_, live, qr::expected_route(d.route)) && same(live, d);
+                   verified(*pending, qr::expected_route(d.route), live) && same(live, d);
         }
         if (joiner == local_ || d.admin != local_) return false;
         const auto now = state_.now();
@@ -85,7 +87,7 @@ public:
             // (kJoinMs past the invite's end at most); its Session bounds it.
             if (invite.issued == nullptr || !invite.timing.deadline(end) ||
                 now < invite.timing.invitation_issued || (now >= end && now - end >= qr::kJoinMs)) continue;
-            if (qr::verify_descriptor(*invite.issued, crypto_, live, qr::expected_route(invite.route())) &&
+            if (verified(*invite.issued, qr::expected_route(invite.route()), live) &&
                 qr::expected_route(live.route) == qr::expected_route(d.route) && same(live, d)) return true;
         }
         return false;
@@ -122,6 +124,36 @@ private:
                a.roster_digest == b.roster_digest && a.invite_id == b.invite_id && a.rule == b.rule &&
                a.label == b.label && a.label_bytes == b.label_bytes;
     }
+
+    // I-550: "current" is asked several times for every join frame, always
+    // about the same invite. Its signature (about 70 ms on the board) is
+    // checked once for exactly these bytes and this route; any other byte,
+    // size or route is checked again. Whether the invite is still issued or
+    // pending, its times, the group and the joiner are read on every call.
+    bool verified(const identity::roster::qr::DescriptorBytes& wire, identity::roster::qr::Route route,
+                  identity::roster::qr::Descriptor& out) const {
+        for (const auto& kept : verified_) {
+            if (!kept.used || kept.route != route || kept.wire.size != wire.size || kept.wire.bytes != wire.bytes)
+                continue;
+            out = kept.descriptor;
+            return true;
+        }
+        identity::roster::qr::Descriptor live{};
+        if (!identity::roster::qr::verify_descriptor(wire, crypto_, live, route)) return false;
+        verified_[verified_next_] = {true, route, wire, live};
+        verified_next_ = (verified_next_ + 1) % verified_.size();
+        out = live;
+        return true;
+    }
+
+    struct Verified {
+        bool used{false};
+        identity::roster::qr::Route route{identity::roster::qr::Route::qr};
+        identity::roster::qr::DescriptorBytes wire{};
+        identity::roster::qr::Descriptor descriptor{};
+    };
+    mutable std::array<Verified, identity::roster::qr::kInvites> verified_{};
+    mutable std::size_t verified_next_{0};
 
     const Side side_;
     const identity::roster::PublicKey local_;

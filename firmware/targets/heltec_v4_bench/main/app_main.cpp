@@ -1079,22 +1079,36 @@ extern "C" void app_main() {
                     const bool accepted =
                         g_lora.send({join_frame.bytes.data(), join_frame.size}, elapsed_ms).accepted();
                     g_group_join.sent(accepted);
-                    if (accepted) g_join_frame_queued = true;
+                    if (accepted) {
+                        g_join_frame_queued = true;
+                        // I-550: it goes now, not a whole pass later. The radio
+                        // still listens first and keeps a frame that came in.
+                        const auto dropped = g_lora.counters().tx_prelaunch_dropped;
+                        g_lora.launch_queued(static_cast<std::uint64_t>(esp_timer_get_time() / 1000));
+                        if (g_lora.status().transmit_queue_depth == 0) {
+                            if (g_lora.counters().tx_prelaunch_dropped != dropped) g_group_join.unsent();
+                            else g_group_join.launched();
+                            g_join_frame_queued = false;
+                        }
+                    }
                     ESP_LOGI(kLogTag, "group_join tx bytes=%u accepted=%u",
                              static_cast<unsigned>(join_frame.size), static_cast<unsigned>(accepted));
                 }
             }
             // F8 member messages: one frame at a time into an empty queue,
-            // never during a QR join, and during a pairing only while its
+            // never during a QR join's exchange, and during a pairing only while its
             // exchange stands still (I-463: nobody answered, or a person has
             // yet to approve it).
             const bool group_may_send = pairing_size == 0 && tx_allowed &&
                 (!g_board_pairing.active() || g_board_pairing.leaves_room(elapsed_ms)) &&
-                !g_pairing_frame_queued && !g_group_join.active() && !g_join_frame_queued &&
+                !g_pairing_frame_queued && !g_group_join.holds_group_messages(elapsed_ms) && !g_join_frame_queued &&
                 g_lora.status().transmit_queue_depth == 0 &&
                 g_lora.status().state != opentrail::radio::RadioState::transmitting;
             sections.mark(LoopSections::join);
-            g_group_messages.service(elapsed_ms, group_may_send);
+            // I-550: its slow passes (rosters read again, up to seconds) wait
+            // while join frames come and go; nothing may be sent then anyway.
+            if (g_group_join.exchanging(elapsed_ms)) g_group_messages.skip_pass(elapsed_ms);
+            else g_group_messages.service(elapsed_ms, group_may_send);
             sections.mark(LoopSections::group);
             // F9 direct chats (D-232): only on a board with no board pair and
             // no pairing attempt; frames as F8, after group messages.
