@@ -65,7 +65,7 @@ bool binding_valid(const DirectConfigurationBinding& b) { return nonzero(b.peer)
 bool zero(const std::uint8_t* in, std::size_t size) {
     return std::all_of(in, in + size, [](std::uint8_t v) { return v == 0; });
 }
-bool known_op(std::uint8_t value) { return value >= 1 && value <= static_cast<std::uint8_t>(Op::block_key); }
+bool known_op(std::uint8_t value) { return value >= 1 && value <= static_cast<std::uint8_t>(Op::reopen); }
 
 // A claimed name: 1..max bytes of well-formed UTF-8 without controls, zero
 // padded to its field. The board applies the stricter discovery name rules.
@@ -150,7 +150,10 @@ DirectConfigurationApproval read_approval(const std::uint8_t* in, bool view) {
     std::copy_n(keys + kId, kId, a.value.begin());
     return a;
 }
-bool binding_op(Op op) { return op == Op::accept || op == Op::finish || op == Op::end || op == Op::block; }
+bool binding_op(Op op) {
+    return op == Op::accept || op == Op::finish || op == Op::end || op == Op::block || op == Op::end_chat ||
+           op == Op::reopen;
+}
 bool event_op(Op op) { return op == Op::received || op == Op::delivery || op == Op::location; }
 // The phone's text message ids (the board's own frames use the top bit).
 bool text_id(std::uint32_t id) { return id != 0 && id < kDirectConfigurationTextIdLimit; }
@@ -219,7 +222,7 @@ std::size_t command_size(const DirectConfigurationCommand& c) {
         return c.role >= 1 && c.role <= 4 && c.code >= kCompanionPairingCodeMin &&
                c.code <= kCompanionPairingCodeMax ? kBeginBytes : 0;
     case Op::review: case Op::decline: return kHeader;
-    case Op::accept: case Op::finish: case Op::end: case Op::block:
+    case Op::accept: case Op::finish: case Op::end: case Op::block: case Op::end_chat: case Op::reopen:
         return binding_valid(c.binding) ? kBindingBytes : 0;
     case Op::unblock: case Op::forget: case Op::again: case Op::block_key:
         return nonzero(c.binding.peer) && !nonzero(c.binding.scope) ? kPeerBytes : 0;
@@ -251,11 +254,11 @@ std::size_t command_size(const DirectConfigurationCommand& c) {
 }
 
 // D-287: no name, or a name (UTF-8 without controls, zero padded; the board
-// applied the public-name rules when it took it) on an accepted or ready chat.
+// applied the public-name rules when it took it) on an accepted, ready or ended chat.
 bool read_name_valid(const DirectConfigurationResult& r) {
     const auto& n = r.peer_name;
     if (n.size == 0) return zero(n.bytes.data(), n.bytes.size());
-    return (r.state == State::accepted || r.state == State::ready) &&
+    return (r.state == State::accepted || r.state == State::ready || r.state == State::ended) &&
            name_valid(n.bytes.data(), n.size, kDirectConfigurationPeerNameBytes, n.bytes.size());
 }
 
@@ -266,6 +269,7 @@ bool read_result_valid(const DirectConfigurationResult& r) {
     case State::waiting_for_peer: case State::accepted: case State::ending:
         return r.generation == 0 && binding_valid(r.binding);
     case State::ready: return r.generation != 0 && binding_valid(r.binding);
+    case State::ended: return binding_valid(r.binding);
     }
     return false;
 }
@@ -504,7 +508,7 @@ ConfigurationDecodeResult<DirectConfigurationResult> decode_direct_configuration
             // D-287: a name of body[2] bytes may follow the binding.
             if (size < kReadResultBytes || body[2] > kDirectConfigurationPeerNameBytes ||
                 size != kReadResultBytes + body[2] || body[3] != 0 ||
-                body[1] > static_cast<std::uint8_t>(State::ending)) return {ConfigurationCodecError::malformed, {}};
+                body[1] > static_cast<std::uint8_t>(State::ended)) return {ConfigurationCodecError::malformed, {}};
             r.slot = body[0];
             r.state = static_cast<State>(body[1]);
             r.generation = get<std::uint64_t>(body + 4);

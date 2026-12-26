@@ -173,7 +173,10 @@ DirectConfigurationResult ConfigurationDirectOwner::run(const DeviceNameAuthorit
             // it has not opened yet on this boot) stays Ready: its texts wait.
             const auto grant = owner_.traffic_grant(entry.binding);
             const auto generation = grant ? grant->generation : owner_.held_generation(entry.binding);
-            result.state = generation ? State::ready : State::accepted;
+            // I-538: an older app sees an ended chat as the open one it knows.
+            result.state = owner_.ended(command.slot) && app_has(Feature::location_after_end) ? State::ended
+                           : generation                                                       ? State::ready
+                                                                                              : State::accepted;
             result.generation = generation;
             // D-287: the name the other board sent inside this exact chat's session.
             DirectConfigurationPeerName name{};
@@ -189,6 +192,12 @@ DirectConfigurationResult ConfigurationDirectOwner::run(const DeviceNameAuthorit
     }
     case Op::end:
         result.status = status(owner_.end(to_owner(command.binding)));
+        return result;
+    case Op::end_chat:
+        result.status = status(owner_.end_chat(to_owner(command.binding)));
+        return result;
+    case Op::reopen:
+        result.status = status(owner_.reopen(to_owner(command.binding)));
         return result;
     case Op::block:
         result.status = status(owner_.block(to_owner(command.binding)));
@@ -226,6 +235,11 @@ DirectConfigurationResult ConfigurationDirectOwner::run(const DeviceNameAuthorit
         if (traffic_ == nullptr) {
             result.status = Status::unavailable;
             return result;
+        }
+        // I-538: an older app writes in a chat it still sees as open.
+        if (!app_has(Feature::location_after_end) && owner_.ended(command.text.slot)) {
+            const auto binding = owner_.entry(command.text.slot).binding;
+            if (owner_.held_generation(binding) == command.text.generation) (void)owner_.reopen(binding);
         }
         result.status = status(traffic_->send(command.text.slot, command.text.generation,
                                               command.text.message_id, command.text.bytes.data(),

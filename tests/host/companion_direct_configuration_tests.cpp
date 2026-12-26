@@ -329,8 +329,13 @@ void fields() {
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 2) { std::fprintf(stderr, "usage: %s vectors.tsv\n", argv[0]); return 2; }
-    const auto rows = load(argv[1]);
+    if (argc < 2) { std::fprintf(stderr, "usage: %s vectors.tsv [more.tsv]\n", argv[0]); return 2; }
+    auto rows = load(argv[1]);
+    for (int i = 2; i < argc; ++i) {
+        const auto more = load(argv[i]);
+        check(!more.empty(), "vector file");
+        rows.insert(rows.end(), more.begin(), more.end());
+    }
     check(rows.size() >= 155, "vector count");
     std::size_t commands = 0, results = 0;
     for (const auto& row : rows) {

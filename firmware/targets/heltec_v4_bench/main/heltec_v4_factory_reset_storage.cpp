@@ -4,6 +4,7 @@
 #include "group_ended_storage.hpp"
 #include "group_leave_storage.hpp"
 #include "group_nearby_storage.hpp"
+#include "direct_ended_storage.hpp"
 #include "direct_trust_storage.hpp"
 
 #include <array>
@@ -64,13 +65,14 @@ struct KeyPresence {
 // D-295: the trusted devices and the contacts-only choice too.
 // D-337: a member board's waiting group leave too.
 // I-499: how far an ended group's roster went too.
+// I-538: which ended chats still carry location too.
 // The groups people nearby can find (a groups nearby image writes them) too.
-constexpr std::array<const char*, 13> kConfirmationResetNamespaces{
+constexpr std::array<const char*, 14> kConfirmationResetNamespaces{
     kCompanionPublicProfileNvsNamespace,
     "ot216_ia", "ot216_ib", "ot216_ta", "ot216_tb",
     "ot216_ra", "ot216_rb", "ot216_boot",
     kCompanionLocationSharingNvsNamespace, kDirectTrustNvsNamespace, kGroupLeaveNvsNamespace,
-    kGroupNearbyNvsNamespace, kGroupEndedNvsNamespace};
+    kGroupNearbyNvsNamespace, kGroupEndedNvsNamespace, kDirectEndedNvsNamespace};
 
 KeyPresence find_key(nvs_handle_t handle, const char* key) {
     nvs_type_t type = NVS_TYPE_ANY;
