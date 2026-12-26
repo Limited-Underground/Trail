@@ -61,6 +61,13 @@ private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
 internal const val DIRECT_RESEND_FIRST_MILLIS = 60_000L
 internal const val DIRECT_RESEND_MAX_MILLIS = 30L * 60_000L
 internal const val DIRECT_RESEND_WINDOW_MILLIS = 24L * 60L * 60_000L
+/**
+ * I-528: a text that reached the other device and was not collected in those 24 hours no longer goes again, but the
+ * other phone may still collect it. Its delivery is asked about once on each connection and then this often, until
+ * [DIRECT_LATE_WINDOW_MILLIS] after it was first sent.
+ */
+internal const val DIRECT_LATE_ASK_MILLIS = 5L * 60_000L
+internal const val DIRECT_LATE_WINDOW_MILLIS = 7L * DIRECT_RESEND_WINDOW_MILLIS
 /** Sender ids remembered per chat to drop a text that came again. */
 internal const val DIRECT_SEEN_IDS = 256
 /** Receipts waiting for the board per chat; older ones make room (the sender sends again). */
@@ -200,6 +207,8 @@ class V1DirectConversations(
     private val collected = HashMap<CompanionDirectBinding, LinkedHashSet<UInt>>()
     /** Per chat, so chats asked about in turn don't keep landing on the same text of each. */
     private val deliveryTurns = HashMap<CompanionDirectBinding, Int>()
+    /** I-528: when each late text is asked about next on this connection; none yet: now. */
+    private val lateAsk = HashMap<Pair<CompanionDirectBinding, UInt>, Long>()
     /** A board with no room for another receipt is asked again after [DIRECT_BUSY_RETRY_MILLIS], so other polls still run. */
     private val collectedPause = HashMap<CompanionDirectBinding, Long>()
     /** D-295: chats this phone asked its device to end or block: their messages go when the device drops them. */
@@ -344,7 +353,7 @@ class V1DirectConversations(
                 // A-10: the resend window counts from the first send, counted back once on the phone's clock; a text
                 // still to reach the other phone goes again at once (its timer was not kept).
                 val m = if (!kept.outgoing) kept else kept.copy(nextAttemptMillis = now,
-                    sentElapsedMillis = now - (wall - kept.atMillis).coerceIn(0L, DIRECT_RESEND_WINDOW_MILLIS))
+                    sentElapsedMillis = now - (wall - kept.atMillis).coerceIn(0L, DIRECT_LATE_WINDOW_MILLIS))
                 when {
                     !m.outgoing -> m
                     // The app stopped before the device answered this send. It goes again with its id; the other
@@ -739,10 +748,28 @@ class V1DirectConversations(
     }
 
     /**
+     * I-528: the delivery question for a text that reached the other device but was not collected within its 24 hours.
+     * The device may have no record of it (it keeps the newest few, in memory); a late receipt makes one again, so
+     * that answer does not end the questions.
+     */
+    fun pollLateDelivery(binding: CompanionDirectBinding): CompanionDirectCommand? {
+        val conversation = conversation(binding)?.takeIf { it.composerEnabled } ?: return null
+        val now = elapsedMillis()
+        val late = messages[binding].orEmpty().firstOrNull {
+            it.outgoing && it.gaveUp && it.delivery == CompanionDirectDelivery.DELIVERED &&
+                it.generation == conversation.generation && now - it.sentElapsedMillis < DIRECT_LATE_WINDOW_MILLIS &&
+                now >= (lateAsk[binding to it.messageId] ?: now)
+        } ?: return null
+        lateAsk[binding to late.messageId] = now + DIRECT_LATE_ASK_MILLIS
+        return CompanionDirectCommand.PollDelivery(conversation.slot, conversation.generation, late.messageId)
+    }
+
+    /**
      * The protected link changed: an invitation lives on that link, so it starts over. Chats stay shown
      * until the board is read again (a reconnect is not an end); sending needs the link anyway.
      */
     fun linkChanged() {
+        lateAsk.clear()
         if (invite !is V1DirectInvite.Ended) invite = V1DirectInvite.None
     }
 
@@ -1040,8 +1067,10 @@ class V1DirectConversations(
                 ) list[i] = m.copy(delivery = CompanionDirectDelivery.UNCONFIRMED, missedAck = true,
                     nextAttemptMillis = due, attempts = attempts)
                 // Reached the other device: the board still answers for its id, so keep asking for the receipt (D-264).
-                else if (m.outgoing && m.generation != result.generation && m.delivery == CompanionDirectDelivery.DELIVERED)
+                else if (m.outgoing && m.generation != result.generation && m.delivery == CompanionDirectDelivery.DELIVERED) {
                     list[i] = m.copy(generation = result.generation)
+                    lateAsk.remove(binding to m.messageId)  // I-528: the question under the old keys got no answer
+                }
                 else if (m.retrying && m.generation != result.generation && (m.delivery == CompanionDirectDelivery.FAILED ||
                         m.delivery == CompanionDirectDelivery.UNCONFIRMED)) list[i] = m.copy(nextAttemptMillis = due, attempts = attempts)
             }

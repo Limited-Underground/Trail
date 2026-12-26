@@ -129,6 +129,78 @@ class V1DirectSavedChatsTest {
     }
 
     @Test
+    fun aTextCollectedAfterItsDayStillTurnsToDeliveredAlsoAfterAnAppRestart() {
+        // I-528: the app stopped asking after 24 hours, so a text collected later stayed "Sending…" for good.
+        val disk = Disk()
+        val first = app(disk)
+        read(first, 0 to alice)
+        val id = send(first, alice, "see you there")
+        first.sendAnswered(alice, id, CompanionDirectStatus.OK)
+        first.onResult(delivery(id, CompanionDirectDelivery.DELIVERED))
+        assertNull(first.pollLateDelivery(alice), "still asked about the usual way")
+        now += DIRECT_RESEND_WINDOW_MILLIS
+        assertNull(first.resendDue(alice), "it no longer goes again")
+        assertNull(first.pollDelivery(alice))
+        val ask = CompanionDirectCommand.PollDelivery(0, 8uL, id)
+        assertEquals(ask, first.pollLateDelivery(alice))
+        assertNull(first.pollLateDelivery(alice), "once, then every five minutes")
+        now += DIRECT_LATE_ASK_MILLIS - 1
+        assertNull(first.pollLateDelivery(alice))
+        now += 1
+        assertEquals(ask, first.pollLateDelivery(alice))
+        // A device without a record of it (its receipt can still come) does not end the questions.
+        first.deliveryUnknown(alice, id)
+        assertEquals("Sending…", V1DirectChatRules.deliveryText(first.messages(alice).single()))
+        // A new connection asks at once.
+        first.linkChanged()
+        assertEquals(ask, first.pollLateDelivery(alice))
+
+        // Three days later the app starts again, and the device has new keys.
+        now += 3 * DIRECT_RESEND_WINDOW_MILLIS
+        val second = app(disk)
+        assertNull(second.pollLateDelivery(alice), "not before the chat is Ready")
+        read(second, 0 to alice, generation = 9uL)
+        assertNull(second.resendDue(alice))
+        assertEquals(CompanionDirectCommand.PollDelivery(0, 9uL, id), second.pollLateDelivery(alice))
+        second.onResult(delivery(id, CompanionDirectDelivery.COLLECTED, 9uL))
+        assertEquals("Delivered", V1DirectChatRules.deliveryText(second.messages(alice).single()))
+        second.linkChanged()
+        assertNull(second.pollLateDelivery(alice))
+        assertEquals(CompanionDirectDelivery.COLLECTED, app(disk).messages(alice).single().delivery, "kept")
+    }
+
+    @Test
+    fun aLateTextIsAskedAboutForSevenDaysAcrossAppRestarts() {
+        val disk = Disk()
+        val first = app(disk)
+        read(first, 0 to alice)
+        val id = send(first, alice, "one")
+        first.sendAnswered(alice, id, CompanionDirectStatus.OK)
+        first.onResult(delivery(id, CompanionDirectDelivery.DELIVERED))
+        // Never reached the other device: never asked about late.
+        val failed = send(first, alice, "two")
+        first.sendAnswered(alice, failed, CompanionDirectStatus.OK)
+        first.onResult(delivery(failed, CompanionDirectDelivery.FAILED))
+        now += DIRECT_LATE_WINDOW_MILLIS - 2
+        val second = app(disk)
+        read(second, 0 to alice)
+        assertNull(second.resendDue(alice), "both are past their 24 hours")
+        assertEquals(CompanionDirectCommand.PollDelivery(0, 8uL, id), second.pollLateDelivery(alice))
+        assertNull(second.pollLateDelivery(alice))
+        now += 1
+        val third = app(disk)
+        read(third, 0 to alice)
+        assertNull(third.resendDue(alice))
+        assertEquals(CompanionDirectCommand.PollDelivery(0, 8uL, id), third.pollLateDelivery(alice), "a restart does not start the days again")
+        now += 1
+        val fourth = app(disk)
+        read(fourth, 0 to alice)
+        assertNull(fourth.resendDue(alice))
+        assertNull(fourth.pollLateDelivery(alice), "the seven days are over")
+        assertEquals("Sending…", V1DirectChatRules.deliveryText(fourth.messages(alice).first()))
+    }
+
+    @Test
     fun aTextTheDeviceNeverAnsweredForGoesAgain() {
         val disk = Disk()
         val first = app(disk)
