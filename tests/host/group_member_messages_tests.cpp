@@ -700,6 +700,169 @@ void test_kept_sent_texts_survive_a_restart() {
     std::fprintf(stderr, "  kept sent texts survive a restart: ok\n");
 }
 
+// I-533: a member that has nothing to send is never heard, so a text it missed
+// goes again on a timer. `b` (a member, so no roster work) writes to the admin.
+struct QuietPair {
+    Board a, b;
+    World w;
+    explicit QuietPair(std::uint8_t seed) : a(seed), b(static_cast<std::uint8_t>(seed + 10)), w{{&a, &b}} {
+        a.port->admin = true;
+        a.port->hold(make_roster(2, {a.key, b.key}));
+        a.admin = true;
+        b.keep_sent = b.port->keep_sent = true;
+        pair_up(a, b, random_digest());
+        w.run(40);
+        expect(b.port->held, "roster first");
+    }
+    bool arrived(std::uint32_t number) const {
+        const auto d = b.messenger->delivery(kGroup, number);
+        return d && d->delivered == 1;
+    }
+};
+
+void test_timed_tries_member_never_answers() {
+    QuietPair q(60);
+    q.w.boards = {&q.b};  // the admin is gone; first_sent counts b's frames
+    q.w.first_sent = 0;
+    for (const char* text : {"one", "two", "three"})
+        expect(say(q.b, text, q.w.now).status == Messenger::Status::ok, "kept");
+    std::vector<std::uint64_t> failed_at;
+    std::uint64_t working = 0;
+    const auto began = q.w.now;
+    while (q.w.now < began + 4 * 3600000ULL) {
+        const auto before = q.b.messenger->counters().text_waits;
+        q.w.step();
+        if (q.b.messenger->has_work()) working += 100;
+        if (q.b.messenger->counters().text_waits != before) failed_at.push_back(q.w.now);
+    }
+    // Waits between rounds: 1, 2 and 5 minutes, one of 10 while the member was
+    // heard less than 10 minutes ago, else 30.
+    const std::vector<std::uint64_t> waits{60000, 120000, 300000};
+    expect(failed_at.size() >= 10 && failed_at.size() <= 13, "about one round per 30 minutes after the first tries");
+    std::uint64_t round = failed_at[0] - began;
+    for (std::size_t i = 1; i < failed_at.size(); ++i) {
+        const auto gap = failed_at[i] - failed_at[i - 1];
+        const auto wait = i <= waits.size() ? waits[i - 1]
+                          : i == waits.size() + 1 && gap < Messenger::kSilentCheckInMs ? Messenger::kTextTryMs
+                                                                                       : Messenger::kSilentCheckInMs;
+        expect(gap >= wait && gap <= wait + round + 1000, "the waits grow to the slow rate");
+    }
+    expect(q.w.first_sent <= failed_at.size() * 4, "one text per round, at most four frames");
+    expect(working <= failed_at.size() * (round + 1000), "waiting between rounds is not work");
+    const auto d = q.b.messenger->delivery(kGroup, 1);
+    expect(d && d->delivered == 0 && d->failed == 0, "still waiting, not failed");
+    // A new text is a try at once and starts the short waits again.
+    const auto waits_before = q.b.messenger->counters().text_waits;
+    expect(say(q.b, "four", q.w.now).status == Messenger::Status::ok, "a fourth text");
+    q.w.run(1200);  // two minutes
+    expect(q.b.messenger->counters().text_waits == waits_before + 2, "at once, and again after a minute");
+    std::fprintf(stderr, "  timed tries to a member that never answers: ok (%zu rounds, %u frames in 4 h)\n",
+                 failed_at.size(), q.w.first_sent);
+}
+
+void test_timed_tries_member_back_quietly() {
+    // Missed once while near: it arrives by the first timed try.
+    {
+        QuietPair q(62);
+        q.w.drop_to_first = true;
+        const auto sent = say(q.b, "missed", q.w.now);
+        q.w.run(400);
+        expect(q.b.messenger->counters().text_waits == 1 && !q.arrived(sent.number), "one round unanswered");
+        q.w.drop_to_first = false;
+        const auto heard = q.b.messenger->counters().received + q.b.messenger->counters().rosters_received;
+        q.w.run(700);
+        expect(q.arrived(sent.number) && inbox_has(q.a, "missed"), "arrives though the member sent nothing");
+        expect(q.b.messenger->counters().received + q.b.messenger->counters().rosters_received == heard,
+               "nothing but its ACK was heard");
+    }
+    // Away for 90 minutes with three texts waiting, then back without a word.
+    QuietPair q(64);
+    q.w.apart = true;
+    std::uint32_t last = 0;
+    for (const char* text : {"first", "second", "third"}) last = say(q.b, text, q.w.now).number;
+    q.w.run(54000);
+    q.w.apart = false;
+    unsigned steps = 0;
+    while (!q.arrived(last) && steps < 20000) {
+        q.w.step();
+        ++steps;
+    }
+    expect(q.arrived(last) && steps <= 18600, "all of them within 31 minutes of coming back");
+    expect(inbox_count(q.a) == 3 && inbox_has(q.a, "first") && inbox_has(q.a, "second") && inbox_has(q.a, "third"),
+           "each shown once");
+    q.w.run(600);
+    expect(!q.b.messenger->has_work(), "nothing left to do");
+    std::fprintf(stderr, "  timed tries reach a member back quietly: ok\n");
+}
+
+void test_timed_tries_after_a_restart() {
+    for (const bool sender : {true, false}) {
+        QuietPair q(sender ? 66 : 68);
+        q.w.apart = true;
+        const auto sent = say(q.b, "over a restart", q.w.now);
+        q.w.run(6000);  // ten minutes: past the short waits
+        auto& board = sender ? q.b : q.a;
+        board.save();
+        board.restart();
+        q.w.run(400);  // a restarted sender tries once at once, and misses again
+        if (sender) expect(q.b.messenger->counters().texts_restored == 1 &&
+                               q.b.messenger->counters().text_waits == 1, "kept, and one try after the restart");
+        expect(!q.arrived(sent.number), "still waiting");
+        q.w.apart = false;
+        q.w.run(sender ? 700 : 18600);
+        expect(q.arrived(sent.number) && inbox_count(q.a) == 1, "it arrives by a timed try, once");
+    }
+    std::fprintf(stderr, "  timed tries after a restart: ok\n");
+}
+
+// Four members away and one near: the tries to the four stay one at a time and
+// few, and the near one gets its texts as before.
+void test_timed_tries_several_members() {
+    Board a(70);
+    std::vector<std::unique_ptr<Board>> members;
+    std::vector<roster::PublicKey> keys{a.key};
+    for (std::uint8_t i = 0; i < 5; ++i) {
+        members.push_back(std::make_unique<Board>(static_cast<std::uint8_t>(80 + 10 * i)));
+        keys.push_back(members.back()->key);
+    }
+    a.port->admin = true;
+    a.port->hold(make_roster(6, keys));
+    World w{{&a}};
+    for (auto& m : members) {
+        pair_up(a, *m, random_digest());
+        w.boards.push_back(m.get());
+    }
+    w.run(600);
+    for (auto& m : members) expect(m->port->held, "every member has the roster");
+    w.boards = {&a, members[4].get()};  // the near one has the last pair
+    for (const char* text : {"t1", "t2", "t3"}) expect(say(a, text, w.now).recipients == 5, "to five");
+    w.run(1200);
+    expect(inbox_count(*members[4]) == 3, "the near member has all three within two minutes");
+    w.run(7200);  // past the first 10 minutes, when the roster goes often too
+    const auto frames = w.first_sent;
+    const auto rounds = a.messenger->counters().text_waits;
+    std::uint64_t ended = 0;
+    for (unsigned i = 0; i < 36000; ++i) {  // one hour
+        const auto before = a.messenger->counters().text_waits;
+        w.step();
+        const auto now_ended = a.messenger->counters().text_waits - before;
+        if (now_ended == 0) continue;
+        expect(now_ended == 1 && (ended == 0 || w.now - ended >= Messenger::kTextTryGapMs + 15000),
+               "one timed round at a time, with a pause after it");
+        ended = w.now;
+    }
+    const auto hour_rounds = a.messenger->counters().text_waits - rounds;
+    const auto hour_frames = w.first_sent - frames;
+    expect(hour_rounds >= 4 && hour_rounds <= 4 * 3, "at most three text rounds per silent member in an hour");
+    expect(hour_frames <= 4 * 3 * 2 * 4, "texts and rosters together stay bounded");
+    const auto sent_at = w.now;
+    const auto sent = say(a, "now", w.now);
+    while (!inbox_has(*members[4], "now") && w.now < sent_at + 60000) w.step();
+    expect(sent.status == Messenger::Status::ok && w.now < sent_at + 30000, "the near member is not kept waiting");
+    std::fprintf(stderr, "  timed tries to several members: ok (%u text rounds, %u frames in an hour, %llu ms)\n",
+                 static_cast<unsigned>(hour_rounds), hour_frames, static_cast<unsigned long long>(w.now - sent_at));
+}
+
 // D-377 part 2: at most kSentPerGroup texts of one group are kept; the next
 // one replaces the oldest whose recipients all answered, else the oldest.
 // I-518: a text waits for a member while this board's identity (a pairing
@@ -963,8 +1126,13 @@ void test_gap_check_ask_limits() {
     expect(again == asked + 1, "asked again after the interval while A is heard");
     // Out of range: once A has not been heard for kSilentMs, no more asks.
     w.apart = true;
-    w.run(static_cast<unsigned>((Messenger::kSilentMs + 2 * Messenger::kAskIntervalMs) / 100));
-    expect(b.messenger->counters().wants_sent == again, "not asked while it cannot be heard");
+    // (I-533: A's timed text tries were heard until now, so one ask may still
+    // fall due within that time.)
+    w.run(static_cast<unsigned>(Messenger::kSilentMs / 100));
+    const auto last = b.messenger->counters().wants_sent;
+    expect(last <= again + 1, "at most one more while A counts as heard");
+    w.run(static_cast<unsigned>(2 * Messenger::kAskIntervalMs / 100));
+    expect(b.messenger->counters().wants_sent == last, "not asked while it cannot be heard");
     expect(b.messenger->coming(kGroup, a.key) == std::optional<std::uint32_t>{1}, "still coming");
     std::fprintf(stderr, "  gap check ask limits: ok\n");
 }
@@ -2163,6 +2331,10 @@ int main() {
     test_waiting_text_outlives_a_restart_without_identity();
     test_waiting_text_ends_with_membership();
     test_kept_sent_texts_per_group_limit();
+    test_timed_tries_member_never_answers();
+    test_timed_tries_member_back_quietly();
+    test_timed_tries_after_a_restart();
+    test_timed_tries_several_members();
     test_gap_check_want_and_gone();
     test_gap_check_ask_limits();
     test_roster_update_first();
@@ -2190,6 +2362,6 @@ int main() {
     test_member_leave_unseen_removal_then_readded();
     test_member_leave_removal_fails_then_works();
     test_member_leave_ends_on_own_rejoin();
-    std::printf("PASS 42 F8 member message groups\n");
+    std::printf("PASS 46 F8 member message groups\n");
     return 0;
 }

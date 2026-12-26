@@ -266,6 +266,18 @@ public:
     static constexpr std::uint64_t kPositionIntervalMs = location::v1::kShareIntervalMs;
     static constexpr std::uint64_t kSilentMs = 600000;
     static constexpr std::uint64_t kSilentCheckInMs = 1800000;
+    // I-533: texts to a member that left a round unanswered also go on a timer,
+    // because a member that is near but has nothing to send is never heard. A
+    // round sends the oldest waiting text only (up to 4 frames in 20 s). The
+    // waits start again when the member is heard or a new text is sent; after
+    // the last one it is one round per kTextTryMs, or per kSilentCheckInMs once
+    // the member is silent for kSilentMs (as D-313 for positions).
+    static constexpr std::array<std::uint32_t, 3> kFirstTextTriesMs{60000, 120000, 300000};
+    static constexpr std::uint64_t kTextTryMs = 600000;
+    // One timed round at a time on the whole board, and this long after an
+    // unanswered one: silent members never take more than one of the kLive
+    // links, and people-nearby frames get their turn between rounds.
+    static constexpr std::uint64_t kTextTryGapMs = 30000;
     // D-377 part 3: the missing numbers asked for per member (newest first),
     // each at most once per kAskIntervalMs and only from a member heard
     // within kSilentMs; "gone" answers waiting to go per pair.
@@ -312,7 +324,7 @@ public:
         // a text the phone has not collected; the sender tries again.
         std::uint32_t inbox_full{0};
         // D-377 part 2: unanswered text rounds (the text waits until the
-        // member is heard), texts given up (24 h) and evicted, and kept texts
+        // member is heard or its next timed try, I-533), texts given up (24 h) and evicted, and kept texts
         // read back after a restart.
         std::uint32_t text_waits{0}, texts_expired{0}, texts_evicted{0}, texts_restored{0};
         // D-377 part 3: "want" asks sent and taken, texts sent again for one,
@@ -445,9 +457,12 @@ private:
         std::uint64_t position_at{0};  // last position sent (attempted)
         std::uint64_t heard_at{0};     // last authentic frame or ACK from it
         // D-377 part 2: a text round to it went unanswered when heard_at was
-        // held_heard; its texts wait until it is heard again.
+        // held_heard; its texts wait until it is heard again or, I-533, until
+        // text_try_at. text_tries: rounds unanswered since then.
         bool texts_held{false};
+        std::uint8_t text_tries{0};
         std::uint64_t held_heard{0};
+        std::uint64_t text_try_at{0};
         // D-377 part 3, receiving: whether a frame from it was heard (not
         // only the pair seen), its missing numbers asked for, and whether its
         // window changed since they were read.
@@ -562,7 +577,12 @@ private:
     // I-518: finds each waiting text's members among the current pairs, and
     // drops it only for members confirmed gone.
     void settle_sent();
-    [[nodiscard]] bool texts_wait(const Pair& state) const { return state.texts_held && state.heard_at == state.held_heard; }
+    [[nodiscard]] static bool texts_unheard(const Pair& state) {
+        return state.texts_held && state.heard_at == state.held_heard;
+    }
+    [[nodiscard]] bool texts_wait(const Pair& state) const {
+        return texts_unheard(state) && (now_ms_ < state.text_try_at || timed_pair_ || now_ms_ < timed_free_at_);
+    }
     [[nodiscard]] Assembly* assembly_for(std::uint64_t group);
     [[nodiscard]] std::optional<std::uint32_t> next_number(std::uint64_t group, const identity::roster::GroupName&);
     void push_inbound(std::uint64_t group, const identity::roster::PublicKey& sender, std::uint32_t number,
@@ -578,6 +598,10 @@ private:
     std::optional<delivery::GroupKeptOutbox> kept_out_;
     std::optional<delivery::GroupEndedProgress> ended_;
     bool sent_restored_{false};
+    // I-533: the pair whose timed text round is in flight, and when the next
+    // timed round may start.
+    std::optional<std::size_t> timed_pair_;
+    std::uint64_t timed_free_at_{0};
     std::array<Assembly, persistence::GroupQrPairKeys::kGroups> assemblies_{};
     std::array<Numbers, persistence::GroupQrPairKeys::kGroups> numbers_{};
     struct ViewCache {
