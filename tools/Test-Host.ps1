@@ -1145,6 +1145,32 @@ $builds = @(
         )
     },
     @{
+        Name = 'gateway link commands on the durable group owner (D-374), with groups nearby'
+        Output = Join-Path $buildDirectory 'gateway_group_port_nearby_tests.exe'
+        Arguments = @('-DOPENTRAIL_GROUPS_NEARBY=1')
+        Sources = @(
+            (Join-Path $projectRoot 'firmware\components\companion\src\companion_group_nearby_configuration.cpp'),
+            (Join-Path $projectRoot 'firmware\components\gateway\src\gateway_commands.cpp'),
+            (Join-Path $projectRoot 'firmware\components\gateway\src\gateway_group_port.cpp'),
+            (Join-Path $projectRoot 'firmware\components\companion\src\companion_group_owner.cpp'),
+            (Join-Path $projectRoot 'firmware\components\companion\src\companion_device_name_owner.cpp'),
+            (Join-Path $projectRoot 'firmware\components\companion\src\companion_device_name_codec.cpp'),
+            (Join-Path $projectRoot 'firmware\components\identity\src\durable_group_roster.cpp'),
+            (Join-Path $projectRoot 'firmware\components\identity\src\group_roster.cpp'),
+            (Join-Path $projectRoot 'firmware\components\identity\src\group_pair.cpp'),
+            (Join-Path $projectRoot 'firmware\components\identity\src\group_qr_invite.cpp'),
+            (Join-Path $projectRoot 'firmware\components\persistence\src\group_pair_index.cpp'),
+            (Join-Path $projectRoot 'firmware\components\persistence\src\group_join_claims.cpp'),
+            (Join-Path $projectRoot 'firmware\components\persistence\src\group_qr_receipts.cpp'),
+            (Join-Path $projectRoot 'firmware\components\persistence\src\configuration_store.cpp'),
+            (Join-Path $projectRoot 'firmware\components\companion\src\companion_configuration_codec.cpp'),
+            (Join-Path $projectRoot 'firmware\components\companion\src\companion_direct_configuration.cpp'),
+            (Join-Path $projectRoot 'firmware\components\companion\src\companion_public_profile_codec.cpp'),
+            (Join-Path $projectRoot 'firmware\components\companion\src\companion_confirmation_codec.cpp'),
+            (Join-Path $projectRoot 'tests\host\gateway_group_port_tests.cpp')
+        )
+    },
+    @{
         Name = 'durable group receive window (V1 pairwise groups, step 3b)'
         Output = Join-Path $buildDirectory 'group_receive_state_tests.exe'
         Sources = @(

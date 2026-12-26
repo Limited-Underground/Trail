@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <iterator>
 #include <new>
 #include <string_view>
 
@@ -114,6 +115,45 @@ public:
         if (committed != ESP_OK) ESP_LOGW(kTag, "discoverable not kept error=%d", static_cast<int>(committed));
         return committed == ESP_OK;
     }
+    Load load_removed(std::size_t place, discovery::RemovedRecord& out, std::size_t& size) override {
+        nvs_handle_t handle = 0;
+        const auto opened = nvs_open(storage::kGroupNearbyNvsNamespace, NVS_READONLY, &handle);
+        if (opened == ESP_ERR_NVS_NOT_FOUND) return Load::absent;
+        if (opened != ESP_OK) return Load::failed;
+        size = out.size();
+        const auto read = nvs_get_blob(handle, RemovedKey{place}.text, out.data(), &size);
+        nvs_close(handle);
+        if (read == ESP_ERR_NVS_NOT_FOUND || read == ESP_ERR_NVS_INVALID_LENGTH) return Load::absent;
+        return read == ESP_OK ? Load::kept : Load::failed;
+    }
+    bool save_removed(std::size_t place, const discovery::RemovedRecord& record, std::size_t size) override {
+        const RemovedKey key{place};
+        nvs_stats_t stats{};
+        // The new copy is written before the old one goes: a header, an index
+        // and one entry for each 32 bytes.
+        if (size != 0 && (nvs_get_stats(nullptr, &stats) != ESP_OK ||
+                          stats.available_entries < storage::kGroupNearbyFreeEntries + 3 + (size + 31) / 32)) {
+            ESP_LOGW(kTag, "removed device not kept: free entries=%u", static_cast<unsigned>(stats.available_entries));
+            return false;
+        }
+        nvs_handle_t handle = 0;
+        if (nvs_open(storage::kGroupNearbyNvsNamespace, NVS_READWRITE, &handle) != ESP_OK) return false;
+        auto written = size != 0 ? nvs_set_blob(handle, key.text, record.data(), size) : nvs_erase_key(handle, key.text);
+        if (size == 0 && written == ESP_ERR_NVS_NOT_FOUND) written = ESP_OK;
+        const auto committed = written == ESP_OK ? nvs_commit(handle) : written;
+        nvs_close(handle);
+        if (committed != ESP_OK) ESP_LOGW(kTag, "removed device not kept error=%d", static_cast<int>(committed));
+        return committed == ESP_OK;
+    }
+
+private:
+    struct RemovedKey {
+        explicit RemovedKey(std::size_t place) {
+            std::copy(std::begin(storage::kGroupNearbyRemovedNvsKey), std::end(storage::kGroupNearbyRemovedNvsKey), text);
+            text[sizeof(storage::kGroupNearbyRemovedNvsKey) - 1] = static_cast<char>('0' + place);
+        }
+        char text[sizeof(storage::kGroupNearbyRemovedNvsKey) + 1]{};
+    };
 };
 
 // The blocked list of chats (D-295). A list that cannot be read reads as
@@ -130,7 +170,7 @@ public:
         auto* owner = direct_conversation_owner();
         return owner == nullptr || !owner->load() || owner->blocked(key);
     }
-    // This firmware removes no member yet, so there is nothing to remember.
+    // GroupNearbyBoard keeps the removed devices itself.
     bool removed_before(discovery::GroupId, const discovery::wire::ProbeId&, const discovery::wire::Salt&,
                         const discovery::wire::Token&) override {
         return false;
@@ -169,6 +209,15 @@ public:
                  static_cast<unsigned long>(logged_.denied));
     }
     discovery::GroupNearbyBoard* board() { return board_; }
+    void removed_by_admin(std::uint64_t group, const discovery::IdentityKey& member) {
+        // The first seconds after a start: made now rather than at the next tick.
+        next_try_ms_ = 0;
+        if (random_ == nullptr || (board_ == nullptr && !make(0))) {
+            ESP_LOGW(kTag, "removed device not kept: not ready");
+            return;
+        }
+        board_->removed_by_admin(group, member);
+    }
 
 private:
     bool make(std::uint64_t now_ms) {
@@ -236,6 +285,10 @@ bool group_nearby_next_frame(std::uint64_t now_ms, std::uint8_t (&out)[kGroupNea
 bool group_nearby_launch_allowed() {
     auto* board = runtime().board();
     return board != nullptr && board->launch_allowed();
+}
+
+void group_nearby_removed_by_admin(std::uint64_t group, const std::array<std::uint8_t, 32>& member) {
+    runtime().removed_by_admin(group, member);
 }
 
 void group_nearby_groups_changed() {

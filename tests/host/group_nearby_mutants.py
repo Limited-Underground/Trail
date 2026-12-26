@@ -75,6 +75,7 @@ MUTANTS = (
 )
 
 BOARD = "firmware/components/companion/src/group_nearby_board.cpp"
+REMOVED = "firmware/components/companion/src/group_nearby_removed.cpp"
 OWNER = "firmware/components/companion/src/companion_group_owner.cpp"
 # The same for whole boards: group_nearby_board_tests must fail.
 BOARD_MUTANTS = (
@@ -110,6 +111,14 @@ BOARD_MUTANTS = (
      "        auto next = choices_;\n        for (auto& c : next) if (c.id == command.group) c = {};\n"
      "        if (!save(next)) return {command.operation, Status::uncertain};\n"
      "        choices_ = next;\n        desk_.group_off(command.group);\n        drop_queued();"),
+    ("removed-device-not-marked", REMOVED, "        for (std::size_t n = 0; n < l.count; ++n) if (token_matches(l.keys[n], probe, salt, token)) return true;\n", ""),
+    ("removed-from-any-group", REMOVED, "        if (l.group != group) continue;\n        for (std::size_t n", "        for (std::size_t n"),
+    ("removed-list-survives-the-group", BOARD, "        if (state == State::not_ours) removed_.forget_group(id);\n", ""),
+    ("odd-removed-record-taken", REMOVED,
+     "    if (out.group != 0 && encode(out, again) == size && std::equal(again.begin(), again.begin() + size, record.begin()))\n", ""),
+    ("unread-list-overwritten", REMOVED, "                lists_ = {};\n                next_ms_ = now_ms + kReadRetryMs;\n                return false;\n", ""),
+    ("failed-removal-write-forgotten", REMOVED, "        list.unsaved = !store_.save_removed(place, record_, size);\n",
+     "        (void)store_.save_removed(place, record_, size);\n        list.unsaved = false;\n"),
     ("failed-off-forgotten", BOARD, " && (at != choices_.end() || unsaved_)) {", " && at != choices_.end()) {"),
     ("unreadable-moment-drops-requests", BOARD, "    if (state == State::unavailable) return state;\n", ""),
     ("unreadable-group-answers", BOARD, "        if (unread_) return (frame.probe.ask & wire::kAskPeople) == 0;\n", ""),

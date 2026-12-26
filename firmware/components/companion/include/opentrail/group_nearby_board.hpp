@@ -22,6 +22,7 @@
 #include "opentrail/companion_group_configuration.hpp"
 #include "opentrail/companion_group_nearby_configuration.hpp"
 #include "opentrail/group_nearby.hpp"
+#include "opentrail/group_nearby_removed.hpp"
 
 namespace opentrail::companion::discovery {
 
@@ -30,7 +31,7 @@ namespace opentrail::companion::discovery {
 inline constexpr std::size_t kDiscoverableRecordBytes = 4 + 1 + 1 + 2 + 4 * 8 + 4;
 using DiscoverableRecord = std::array<std::uint8_t, kDiscoverableRecordBytes>;
 
-class GroupNearbyPorts {
+class GroupNearbyPorts : public RemovedDevicesStore {
 public:
     enum class GroupState : std::uint8_t { active, not_ours, unavailable };
     struct Group {
@@ -38,9 +39,7 @@ public:
         GroupConfigurationLabel name{};
         bool has_room{false};
     };
-    enum class Load : std::uint8_t { absent, kept, failed };
 
-    virtual ~GroupNearbyPorts() = default;
     // A group this board administers; not_ours also for an ended one.
     [[nodiscard]] virtual GroupState group(GroupId, Group& out) = 0;
     // The name under which that device is listed in the group now.
@@ -93,6 +92,8 @@ public:
     [[nodiscard]] bool launch_allowed() const { return handed_ == epoch_; }
     // A roster changed on this board (room, name, rule, ended, forgotten).
     void groups_changed() { refresh_at_ms_ = 0; refresh_ = true; }
+    // This board's admin removed that member. Never for a member's own Leave.
+    void removed_by_admin(GroupId group, const IdentityKey& member) { removed_.remember(group, member); }
 
     [[nodiscard]] GroupNearbyResult execute(const DeviceNameContext&, const GroupNearbyCommand&) noexcept override;
 
@@ -115,6 +116,21 @@ private:
     struct Choice {
         GroupId id{0};
         GroupNearbyShown shown{GroupNearbyShown::no};
+    };
+    // The board's own policy, and who was removed from the group before.
+    class Policy final : public NearbyPolicy {
+    public:
+        Policy(NearbyPolicy& board, const RemovedDevices& removed) : board_(board), removed_(removed) {}
+        bool blocked(const wire::ProbeId& p, const wire::Salt& s, const wire::Token& t) override {
+            return board_.blocked(p, s, t);
+        }
+        bool blocked_key(const IdentityKey& key) override { return board_.blocked_key(key); }
+        bool removed_before(GroupId g, const wire::ProbeId& p, const wire::Salt& s, const wire::Token& t) override {
+            return board_.removed_before(g, p, s, t) || removed_.contains(g, p, s, t);
+        }
+    private:
+        NearbyPolicy& board_;
+        const RemovedDevices& removed_;
     };
     ApproveStatus issue(GroupId, const qr::ApprovedJoiner&, std::uint64_t now_ms, qr::DescriptorBytes& out) override;
     void withdraw(GroupId) override;
@@ -144,7 +160,8 @@ private:
 
     security::SecureRandomSource& random_;
     const IdentityKey identity_;
-    NearbyPolicy& policy_;
+    RemovedDevices removed_;
+    Policy policy_;
     const identity::roster::RosterCrypto& crypto_;
     GroupNearbyPorts& ports_;
     const GroupNearbyTiming timing_;
@@ -158,6 +175,7 @@ private:
     bool loaded_{false}, refresh_{true};
     bool unread_{false};   // a chosen group could not be read at the last look
     bool unsaved_{false};  // the last write failed
+    bool removed_read_{false};
     std::uint64_t load_at_ms_{0}, refresh_at_ms_{0}, blocked_at_ms_{0};
     std::array<Out, 8> outbox_{};
     std::uint32_t epoch_{1}, handed_{0};
