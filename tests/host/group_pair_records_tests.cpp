@@ -31,7 +31,7 @@ using Disk = std::map<std::string, Blob>;
     } \
 } while (false)
 
-enum class Fault { none, write, unapplied, applied, readback };
+enum class Fault { none, write, unapplied, applied, readback, altered };
 
 class Storage final : public PersistentKvBackend {
 public:
@@ -40,7 +40,8 @@ public:
     KvError read_blob(const char* partition, const char* space, const char* key,
                       std::uint8_t* out, std::size_t capacity, std::size_t& size) override {
         CHECK(std::string(partition) == "ot_state");
-        if (failed_readback_) return KvError::io_failure;
+        if (std::string(space) == "ot_group_ipr") ++record_reads;
+        if (failed_readback_ || fail_reads) return KvError::io_failure;
         const auto found = disk_.find(path(space, key));
         if (found == disk_.end()) return KvError::not_found;
         size = found->second.size();
@@ -71,13 +72,15 @@ public:
         if (before_commit) before_commit();
         const auto outcome = writes == cut ? fault : Fault::none;
         if (outcome == Fault::unapplied) return KvError::io_failure;
+        if (outcome == Fault::altered) pending_[pending_.size() / 2] ^= 1;  // stored, but not as written
         disk_[pending_key_] = std::move(pending_);
         pending_.clear();
         failed_readback_ = outcome == Fault::readback;
         return outcome == Fault::applied ? KvError::io_failure : KvError::none;
     }
 
-    std::size_t writes{0}, cut{0};
+    std::size_t writes{0}, cut{0}, record_reads{0};
+    bool fail_reads{false};
     Fault fault{Fault::none};
     std::function<void()> before_commit;
 
@@ -430,7 +433,11 @@ void required_records() {
     auto* existing = f.owner.records.storage(GroupPairLane::data_tx);
     CHECK(existing);
     f.disk.erase("ot_group_ipl/p00l2");
+    // I-524: a plain read uses the verified image; the next counter change
+    // finds the lost lane, and then nothing is served any more.
     std::array<std::uint8_t, kPersistentSlotBytes> bytes{};
+    CHECK(existing->read_slot(domain, 0, {bytes.data(), bytes.size()}).read());
+    CHECK(existing->erase_slot(domain, 0) == StorageError::io_failure);
     CHECK(!existing->read_slot(domain, 0, {bytes.data(), bytes.size()}).read());
     no_traffic(f.owner.records);
     f.disk.erase("ot_group_ipr/p00");
@@ -464,6 +471,7 @@ void same_epoch_rollback() {
             ++rejected;
         }
     }
+    for (const bool borrow_again : {false, true})
     for (const auto lane : {GroupPairLane::data_rx, GroupPairLane::ack_rx}) {
         Fixture f;
         CHECK(f.owner.records.provision() == Error::none);
@@ -481,20 +489,28 @@ void same_epoch_rollback() {
         const auto older = f.disk.at(key);
         CHECK(first.accept_authenticated(8) == ReplayError::none);
         f.disk[key] = older;
-        EvaluationReplayStore replacement(*storage);
-        if (replacement.start(context, false) != ReplayError::none) {
-            no_traffic(f.owner.records);
-            ++rejected;
+        if (borrow_again) {
+            // As every link opening does: refused before a floor owner starts.
+            if (!f.owner.records.storages()) ++rejected;
+        } else {
+            // On the lane still borrowed it may start, from the newer image in
+            // memory, but takes no frame: neither a new one nor the replay.
+            EvaluationReplayStore replacement(*storage);
+            CHECK(replacement.start(context, false) == ReplayError::none && replacement.high_water() == 8);
+            CHECK(replacement.accept_authenticated(8) == ReplayError::replay);
+            if (replacement.accept_authenticated(9) != ReplayError::none) ++rejected;
+            CHECK(replacement.high_water() == 8 && f.disk.at(key) == older);
         }
+        no_traffic(f.owner.records);
     }
-    std::cout << "same-epoch rollback refusals: " << rejected << "/4\n";
-    CHECK(rejected == 4);
+    std::cout << "same-epoch rollback refusals: " << rejected << "/6\n";
+    CHECK(rejected == 6);
 }
 
 void active_lane_failures() {
     for (const auto lane : {GroupPairLane::data_tx, GroupPairLane::ack_tx,
                            GroupPairLane::data_rx, GroupPairLane::ack_rx}) {
-        for (const auto fault : {Fault::write, Fault::unapplied, Fault::applied, Fault::readback}) {
+        for (const auto fault : {Fault::write, Fault::unapplied, Fault::applied, Fault::readback, Fault::altered}) {
             Fixture f;
             CHECK(f.owner.records.provision() == Error::none);
             const auto proof = f.bind();
@@ -529,6 +545,152 @@ void active_lane_failures() {
 
 
 
+
+// ---- I-524: checked once per opening and before every counter change ----
+
+struct Linked : Fixture {
+    GroupPairRecords::Lanes lanes{};
+    Linked() {
+        CHECK(owner.records.provision() == Error::none);
+        const auto proof = bind();
+        CHECK(owner.records.prepare(proof) == Error::none);
+        activate(owner.records, proof);
+        borrow();
+    }
+    void borrow() {
+        const auto lent = owner.records.storages();
+        CHECK(lent);
+        lanes = *lent;
+    }
+    bool readable(std::size_t lane) {
+        std::array<std::uint8_t, kPersistentSlotBytes> bytes{};
+        return lanes[lane]->read_slot(domain, 0, {bytes.data(), bytes.size()}).read();
+    }
+    unsigned readable() {
+        unsigned count = 0;
+        for (std::size_t lane = 0; lane < lanes.size(); ++lane) count += readable(lane);
+        return count;
+    }
+};
+
+const std::string kLaneKeys[] = {"ot_group_ipl/p00l0", "ot_group_ipl/p00l1", "ot_group_ipl/p00l2",
+                                 "ot_group_ipl/p00l3"};
+const OutboundCounterLeaseRequest kLease{value<16>(9), 1, 4};
+
+void full_check_count() {
+    using namespace opentrail::security_eval;
+    Linked f;
+    auto& reads = f.owner.pair_kv.record_reads;  // one per full check
+    reads = 0;
+    f.borrow();
+    CHECK(reads == 1);
+    CHECK(f.readable() == 4 && reads == 1);
+    OutboundCounterLeaseStore counter(*f.lanes[0]);
+    CHECK(counter.reserve(kLease).reserved() && reads == 2);
+    EvaluationReplayStore floor(*f.lanes[2]);
+    const auto context = value<std::tuple_size_v<EvaluationReplayStore::Context>>(17);
+    CHECK(floor.start(context, true) == ReplayError::none && reads == 3);  // writes a new pair's first record
+    CHECK(floor.accept_authenticated(1) == ReplayError::none && reads == 4);
+    CHECK(floor.accept_authenticated(1) == ReplayError::replay && reads == 4);
+}
+
+// A failed check stops all four borrowed lanes, also once the flash is good
+// again. Only a new opening, with its own full check, lends them again.
+void failed_check_stops_lanes() {
+    const std::string targets[] = {kLaneKeys[0], kLaneKeys[1], kLaneKeys[2], kLaneKeys[3], "ot_group_ipr/p00", ""};
+    for (const auto& target : targets) {
+        for (std::size_t lane = 0; lane < 4; ++lane) {
+            Linked f;
+            const auto good = f.disk;
+            if (target.empty()) {
+                f.owner.pair_kv.fail_reads = true;
+            } else {
+                f.disk[target].back() ^= 1;
+            }
+            const auto writes = f.owner.pair_kv.writes;
+            CHECK(f.readable() == 4);
+            CHECK(f.lanes[lane]->erase_slot(domain, 0) == StorageError::io_failure);
+            CHECK(f.readable() == 0);
+            f.disk = good;
+            f.owner.pair_kv.fail_reads = false;
+            CHECK(f.readable() == 0);
+            CHECK(f.lanes[lane]->erase_slot(domain, 0) == StorageError::io_failure);
+            CHECK(f.owner.pair_kv.writes == writes);
+            f.borrow();
+            CHECK(f.readable() == 4);
+        }
+    }
+}
+
+// The image in memory is replaced only once its write was read back; after a
+// failed write no lane is served or lent again.
+void image_follows_readback() {
+    for (std::size_t lane = 0; lane < 4; ++lane) {
+        for (const auto fault : {Fault::none, Fault::write, Fault::unapplied, Fault::applied, Fault::readback,
+                                 Fault::altered}) {
+            Linked f;
+            std::array<std::uint8_t, kPersistentSlotBytes> data{}, seen{};
+            data.fill(0x5a);
+            CHECK(f.lanes[lane]->erase_slot(domain, 0) == StorageError::none);
+            CHECK(f.lanes[lane]->write_slot(domain, 0, 0, {data.data(), data.size()}) == StorageError::none);
+            unsigned looked = 0;
+            f.owner.pair_kv.before_commit = [&] {
+                ++looked;
+                CHECK(f.lanes[lane]->read_slot(domain, 0, {seen.data(), seen.size()}).read() && seen[0] == 0xff);
+            };
+            f.owner.pair_kv.cut = f.owner.pair_kv.writes + 1;
+            f.owner.pair_kv.fault = fault;
+            const auto stored = f.lanes[lane]->sync_slot(domain, 0);
+            f.owner.pair_kv.before_commit = nullptr;
+            CHECK(looked == (fault == Fault::write ? 0U : 1U));
+            if (fault == Fault::none) {
+                CHECK(stored == StorageError::none);
+                CHECK(f.lanes[lane]->read_slot(domain, 0, {seen.data(), seen.size()}).read() && seen == data);
+                continue;
+            }
+            CHECK(stored == StorageError::io_failure && f.readable() == 0);
+            CHECK(!f.owner.records.storages());
+        }
+    }
+}
+
+// Another owner replaces the roster in flash while the lanes are borrowed and
+// the live group has not heard of it: each kind of change is refused, unwritten.
+void removed_member_in_flash() {
+    using namespace opentrail::security_eval;
+    const auto context = value<std::tuple_size_v<EvaluationReplayStore::Context>>(17);
+    for (std::size_t lane = 0; lane < 4; ++lane) {
+        Linked f;
+        OutboundCounterLeaseStore counter(*f.lanes[lane]);
+        EvaluationReplayStore floor(*f.lanes[lane]);
+        if (lane < 2) {
+            CHECK(counter.reserve(kLease).reserved());
+        } else {
+            CHECK(floor.start(context, true) == ReplayError::none);
+            CHECK(floor.accept_authenticated(4) == ReplayError::none);
+        }
+        Storage index_kv(f.disk), roster_kv(f.disk);
+        GroupPairIndex index(index_kv, local);
+        DurableGroupRoster other(roster_kv, index, crypto, admin, group, local);
+        CHECK(index.reopen() == GroupPairIndexError::none && other.reopen() == DurableRosterError::none);
+        std::array<std::uint8_t, kMaximumRosterBytes> bytes{};
+        const auto size = encode(remove(f.held, peer), bytes.data(), bytes.size());
+        CHECK(other.offer(bytes.data(), size).error == DurableRosterError::none);
+        CHECK(f.first.pair_status(peer)->binding == PairStep::committed);  // memory still says so
+
+        const auto key = kLaneKeys[lane];
+        const auto before = f.disk.count(key) ? f.disk.at(key) : Blob{};
+        const auto writes = f.owner.pair_kv.writes;
+        if (lane < 2) {
+            const auto refused = counter.reserve(kLease);
+            CHECK(!refused.reserved() && refused.first_counter == 0);
+        } else {
+            CHECK(floor.accept_authenticated(5) != ReplayError::none && floor.high_water() == 4);
+        }
+        CHECK(f.owner.pair_kv.writes == writes && (f.disk.count(key) ? f.disk.at(key) : Blob{}) == before);
+        CHECK(f.readable() == 0 && !f.owner.records.storages());
+    }
+}
 
 void initialize_live(GroupState& group_state) {
     CHECK(group_state.initialize(admin, group, local));
@@ -857,5 +1019,9 @@ int main() {
     required_records();
     same_epoch_rollback();
     active_lane_failures();
-    std::cout << "PASS 13 group pair records groups incl 52 pair-write interruptions\n";
+    full_check_count();
+    failed_check_stops_lanes();
+    image_follows_readback();
+    removed_member_in_flash();
+    std::cout << "PASS 17 group pair records groups incl 52 pair-write interruptions\n";
 }

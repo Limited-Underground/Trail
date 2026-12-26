@@ -307,7 +307,9 @@ bool GroupMemberMessenger::open_qr(Live& live, Pair& state, std::size_t pair) {
     binding.peer_slot = static_cast<std::uint8_t>(peer_slot);
     binding.lanes_started = entry.lanes_started;
     auto& lanes = live.lanes.emplace(port_.lane_storage(), binding);
+    auto at = port_.clock_us();
     bool opened = lanes.open();
+    frame_times_.lanes += port_.clock_us() - at;
     if (opened) {
         using Lane = persistence::GroupPairLane;
         auto keys = link_keys(entry, group, state.local_is_admin);
@@ -316,10 +318,12 @@ bool GroupMemberMessenger::open_qr(Live& live, Pair& state, std::size_t pair) {
                                               lanes.blank(Lane::data_rx), lanes.blank(Lane::ack_rx)};
         // A receive history starts only with a new pair's keys, before their
         // data lane takes its first frame (repeating it keeps what is there).
+        at = port_.clock_us();
         if (lanes.blank(Lane::data_rx)) opened = provision_history(state);
+        frame_times_.history += port_.clock_us() - at;
         live.channel.emplace(keys, channel_lanes, radio_, &GroupMemberMessenger::admit, &live);
         sodium_memzero(&keys, sizeof keys);
-        opened = opened && live.channel->open();
+        opened = opened && live.channel->open(clock(), &frame_times_.opening);
         // F12: all four lanes now have committed records. The key record says
         // so before any frame goes out, so losing the lanes later is refused.
         if (opened && !entry.lanes_started)
@@ -332,7 +336,10 @@ bool GroupMemberMessenger::open_qr(Live& live, Pair& state, std::size_t pair) {
 bool GroupMemberMessenger::open_introduced(Live& live, Pair& state, std::size_t pair) {
     const auto index = pair - kQrPairs;
     GroupIntroducedPairs::Link link{};
-    if (!port_.introduced_at(index, true, link) || link.group != state.group || link.peer != state.peer ||
+    auto at = port_.clock_us();
+    const bool lent = port_.introduced_at(index, true, link);
+    frame_times_.lanes += port_.clock_us() - at;
+    if (!lent || link.group != state.group || link.peer != state.peer ||
         link.transaction != state.transaction) {
         sodium_memzero(&link, sizeof link);
         invalidate();
@@ -341,11 +348,13 @@ bool GroupMemberMessenger::open_introduced(Live& live, Pair& state, std::size_t 
     auto keys = link_keys(link);
     // A receive history starts with this member's first pair (repeating it
     // keeps what is there, so a rekey keeps the history).
+    at = port_.clock_us();
     bool opened = !link.lanes.data_rx_blank || provision_history(state);
+    frame_times_.history += port_.clock_us() - at;
     live.channel.emplace(keys, link.lanes, radio_, &GroupMemberMessenger::admit, &live);
     sodium_memzero(&keys, sizeof keys);
     sodium_memzero(&link, sizeof link);
-    opened = opened && live.channel->open();
+    opened = opened && live.channel->open(clock(), &frame_times_.opening);
     if (opened) port_.introduced_opened(index, state.transaction);
     return opened;
 }
@@ -365,7 +374,12 @@ bool GroupMemberMessenger::provision_history(const Pair& state) {
 
 bool GroupMemberMessenger::admit(void* context, protocol::v1::View plain) {
     auto* live = static_cast<Live*>(context);
-    return live && live->owner.admit_plain(live->pair, plain);
+    if (!live) return false;
+    auto& owner = live->owner;
+    const auto at = owner.port_.clock_us();
+    const bool taken = owner.admit_plain(live->pair, plain);
+    owner.frame_times_.admit += owner.port_.clock_us() - at;
+    return taken;
 }
 
 bool GroupMemberMessenger::admit_plain(std::size_t pair, protocol::v1::View plain) {
@@ -656,6 +670,7 @@ void GroupMemberMessenger::push_inbound(std::uint64_t group, const roster::Publi
 
 bool GroupMemberMessenger::on_receive(const std::uint8_t* frame, std::size_t size, std::uint64_t now_ms) {
     now_ms_ = now_ms;
+    frame_times_ = {};
     if (!frame || size < protocol::v1::header_bytes + protocol::v1::tag_bytes || frame[0] != 'O' ||
         frame[1] != 'T' || frame[2] != 1 || (frame[3] != 1 && frame[3] != 2))
         return false;
@@ -683,7 +698,9 @@ bool GroupMemberMessenger::on_receive(const std::uint8_t* frame, std::size_t siz
         if (!open_now && !frame_is_from(pair, {frame, size})) continue;
         auto* live = live_for(pair, now_ms, true);
         if (!live) continue;
+        const auto at = port_.clock_us();
         const auto result = live->channel->receive({frame, size}, now_ms);
+        frame_times_.receive += port_.clock_us() - at;
         using Received = GroupPairChannel::Received;
         if (result == Received::delivered || result == Received::duplicate || result == Received::acknowledged) {
             pairs_[pair].heard_at = now_ms;

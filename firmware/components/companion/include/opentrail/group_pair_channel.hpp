@@ -80,8 +80,19 @@ public:
     // only open() and receive() take a frame.
     [[nodiscard]] static bool authentic(const Keys& keys, View frame);
 
+    // I-524: how long the two halves of open() took, for a platform that gives
+    // a clock (microseconds). Without one both stay zero.
+    struct OpenTimes {
+        std::int64_t counters{0}, floors{0};
+    };
+    struct Clock {
+        std::int64_t (*now)(void* context){nullptr};
+        void* context{nullptr};
+        [[nodiscard]] std::int64_t us() const { return now ? now(context) : 0; }
+    };
     // Derives the bindings and starts the four lanes. False leaves it closed.
-    [[nodiscard]] bool open();
+    [[nodiscard]] bool open() { return open({}, nullptr); }
+    [[nodiscard]] bool open(Clock clock, OpenTimes* times);
     [[nodiscard]] bool usable() const { return open_ && node_.has_value(); }
     // True while a DATA waits for its ACK.
     [[nodiscard]] bool busy() const { return usable() && in_flight_ != 0; }

@@ -445,20 +445,43 @@ Error GroupPairRecords::commit() {
 
 PersistentStorage* GroupPairRecords::storage(GroupPairLane lane) {
     const auto index = static_cast<std::size_t>(lane);
-    Image image{};
-    return index < lanes_.size() && access(lane, image) ? &lanes_[index] : nullptr;
+    return index < lanes_.size() && check_all() ? &lanes_[index] : nullptr;
 }
 
-bool GroupPairRecords::access(GroupPairLane lane, Image& output) {
+std::optional<GroupPairRecords::Lanes> GroupPairRecords::storages() {
+    if (!check_all()) return std::nullopt;
+    return Lanes{&lanes_[0], &lanes_[1], &lanes_[2], &lanes_[3]};
+}
+
+// The full check: the durable roster still holds this pair, the pair record is
+// this binding's, and each lane in flash is the image last written.
+bool GroupPairRecords::check_all() {
+    checked_ = false;
     Record record{};
-    if (live_record(record, GroupPairPhase::committed, roster::PairStep::committed) != Error::none) return false;
-    for (std::size_t index = 0; index < lanes_.size(); ++index) {
-        const auto candidate = static_cast<GroupPairLane>(index);
-        if (candidate == lane) continue;
-        Image unused{};
-        if (load_lane(*scope_, epoch_, candidate, unused) != Error::none) return false;
-    }
-    return load_lane(*scope_, epoch_, lane, output) == Error::none;
+    if (live_record(record, GroupPairPhase::committed, roster::PairStep::committed) != Error::none ||
+        check_lanes(*scope_, epoch_) != Error::none) return false;
+    checked_ = std::all_of(lane_floors_.begin(), lane_floors_.end(),
+                           [](const std::optional<Image>& floor) { return floor.has_value(); });
+    return checked_;
+}
+
+// What needs no flash: the live roster still lists this peer and its committed
+// binding is the one that owns these lanes.
+bool GroupPairRecords::live_in_memory() const {
+    const auto& live_roster = live_group_.roster();
+    roster::PublicKey live_key{};
+    if (!scope_ || live_roster.state() != roster::State::active || !live_roster.key_for(peer_, live_key) ||
+        live_key != peer_key_) return false;
+    const auto status = live_group_.pair_status(peer_key_);
+    return status && status->binding == roster::PairStep::committed && status->binding_id == binding_id_ &&
+           status->used_epoch == epoch_;
+}
+
+bool GroupPairRecords::serve(GroupPairLane lane, Image& output) const {
+    const auto& floor = lane_floors_[static_cast<std::size_t>(lane)];
+    if (faulted_ || !checked_ || !floor || !live_in_memory()) return false;
+    output = *floor;
+    return true;
 }
 
 bool GroupPairRecords::save(GroupPairLane lane, const Image& input) {
@@ -475,15 +498,19 @@ StorageReadResult GroupPairRecords::LaneStorage::read_slot(StorageDomain domain,
         return {StorageError::invalid_argument, 0};
     }
     Image image{};
-    if (!owner_.access(lane_, image)) return {StorageError::io_failure, 0};
+    if (!owner_.serve(lane_, image)) return {StorageError::io_failure, 0};
     std::copy_n(image.data() + slot * kPersistentSlotBytes, kPersistentSlotBytes, destination.data);
     return {StorageError::none, kPersistentSlotBytes};
 }
 
 StorageError GroupPairRecords::LaneStorage::erase_slot(StorageDomain domain, std::size_t slot) {
     if (!valid_slot(domain, slot)) return StorageError::invalid_argument;
+    // The first step of every counter or floor change: a full check, and only
+    // on lanes whose last one passed.
     Image image{};
-    if (!owner_.access(lane_, image)) return StorageError::io_failure;
+    if (!owner_.serve(lane_, image) || !owner_.check_all() || !owner_.serve(lane_, image)) {
+        return StorageError::io_failure;
+    }
     auto& working = working_[slot];
     working = {};
     working.bytes.fill(0xff);
@@ -516,7 +543,7 @@ StorageError GroupPairRecords::LaneStorage::sync_slot(StorageDomain domain, std:
     auto& working = working_[slot];
     if (!working.erased) return StorageError::write_requires_erase;
     Image image{};
-    if (!owner_.access(lane_, image)) return StorageError::io_failure;
+    if (!owner_.serve(lane_, image)) return StorageError::io_failure;
     if (!working.dirty) return StorageError::none;
     std::copy(working.bytes.begin(), working.bytes.end(), image.data() + slot * kPersistentSlotBytes);
     if (!owner_.save(lane_, image)) return StorageError::io_failure;

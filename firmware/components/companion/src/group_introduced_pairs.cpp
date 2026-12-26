@@ -822,11 +822,10 @@ bool GroupIntroducedPairs::link(std::size_t index, Link& out, bool lanes) {
     if (!peer.used || peer.stage != Stage::committed || !peer.records) return false;
     out = {};
     if (lanes) {
-        using Lane = persistence::GroupPairLane;
-        out.lanes = {peer.records->storage(Lane::data_tx), peer.records->storage(Lane::ack_tx),
-                     peer.records->storage(Lane::data_rx), peer.records->storage(Lane::ack_rx),
-                     !peer.lanes_started, !peer.lanes_started};
-        if (!out.lanes.data_tx || !out.lanes.ack_tx || !out.lanes.data_rx || !out.lanes.ack_rx) return false;
+        const auto lanes_now = peer.records->storages();  // in GroupPairLane order
+        if (!lanes_now) return false;
+        const auto& [data_tx, ack_tx, data_rx, ack_rx] = *lanes_now;
+        out.lanes = {data_tx, ack_tx, data_rx, ack_rx, !peer.lanes_started, !peer.lanes_started};
     }
     out.group = held->id;
     out.peer = peer.key;

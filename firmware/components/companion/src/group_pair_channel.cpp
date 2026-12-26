@@ -161,7 +161,7 @@ bool GroupPairChannel::start_replay(security_eval::EvaluationReplayStore& store,
     return store.start(context, blank) == security_eval::ReplayError::none;
 }
 
-bool GroupPairChannel::open() {
+bool GroupPairChannel::open(Clock clock, OpenTimes* times) {
     // One open per instance: a closed link is rebuilt as a new instance, so
     // the counter and replay owners always start from the kept records.
     if (used_) return false;
@@ -185,10 +185,18 @@ bool GroupPairChannel::open() {
     }
     auto& owners = owners_.emplace(lanes_);
     using CounterError = persistence::OutboundCounterError;
-    if (owners.data_counter.start({data_tx_.domain, keys_.epoch, kLeaseSize}) != CounterError::none ||
-        owners.ack_counter.start({ack_tx_.domain, keys_.epoch, kLeaseSize}) != CounterError::none ||
-        !start_replay(owners.data_replay, data_rx_, l.data_rx_blank) ||
-        !start_replay(owners.ack_replay, ack_rx_, l.ack_rx_blank)) {
+    const auto began = clock.us();
+    const bool counting =
+        owners.data_counter.start({data_tx_.domain, keys_.epoch, kLeaseSize}) == CounterError::none &&
+        owners.ack_counter.start({ack_tx_.domain, keys_.epoch, kLeaseSize}) == CounterError::none;
+    const auto counted = clock.us();
+    const bool started = counting && start_replay(owners.data_replay, data_rx_, l.data_rx_blank) &&
+                         start_replay(owners.ack_replay, ack_rx_, l.ack_rx_blank);
+    if (times) {
+        times->counters += counted - began;
+        times->floors += clock.us() - counted;
+    }
+    if (!started) {
         close();
         return false;
     }

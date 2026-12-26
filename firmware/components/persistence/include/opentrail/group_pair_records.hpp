@@ -79,6 +79,17 @@ public:
     // Borrow while this exact live, committed binding owns the lane. The
     // caller supplies each lane's existing counter/replay owner exclusively.
     [[nodiscard]] PersistentStorage* storage(GroupPairLane lane);
+    // All four lanes for one link opening, in GroupPairLane order, after one
+    // full check of the stores (I-524). Empty when the check fails.
+    //
+    // A full check reads the roster, the pair record and all four lanes from
+    // flash. It runs here, in storage(), and before every counter or floor
+    // change (erase_slot). In between, reads use the images that check
+    // verified or that a write read back. A failed check stops the borrowed
+    // lanes until they are borrowed again; a failed write or a lane that is not
+    // the one last written stops this pair for good.
+    using Lanes = std::array<PersistentStorage*, 4>;
+    [[nodiscard]] std::optional<Lanes> storages();
 
 private:
     struct Record;
@@ -117,7 +128,9 @@ private:
     Error check_lanes(const Scope& scope, std::uint32_t epoch);
     Error live_record(Record& output, GroupPairPhase phase, identity::roster::PairStep step);
     Error transition(GroupPairPhase from, GroupPairPhase to, identity::roster::PairStep step);
-    bool access(GroupPairLane lane, Image& output);
+    bool check_all();
+    bool live_in_memory() const;
+    bool serve(GroupPairLane lane, Image& output) const;
     bool save(GroupPairLane lane, const Image& input);
     bool write_verified(const char* space, const char* key, const std::uint8_t* bytes, std::size_t size,
                         std::uint8_t* readback);
@@ -134,6 +147,8 @@ private:
     // One authoritative image per lane for this live binding. Only verified
     // owner writes advance it. Retiring the binding discards all four floors.
     std::array<std::optional<Image>, 4> lane_floors_{};
+    // The last full check passed: lane_floors_ may be read in its place.
+    bool checked_{false};
     std::array<LaneStorage, 4> lanes_;
 };
 
