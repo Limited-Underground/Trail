@@ -72,6 +72,7 @@ void GroupMemberMessenger::forget_pair(std::size_t index) {
     if (!pair.introduced)
         for (std::size_t i = 0; i < sent_.size(); ++i)
             if (sent_[i].used) drop_text(i, bit_of(index), GroupMessengerPort::TextDrop::pair_ended);
+    if (timed_pair_ == index) timed_pair_.reset();
     pair = {};
 }
 
@@ -861,6 +862,10 @@ void GroupMemberMessenger::finish(std::size_t pair, bool acknowledged) {
     const auto flight = state.flight;
     state.flight = Flight::none;
     state.flight_id = 0;
+    if (timed_pair_ == pair) {
+        timed_pair_.reset();
+        if (!acknowledged) timed_free_at_ = now_ms_ + kTextTryGapMs;
+    }
     if (flight == Flight::text) {
         if (auto* sent = sent_for(state.group, state.flight_number)) {
             const auto bit = bit_of(pair);
@@ -870,7 +875,13 @@ void GroupMemberMessenger::finish(std::size_t pair, bool acknowledged) {
                 persist(static_cast<std::size_t>(sent - sent_.data()));
             } else {
                 // D-377 part 2: not failed. The text waits for this member and
-                // goes again once it is heard (any authentic frame or ACK).
+                // goes again once it is heard (any authentic frame or ACK) or,
+                // I-533, after a while.
+                if (state.heard_at != state.held_heard) state.text_tries = 0;
+                const bool silent = now_ms_ >= state.heard_at && now_ms_ - state.heard_at >= kSilentMs;
+                state.text_try_at = now_ms_ + (state.text_tries < kFirstTextTriesMs.size()
+                                                   ? kFirstTextTriesMs[state.text_tries++]
+                                                   : silent ? kSilentCheckInMs : kTextTryMs);
                 state.texts_held = true;
                 state.held_heard = state.heard_at;
                 ++counters_.text_waits;
@@ -1020,8 +1031,8 @@ void GroupMemberMessenger::pump(std::size_t pair, std::uint64_t now_ms) {
     const auto bit = bit_of(pair);
     Sent* text = nullptr;
     // D-377 part 2: texts to a member that left one unanswered wait until it
-    // is heard again.
-    if (state.texts_held && !texts_wait(state)) state.texts_held = false;
+    // is heard again, or for its next timed try (I-533).
+    if (state.texts_held && !texts_unheard(state)) state.texts_held = false;
     for (std::size_t i = 0; i < sent_.size() && !texts_wait(state); ++i) {
         auto& sent = sent_[i];
         if (!sent.used || sent.group != state.group || !(sent.recipients & bit) ||
@@ -1062,6 +1073,7 @@ void GroupMemberMessenger::pump(std::size_t pair, std::uint64_t now_ms) {
         const auto id = next_id_++;
         if (next_id_ == 0) next_id_ = 1;
         if (!live->channel->send(id, {text->plain.data(), text->size}, now_ms)) return;
+        if (state.texts_held) timed_pair_ = pair;
         state.flight = Flight::text;
         state.flight_id = id;
         state.flight_number = text->number;
@@ -1495,8 +1507,10 @@ GroupMemberMessenger::SendResult GroupMemberMessenger::send_text(std::uint64_t g
             const auto position = static_cast<std::size_t>(found - pairs_.begin());
             staged.recipients |= bit_of(position);
             // A new text is one more try to a member its earlier texts wait
-            // for (they go first, oldest first).
+            // for (they go first, oldest first), and starts its timed tries
+            // from the first wait again (I-533).
             found->texts_held = false;
+            found->text_tries = 0;
             staged.positions[staged.count] = static_cast<std::uint8_t>(position);
             std::copy_n(member.begin(), staged.peers[staged.count].size(), staged.peers[staged.count].begin());
             ++staged.count;
@@ -1742,7 +1756,8 @@ bool GroupMemberMessenger::has_work() const {
     // D-377 part 3: a "gone" answer waiting is work; asks are not (one per
     // number per kAskIntervalMs, sent with the pair's other traffic).
     // D-377 part 2: a kept text waiting for a member not heard since its last
-    // unanswered round is not work until that member is heard.
+    // unanswered round is not work until that member is heard or its next
+    // timed try is due (I-533).
     for (const auto& s : sent_) {
         if (!s.used) continue;
         const auto waiting = s.recipients & ~(s.delivered | s.failed);
@@ -1770,6 +1785,8 @@ bool GroupMemberMessenger::paired(std::uint64_t group, const roster::PublicKey& 
 void GroupMemberMessenger::reset() {
     for (auto& live : live_) live.reset();
     pairs_ = {};
+    timed_pair_.reset();
+    timed_free_at_ = 0;
     sent_ = {};
     have_local_ = local_readable_ = pairs_readable_ = false;
     // D-377 part 2: read the kept sent texts again (a factory reset erased them).
