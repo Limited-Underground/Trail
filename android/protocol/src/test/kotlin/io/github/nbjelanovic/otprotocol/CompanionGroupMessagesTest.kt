@@ -211,5 +211,19 @@ class CompanionGroupMessagesTest {
         assertEquals(0uL, CompanionFeature.BEFORE_VERSION_CHECK and CompanionFeature.GROUP_ADMIN.mask)
     }
 
+    /** I-496: the same vectors the board and the PC tool are tested with. */
+    @Test
+    fun sharedVectorsAreJudgedAsOnTheBoard() {
+        val rows = assertNotNull(javaClass.getResourceAsStream("/companion_group_messages_v1.tsv"))
+            .bufferedReader().readLines().filter { it.isNotBlank() && !it.startsWith("#") }.map { it.split('\t') }
+        assertEquals(setOf("command", "result"), rows.map { it[1] }.toSet())
+        assertTrue(rows.size >= 40, "${rows.size}")
+        val wrong = rows.filter { (_, type, accepted, bytes) ->
+            val taken = if (type == "command") codec.validCommand(hex(bytes)) else codec.decodeResult(hex(bytes)) != null
+            taken != (accepted == "1")
+        }.map { it[0] }
+        assertEquals(emptyList(), wrong)
+    }
+
     private fun hex(value: String) = value.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 }
