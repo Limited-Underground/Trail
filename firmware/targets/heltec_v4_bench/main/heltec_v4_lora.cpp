@@ -12,12 +12,21 @@ namespace {
 
 constexpr std::uint32_t kFemPins[Module::RFSWITCH_MAX_PINS] = {
     7, 2, 46, RADIOLIB_NC, RADIOLIB_NC};
+// V4.2 (I-554): supply (GPIO7) and CSD (GPIO2) stay on in standby. Switched off
+// for only 0.5 ms, the front end sent frames about 30 dB too weak for the next
+// 18 to 36 ms (desk test, 2026-12-27). Only stop() and a fault switch it off.
 const Module::RfSwitchMode_t kFemModes[] = {
-    {Module::MODE_IDLE, {0, 0, 0, 0, 0}},
+    {Module::MODE_IDLE, {1, 1, 0, 0, 0}},
     {Module::MODE_RX, {1, 1, 0, 0, 0}},
     {Module::MODE_TX, {1, 1, 1, 0, 0}},
     END_OF_MODE_TABLE,
 };
+// Once at start: the supply before CSD (the GC1109 datasheet allows no control
+// pin above its supply; Heltec waits 1 ms), then time for the front end to work
+// before the first frame. A start from fully off was not measured, so this is
+// almost three times the longest wait the desk test needed.
+constexpr std::uint32_t kFemSupplyUs = 2'000;
+constexpr std::uint32_t kFemReadyUs = 100'000;
 // G3: the LR1262 RF switch supply (VDD_SW) on in receive and transmit, off
 // in standby; DIO2 selects transmit or receive (RadioLib's begin() sets DIO2
 // as the RF switch).
@@ -187,8 +196,7 @@ bool HeltecV4Lora::start() {
         fem_off();
         module_.setRfSwitchTable(kG3SwitchPins, kG3SwitchModes);
     } else {
-        fem_off();
-        module_.setRfSwitchTable(kFemPins, kFemModes);
+        fem_off();  // on after begin(), below
     }
     // TCXO voltage of the board, regulator LDO off (DC-DC), as in the OT-234 driver.
     constexpr auto& profile = kBenchProfile;
@@ -213,6 +221,13 @@ bool HeltecV4Lora::start() {
                  "(highest setting passed on board C, 2026-12-09; I-243)",
                  board_name(kBuiltBoard), static_cast<int>(profile.power_dbm),
                  static_cast<int>(kV43TestedCapDbm));
+    }
+    if constexpr (kBuiltBoard == HeltecBoard::v4_2) {
+        (void)gpio_set_level(static_cast<gpio_num_t>(7), 1);
+        hal_.delayMicroseconds(kFemSupplyUs);
+        (void)gpio_set_level(static_cast<gpio_num_t>(2), 1);
+        hal_.delayMicroseconds(kFemReadyUs);
+        module_.setRfSwitchTable(kFemPins, kFemModes);
     }
     if constexpr (kG3) {
         ESP_LOGI("lora_link", "board=%s radio=lr1262 tx_setpoint_dbm=%d",
