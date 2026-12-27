@@ -127,6 +127,14 @@ bool BoardGroupMessagesRuntime::random(std::uint8_t* out, std::size_t size) {
     return filled.ok() && filled.bytes_written == size;
 }
 
+#if OPENTRAIL_SERVER_DIRECT
+bool BoardGroupMessagesRuntime::direct_parts(DirectParts& out) {
+    if (!direct_inbox_.ready() || !direct_outbox_.ready() || !direct_state_.ready()) return false;
+    out = {&direct_inbox_, &direct_outbox_, &direct_state_, OPENTRAIL_GATEWAY != 0};
+    return true;
+}
+#endif
+
 // The group owner's stores, taken once begin() found them ready; they stay
 // with the owner for the whole boot.
 persistence::PersistentKvBackend& BoardGroupMessagesRuntime::rosters() { return *rosters_; }
@@ -307,11 +315,20 @@ bool BoardGroupMessagesRuntime::forget_records(const identity::roster::GroupName
     }
     // OT-0712: private texts with the group's server that a build with that
     // feature left here. One area at a time: a store holds a record buffer.
-    bool direct = true;
+    // Open records (that feature's own build) are cleared by their owner.
+    bool direct = true, cleared = false;
+#if OPENTRAIL_SERVER_DIRECT
+    if (messenger_) {
+        if (const auto gone = messenger_->forget_direct(group.group_id)) {
+            direct = *gone;
+            cleared = true;
+        }
+    }
+#endif
     constexpr GroupNvsStorage::Store kDirectStores[] = {GroupNvsStorage::Store::direct_inbox,
                                                         GroupNvsStorage::Store::direct_outbox,
                                                         GroupNvsStorage::Store::direct_state};
-    for (std::size_t i = 0; i < std::size(kDirectStores); ++i) {
+    for (std::size_t i = 0; !cleared && i < std::size(kDirectStores); ++i) {
         const std::unique_ptr<GroupNvsStorage> store(new (std::nothrow) GroupNvsStorage(kDirectStores[i]));
         direct = store && store->ready() &&
                  delivery::forget_server_direct(*store, *delivery::kServerDirectAreas[i], group.group_id) && direct;

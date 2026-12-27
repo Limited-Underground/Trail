@@ -297,6 +297,18 @@ public:
                 {lat, lon}, age_ms};
     }
 
+#if OPENTRAIL_SERVER_DIRECT
+    bool direct_on{false}, gateway{false};
+    bool direct_parts(DirectParts& out) override {
+        out = {&kv_, &kv_, &kv_, gateway};
+        return direct_on;
+    }
+    bool direct_random(std::uint8_t* out, std::size_t size) override {
+        randombytes_buf(out, size);
+        return true;
+    }
+#endif
+
 private:
     MemoryKv& kv_;
     roster::PublicKey self_;
@@ -316,6 +328,10 @@ struct Board {
         port->admin = admin;
         port->keep_texts = keep_texts;
         port->keep_sent = keep_sent;
+#if OPENTRAIL_SERVER_DIRECT
+        port->direct_on = direct_on;
+        port->gateway = gateway;
+#endif
         messenger = std::make_unique<Messenger>(*port, air);
     }
     void save() {
@@ -331,6 +347,7 @@ struct Board {
     bool admin{false};
     bool keep_texts{false};
     bool keep_sent{false};
+    bool direct_on{false}, gateway{false};
 };
 
 struct World {
@@ -2513,6 +2530,308 @@ void test_new_member_takes_a_removed_members_place() {
     std::fprintf(stderr, "  a new member takes a removed member's place: ok\n");
 }
 
+#if OPENTRAIL_SERVER_DIRECT
+// ---- Direct messages with a server (SERVER_DIRECT_MESSAGES_V1.md) ----
+// Their rules, losses and power cuts are in server_direct_tests; here they run
+// over the real pairs, links and group messages.
+
+using Direct = companion::ServerDirect;
+using DirectStatus = Direct::Status;
+
+struct Served {  // a gateway A and the members B and C
+    Board a{11}, b{21}, c{31};
+    World w{{&a, &b, &c}};
+    explicit Served(bool b_has_it = true, bool settle = true) {
+        for (auto* x : {&a, &b, &c}) x->direct_on = x->keep_texts = x->keep_sent = true;
+        a.gateway = a.admin = true;
+        b.direct_on = b_has_it;
+        for (auto* x : {&a, &b, &c}) x->restart();
+        a.port->hold(make_roster(3, {a.key, b.key, c.key}));
+        pair_up(a, b, random_digest());
+        pair_up(a, c, random_digest());
+        expect(a.messenger->direct(w.now) && a.messenger->direct(w.now)->set_server(true), "a server is on");
+        for (auto* x : {&b, &c})
+            if (x->direct_on)
+                expect(x->messenger->direct(w.now) && x->messenger->direct(w.now)->set_app(true), "the app can");
+        if (!settle) return;
+        w.run(1800);
+        expect(!b_has_it || ready(b), "B answered");
+        expect(ready(c), "C answered");
+    }
+    Direct::Chat chat(Board& member, bool at_admin) {
+        const auto found = at_admin ? a.messenger->direct_with(kGroup, &member.key)
+                                    : member.messenger->direct_with(kGroup, nullptr);
+        expect(found.has_value(), "the pair is there");
+        return *found;
+    }
+    bool ready(Board& member) {
+        const auto info = a.messenger->direct(w.now)->info(chat(member, true));
+        return info && info->on && info->answer == Direct::AnswerState::ready;
+    }
+    Direct::Sent say_to(Board& member, std::string_view text) {
+        return a.messenger->direct(w.now)->send(chat(member, true), 0, reinterpret_cast<const std::uint8_t*>(text.data()),
+                                                text.size(), w.now);
+    }
+    Direct::Sent say_from(Board& member, std::string_view text) {
+        return member.messenger->direct(w.now)->send(
+            chat(member, false), 0, reinterpret_cast<const std::uint8_t*>(text.data()), text.size(), w.now);
+    }
+    static unsigned got(Board& x, std::string_view text, const Board* from = nullptr) {
+        unsigned n = 0;
+        std::uint32_t after = 0;
+        const auto* d = x.messenger->direct(0);
+        while (const auto* t = d ? d->next_received(after) : nullptr) {
+            after = t->serial;
+            if (std::string_view(reinterpret_cast<const char*>(t->text.data()), t->size) == text &&
+                (!from || std::equal(from->key.begin(), from->key.end(), t->chat.peer.begin())))
+                ++n;
+        }
+        return n;
+    }
+};
+
+void test_direct_texts() {
+    Served s;
+    auto &a = s.a, &b = s.b, &c = s.c;
+    const auto to_b = s.say_to(b, "only for B"), from_b = s.say_from(b, "only for the server");
+    expect(to_b.status == DirectStatus::ok && to_b.number == 1 && from_b.status == DirectStatus::ok, "both accepted");
+    s.w.run(100);
+    expect(Served::got(b, "only for B", &a) == 1 && Served::got(a, "only for the server", &b) == 1, "both arrived once");
+    expect(a.messenger->direct(s.w.now)->sent(s.chat(b, true), to_b.tag, 1)->state ==
+               delivery::ServerDirectText::State::delivered, "delivered");
+    // Row 1 and 8: nobody else has it, and it is no group text anywhere.
+    expect(Served::got(c, "only for B") == 0, "C has nothing");
+    for (auto* x : {&a, &b, &c}) expect(inbox_count(*x) == 0 && x->port->kept_reports == 0, "no group text");
+    // The group's numbers do not tell that a private text was sent.
+    const auto group = say(a, "for all", s.w.now);
+    expect(group.number == 1 && group.recipients == 2, "the group's first number");
+    s.w.run(100);
+    expect(inbox_has(b, "for all") && inbox_has(c, "for all"), "the group text reached both");
+    s.w.run(300);
+    expect(b.messenger->counters().wants_sent == 0 && c.messenger->counters().wants_sent == 0, "no gap seen");
+    expect(Served::got(b, "for all") == 0 && Served::got(c, "for all") == 0, "a group text is no private one");
+    // Waiting through a restart of either board.
+    s.w.apart = true;
+    expect(s.say_to(b, "later").status == DirectStatus::ok && s.say_from(c, "late too").status == DirectStatus::ok, "kept");
+    s.w.run(300);
+    for (auto* x : {&a, &b, &c}) x->save();
+    a.restart();
+    c.restart();
+    s.w.apart = false;
+    s.w.run(3000);
+    expect(Served::got(b, "later", &a) == 1 && Served::got(a, "late too", &c) == 1, "sent after the restarts");
+    std::fprintf(stderr, "  direct texts: ok\n");
+}
+
+// Its confirmation never counts for the group text with the same number.
+void test_direct_is_not_the_group_text() {
+    Served s;
+    const auto sent = s.say_to(s.b, "private one");
+    s.w.drop_to_second = true;  // on its way, not heard yet
+    s.w.run(3);
+    expect(s.a.messenger->direct(s.w.now)->counters().sent == 1, "private text 1 is on its way");
+    expect(say(s.a, "group one", s.w.now).number == 1 && sent.number == 1, "group text 1 waits its turn");
+    s.w.drop_to_second = false;
+    const auto done = [&] {
+        return s.a.messenger->direct(s.w.now)->sent(s.chat(s.b, true), sent.tag, 1)->state ==
+               delivery::ServerDirectText::State::delivered;
+    };
+    unsigned steps = 0;
+    while (!done() && ++steps < 300) s.w.step();
+    expect(done() && !inbox_has(s.b, "group one"), "only the private one arrived at B");
+    const auto to_c = inbox_has(s.c, "group one") ? 1U : 0U;
+    auto d = s.a.messenger->delivery(kGroup, 1);
+    expect(d && d->delivered <= to_c && d->total == 2, "the group text does not count as delivered to B");
+    s.w.run(200);
+    d = s.a.messenger->delivery(kGroup, 1);
+    expect(d && d->delivered == 2 && inbox_has(s.b, "group one") && inbox_has(s.c, "group one"), "it goes next");
+    std::fprintf(stderr, "  direct is not the group text: ok\n");
+}
+
+// B's board does not have the feature.
+void test_direct_older_member() {
+    Served s(false);
+    expect(!s.b.messenger->direct(s.w.now) && !s.ready(s.b) && s.ready(s.c), "only C answers");
+    const auto rosters = s.a.messenger->counters().rosters_sent;
+    const auto refused = s.b.messenger->counters().refused;
+    expect(rosters == 2, "each roster once");
+    unsigned delivered = 0;
+    for (int i = 0; i < 12; ++i) {
+        const auto text = "group " + std::to_string(i);
+        expect(say(s.a, text, s.w.now).recipients == 2, "to both");
+        s.w.run(100);
+        delivered += inbox_has(s.b, text) && inbox_has(s.c, text);
+        s.b.messenger->collect_inbound(0xffff);
+        s.c.messenger->collect_inbound(0xffff);
+        s.w.run(500);
+    }
+    expect(delivered == 12, "group texts are as quick as before");
+    expect(s.a.messenger->counters().rosters_sent == rosters && s.b.messenger->counters().refused == refused,
+           "a refused notice sends no roster again");
+    expect(s.a.messenger->delivery(kGroup, 12)->delivered == 2, "delivered to both");
+    expect(s.say_to(s.b, "x").status == DirectStatus::refused, "nothing private to B");
+    std::fprintf(stderr, "  direct with an older member: ok\n");
+}
+
+// Rosters and group texts go before a notice, on every pair.
+void test_direct_gives_way() {
+    Served s(true, false);
+    expect(say(s.a, "first", s.w.now).recipients == 2, "a group text before anything else");
+    unsigned steps = 0;
+    while (!(inbox_has(s.b, "first") && inbox_has(s.c, "first")) && ++steps < 2000) s.w.step();
+    expect(steps < 2000, "the group text arrived");
+    for (auto* x : {&s.b, &s.c}) {
+        const auto info = x->messenger->direct(s.w.now)->info(s.chat(*x, false));
+        expect(!info, "no notice before it");
+    }
+    s.w.run(1800);
+    expect(s.ready(s.b) && s.ready(s.c), "then the notices");
+    // To the same member: the group text first, whichever was written first.
+    expect(s.say_to(s.b, "private").status == DirectStatus::ok, "a private text");
+    expect(say(s.a, "for all", s.w.now).recipients == 2, "then a group text");
+    steps = 0;
+    while (Served::got(s.b, "private") == 0 && ++steps < 600) s.w.step();
+    expect(steps < 600 && inbox_has(s.b, "for all"), "the group text went first");
+
+    // Four members, three links: no notice while one still waits for a text.
+    Board d{41}, e{51};
+    for (auto* x : {&d, &e}) {
+        x->direct_on = x->keep_texts = x->keep_sent = true;
+        x->restart();
+        pair_up(s.a, *x, random_digest());
+    }
+    s.a.port->hold(make_roster(5, {s.a.key, s.b.key, s.c.key, d.key, e.key}));
+    s.a.messenger->invalidate();
+    World all{{&s.a, &s.b, &s.c, &d, &e}};
+    all.now = s.w.now;
+    for (auto* x : {&d, &e}) expect(x->messenger->direct(all.now)->set_app(true), "the app can");
+    all.run(3000);
+    for (auto* x : {&s.b, &s.c, &d, &e})
+        expect(s.a.messenger->direct(all.now)->check(s.chat(*x, true), all.now) == DirectStatus::ok, "ask each again");
+    const auto sent = s.a.messenger->direct(all.now)->counters().words;
+    expect(say(s.a, "to four", all.now).recipients == 4, "a group text to four");
+    const auto everyone = [&] {
+        return inbox_has(s.b, "to four") && inbox_has(s.c, "to four") && inbox_has(d, "to four") && inbox_has(e, "to four");
+    };
+    steps = 0;
+    while (!everyone() && ++steps < 1000) {
+        expect(s.a.messenger->direct(all.now)->counters().words == sent, "no notice yet");
+        all.step();
+    }
+    expect(steps < 1000, "all four have it");
+    all.run(3000);  // one at a time, 30 s apart
+    expect(s.a.messenger->direct(all.now)->counters().words >= sent + 4, "then the notices");
+    std::fprintf(stderr, "  direct gives way: ok\n");
+}
+
+void test_direct_ends() {
+    using Reason = delivery::ServerDirectText::Reason;
+    // Removed, and not told: the keys are there, the roster decides (row 15).
+    {
+        Served s;
+        s.w.drop_to_second = true;
+        const auto tag = s.say_to(s.b, "never arrives").tag;
+        const auto chat = s.chat(s.b, true);
+        s.a.port->hold(make_roster(4, {s.a.key, s.c.key, key_of(99), key_of(98)}));
+        s.a.messenger->invalidate();
+        const auto still = s.say_from(s.b, "still here");
+        expect(still.status == DirectStatus::ok, "B does not know yet");
+        s.w.run(600);
+        expect(Served::got(s.a, "still here") == 0, "the gateway takes nothing from it");
+        const auto* text = s.a.messenger->direct(s.w.now)->sent(chat, tag, 1);
+        expect(text && text->reason == Reason::removed && text->size == 0, "its text is gone");
+        expect(s.say_to(s.b, "x").status == DirectStatus::missing, "and no new one");
+        s.w.drop_to_second = false;
+        s.w.run(600);
+        expect(s.b.messenger->direct(s.w.now)->sent(s.chat(s.b, false), still.tag, 1)->reason == Reason::removed,
+               "B stops with the roster");
+    }
+    // Leave: B stops at once, the gateway when it takes the leave.
+    {
+        Served s;
+        s.w.apart = true;
+        const auto waiting = s.say_from(s.b, "before leaving");
+        const auto chat = s.chat(s.b, false);
+        expect(s.b.messenger->request_leave(kGroup), "leave");
+        const auto frames = s.b.messenger->direct(s.w.now)->counters().sent;
+        s.w.step();
+        expect(s.b.messenger->direct(s.w.now)->sent(chat, waiting.tag, 1)->reason == Reason::removed, "dropped at the tap");
+        expect(s.b.messenger->direct(s.w.now)->counters().sent == frames, "and never sent");
+        const auto to_b = s.say_to(s.b, "to one who left");
+        expect(to_b.status == DirectStatus::ok, "the gateway does not know");
+        s.w.apart = false;
+        s.w.run(900);
+        expect(s.a.port->removals == 1 && Served::got(s.b, "to one who left") == 0, "B takes nothing more");
+        expect(s.say_to(s.b, "x").status == DirectStatus::missing, "the gateway stopped");
+    }
+    // The group ended: both stop.
+    {
+        Served s;
+        s.w.apart = true;
+        const auto to_b = s.say_to(s.b, "too late"), from_b = s.say_from(s.b, "too late as well");
+        const auto here = s.chat(s.b, true), there = s.chat(s.b, false);
+        auto ended = make_roster(4, {s.a.key, s.b.key, s.c.key});
+        ended.flags = roster::kFlagEnded;
+        s.a.port->hold(ended);
+        s.a.messenger->invalidate();
+        s.w.step();
+        expect(s.a.messenger->direct(s.w.now)->sent(here, to_b.tag, 1)->reason == Reason::ended, "ended at the gateway");
+        s.w.apart = false;
+        s.w.run(600);
+        expect(s.b.messenger->direct(s.w.now)->sent(there, from_b.tag, 1)->reason == Reason::ended &&
+                   Served::got(s.a, "too late as well") == 0, "and at the member");
+        // Forgotten: every record of the chats goes.
+        expect(s.a.messenger->forget_direct(kGroup) == true, "cleared");
+        expect(s.a.kv.count("ot_group_dout") == 0 && s.a.kv.count("ot_group_din") == 0 &&
+                   s.a.kv.count("ot_group_dst") == 1, "only the board's own record is left");
+    }
+    // Trust stopped: no roster, then no keys.
+    {
+        Served s;
+        const auto waiting = s.say_from(s.b, "unsaid");
+        const auto chat = s.chat(s.b, false);
+        s.b.port->held = false;
+        s.b.messenger->invalidate();
+        s.w.run(100);
+        expect(Served::got(s.a, "unsaid") == 0, "nothing goes without a roster");
+        s.b.port->wipe_pairs();
+        s.b.messenger->invalidate();
+        s.w.run(30);
+        expect(s.b.messenger->direct(s.w.now)->sent(chat, waiting.tag, 1)->reason == Reason::removed, "ended with the keys");
+    }
+    // Joined again: a new chat, nothing carried over.
+    {
+        Served s;
+        s.w.apart = true;
+        const auto old = s.say_to(s.b, "for the old one");
+        for (auto* x : {&s.a, &s.b, &s.c}) x->port->wipe_pairs();
+        pair_up(s.a, s.b, random_digest());
+        pair_up(s.a, s.c, random_digest());
+        s.a.messenger->invalidate();
+        s.b.messenger->invalidate();
+        s.w.apart = false;
+        s.w.run(1800);
+        const auto fresh = s.say_to(s.b, "for the new one");
+        expect(fresh.status == DirectStatus::ok && fresh.number == 1 && fresh.tag != old.tag, "a new chat from 1");
+        s.w.run(100);
+        expect(Served::got(s.b, "for the new one") == 1 && Served::got(s.b, "for the old one") == 0, "and only the new");
+    }
+    // The peer of the QR pair is not the administrator the roster names.
+    {
+        Served s;
+        auto other = make_roster(9, {key_of(77), s.a.key, s.b.key});
+        s.b.port->hold(other);
+        s.b.messenger->invalidate();
+        const auto refused = s.b.messenger->direct(s.w.now)->counters().refused;
+        (void)s.say_to(s.b, "not from the administrator");
+        s.w.run(100);
+        expect(Served::got(s.b, "not from the administrator") == 0 &&
+                   s.b.messenger->direct(s.w.now)->counters().refused > refused, "refused");
+    }
+    std::fprintf(stderr, "  direct ends: ok\n");
+}
+#endif
+
 int main() {
     test_new_member_takes_a_removed_members_place();
     test_lanes();
@@ -2563,6 +2882,14 @@ int main() {
     test_member_leave_unseen_removal_then_readded();
     test_member_leave_removal_fails_then_works();
     test_member_leave_ends_on_own_rejoin();
+#if OPENTRAIL_SERVER_DIRECT
+    test_direct_texts();
+    test_direct_is_not_the_group_text();
+    test_direct_older_member();
+    test_direct_gives_way();
+    test_direct_ends();
+    std::printf("PASS 5 direct message groups over real pairs\n");
+#endif
     std::printf("PASS 49 F8 member message groups\n");
     return 0;
 }

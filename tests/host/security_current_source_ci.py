@@ -359,47 +359,49 @@ def run(output, cached_component=None, part="all"):
                   defines=("-DOPENTRAIL_HOST_F5_NVS_FIXTURE=1",))
             # F8 member messages: pair links over the kept QR pair keys, the
             # messenger, roster delivery and the lanes (real libsodium).
+            messages_sources = [*common, *f5_sources,
+             f5_components / "companion/src/group_member_messenger.cpp",
+             f5_components / "companion/src/group_pair_channel.cpp",
+             f5_components / "persistence/src/group_qr_pair_lanes.cpp",
+             f5_components / "persistence/src/group_qr_pair_keys.cpp",
+             f5_components / "persistence/src/configuration_store.cpp",
+             f5_components / "delivery/src/group_frame.cpp",
+             f5_components / "delivery/src/group_inbox.cpp",
+             f5_components / "delivery/src/group_receive_state.cpp",
+             f5_components / "delivery/src/group_kept_inbox.cpp",
+             f5_components / "delivery/src/group_kept_outbox.cpp",
+             f5_components / "delivery/src/group_message_numbers.cpp",
+             f5_components / "identity/src/group_roster.cpp",
+             f5_components / "location/src/v1_location_frame.cpp",
+             ROOT / "tests/host/group_member_messages_tests.cpp"]
             suite("group_member_messages_tests",
-                  [*common, *f5_sources,
-                   f5_components / "companion/src/group_member_messenger.cpp",
-                   f5_components / "companion/src/group_pair_channel.cpp",
-                   f5_components / "persistence/src/group_qr_pair_lanes.cpp",
-                   f5_components / "persistence/src/group_qr_pair_keys.cpp",
-                   f5_components / "persistence/src/configuration_store.cpp",
-                   f5_components / "delivery/src/group_frame.cpp",
-                   f5_components / "delivery/src/group_inbox.cpp",
-                   f5_components / "delivery/src/group_receive_state.cpp",
-                   f5_components / "delivery/src/group_kept_inbox.cpp",
-                   f5_components / "delivery/src/group_kept_outbox.cpp",
-                   f5_components / "delivery/src/group_message_numbers.cpp",
-                   f5_components / "identity/src/group_roster.cpp",
-                   f5_components / "location/src/v1_location_frame.cpp",
-                   ROOT / "tests/host/group_member_messages_tests.cpp"],
+                  messages_sources,
                   [*base, *f5_includes, f5_components / "identity/include", f5_components / "location/include"],
                   (), " F8 member message groups")
             # I-159 introduced pairs between members: handshake, tap, rekey,
             # fan-out over the messenger (real libsodium, real stores).
+            introduced_sources = [*common, *f5_sources,
+             f5_components / "companion/src/group_introduced_pairs.cpp",
+             f5_components / "companion/src/group_member_messenger.cpp",
+             f5_components / "companion/src/group_pair_channel.cpp",
+             f5_components / "persistence/src/group_pair_records.cpp",
+             f5_components / "persistence/src/group_pair_index.cpp",
+             f5_components / "persistence/src/group_qr_pair_lanes.cpp",
+             f5_components / "persistence/src/group_qr_pair_keys.cpp",
+             f5_components / "persistence/src/configuration_store.cpp",
+             f5_components / "delivery/src/group_frame.cpp",
+             f5_components / "delivery/src/group_inbox.cpp",
+             f5_components / "delivery/src/group_receive_state.cpp",
+             f5_components / "delivery/src/group_kept_inbox.cpp",
+             f5_components / "delivery/src/group_kept_outbox.cpp",
+             f5_components / "delivery/src/group_message_numbers.cpp",
+             f5_components / "identity/src/group_roster.cpp",
+             f5_components / "identity/src/group_pair.cpp",
+             f5_components / "identity/src/durable_group_roster.cpp",
+             f5_components / "location/src/v1_location_frame.cpp",
+             ROOT / "tests/host/group_introduced_pairs_tests.cpp"]
             suite("group_introduced_pairs_tests",
-                  [*common, *f5_sources,
-                   f5_components / "companion/src/group_introduced_pairs.cpp",
-                   f5_components / "companion/src/group_member_messenger.cpp",
-                   f5_components / "companion/src/group_pair_channel.cpp",
-                   f5_components / "persistence/src/group_pair_records.cpp",
-                   f5_components / "persistence/src/group_pair_index.cpp",
-                   f5_components / "persistence/src/group_qr_pair_lanes.cpp",
-                   f5_components / "persistence/src/group_qr_pair_keys.cpp",
-                   f5_components / "persistence/src/configuration_store.cpp",
-                   f5_components / "delivery/src/group_frame.cpp",
-                   f5_components / "delivery/src/group_inbox.cpp",
-                   f5_components / "delivery/src/group_receive_state.cpp",
-                   f5_components / "delivery/src/group_kept_inbox.cpp",
-                   f5_components / "delivery/src/group_kept_outbox.cpp",
-                   f5_components / "delivery/src/group_message_numbers.cpp",
-                   f5_components / "identity/src/group_roster.cpp",
-                   f5_components / "identity/src/group_pair.cpp",
-                   f5_components / "identity/src/durable_group_roster.cpp",
-                   f5_components / "location/src/v1_location_frame.cpp",
-                   ROOT / "tests/host/group_introduced_pairs_tests.cpp"],
+                  introduced_sources,
                   [*base, *f5_includes, f5_components / "identity/include", f5_components / "location/include"],
                   (), " I-159 introduced pair groups")
             # OT-0713: direct messages with a group's server: their kinds and
@@ -409,6 +411,17 @@ def run(output, cached_component=None, part="all"):
                                "group_frame.cpp")]
             suite("server_direct_store_tests", [*direct_sources, ROOT / "tests/host/server_direct_store_tests.cpp"],
                   [*base, f5_components / "delivery/include", f5_components / "identity/include"], (), " direct message kind and record groups")
+            # OT-0714: the rules between two boards (every loss and power cut),
+            # and the two suites above once more with the switch on.
+            direct_sources.append(f5_components / "companion/src/server_direct.cpp")
+            direct_includes = [*base, *f5_includes, f5_components / "identity/include", f5_components / "location/include"]
+            suite("server_direct_tests", [*direct_sources, ROOT / "tests/host/server_direct_tests.cpp"],
+                  direct_includes, (), " direct message rule groups")
+            for name, sources, marker in (
+                    ("group_member_messages_tests", messages_sources, " direct message groups over real pairs"),
+                    ("group_introduced_pairs_tests", introduced_sources, " direct message group over introduced pairs")):
+                suite(name + "_direct", list(dict.fromkeys([*sources, *direct_sources])), direct_includes, (), marker,
+                      defines=("-DOPENTRAIL_SERVER_DIRECT=1",))
             # F12 B12: the Link Test power-cut hook at every counter and receive
             # floor write, and a cut copy of the store reopened at each point.
             suite("f12_cut_point_tests",

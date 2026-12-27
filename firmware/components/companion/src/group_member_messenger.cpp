@@ -164,7 +164,107 @@ void GroupMemberMessenger::refresh(std::uint64_t now_ms) {
     }
     if (!started_ms_ && pairs_readable_ && local_readable_) started_ms_ = now_ms;
     settle_sent();
+#if OPENTRAIL_SERVER_DIRECT
+    if (pairs_readable_ && local_readable_) sync_direct(now_ms);
+#endif
 }
+
+#if OPENTRAIL_SERVER_DIRECT
+// ---- Direct messages with a server (SERVER_DIRECT_MESSAGES_V1.md) ----
+
+// Asked again for every frame in and out: the pair's keys being there is never
+// enough, the roster this board holds now has to list both.
+ServerDirect::Place GroupMemberMessenger::direct_place(std::size_t pair) {
+    ServerDirect::Place place{};
+    if (pair >= kQrPairs || !pairs_[pair].used || pairs_[pair].introduced) return place;
+    const auto& state = pairs_[pair];
+    place.used = true;
+    place.administrator = state.local_is_admin;
+    place.chat.group = state.group;
+    std::copy(state.peer.begin(), state.peer.end(), place.chat.peer.begin());
+    std::copy_n(state.transaction.begin(), place.chat.join.size(), place.chat.join.begin());
+    place.heard_at = state.heard ? state.heard_at : 0;
+    // Tapping Leave ends it here, before the administrator knows.
+    if (!state.local_is_admin && leave_.group == state.group && leave_.state != LeaveState::none) {
+        place.standing = ServerDirect::Standing::removed;
+        return place;
+    }
+    GroupMemberView view{};
+    if (!cached_view(state.group, view)) return place;
+    if (view.ended) place.standing = ServerDirect::Standing::ended;
+    else if (!listed(view, local_) || !listed(view, state.peer) ||
+             view.admin != (state.local_is_admin ? local_ : state.peer))
+        place.standing = ServerDirect::Standing::removed;
+    else place.standing = ServerDirect::Standing::present;
+    return place;
+}
+
+void GroupMemberMessenger::sync_direct(std::uint64_t now_ms) {
+    if (!direct_) {
+        GroupMessengerPort::DirectParts parts{};
+        if (!port_.direct_parts(parts) || !parts.inbox || !parts.outbox || !parts.state) return;
+        direct_.emplace(*parts.inbox, *parts.outbox, *parts.state, parts.gateway,
+                        [](void* port, std::uint8_t* out, std::size_t size) {
+                            return static_cast<GroupMessengerPort*>(port)->direct_random(out, size);
+                        },
+                        &port_);
+    }
+    ServerDirect::Places places{};
+    for (std::size_t i = 0; i < places.size(); ++i) places[i] = direct_place(i);
+    direct_->sync(places, now_ms);
+}
+
+ServerDirect* GroupMemberMessenger::direct(std::uint64_t now_ms) {
+    now_ms_ = now_ms;
+    refresh(now_ms);
+    return direct_ && direct_->ready() ? &*direct_ : nullptr;
+}
+
+std::optional<ServerDirect::Chat> GroupMemberMessenger::direct_with(std::uint64_t group,
+                                                                    const roster::PublicKey* member) {
+    refresh(now_ms_);
+    for (std::size_t i = 0; i < kQrPairs; ++i) {
+        const auto place = direct_place(i);
+        if (place.used && place.chat.group == group && place.administrator == (member != nullptr) &&
+            (member == nullptr || pairs_[i].peer == *member))
+            return place.chat;
+    }
+    return std::nullopt;
+}
+
+std::optional<bool> GroupMemberMessenger::forget_direct(std::uint64_t group) {
+    if (!direct_) return std::nullopt;
+    return direct_->forget(group);
+}
+
+// A roster or group text on another pair that could go now.
+bool GroupMemberMessenger::group_work_due(std::uint64_t now_ms) {
+    for (std::size_t i = 0; i < pairs_.size(); ++i) {
+        const auto& state = pairs_[i];
+        if (!state.used || state.flight != Flight::none || (state.retry_at != 0 && now_ms < state.retry_at)) continue;
+        GroupMemberView view{};
+        const bool held = cached_view(state.group, view);
+        if (roster_due(state, view, held, now_ms) || text_due(i) != nullptr) return true;
+    }
+    return false;
+}
+
+bool GroupMemberMessenger::pump_direct(std::size_t pair, std::uint64_t now_ms) {
+    if (!direct_ || pair >= kQrPairs) return false;
+    const auto place = direct_place(pair);
+    const auto out = direct_->next(pair, place, now_ms);
+    if (!out || (out->extra && group_work_due(now_ms))) return false;
+    auto* live = live_for(pair, now_ms, true);
+    if (!live || live->channel->busy()) return true;  // its turn, once the link is free
+    const auto id = next_id_++;
+    if (next_id_ == 0) next_id_ = 1;
+    if (!live->channel->send(id, {out->plain.data(), out->size}, now_ms)) return true;
+    direct_->started(pair);
+    pairs_[pair].flight = Flight::direct;
+    pairs_[pair].flight_id = id;
+    return true;
+}
+#endif
 
 bool GroupMemberMessenger::cached_view(std::uint64_t group, GroupMemberView& out) {
     if (group == 0) return false;
@@ -493,6 +593,14 @@ bool GroupMemberMessenger::admit_plain(std::size_t pair, protocol::v1::View plai
         return assembly && assembly->group == state.group && assembly->version == version &&
                assembly->total == total && assembly->received == offset;
     }
+#if OPENTRAIL_SERVER_DIRECT
+    // Only on the QR pair between a member and the administrator, never on one
+    // between two members (direct_place). Stored before its confirmation.
+    if (direct_ &&
+        (kind == delivery::server_direct::kNotice || kind == delivery::server_direct::kAnswer ||
+         kind == delivery::server_direct::kText))
+        return direct_->admit(pair, direct_place(pair), plain.data, plain.size, now_ms_);
+#endif
     if (kind == wire::kWant || kind == wire::kGone) {
         // D-377 part 3: this member asks for one of this board's texts in the
         // pair's group, or answers that it no longer keeps one asked for.
@@ -773,6 +881,9 @@ bool GroupMemberMessenger::request_leave(std::uint64_t group) {
     leave_.group = group;
     leave_.version = view.version;
     leave_.state = LeaveState::waiting;
+#if OPENTRAIL_SERVER_DIRECT
+    refresh_at_ = 0;  // its waiting private texts end now
+#endif
     return true;
 }
 
@@ -916,6 +1027,11 @@ void GroupMemberMessenger::finish(std::size_t pair, bool acknowledged) {
             state.roster_done = 0;
             state.roster_offset = 0;
         }
+#if OPENTRAIL_SERVER_DIRECT
+    } else if (flight == Flight::direct) {
+        // Own waits; the member's roster and its group texts are untouched.
+        if (direct_) direct_->finished(pair, state.heard ? state.heard_at : 0, acknowledged, now_ms_);
+#endif
     } else if (flight == Flight::leave) {
         // D-337: once acknowledged, the admin holds the request; its roster
         // N+1 follows. Unanswered: tried again after kRetryMs.
@@ -1042,24 +1158,14 @@ bool GroupMemberMessenger::position_due(std::size_t pair, const GroupMemberView&
     return since(state.position_at) >= gap;
 }
 
-void GroupMemberMessenger::pump(std::size_t pair, std::uint64_t now_ms) {
+bool GroupMemberMessenger::roster_due(const Pair& state, const GroupMemberView& view, bool held,
+                                      std::uint64_t now_ms) const {
+    return state.local_is_admin && !state.introduced && held && view.version != state.roster_done &&
+           (state.roster_retry_at == 0 || now_ms >= state.roster_retry_at);
+}
+
+GroupMemberMessenger::Sent* GroupMemberMessenger::text_due(std::size_t pair) {
     auto& state = pairs_[pair];
-    if (!state.used || state.flight != Flight::none || (state.retry_at != 0 && now_ms < state.retry_at)) return;
-    state.retry_at = 0;
-    GroupMemberView view{};
-    const bool held = cached_view(state.group, view);
-    const bool roster_work = state.local_is_admin && !state.introduced && held && view.version != state.roster_done &&
-                             (state.roster_retry_at == 0 || now_ms >= state.roster_retry_at);
-    // D-337: a waiting leave goes first, to the admin's pair only.
-    // A member board's only QR pair in a group is the one with its admin. The
-    // leave needs no roster view: D-340, it goes on after a Stop Trust too.
-    // #549 review: only a leave that went out this pass takes the turn; a
-    // leave waiting for its retry never holds back texts or positions.
-    if (leave_.state == LeaveState::waiting && leave_.group == state.group && !state.local_is_admin &&
-        !state.introduced) {
-        auto* leaving = live_for(pair, now_ms, true);
-        if (leaving && !leaving->channel->busy() && send_leave(pair, *leaving, now_ms)) return;
-    }
     const auto bit = bit_of(pair);
     Sent* text = nullptr;
     // D-377 part 2: texts to a member that left one unanswered wait until it
@@ -1080,6 +1186,31 @@ void GroupMemberMessenger::pump(std::size_t pair, std::uint64_t now_ms) {
         if (!same) continue;
         if (!text || sent.order < text->order) text = &sent;
     }
+    return text;
+}
+
+void GroupMemberMessenger::pump(std::size_t pair, std::uint64_t now_ms) {
+    auto& state = pairs_[pair];
+    if (!state.used || state.flight != Flight::none || (state.retry_at != 0 && now_ms < state.retry_at)) return;
+    state.retry_at = 0;
+    GroupMemberView view{};
+    const bool held = cached_view(state.group, view);
+    const bool roster_work = roster_due(state, view, held, now_ms);
+    // D-337: a waiting leave goes first, to the admin's pair only.
+    // A member board's only QR pair in a group is the one with its admin. The
+    // leave needs no roster view: D-340, it goes on after a Stop Trust too.
+    // #549 review: only a leave that went out this pass takes the turn; a
+    // leave waiting for its retry never holds back texts or positions.
+    if (leave_.state == LeaveState::waiting && leave_.group == state.group && !state.local_is_admin &&
+        !state.introduced) {
+        auto* leaving = live_for(pair, now_ms, true);
+        if (leaving && !leaving->channel->busy() && send_leave(pair, *leaving, now_ms)) return;
+    }
+    Sent* text = text_due(pair);
+#if OPENTRAIL_SERVER_DIRECT
+    // Notice, answer and private texts: after the roster and group texts.
+    if (!roster_work && !text && pump_direct(pair, now_ms)) return;
+#endif
     // D-377 part 3: then "gone" answers and asks for missing numbers.
     if (state.gaps_dirty && held) check_gaps(pair);
     const auto since = [&](std::uint64_t at) { return now_ms >= at ? now_ms - at : 0; };
@@ -1842,6 +1973,9 @@ void GroupMemberMessenger::reset() {
     kept_out_.reset();
     ended_.reset();
     sent_restored_ = false;
+#if OPENTRAIL_SERVER_DIRECT
+    direct_.reset();
+#endif
     for (auto& a : assemblies_) sodium_memzero(&a, sizeof a);
     for (auto& n : numbers_) {
         n.owner.reset();

@@ -324,7 +324,7 @@ void forgets_a_group() {
         EXPECT(words_of(*s.next(0)) == "ben in" && s.next(1) == nullptr);
         EXPECT(s.sent(0).state == TextState::empty && words_of(s.sent(1)) == "ben out");
         auto next = text_of(ben, 2, "later");
-        EXPECT(s.keep(next) == Result::ok && next.serial == 3);  // 2 was given out
+        EXPECT(s.keep(next) == Result::ok && next.serial == state_of(ben).from_serial);  // never behind a kept record
         EXPECT(!s.forget_group(0));
     };
     Kv plain;

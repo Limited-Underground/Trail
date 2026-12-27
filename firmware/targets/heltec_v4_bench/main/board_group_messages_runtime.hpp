@@ -167,6 +167,12 @@ private:
     // D-377 part 2: sent texts kept until every recipient confirmed them.
     persistence::PersistentKvBackend* outbox_storage() override { return &outbox_; }
     persistence::PersistentKvBackend* ended_storage() override { return &ended_; }
+#if OPENTRAIL_SERVER_DIRECT
+    // Private texts with the group's server; only the gateway build may be the
+    // server's board.
+    bool direct_parts(DirectParts& out) override;
+    bool direct_random(std::uint8_t* out, std::size_t size) override { return random(out, size); }
+#endif
     location::v1::Share position(std::uint64_t group, std::uint64_t now_ms) override;
     bool introduced_at(std::size_t index, bool lanes, companion::GroupIntroducedPairs::Link& out) override;
     // D-337 (I-425): member Leave.
@@ -203,6 +209,11 @@ private:
     GroupNvsStorage receive_{GroupNvsStorage::Store::receive};
     GroupNvsStorage inbox_{GroupNvsStorage::Store::inbox};
     GroupNvsStorage outbox_{GroupNvsStorage::Store::outbox};
+#if OPENTRAIL_SERVER_DIRECT
+    GroupNvsStorage direct_inbox_{GroupNvsStorage::Store::direct_inbox};
+    GroupNvsStorage direct_outbox_{GroupNvsStorage::Store::direct_outbox};
+    GroupNvsStorage direct_state_{GroupNvsStorage::Store::direct_state};
+#endif
     PairStorage pairs_;
     PairSigner signer_;
     persistence::PersistentKvBackend* rosters_{nullptr};
