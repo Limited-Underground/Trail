@@ -18,6 +18,8 @@ enum class CompanionDirectOperation(val wire: Int) {
     BLOCK_KEY(29),
     /** I-538: end a chat and keep its location link while either person shares; open such a chat again. */
     END_CHAT(30), REOPEN(31),
+    /** I-563 (D-428): send an urgent text before the regular ones the board holds. */
+    SEND_FIRST(32),
 }
 
 /** D-295 CONTACTS_ONLY: read the setting, or turn it off or on. */
@@ -127,6 +129,8 @@ sealed interface CompanionDirectCommand {
     }
     data class ReadBlocked(val slot: Int) : CompanionDirectCommand
     data class Send(val text: CompanionDirectText) : CompanionDirectCommand
+    /** I-563: as [Send], for an urgent text; only to a device with [CompanionFeature.SEND_FIRST]. */
+    data class SendFirst(val text: CompanionDirectText) : CompanionDirectCommand
     /** Ask for the first received text after [after] (the last receive serial the phone has, 0 for none). */
     data class PollReceived(val slot: Int, val generation: ULong, val after: UInt) : CompanionDirectCommand
     /** Ask for the delivery phase of one sent message. */
@@ -470,6 +474,7 @@ object CompanionDirectConfigurationCodec {
         is CompanionDirectCommand.ReadBlocked -> if (command.slot !in 0 until BLOCKED) null
             else header(HEADER + 1, CompanionDirectOperation.READ_BLOCKED).also { it[HEADER] = command.slot.toByte() }
         is CompanionDirectCommand.Send -> textRecord(CompanionDirectOperation.SEND, command.text)
+        is CompanionDirectCommand.SendFirst -> textRecord(CompanionDirectOperation.SEND_FIRST, command.text)
         is CompanionDirectCommand.PollReceived ->
             poll(CompanionDirectOperation.RECEIVED, command.slot, command.generation, command.after)
         is CompanionDirectCommand.PollDelivery ->
@@ -559,6 +564,7 @@ object CompanionDirectConfigurationCodec {
             CompanionDirectOperation.READ_BLOCKED ->
                 if (bytes.size != HEADER + 1) null else CompanionDirectCommand.ReadBlocked(u8(bytes[HEADER]))
             CompanionDirectOperation.SEND -> readText(bytes)?.let { CompanionDirectCommand.Send(it) }
+            CompanionDirectOperation.SEND_FIRST -> readText(bytes)?.let { CompanionDirectCommand.SendFirst(it) }
             CompanionDirectOperation.RECEIVED, CompanionDirectOperation.DELIVERY, CompanionDirectOperation.LOCATION,
             CompanionDirectOperation.COLLECTED -> {
                 if (bytes.size != TEXT_HEADER || !zero(bytes, HEADER + 1, 3)) return null

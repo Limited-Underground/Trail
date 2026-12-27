@@ -364,6 +364,8 @@ public:
     // DirectTrafficPort (OTDC 11 to 15).
     DirectResult send(std::size_t slot, std::uint64_t generation, std::uint32_t id,
                       const std::uint8_t* bytes, std::size_t size) override;
+    DirectResult send_first(std::size_t slot, std::uint64_t generation, std::uint32_t id,
+                            const std::uint8_t* bytes, std::size_t size) override;
     DirectResult received(std::size_t slot, std::uint64_t generation, std::uint32_t after,
                           DirectReceivedText& out) override;
     DirectResult delivery(std::size_t slot, std::uint64_t generation, std::uint32_t id,
@@ -592,12 +594,19 @@ private:
         std::uint8_t size{};
         std::array<std::uint8_t, kDirectConfigurationMaxTextBytes> bytes{};
         std::uint64_t order{};
+        bool first{};  // I-563: urgent, goes before the regular ones
+        [[nodiscard]] bool before(const Held& other) const {
+            return first != other.first ? first : order < other.order;
+        }
     };
     std::array<Held, kHeld> held_{};
     bool held_waiting(std::size_t slot, const DirectBinding& binding) const;
     bool is_held(const Outbound& sent) const;
+    DirectResult submit(std::size_t slot, std::uint64_t generation, std::uint32_t id, const std::uint8_t* bytes,
+                        std::size_t size, bool first);
     DirectResult hold(std::size_t slot, const DirectBinding& binding, std::uint32_t id, const std::uint8_t* bytes,
-                      std::size_t size);
+                      std::size_t size, bool first);
+    void drop_held(Held& held);
     void send_held(std::uint64_t now);
     void drop_stale_held();
     std::uint32_t serial_{0};

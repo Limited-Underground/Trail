@@ -146,6 +146,20 @@ The limits of this:
 - An app that does not advertise bit 19 sees an ended chat as an open one, and a text it sends opens it again.
 - Vectors: `tests/fixtures/companion_direct_ended_chat_v1.tsv`.
 
+## An urgent text goes first (I-563)
+
+In a private chat an urgent text ("Need assistance") goes before every regular one. The phone sees to that for the texts it has. A board also holds up to 4 texts for chats that wait for the radio, so the board needs to know which text is urgent.
+
+- OTDC 32 `send_first` has the body and the answers of OTDC 11 `send`. A board has it when it advertises feature bit 22. For a board without the bit the phone uses 11.
+- **Held texts of that chat** are dropped and read "failed" in OTDC 13, so the phone sends them later. One that the other board or phone already has keeps its state.
+- **Something of that chat on the air** (a text, a position, a name, a receipt) ends first, at most about 12 s. The board does not cut a regular text short, because it may have arrived already. The urgent text is held and goes next, so the answer is ok, not busy.
+- **All places taken:** the newest regular text gives up its place, whichever chat it is for, and reads "failed". An urgent text never does. With 4 urgent texts held the answer is busy.
+- **Two urgent texts** in one chat go in the order they came.
+- **The same ID again** (the phone missed the answer) is ok and takes no second place, also while that text is on the air. A text already collected is ok and nothing is sent.
+- Of the chats waiting for the radio, one with an urgent text gets it first.
+- **After a restart** the held texts are gone and OTDC 13 answers refused for them. The phone sends the same ID again, and the other phone shows a text it already has only once.
+- The board does not keep later regular texts back until the urgent one is delivered. The phone does.
+
 ## Chats by code: the boards prove the code (I-539)
 
 One person shows a 6-digit code and the other enters it. That is the consent of both, so no Accept follows (D-417). For that the code has to be more than a label: the two boards prove to each other that they know the same code, and the code is never sent. People nearby keeps its one request and one Accept.
