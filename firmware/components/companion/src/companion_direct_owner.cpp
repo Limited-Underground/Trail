@@ -242,7 +242,7 @@ DirectConfigurationResult ConfigurationDirectOwner::run(const DeviceNameAuthorit
         result.slot = command.slot;
         result.binding.peer = owner_.blocked_peer(command.slot);
         return result;
-    case Op::send:
+    case Op::send: case Op::send_first: {
         if (traffic_ == nullptr) {
             result.status = Status::unavailable;
             return result;
@@ -252,10 +252,12 @@ DirectConfigurationResult ConfigurationDirectOwner::run(const DeviceNameAuthorit
             const auto binding = owner_.entry(command.text.slot).binding;
             if (owner_.held_generation(binding) == command.text.generation) (void)owner_.reopen(binding);
         }
-        result.status = status(traffic_->send(command.text.slot, command.text.generation,
-                                              command.text.message_id, command.text.bytes.data(),
-                                              command.text.size));
+        const auto& text = command.text;
+        result.status = status(command.operation == Op::send_first
+            ? traffic_->send_first(text.slot, text.generation, text.message_id, text.bytes.data(), text.size)
+            : traffic_->send(text.slot, text.generation, text.message_id, text.bytes.data(), text.size));
         return result;
+    }
     case Op::received: {
         if (traffic_ == nullptr) {
             result.status = Status::unavailable;

@@ -28,6 +28,12 @@ public:
     virtual ~DirectTrafficPort() = default;
     virtual DirectResult send(std::size_t slot, std::uint64_t generation, std::uint32_t id,
                               const std::uint8_t* bytes, std::size_t size) = 0;
+    // I-563 (OTDC 32): an urgent text, before every regular text held. A route
+    // that holds no texts sends it as any other.
+    virtual DirectResult send_first(std::size_t slot, std::uint64_t generation, std::uint32_t id,
+                                    const std::uint8_t* bytes, std::size_t size) {
+        return send(slot, generation, id, bytes, size);
+    }
     virtual DirectResult received(std::size_t slot, std::uint64_t generation, std::uint32_t after,
                                   DirectReceivedText& out) = 0;
     virtual DirectResult delivery(std::size_t slot, std::uint64_t generation, std::uint32_t id,

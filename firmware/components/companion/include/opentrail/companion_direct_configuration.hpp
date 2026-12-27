@@ -134,6 +134,14 @@ enum class DirectConfigurationOperation : std::uint8_t {
     // I-538: open an ended chat again on its own link. Binding. Plain answer:
     // ok; stale, no ended chat with that binding (start it again, 28).
     reopen = 31,
+    // I-563 (D-428, feature bit 22): send an urgent text; body as send. It goes
+    // before every regular text this board holds: those of its own chat are
+    // dropped and read failed, so the phone sends them again later. With all
+    // places taken it takes the newest regular text's place, in any chat. With
+    // another frame of its chat on the air it is held and goes next. Plain
+    // answer: as send; ok also when the same id is held or on the air already;
+    // busy only when every place holds an urgent text.
+    send_first = 32,
 };
 
 // Same order as DirectResult.

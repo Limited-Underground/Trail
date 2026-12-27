@@ -41,11 +41,12 @@ class Op:
     APPROVAL, APPROVE, REJECT = 16, 17, 18
     SEARCH, HEARD, ASK, OUTGOING, REQUESTS, ANSWER, START = 19, 20, 21, 22, 23, 24, 25
     FORGET, CONTACTS_ONLY, AGAIN, BLOCK_KEY = 26, 27, 28, 29
+    SEND_FIRST = 32  # I-563: an urgent text; body and answers as SEND
     NAMES = {1: 'begin', 2: 'review', 3: 'accept', 4: 'decline', 5: 'finish', 6: 'read', 7: 'end', 8: 'block',
              9: 'unblock', 10: 'read_blocked', 11: 'send', 12: 'received', 13: 'delivery', 14: 'location',
              15: 'collected', 16: 'approval', 17: 'approve', 18: 'reject', 19: 'search', 20: 'heard', 21: 'ask',
              22: 'outgoing', 23: 'requests', 24: 'answer', 25: 'start', 26: 'forget', 27: 'contacts_only',
-             28: 'again', 29: 'block_key'}
+             28: 'again', 29: 'block_key', 32: 'send_first'}
 
 
 STATUSES = ('ok', 'busy', 'refused', 'blocked', 'full', 'expired', 'stale', 'unavailable', 'declined')
@@ -150,11 +151,11 @@ def read_blocked(slot: int) -> Optional[bytes]:
     return _with(Op.READ_BLOCKED, bytes([slot])) if 0 <= slot < BLOCKED else None
 
 
-def send(slot: int, generation: int, message_id: int, text: str) -> Optional[bytes]:
+def send(slot: int, generation: int, message_id: int, text: str, op: int = Op.SEND) -> Optional[bytes]:
     body = text.encode('utf-8')
     if not 0 <= slot < CONVERSATIONS or generation == 0 or not 1 <= len(body) <= MAX_TEXT_BYTES:
         return None
-    return _with(Op.SEND, bytes([slot, 0, 0, 0]) + le(generation, 8) + le(message_id, 4) + body)
+    return _with(op, bytes([slot, 0, 0, 0]) + le(generation, 8) + le(message_id, 4) + body)
 
 
 def _poll(op: int, slot: int, generation: int, value: int) -> Optional[bytes]:
@@ -270,11 +271,11 @@ def decode_command(b: bytes) -> Optional[bytes]:
         again_bytes = read(b[HEADER]) if n == HEADER + 1 else None
     elif op == Op.READ_BLOCKED:
         again_bytes = read_blocked(b[HEADER]) if n == HEADER + 1 else None
-    elif op == Op.SEND:
+    elif op in (Op.SEND, Op.SEND_FIRST):
         if TEXT_HEADER + 1 <= n <= TEXT_HEADER + MAX_TEXT_BYTES and zero(b, HEADER + 1, 3):
             text = utf8(bytes(b[TEXT_HEADER:]))
             if text is not None:
-                again_bytes = send(b[HEADER], u64(b, HEADER + 4), u32(b, HEADER + 12), text)
+                again_bytes = send(b[HEADER], u64(b, HEADER + 4), u32(b, HEADER + 12), text, op)
     elif op in (Op.RECEIVED, Op.DELIVERY, Op.LOCATION, Op.COLLECTED):
         if n != TEXT_HEADER or not zero(b, HEADER + 1, 3):
             return None

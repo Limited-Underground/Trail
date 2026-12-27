@@ -37,7 +37,7 @@ class DirectVectorTests(unittest.TestCase):
             else:
                 results += 1
                 self.assertEqual(d.decode_result(data) is not None, accepted == '1', case)
-        self.assertEqual((commands, results), (130, 166))
+        self.assertEqual((commands, results), (137, 172))
 
     def test_command_builders_match_the_vectors(self):
         rows = {case: bytes.fromhex(h) for case, kind, ok, h in base.tsv_rows('companion_direct_configuration_v1.tsv')

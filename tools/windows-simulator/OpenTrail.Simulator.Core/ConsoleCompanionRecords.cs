@@ -242,6 +242,8 @@ internal enum DirectOp : byte
     Again,
     // D-309 (I-340): Block from Contacts without an open chat, by the device's key (Peer only).
     BlockKey,
+    // I-563: an urgent text, before the regular ones the board holds (as Send). 30 and 31 are not used here.
+    SendFirst = 32,
 }
 internal enum DirectStatus : byte { Ok, Busy, Refused, Blocked, Full, Expired, Stale, Unavailable, Declined }
 internal enum DirectState : byte { Empty, WaitingForPeer, Accepted, Ready, Ending }
@@ -340,7 +342,7 @@ internal static class DirectRecordCodec
             case DirectOp.Read or DirectOp.ReadBlocked:
                 body[0] = c.Slot;
                 break;
-            case DirectOp.Send:
+            case DirectOp.Send or DirectOp.SendFirst:
                 WriteTextHeader(body, c.Slot, c.Generation, c.MessageId);
                 c.Text!.CopyTo(body[16..]);
                 break;
@@ -401,7 +403,7 @@ internal static class DirectRecordCodec
                 if (b.Length != SlotBytes) return null;
                 c = new(op, Slot: body[0]);
                 break;
-            case DirectOp.Send:
+            case DirectOp.Send or DirectOp.SendFirst:
                 if (b.Length <= TextHeader || b.Length > TextHeader + TextBytes || !Zero(body.Slice(1, 3))) return null;
                 c = new(op, Slot: body[0], Generation: BinaryPrimitives.ReadUInt64LittleEndian(body[4..]),
                     MessageId: BinaryPrimitives.ReadUInt32LittleEndian(body[12..]), Text: body[16..].ToArray());
@@ -664,7 +666,7 @@ internal static class DirectRecordCodec
         DirectOp.ContactsOnly => c.Action <= 2 ? ContactsOnlyBytes : 0,
         DirectOp.Read => c.Slot < Conversations ? SlotBytes : 0,
         DirectOp.ReadBlocked => c.Slot < BlockedSlots ? SlotBytes : 0,
-        DirectOp.Send => TextValid(c.Slot, c.Generation, c.Text) ? TextHeader + c.Text!.Length : 0,
+        DirectOp.Send or DirectOp.SendFirst => TextValid(c.Slot, c.Generation, c.Text) ? TextHeader + c.Text!.Length : 0,
         DirectOp.Received => PollValid(c) ? TextHeader : 0,
         DirectOp.Delivery => PollValid(c) && c.MessageId != 0 ? TextHeader : 0,
         DirectOp.Location => PollValid(c) && c.MessageId == 0 ? TextHeader : 0,
@@ -806,7 +808,7 @@ internal static class DirectRecordCodec
 
     private static bool HeaderValid(ReadOnlySpan<byte> b) =>
         b.Length is >= Header and <= ConsoleRecordCodec.MaxPayload && b[..4].SequenceEqual("OTDC"u8) &&
-        b[4] == 1 && b[5] is >= 1 and <= (byte)DirectOp.BlockKey && b[7] == 0;
+        b[4] == 1 && b[5] is >= 1 and <= (byte)DirectOp.BlockKey or (byte)DirectOp.SendFirst && b[7] == 0;
 
     private static void WriteTextHeader(Span<byte> body, byte slot, ulong generation, uint messageId)
     {
