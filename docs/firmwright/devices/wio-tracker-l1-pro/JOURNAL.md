@@ -858,3 +858,86 @@ the coordinator has reviewed this, then move it to Deleted. The Bluetooth
 part of #344 step 2 builds with the new `-Worktree` form.
 
 ### Later findings
+
+## W-011: Shared source list follows the V4 again, image unchanged
+
+- date: 2026-12-27
+- stage: 3 (build), 4 (host tests)
+- author: Claude (session "TRL direct messages")
+- hardware: none
+- go-ahead: none needed (no hardware)
+- commits: 5ae7997b
+- pr: #723
+- issue: #100
+
+### Goal
+
+Keep this target's shared sources equal to the Heltec V4 default build's,
+after OT-0712 added `delivery/src/server_direct_areas.cpp` there.
+
+### Done
+
+1. The V4 change went into PR #723 without this target. Its admission test
+   failed in the pull request's native host tests.
+2. Added the file as the first shared source in `platformio.ini`, the place it
+   has in the V4 list, and set the count in the README to 42.
+3. Built the image once, offline, from the packages W-010 used.
+
+### Commands
+
+In `D:\LimitedUnderground\Build\worktrees\trl-direct-check`:
+
+    python -X utf8 -B tests/host/wio_tracker_l1_target_tests.py
+
+In `D:\LimitedUnderground\Build\trl-direct\wio`:
+
+    python -m pip download --no-deps --no-binary :none: -d dl platformio==6.1.18
+    python -m pip install --target pio dl/*
+    pwsh -NoProfile -File build.ps1 -Name ot0712 -Worktree D:\LimitedUnderground\Build\worktrees\trl-direct-check
+
+`build.ps1` is a copy of `trl-wio-build\Build-WioL1.ps1` with another output
+folder and `PYTHONPATH`; `core` and `packages` are copies too.
+
+### Results
+
+- `wio_tracker_l1_target_tests`: FAIL before the change ("Wio shared sources
+  must equal the Heltec V4 default build's shared component sources, in order,
+  plus the listed storage seam"), PASS after it.
+- Build exit 0, no tracked changes in the source tree. RAM 10,428 B, flash
+  57,320 B. `server_direct_areas.cpp` is compiled; nothing calls it yet.
+
+| File | SHA-256 (bytes) |
+|---|---|
+| `firmware.elf` | `7c87af3693071a0a382d3cdbe834af6cd6125e66e383c63c3f6d9d2bc15ff71f` (144,916) |
+| `firmware.hex` | `fb4bb998c7350b4d962bf6ac97d1380d47bae7b8acb217a8458f9a5647103c1e` (161,287) |
+
+The HEX is the same as W-010's `main` build. The ELF differs; I did not look
+into why. The source was committed with the same target files as `5ae7997b`;
+only the progress record changed after the build.
+
+- PlatformIO 6.1.18 wheel from PyPI, SHA-256
+  `94ef70a242ddcb93e020b0250c4f61e65b347411e8dfe36f79efb759c09324fa`, equal to
+  the value PyPI lists.
+
+### Dead ends
+
+- `Build-WioL1.ps1 -Name ot0712` failed: "No module named platformio". It takes
+  PlatformIO and the package archives from
+  `D:\LimitedUnderground\Build\codex-repeater-prework\toolchain`, which no
+  longer exists. The shared script is unchanged and still fails.
+- The file was first added last in the list; the test also checks the order.
+
+### Decisions
+
+None.
+
+### Back-references
+
+- builds on: W-010 (packages, script and the hashes compared with)
+
+### Next
+
+Repair the shared build script or its toolchain folder before the next Wio
+build. No hardware step follows from this change.
+
+### Later findings
