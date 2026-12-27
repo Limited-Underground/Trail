@@ -11,6 +11,7 @@
 #include "board_pairing_runtime.hpp"
 #include "companion_group_runtime.hpp"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "heltec_enrollment_identity_owner.hpp"
 #include "opentrail/companion_group_owner.hpp"
 #include "opentrail/group_invite_routes.hpp"
@@ -38,6 +39,9 @@ constexpr std::uint64_t kLingerMs = 10000;
 // A review not ready for this long is logged once (I-552); after a page it is
 // normally ready again within a few passes (I-201).
 constexpr std::uint64_t kReviewWaitLogMs = 2000;
+
+// The time now, not the pass's: a pass can take a second.
+std::uint64_t clock_ms() { return static_cast<std::uint64_t>(esp_timer_get_time() / 1000); }
 
 bool live_invite(const qr::LocalInvites& invites, std::uint64_t now) {
     for (const auto& invite : invites) {
@@ -318,7 +322,10 @@ bool BoardGroupJoinRuntime::on_receive(const std::uint8_t* bytes, std::size_t si
     if (!security_evaluation::qr_join::is_join_frame(bytes, size)) return false;
     now_ = now_ms;
     const bool used = parts_ && parts_->conversation;
-    if (used) (void)parts_->conversation->receive(bytes, size);
+    if (used) {
+        (void)parts_->conversation->receive(bytes, size);
+        pace_.received(clock_ms());
+    }
     ESP_LOGI(kTag, "rx bytes=%u used=%u", static_cast<unsigned>(size), static_cast<unsigned>(used));
     return true;
 }
@@ -375,8 +382,13 @@ void BoardGroupJoinRuntime::advance(std::uint64_t now_ms) {
             running_group_ = 0;
         }
         group_qr_join_running(running_group_);
-        if (finished && linger_until_ == 0) {
+        // I-550 (bench 2026-12-26): the last receipt waited 4 s in the radio
+        // queue behind this work, and the other board with it. The receipt and
+        // the staged keys are stored already; a restart here is recovered.
+        if (finished && linger_until_ == 0 &&
+            !pace_.last_receipt_first(conversation.owes_last_receipt(), now_ms)) {
             linger_until_ = now_ms + kLingerMs;
+            pace_.finished(now_ms);
             GroupQrJoinConversation::Key transmit{}, receive{};
             // #546 review: the staged keys go into place first, then roster N+1.
             if (phase == Phase::committed && conversation.pair_keys(transmit, receive))
@@ -411,6 +423,7 @@ void BoardGroupJoinRuntime::advance(std::uint64_t now_ms) {
             group_qr_join_running(0);
             linger_until_ = 0;
             awaiting_launch_ = false;
+            pace_.reset();
         }
         return;
     }
@@ -424,6 +437,7 @@ void BoardGroupJoinRuntime::advance(std::uint64_t now_ms) {
         pending && (!last_opened_ || *last_opened_ != pending->descriptor.invite_id)) {
         last_opened_ = pending->descriptor.invite_id;
         ++conversation_serial_;
+        pace_.reset();
         auto& conversation = parts.conversation.emplace(qr::Side::joiner, parts.crypto, *parts.signer,
                                                         *parts.joiner_authority, parts, random_, parts.boot);
         const qr::Timing timing{pending->deadline_ms - qr::kRequestMs, pending->deadline_ms - qr::kRequestMs};
@@ -434,6 +448,7 @@ void BoardGroupJoinRuntime::advance(std::uint64_t now_ms) {
     }
     if (live_invite(group->issued_invites(), now_ms)) {
         ++conversation_serial_;
+        pace_.reset();
         parts.conversation.emplace(qr::Side::admin, parts.crypto, *parts.signer, *parts.admin_authority, parts,
                                    random_, parts.boot);
         ESP_LOGI(kTag, "admin listening");
@@ -623,7 +638,7 @@ void BoardGroupJoinRuntime::publish(std::uint64_t now_ms) {
 }
 
 bool BoardGroupJoinRuntime::next(qr::RadioFrame& out) {
-    return !closed_ && !awaiting_launch_ && parts_ && parts_->conversation && parts_->conversation->next(out);
+    return !closed_ && !awaiting_launch_ && pace_.may_launch(clock_ms()) && parts_ && parts_->conversation && parts_->conversation->next(out);
 }
 
 void BoardGroupJoinRuntime::sent(bool accepted) {
@@ -635,6 +650,7 @@ void BoardGroupJoinRuntime::sent(bool accepted) {
 void BoardGroupJoinRuntime::launched() {
     if (!awaiting_launch_) return;
     awaiting_launch_ = false;
+    pace_.launched(clock_ms());
     if (parts_ && parts_->conversation) parts_->conversation->sent(true);
 }
 

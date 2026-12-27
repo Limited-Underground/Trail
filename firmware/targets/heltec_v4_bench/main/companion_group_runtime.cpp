@@ -1,6 +1,7 @@
 #include "companion_group_runtime.hpp"
 
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "group_leave_storage.hpp"
 #include "nvs.h"
 #include "opentrail/configuration_store.hpp"
@@ -15,6 +16,7 @@
 #include "heltec_enrollment_identity_owner.hpp"
 #include "heltec_group_roster_identity.hpp"
 #include "opentrail/companion_group_owner.hpp"
+#include "opentrail/remembered_roster_crypto.hpp"
 #if OPENTRAIL_RADIO_RUNTIME
 #include "board_messaging_runtime.hpp"
 #include "board_direct_runtime.hpp"
@@ -385,7 +387,8 @@ BoardGroupPlatform* g_platform = nullptr;
 companion::ConfigurationGroupOwner& group_owner(companion::DeviceNameAuthoritySource& authority) {
     static BoardGroupPlatform platform{companion_group_inputs()};
     g_platform = &platform;
-    static HeltecGroupRosterCrypto crypto;
+    static HeltecGroupRosterCrypto checks;
+    static identity::roster::RememberedRosterCrypto crypto{checks};  // I-550
 #if OPENTRAIL_GATEWAY
     // The owner sees the phone's authority, or the server's while the app task
     // runs one of its commands.
@@ -451,7 +454,12 @@ public:
     companion::GroupConfigurationResult execute(const companion::DeviceNameContext& context,
                                                 const companion::GroupConfigurationCommand& command,
                                                 std::uint64_t admitted_ms) noexcept override {
+        const auto started_us = esp_timer_get_time();
         const auto result = owner_.execute(context, command, admitted_ms);
+        // I-550: a phone command holds the main loop, and with it the radio.
+        if (const auto took_ms = (esp_timer_get_time() - started_us) / 1000; took_ms >= 200)
+            ESP_LOGI("group_cmd", "slow op=%u ms=%lu", static_cast<unsigned>(command.operation),
+                     static_cast<unsigned long>(took_ms));
         using Op = companion::GroupConfigurationOperation;
         switch (command.operation) {
         case Op::create: case Op::stop_trust: case Op::invite: case Op::join: case Op::end_group:

@@ -3,6 +3,7 @@
 #include "opentrail/air_frame_version.hpp"
 #include "opentrail/group_qr_join_board_authority.hpp"
 #include "opentrail/group_qr_join_conversation.hpp"
+#include "opentrail/group_qr_join_pace.hpp"
 #include "opentrail/group_qr_join_review.hpp"
 #include "opentrail/enrollment_review_layout.hpp"
 
@@ -56,7 +57,9 @@ std::array<std::uint8_t, N> bytes(std::uint8_t marker) {
 
 class Crypto final : public r::RosterCrypto {
 public:
+    mutable unsigned verifies{0};
     bool verify(const r::Signature& sig, const std::uint8_t* p, std::size_t n, const r::PublicKey& key) const override {
+        ++verifies;
         return crypto_core_ed25519_is_valid_point(key.data()) == 1 &&
                crypto_sign_verify_detached(sig.data(), p, n, key.data()) == 0;
     }
@@ -941,6 +944,131 @@ void board_current_rules() {
     CHECK(!u.aa.current(u.issued, u.joiner.public_key(), 1));
 }
 
+// I-550: the board checks the running invite's signature once, not twice for
+// every frame. Everything that can change is still read on every call.
+void invite_signature_checked_once() {
+    Boards b;
+    const auto ask = [&](const GroupQrJoinBoardAuthority& board) {
+        return board.current(b.issued, b.joiner.public_key(), 1);
+    };
+    auto before = crypto.verifies;
+    for (int i = 0; i < 5; ++i) CHECK(ask(b.aa) && ask(b.ja));
+    CHECK(crypto.verifies - before == 2);  // one on each board
+
+    // Another byte, anywhere (the signature too) or another size is checked again and refused.
+    const auto good = *b.js.pending;
+    for (const std::size_t at : {std::size_t{12}, good.size - 1}) {
+        b.js.pending = good;
+        b.js.pending->bytes[at] ^= 1;
+        CHECK(!ask(b.ja) && !ask(b.ja));
+    }
+    b.js.pending = good;
+    b.js.pending->size -= 1;
+    CHECK(!ask(b.ja));
+    b.js.pending = good;
+    CHECK(ask(b.ja));
+    // Another group, joiner or epoch, and an invite no longer pending or
+    // issued, are refused although its signature is known.
+    auto other = b.issued;
+    other.group ^= 1;
+    CHECK(!b.ja.current(other, b.joiner.public_key(), 1) && !b.aa.current(other, b.joiner.public_key(), 1));
+    CHECK(!b.ja.current(b.issued, b.admin.public_key(), 1) && !b.ja.current(b.issued, b.joiner.public_key(), 2));
+    b.js.pending.reset();
+    CHECK(!ask(b.ja));
+    b.as.issuer = {};
+    CHECK(!ask(b.aa));
+
+    // A whole join: fewer checks than frames times three, and still committed.
+    Boards whole;
+    before = crypto.verifies;
+    CHECK(whole.joiner_side.open(whole.invite, whole.joiner_timing, 1));
+    whole.run();
+    CHECK(whole.admin_side.phase() == Phase::committed && whole.joiner_side.phase() == Phase::committed);
+    CHECK(crypto.verifies - before <= 40);
+}
+
+// I-550: Noise 3 goes once on a good link, and a lost one still comes back.
+void noise_three_goes_again_only_when_needed() {
+    Link link;
+    CHECK(link.open());
+    link.run();
+    CHECK(link.admin_side.phase() == Phase::committed && link.joiner_side.phase() == Phase::committed);
+    CHECK((link.seen[{Side::joiner, 103}] == 1));
+    for (const unsigned lost : {1u, 2u, 3u}) {
+        Link bad;
+        bad.deliver = [lost](Side from, const qr::RadioFrame& f, unsigned copy) {
+            return !(from == Side::joiner && label(f) == 103 && copy < lost);
+        };
+        const auto started = bad.clock;
+        CHECK(bad.open());
+        bad.run();
+        CHECK(bad.admin_side.phase() == Phase::committed && bad.joiner_side.phase() == Phase::committed);
+        const auto copies = bad.seen[{Side::joiner, 103}];
+        CHECK(copies > lost && copies <= lost + 2);
+        CHECK(bad.clock - started < 4000u * lost + 2000u);
+    }
+}
+
+// I-550: the spacing of join frames and what waits for a join.
+void join_pace() {
+    using Pace = se::GroupQrJoinPace;
+    Pace pace;
+    CHECK(pace.may_launch(0) && !pace.exchanging(0) && !pace.lets_groups_send(1000000));
+    pace.received(1000);
+    CHECK(pace.may_launch(1000) && pace.exchanging(1000));
+    pace.launched(1200);
+    CHECK(!pace.may_launch(1200) && !pace.may_launch(1200 + Pace::kFrameGapMs - 1));
+    CHECK(pace.may_launch(1200 + Pace::kFrameGapMs));
+    CHECK(!pace.may_launch(1100) && pace.exchanging(1100));  // an older clock reading
+    CHECK(pace.exchanging(1200 + Pace::kExchangeMs - 1) && !pace.exchanging(1200 + Pace::kExchangeMs));
+    CHECK(!pace.lets_groups_send(1000000));  // a join that stands still still holds group messages
+    pace.launched(5000);
+    pace.finished(5100);
+    CHECK(!pace.exchanging(5100) && !pace.lets_groups_send(5100 + Pace::kQuietAfterMs - 1));
+    CHECK(pace.lets_groups_send(5100 + Pace::kQuietAfterMs));
+    pace.reset();
+    CHECK(pace.may_launch(0) && !pace.lets_groups_send(1000000));
+
+    // The work after a join waits for the last receipt, but not for long.
+    CHECK(!pace.last_receipt_first(false, 100));
+    CHECK(pace.last_receipt_first(true, 100) && pace.last_receipt_first(true, 100 + Pace::kLastReceiptMs - 1));
+    CHECK(!pace.last_receipt_first(true, 100 + Pace::kLastReceiptMs) && !pace.last_receipt_first(false, 200));
+
+    // As on the bench: the admin's committed receipt is still in its radio
+    // queue when the joiner's arrives. The admin is done and owes that frame.
+    Link link;
+    CHECK(link.open());
+    while (link.admin_side.phase() != Phase::committing) {
+        CHECK(!link.admin_side.owes_last_receipt() && link.clock < 100000);
+        link.step(link.joiner_side, link.admin_side);
+        link.admin_side.service();
+        if (link.admin_side.phase() == Phase::committing) break;
+        link.step(link.admin_side, link.joiner_side);
+        link.clock += 100;
+    }
+    qr::RadioFrame last{};
+    for (int i = 0; i < 100 && link.admin_side.phase() != Phase::committed; ++i) {
+        // Only its earlier frames go out; the committed receipt stays queued.
+        link.admin_side.service();
+        if (link.admin_side.next(last)) {
+            const bool held = label(last) == static_cast<int>(Kind::committed);
+            link.admin_side.sent(!held);
+            if (!held) CHECK(link.joiner_side.receive(last.bytes.data(), last.size));
+        }
+        link.step(link.joiner_side, link.admin_side);
+        link.clock += 100;
+    }
+    link.admin_side.service();
+    CHECK(link.admin_side.phase() == Phase::committed && link.admin_side.owes_last_receipt());
+    CHECK(link.joiner_side.phase() == Phase::committing);
+    CHECK(link.admin_side.next(last) && label(last) == static_cast<int>(Kind::committed));
+    link.admin_side.sent(true);
+    CHECK(!link.admin_side.owes_last_receipt());
+    CHECK(link.joiner_side.receive(last.bytes.data(), last.size));
+    link.joiner_side.service();
+    CHECK(link.joiner_side.phase() == Phase::committed);
+}
+
 // Bench 2026-12-21 (owner rule): the invite's 3 minutes bound only the start
 // of a join. The person scanned late (10 s left) and each board's review took
 // 20 s: the join passes the invite's end in confirmation and still commits.
@@ -1498,6 +1626,9 @@ int main() {
     replay_after_use_and_refusals();
     board_join_commits_durably();
     board_current_rules();
+    invite_signature_checked_once();
+    noise_three_goes_again_only_when_needed();
+    join_pace();
     board_review_and_storage_failures();
     join_on_a_board_without_a_display();
     dropped_copy_is_offered_again();
@@ -1505,6 +1636,6 @@ int main() {
     join_with_board_reviews();
     code_page_waits_for_the_button_owner();
     cancel_at_code_then_join_again();
-    std::cout << "PASS 24 QR join conversation groups (pinned libsodium)\n";
+    std::cout << "PASS 27 QR join conversation groups (pinned libsodium)\n";
     return EXIT_SUCCESS;
 }

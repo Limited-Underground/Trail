@@ -20,7 +20,7 @@
 // Retries follow qr::Copies (a few quick exact copies per phase, then slow
 // ones until the deadline, each wait with a random jitter, I-392). A
 // Noise message follows its companion QR frame each time that frame is
-// accepted by the radio. A repeated peer frame from an earlier phase makes the
+// accepted by the radio (Noise 3 only with a repeated admission, I-550). A repeated peer frame from an earlier phase makes the
 // board offer its own frame of that phase again, so one lost frame does not
 // stall the exchange. The trusted local ports (approvals, durable receipts,
 // clock, issued invites) stay with the board's qr::Authority; this class adds
@@ -348,6 +348,7 @@ public:
 
     void sent(bool accepted) {
         if (pending_noise_) {
+            if (accepted && follow_ && follow_->bytes[5] == 3) noise_three_sent_ = true;
             follow_.reset();
             pending_noise_ = false;
             return;
@@ -357,6 +358,7 @@ public:
         const auto frame = pending_;
         pending_ = {};
         if (!accepted || !copies_.accepted(frame, timing_, outer_.now(), jitter())) return;
+        const bool repeat = sent_once_[index(kind)];
         sent_once_[index(kind)] = true;
         if (echo_ && *echo_ == kind) echo_.reset();
         // Each accepted copy carries this board's Noise message along with it.
@@ -365,7 +367,11 @@ public:
             copies_sent_reply_ = true;
             if (noise_local_[1].size) follow_ = noise_local_[1];
         }
-        if (kind == Kind::admission && side_ == Side::joiner && noise_local_[2].size) follow_ = noise_local_[2];
+        // I-550: Noise 3 went out at once when it was made; it goes again with
+        // the repeats of the admission, until the admin's own admission shows
+        // that it has it. An admin that missed it also repeats its Reply.
+        if (kind == Kind::admission && side_ == Side::joiner && noise_local_[2].size && !peer_admission_ &&
+            (repeat || !noise_three_sent_)) follow_ = noise_local_[2];
     }
 
     // Local cancel. Sends an aborted receipt when the session still allows one.
@@ -373,6 +379,12 @@ public:
         if (terminal()) return;
         if (!session_) { fail(); return; }
         finish_abort();
+    }
+
+    // I-550: this board is done, but its last receipt has not gone out once;
+    // the other board waits for exactly that frame.
+    [[nodiscard]] bool owes_last_receipt() const {
+        return phase_ == Phase::committed && !sent_once_[index(Kind::committed)];
     }
 
     // The Noise pair keys, once, after both boards committed. The caller keeps
@@ -470,7 +482,7 @@ private:
             return;
         }
         // Noise 2 follows the Reply when the Reply has already gone out; Noise 3
-        // goes at once and again with each admission copy.
+        // goes at once and again with later admission copies.
         if (reply_stage == 3 || copies_sent_reply_) follow_ = noise_local_[reply_stage - 1];
     }
 
@@ -515,8 +527,8 @@ private:
     }
 
     void echo(Kind kind) {
+        // An admission from the admin means it has Noise 3 (it makes none before).
         if (local(kind).size) echo_ = kind;
-        if (kind == Kind::admission && side_ == Side::joiner && noise_local_[2].size) follow_ = noise_local_[2];
     }
 
     void on_start(const RadioFrame& frame) {
@@ -661,6 +673,7 @@ private:
     Phase phase_{Phase::idle};
     Key transmit_{}, receive_{};
     bool keys_split_{false}, keys_staged_{false}, keys_given_{false};
+    bool noise_three_sent_{false};
 };
 
 }  // namespace opentrail::security_evaluation

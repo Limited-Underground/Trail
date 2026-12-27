@@ -25,6 +25,7 @@
 #include "opentrail/companion_group_configuration.hpp"
 #include "heltec_group_roster_identity.hpp"
 #include "opentrail/group_qr_invite.hpp"
+#include "opentrail/group_qr_join_pace.hpp"
 #include "opentrail/secure_random.hpp"
 
 namespace opentrail::companion { class ConfigurationGroupOwner; }
@@ -59,6 +60,12 @@ public:
     void unsent();
     // A join is under way (beacons pause).
     [[nodiscard]] bool active() const;
+    // I-550: group messages wait for a join, but not for a finished one that
+    // only answers repeats; slow group work waits while join frames come and go.
+    [[nodiscard]] bool holds_group_messages(std::uint64_t now_ms) const {
+        return active() && !pace_.lets_groups_send(now_ms);
+    }
+    [[nodiscard]] bool exchanging(std::uint64_t now_ms) const { return active() && pace_.exchanging(now_ms); }
     // Factory reset or radio loss: ends any join and releases storage.
     void close();
 
@@ -93,6 +100,7 @@ private:
     std::uint64_t running_group_{0};
     std::size_t fresh_next_{0};
     bool awaiting_launch_{false};
+    security_evaluation::GroupQrJoinPace pace_{};
     bool recovery_checked_{false};
     // F8 step 2e: the app's view of this board's join. A finished join stays
     // visible for kResultMs; the group is read once per join.

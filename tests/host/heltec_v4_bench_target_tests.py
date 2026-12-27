@@ -3949,6 +3949,28 @@ def test_waiting_pairing_leaves_room_for_group_texts():
             "the coordinator decides when a pairing leaves room (I-463)")
 
 
+def test_join_pace_in_the_main_loop():
+    """I-550: join frames go in their own pass, group work waits only for a join's exchange."""
+    app = (TARGET / "main/app_main.cpp").read_text(encoding="utf-8")
+    join = app[app.index("if (g_group_join.next(join_frame)) {"):app.index("const bool group_may_send =")]
+    require(join.index("g_group_join.sent(accepted);") < join.index("g_lora.launch_queued(") <
+            join.index("g_group_join.unsent();") < join.index("g_group_join.launched();"),
+            "a join frame launches in its own pass and a dropped one is offered again (I-550)")
+    group = app[app.index("const bool group_may_send ="):]
+    require("!g_group_join.holds_group_messages(elapsed_ms) && !g_join_frame_queued" in group[:group.index(";")],
+            "group messages wait for a join, not for its answers to repeats (I-550)")
+    require("if (g_group_join.exchanging(elapsed_ms)) g_group_messages.skip_pass(elapsed_ms);" in group,
+            "slow group work waits while join frames come and go (I-550)")
+    runtime = (TARGET / "main/board_group_join_runtime.cpp").read_text(encoding="utf-8")
+    after = runtime[runtime.index("if (finished && linger_until_ == 0 &&"):]
+    require(after.index("!pace_.last_receipt_first(conversation.owes_last_receipt(), now_ms)") <
+            after.index("activate_pair(parts, transmit, receive);") < after.index("add_member(*group, parts);"),
+            "the last receipt goes out before the slow work after a join (I-550)")
+    # Chats, people nearby, groups nearby and beacons still wait for the whole join.
+    require(app.count("!g_group_join.active() && !g_join_frame_queued") == 4,
+            "every other sender still waits for the whole join (I-550)")
+
+
 def test_loop_sections_timed():
     """I-418 (bench 2026-12-18): each part of a main-loop pass is timed and logged with long passes."""
     app = (TARGET / "main/app_main.cpp").read_text(encoding="utf-8")
@@ -4873,6 +4895,7 @@ def main() -> int:
              test_selected_enrollment_request_route, test_pairing_result_protected_route,
              test_pairing_queued_launch_behavior, test_board_pair_phone_wait_logged,
              test_pairing_end_leaves_the_chat_to_the_next_pass, test_waiting_pairing_leaves_room_for_group_texts,
+             test_join_pace_in_the_main_loop,
              test_loop_sections_timed,
              test_group_leave_and_command_log, test_qr_join_keys_staged_before_commit,
              test_join_review_without_a_display)
