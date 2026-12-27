@@ -4830,21 +4830,22 @@ class BleCompanionRuntimeTest {
         assertTrue(send("pm text 1 from note20"))
         inbox += "pm text 1 from s24"
         runFor(10_000)
-        // Board B is away: two texts are left unanswered; a minute on, sending pauses (D-276) and says why.
+        // Board B is away: the first text stays on its way and the others are queued (D-428).
         peerAway = true
         assertTrue(send("board b off 1"))
         assertTrue(send("board b off 2"))
         runFor(70_000)
-        assertTrue(chat().pause.paused, "two texts a minute without an answer")
-        assertFalse(send("while paused"))
-        assertEquals(V1DirectSendGuard.PAUSED.notice, owner.state.directChat.noticeFor(binding))
-        // Board B is back: the held texts reach it, it answers, and the pause lifts.
+        assertTrue(send("board b off 3"))
+        assertEquals(2, chat().queue.queued)
+        assertFalse("board b off 2" in taken)
+        // Board B is back: the held texts reach it, one after the other.
         peerAway = false
         delivered += waitingForPeer
         waitingForPeer.clear()
         inbox += "back after b restart"
-        runFor(10_000)
-        assertFalse(chat().pause.paused)
+        runFor(30_000)
+        assertFalse(chat().queue.waits)
+        assertEquals(listOf("board b off 1", "board b off 2", "board b off 3"), taken.filter { it.startsWith("board b") }.distinct())
         // Board A restarts (16:15:22): the link drops, comes back, and the chat is Ready again under new keys.
         val connections = f.facade.connections.size
         f.facade.connections.last().emit(BleGattEvent.Disconnected)
@@ -4856,7 +4857,7 @@ class BleCompanionRuntimeTest {
         runFor(5_000)
         assertEquals(4uL, chat().conversation.generation)
         assertTrue(chat().conversation.composerEnabled)
-        assertFalse(chat().pause.paused)
+        assertFalse(chat().queue.waits)
 
         // 16:16:09 and 16:17:21: Send is tapped while the board's status is being read.
         holdStatus = true
@@ -4868,17 +4869,16 @@ class BleCompanionRuntimeTest {
         assertNull(owner.state.directChat.noticeFor(binding))
         assertEquals(listOf(typed, help), chat().messages.takeLast(2).map { it.text })
         assertFalse(typed in taken)
-        // The read ends: what waited goes at once, Need assistance first.
+        // The read ends: Need assistance goes at once, the text once that arrived.
         holdStatus = false
         f.readySession().snapshot.let { f.statusReply(it.copy(revision = it.revision + 1)) }
         serve()
-        assertEquals(listOf(help, typed), taken.takeLast(2))
-        // The chat poll asks for deliveries oldest first, and the texts sent while board B was away went again under
-        // the new keys (D-264), so these two are asked about last.
-        val reached = { chat().messages.takeLast(2).all { V1DirectChatPause.acknowledged(it) } }
+        assertTrue(help in taken)
+        val reached = { !chat().queue.waits }
         repeat(60) { if (!reached()) runFor(1_000) }
         assertTrue(reached(), "both reached board B")
-        assertEquals(listOf(V1DirectSendGuard.PAUSED), refused, "only the text sent while paused was turned away")
+        assertEquals(listOf(help, typed), taken.takeLast(2))
+        assertEquals(emptyList(), refused, "nothing was turned away")
         observation.close()
         owner.close()
     }
@@ -4946,7 +4946,7 @@ class BleCompanionRuntimeTest {
         assertTrue(owner.submitDirectAction(V1DirectAction.Send(binding, "r3")), "kept, not turned away")
         val kept = chat().messages.last()
         assertEquals("r3", kept.text)
-        assertEquals("Failed sending. Will retry.", V1DirectChatRules.deliveryText(kept))
+        assertEquals("Failed sending. Will retry.", V1DirectChatRules.deliveryText(kept, deviceOff = true))
         assertNull(owner.state.directChat.noticeFor(binding))
         assertFalse("r3" in taken)
 
@@ -4956,7 +4956,7 @@ class BleCompanionRuntimeTest {
         serve()
         runFor(10_000)
         assertEquals(listOf("r3"), taken, "sent once, after the reconnect")
-        assertTrue(V1DirectChatPause.acknowledged(chat().messages.last()), "it reached the other phone")
+        assertTrue(V1DirectQueue.acknowledged(chat().messages.last()), "it reached the other phone")
         observation.close()
         owner.close()
     }

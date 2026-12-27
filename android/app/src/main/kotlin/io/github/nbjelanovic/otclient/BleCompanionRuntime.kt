@@ -738,6 +738,12 @@ class BleCompanionRuntime(
             return true
         }
         if (directChatEnabled && action is V1DirectAction.Send) return submitDirectSend(action)
+        // D-428: a queued message is only on this phone: changing it needs no device and waits for none.
+        if (directChatEnabled && (action is V1DirectAction.EditQueued || action is V1DirectAction.DeleteQueued)) {
+            val session = configurationSession?.takeIf { state is BleRuntimeState.Ready && !deliveringObserver }
+            return (if (session != null) session.submitDirect(action) else directChatStore.changeQueue(action))
+                .also { scheduleDirectChat() }
+        }
         return directChatEnabled && submitDirectOther(action)
     }
 
@@ -786,14 +792,14 @@ class BleCompanionRuntime(
     private fun submitDirectSend(action: V1DirectAction.Send): Boolean {
         val session = configurationSession?.takeIf { state is BleRuntimeState.Ready }
         // I-442 (2026-12-21 bench, A10 R7): with this phone's device off, a text in a chat that was Ready is kept on the
-        // phone and goes by itself once the chat is back (D-264), instead of Send being turned off.
+        // phone (D-428: in the chat's queue) and goes by itself once the chat is back, instead of Send being turned off.
         if (session == null && !deliveringObserver) {
             var refused: V1DirectSendGuard? = null
-            if (directChatStore.model.sendLater(action.binding, action.text) { refused = it }) {
+            if (directChatStore.model.write(action.binding, action.text) { refused = it }) {
                 directChatStore.textSent(action.binding.peer)  // D-381
                 return true
             }
-            // Not a Ready chat, or paused: the usual "not connected" refusal; a text that can't be sent says so.
+            // Not a Ready chat: the usual "not connected" refusal; a text that can't be sent says so.
             refused?.takeIf { it != V1DirectSendGuard.CHAT_NOT_READY && it != V1DirectSendGuard.NOT_CONNECTED }?.let {
                 directChatStore.refuse(it, action.binding)
                 return false

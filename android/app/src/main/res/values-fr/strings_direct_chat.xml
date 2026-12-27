@@ -45,4 +45,23 @@
         <item quantity="many">%d non lus</item>
         <item quantity="other">%d non lus</item>
     </plurals>
+    <string name="direct_message">Message</string>
+    <string name="direct_send">Envoyer</string>
+    <string name="direct_queue">En file</string>
+    <string name="direct_queued">En file d’attente</string>
+    <string name="direct_queue_full">La file d’attente est pleine</string>
+    <string name="direct_sending">Envoi en cours…</string>
+    <string name="direct_failed_retrying">Échec de l’envoi. Nouvel essai en cours.</string>
+    <string name="direct_failed_will_retry">Échec de l’envoi. Nouvel essai plus tard.</string>
+    <string name="direct_failed">Échec de l’envoi.</string>
+    <string name="direct_delivered">Remis</string>
+    <string name="direct_edit">Modifier</string>
+    <string name="direct_delete">Supprimer</string>
+    <string name="direct_save">Enregistrer</string>
+    <string name="direct_editing">Modifier le message en attente</string>
+    <string name="direct_edit_missed">Ce message était déjà en cours d’envoi, il n’a donc pas été modifié.</string>
+    <string name="direct_send_quick">Envoyer : %1$s</string>
+    <string name="direct_queue_quick">Mettre en file : %1$s</string>
+    <string name="direct_edit_spoken">Modifier : %1$s</string>
+    <string name="direct_delete_spoken">Supprimer : %1$s</string>
 </resources>

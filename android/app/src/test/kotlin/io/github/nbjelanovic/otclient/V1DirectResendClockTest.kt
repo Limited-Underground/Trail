@@ -53,9 +53,15 @@ class V1DirectResendClockTest {
         assertFalse(model.messages(alice).single().gaveUp, "the 24 hours have not passed")
         pass(DIRECT_RESEND_FIRST_MILLIS)
         assertEquals(id, resent())
-        // The window still ends 24 hours after the send, on the elapsed clock.
+        // The slower pace after 24 hours counts on the elapsed clock too.
+        pass(DIRECT_RESEND_FIRST_MILLIS)
+        assertEquals(id, resent(), "still every minute")
         pass(DIRECT_RESEND_WINDOW_MILLIS)
-        assertTrue(model.messages(alice).single().gaveUp)
+        assertEquals(id, resent())
+        pass(DIRECT_RESEND_FIRST_MILLIS)
+        assertNull(resent())
+        pass(DIRECT_RESEND_MAX_MILLIS)
+        assertEquals(id, resent())
     }
 
     @Test

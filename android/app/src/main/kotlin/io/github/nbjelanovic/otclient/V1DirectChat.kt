@@ -166,7 +166,7 @@ internal object V1DirectChatRules {
         return if (state == CompanionDirectState.WAITING_FOR_PEER && !underWay) NOT_FINISHED else stateText(state)
     }
 
-    /** D-406: the three statuses under a text this phone sent. On its way, until it is on the other phone. */
+    /** D-406: the statuses under a text this phone sent. On its way, until it is on the other phone. */
     const val SENDING = "Sending\u2026"
     /** It did not arrive and is being sent again now, or the chat is being started again for it. */
     const val FAILED_RETRYING = "Failed sending. Retrying."
@@ -175,10 +175,12 @@ internal object V1DirectChatRules {
      * phone cannot tell that from being away, and there the text arrives only once the chat is started again.
      */
     const val FAILED_WILL_RETRY = "Failed sending. Will retry."
-    /** Its 24 hours are over: nothing sends it again. */
+    /** Given up by an app before D-428 after 24 hours: nothing sends it again. */
     const val FAILED = "Failed sending."
     /** The other phone has it. */
     const val DELIVERED = "Delivered"
+    /** D-428: on this phone, behind the message on its way. */
+    const val QUEUED = "Queued"
 
     /** I-442 (D-264): this phone's device is off; what is written now is kept and goes once it is back. */
     const val SENDS_WHEN_BACK = "Your device isn't connected. Messages you send now go when it's back."
@@ -186,19 +188,37 @@ internal object V1DirectChatRules {
     /**
      * D-406. [startingAgain] (D-328): the other device is asked to start the chat again, so a text that failed is being
      * retried now. A text the other device has and its phone has not collected yet is still on its way, never failed.
+     * D-428: [queue] says which of the chat's messages wait behind the one on its way. [deviceOff]: this phone's own
+     * device is not connected, so a text it never took goes later.
      */
-    fun deliveryText(message: V1DirectMessage, startingAgain: Boolean = false): String = when (message.delivery) {
-        null, CompanionDirectDelivery.DELIVERED -> SENDING
-        // A text that failed before and is out again (missedAck: nothing from the other device since).
-        CompanionDirectDelivery.QUEUED -> if (message.missedAck) FAILED_RETRYING else SENDING
-        CompanionDirectDelivery.COLLECTED -> DELIVERED
-        CompanionDirectDelivery.FAILED, CompanionDirectDelivery.UNCONFIRMED -> when {
-            !message.retrying -> FAILED
-            // This phone's device was only busy: it is asked again within seconds, and nothing has failed yet (I-320).
-            message.heldSinceMillis > 0L && !message.missedAck -> SENDING
-            startingAgain -> FAILED_RETRYING
-            else -> FAILED_WILL_RETRY
+    fun delivery(message: V1DirectMessage, startingAgain: Boolean = false, queue: V1DirectQueueState? = null,
+        deviceOff: Boolean = false): V1DirectDeliveryText = when {
+        queue?.queued(message) == true -> V1DirectDeliveryText.QUEUED
+        message.onPhone && deviceOff && message.retrying -> V1DirectDeliveryText.WILL_RETRY
+        else -> when (message.delivery) {
+            null, CompanionDirectDelivery.DELIVERED -> V1DirectDeliveryText.SENDING
+            // A text that failed before and is out again (missedAck: nothing from the other device since).
+            CompanionDirectDelivery.QUEUED ->
+                if (message.missedAck) V1DirectDeliveryText.RETRYING else V1DirectDeliveryText.SENDING
+            CompanionDirectDelivery.COLLECTED -> V1DirectDeliveryText.DELIVERED
+            CompanionDirectDelivery.FAILED, CompanionDirectDelivery.UNCONFIRMED -> when {
+                !message.retrying -> V1DirectDeliveryText.FAILED
+                // This phone's device was only busy: it is asked again within seconds, and nothing has failed yet (I-320).
+                message.heldSinceMillis > 0L && !message.missedAck -> V1DirectDeliveryText.SENDING
+                startingAgain -> V1DirectDeliveryText.RETRYING
+                else -> V1DirectDeliveryText.WILL_RETRY
+            }
         }
+    }
+
+    fun deliveryText(message: V1DirectMessage, startingAgain: Boolean = false, queue: V1DirectQueueState? = null,
+        deviceOff: Boolean = false): String = delivery(message, startingAgain, queue, deviceOff).english
+
+    /** D-428: a queued message may be deleted, and the one on its way while it says it failed and nothing is out. */
+    fun mayDelete(message: V1DirectMessage, shown: V1DirectDeliveryText): Boolean = when (shown) {
+        V1DirectDeliveryText.QUEUED, V1DirectDeliveryText.WILL_RETRY -> true
+        V1DirectDeliveryText.RETRYING -> message.delivery != CompanionDirectDelivery.QUEUED
+        else -> false
     }
 
     private const val FULL = "Your device already has 8 chats. End one before starting another."
@@ -229,6 +249,16 @@ internal object V1DirectChatRules {
     }
 
     internal val assistanceLabel = V1QuickStatusComposer.label(CompanionQuickStatus.NEED_ASSISTANCE)
+}
+
+/** D-406, D-428: what stands under a text this phone sent, in English and as the screens' own text. */
+enum class V1DirectDeliveryText(val english: String, val resource: Int) {
+    QUEUED(V1DirectChatRules.QUEUED, R.string.direct_queued),
+    SENDING(V1DirectChatRules.SENDING, R.string.direct_sending),
+    RETRYING(V1DirectChatRules.FAILED_RETRYING, R.string.direct_failed_retrying),
+    WILL_RETRY(V1DirectChatRules.FAILED_WILL_RETRY, R.string.direct_failed_will_retry),
+    FAILED(V1DirectChatRules.FAILED, R.string.direct_failed),
+    DELIVERED(V1DirectChatRules.DELIVERED, R.string.direct_delivered),
 }
 
 /**
@@ -270,11 +300,8 @@ class V1DirectChatEntry internal constructor(
     val peerLocation: V1DirectPeerLocation? = null,
     /** The person chose to share when this chat started; sharing begins when the chat is opened and Ready. */
     val shareWhenReady: Boolean = false,
-    /**
-     * D-276: the chat's send pause, read from its whole history exactly as the send path reads it (I-330), not
-     * from the shown part of it.
-     */
-    val pause: V1SendPauseState = V1DirectChatPause.of(messages),
+    /** D-428: the chat's queue, read from its whole history exactly as the send path reads it (I-330). */
+    val queue: V1DirectQueueState = V1DirectQueue.of(messages),
     /** D-287: the name this chat shows ([V1DirectChatRules.peerName]); null: the Device ID form. */
     val peerName: String? = null,
     /** D-324 (I-394): when this phone sent the first text the other device has not answered; null: nothing waits. */
@@ -386,6 +413,12 @@ sealed interface V1DirectAction {
     data class Send(val binding: CompanionDirectBinding, val text: String) : V1DirectAction {
         override fun toString() = "Send(redacted)"
     }
+    /** D-428: Save after changing a queued message. Refused once it is on its way. */
+    data class EditQueued(val binding: CompanionDirectBinding, val messageId: UInt, val text: String) : V1DirectAction {
+        override fun toString() = "EditQueued(redacted)"
+    }
+    /** D-428: Delete on a queued message, or on the one on its way while it is failing. */
+    data class DeleteQueued(val binding: CompanionDirectBinding, val messageId: UInt) : V1DirectAction
     data class End(val binding: CompanionDirectBinding) : V1DirectAction
     data class Block(val binding: CompanionDirectBinding) : V1DirectAction
     data class Unblock(val peer: V1DirectBlockedPeer) : V1DirectAction
@@ -493,8 +526,6 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
     /** D-306 review: the device's blocked list has been read on this connection (no restart before that). */
     internal var blockedKnown = false
     init {
-        // D-306: no send pause while this phone restarts that chat by itself.
-        model.restarting = { key -> people.quietKey?.contentEquals(key) == true }
         // I-511 (2026-12-23 walk): texts sent while a restart ran each allowed another, so a new one was asked for a
         // second after the first ended. The restart that ran was for them too.
         people.quietEnded = { key -> restartAllowed.remove(restartId(key)) }
@@ -516,6 +547,14 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
      * device). The service turns this on for its process store; a store made for one screen or test leaves it off.
      */
     internal var startReads = false
+
+    /** D-428: Save or Delete on a queued message: only this phone has it, so the device is not needed. */
+    internal fun changeQueue(action: V1DirectAction): Boolean = when (action) {
+        is V1DirectAction.EditQueued -> V1DirectChatRules.refusal(action.text) == null &&
+            model.edit(action.binding, action.messageId, action.text)
+        is V1DirectAction.DeleteQueued -> model.delete(action.binding, action.messageId)
+        else -> false
+    }
 
     /** I-330: a Send turned away says why in its chat, and the check is logged by name. */
     internal fun refuse(guard: V1DirectSendGuard, chat: CompanionDirectBinding, notice: String = guard.notice) {
@@ -550,10 +589,10 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
         available = available,
         invite = model.invite,
         chats = model.conversations.filterNot { model.heldBack(it.binding) }.map {
-            V1DirectChatEntry(it, model.messages(it.binding).takeLast(V1DirectChatRules.HISTORY_LIMIT),
+            V1DirectChatEntry(it, V1DirectQueue.newest(model.messages(it.binding), V1DirectChatRules.HISTORY_LIMIT),
                 pin(it),
                 it.binding in shareWhenReady,
-                model.pause(it.binding),
+                model.queue(it.binding),
                 peerName(it),
                 model.waitingSince(it.binding),
                 awaitingAccept = people.askingKey?.contentEquals(it.binding.peer) == true,
@@ -575,7 +614,7 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
         afterBlock = afterBlock,
         restarting = model.restartingChats.map { binding ->
             V1DirectChatEntry(V1DirectConversation(-1, CompanionDirectState.EMPTY, 0uL, binding),
-                model.messages(binding).takeLast(V1DirectChatRules.HISTORY_LIMIT),
+                V1DirectQueue.newest(model.messages(binding), V1DirectChatRules.HISTORY_LIMIT),
                 peerName = V1DirectChatRules.peerName(binding, null, contacts.all(), nickname), restarting = true,
                 names = model.names(binding))
         },
@@ -631,7 +670,7 @@ internal fun restartId(peer: ByteArray) = peer.joinToString("") { "%02x".format(
 internal const val NEARBY_START_WINDOW_MILLIS = 10L * 60_000L
 /** Unanswered or refused location polls in a row before this link stops asking (an older board). */
 internal const val DIRECT_LOCATION_FAILURES_BEFORE_OFF = 3
-/** I-334: typed texts that may wait behind the person's earlier request (chats and groups); one more is turned away and says why. */
+/** I-334: typed group texts that may wait behind the person's earlier request; one more is turned away and says why. */
 internal const val V1_TEXTS_WAITING_MAX = 4
 
 /**
@@ -671,13 +710,12 @@ internal class BleDirectSession(
     private var userNextSlot: CompanionDirectResult.ApprovalSlot? = null
     /** I-558: a contacts-only change waits beside another tapped action instead of being turned away for it. */
     private var settingNext: CompanionDirectCommand.ContactsOnly? = null
-    /** I-322: quick statuses tapped while an earlier request of the person's is still out; they go first. */
-    private val statusNext = ArrayDeque<CompanionDirectCommand.Send>()
     /**
-     * I-334: typed texts tapped while an earlier request of the person's is out or waits. They wait their turn in tap
-     * order (after quick statuses and that earlier request), so Send never greys out while the app is busy.
+     * I-334: chats the person wrote in while an earlier request of theirs was out. Their messages (D-428: the chat's
+     * one on its way) go before any poll, in tap order; Need assistance before everything else (I-322). True: the
+     * person just wrote. False: a queued message follows the one that arrived, by itself.
      */
-    private val textNext = ArrayDeque<CompanionDirectCommand.Send>()
+    private val sendNext = LinkedHashMap<CompanionDirectBinding, Boolean>()
     private val queue = ArrayDeque<CompanionDirectCommand>()
     /** I-527: the rest of the turn under way; it goes at once, one request at a time, and never speeds up the timer. */
     private val turnNext = ArrayDeque<CompanionDirectCommand>()
@@ -760,7 +798,7 @@ internal class BleDirectSession(
         val step = startStepDue()
         if (check) startCheckAt = now + DIRECT_START_CHECK_MILLIS
         if (step) startStepAt = now + DIRECT_POLL_FAST_MILLIS
-        val tapped = userNext != null || statusNext.isNotEmpty() || textNext.isNotEmpty()
+        val tapped = userNext != null || sendNext.isNotEmpty()
         if (check && !tapped) return request(CompanionDirectCommand.ReadStart, user = false)
         opening = groupsWaiting && !step
         val sent = try { poll() } finally { opening = false }
@@ -775,11 +813,9 @@ internal class BleDirectSession(
     val pendingExchange get() = pending?.exchange
     /** Follow-up questions are waiting; the runtime asks again at once. */
     val waiting get() = !closed && store.available != false &&
-        (userNext != null || settingNext != null || statusNext.isNotEmpty() || textNext.isNotEmpty() || queue.isNotEmpty() ||
-            turnNext.isNotEmpty())
+        (userNext != null || settingNext != null || sendNext.isNotEmpty() || queue.isNotEmpty() || turnNext.isNotEmpty())
 
-    fun state() = store.state(busy = pending?.user == true || userNext != null || statusNext.isNotEmpty() ||
-        textNext.isNotEmpty())
+    fun state() = store.state(busy = pending?.user == true || userNext != null || sendNext.containsValue(true))
 
     /** How soon to ask the board again, or null when there is nothing to ask about. */
     fun pollDelayMillis(): Long? {
@@ -861,30 +897,30 @@ internal class BleDirectSession(
             store.contactsOnlySaving = action.on
             store.contactsOnlyFailed = false
             if (store.available == false) { contactsOnlySaved(false); changed(); return false }
-            if (!busy && laneFree && userNext == null && textNext.isEmpty()) return request(change, user = true)
+            if (!busy && laneFree && userNext == null && sendNext.isEmpty()) return request(change, user = true)
             settingNext = change
             changed()
             return true
         }
-        if (userNext != null || (pending?.user == true) || textNext.isNotEmpty()) {
-            // I-322 (D-276): a quick status is never turned away; it waits its turn and goes first.
-            // I-334: a typed text waits its turn too, after the texts typed before it.
-            val status = action is V1DirectAction.Send && V1SendPause.alwaysSent(action.text)
-            if (action is V1DirectAction.Send && (status || textNext.size < V1_TEXTS_WAITING_MAX)) {
-                V1DirectChatRules.refusal(action.text)?.takeIf { !status }?.let { refusal ->
-                    store.refuse(V1DirectSendGuard.INVALID_TEXT, action.binding, refusal); changed(); return false
-                }
-                val command = store.model.send(action.binding, action.text) { store.refuse(it, action.binding) }
-                    as? CompanionDirectCommand.Send
-                if (command != null) {
-                    (if (status) statusNext else textNext).addLast(command)
-                    store.textSent(action.binding.peer)
-                }
-                changed()
-                return command != null
+        if (action is V1DirectAction.EditQueued || action is V1DirectAction.DeleteQueued)
+            return store.changeQueue(action).also { changed() }
+        if (action is V1DirectAction.Send) {
+            // I-330: every check that turns the text away says why in this chat.
+            val refusal = V1DirectChatRules.refusal(action.text)
+            if (refusal != null) {
+                store.refuse(V1DirectSendGuard.INVALID_TEXT, action.binding, refusal); changed(); return false
             }
-            if (action is V1DirectAction.Send) store.refuse(V1DirectSendGuard.REQUEST_OUT, action.binding)
-            else notify(V1DirectSendGuard.REQUEST_OUT.notice)
+            if (!store.model.write(action.binding, action.text) { store.refuse(it, action.binding) }) { changed(); return false }
+            store.textSent(action.binding.peer)
+            notify(null)
+            // D-428: written, it goes by itself: now when its turn has come and the lane is free, else later.
+            if (!store.model.goesNow(action.binding)) changed()
+            else if (busy || !laneFree || userNext != null || sendNext.isNotEmpty()) { sendNext[action.binding] = true; changed() }
+            else store.model.resendDue(action.binding)?.let { request(it, user = true) }
+            return true
+        }
+        if (userNext != null || (pending?.user == true) || sendNext.containsValue(true)) {
+            notify(V1DirectSendGuard.REQUEST_OUT.notice)
             changed()
             return false
         }
@@ -900,15 +936,8 @@ internal class BleDirectSession(
             is V1DirectAction.EnterCode -> if (store.available != true) null else model.start(CompanionDirectRole.JOIN, action.code)
             V1DirectAction.Decline -> model.decline()
             V1DirectAction.DismissOutcome -> { model.clearOutcome(); changed(); return true }
-            is V1DirectAction.Send -> {
-                val refusal = V1DirectChatRules.refusal(action.text)
-                if (refusal != null) {
-                    store.refuse(V1DirectSendGuard.INVALID_TEXT, action.binding, refusal); changed(); return false
-                }
-                // I-330: every check that turns the text away says why in this chat.
-                model.send(action.binding, action.text) { store.refuse(it, action.binding) }
-                    ?.also { store.textSent(action.binding.peer) }
-            }
+            // Above.
+            is V1DirectAction.Send, is V1DirectAction.EditQueued, is V1DirectAction.DeleteQueued -> null
             is V1DirectAction.End -> model.end(action.binding)
             is V1DirectAction.Block -> model.conversation(action.binding)?.let { model.block(action.binding) }
             is V1DirectAction.Unblock -> CompanionDirectCommand.Unblock(action.peer.peer)
@@ -970,7 +999,7 @@ internal class BleDirectSession(
     fun poll(): Boolean {
         val cancelWatch = store.boardPairCancelActive()
         if (closed || busy || !isCurrent() || (store.available == false && !store.approvalWatch && !cancelWatch)) return false
-        statusNext.removeFirstOrNull()?.let { return request(it, user = true) }
+        nextWritten(urgent = true)?.let { (send, user) -> return request(send, user) }
         userNext?.let { waiting ->
             userNext = null
             // I-332: an Approve or Reject that waited its turn answers the card the person tapped. If the device's
@@ -980,14 +1009,12 @@ internal class BleDirectSession(
             if (slot != null && store.approval?.sameSlot(slot) != true) {
                 notify(V1DirectChatRules.APPROVAL_CHANGED)
                 changed()
-            } else if (waiting !is CompanionDirectCommand.Send || pausedChat(waiting) == null) {
-                return request(waiting, user = true)
             } else {
-                hold(listOf(waiting))
+                return request(waiting, user = true)
             }
         }
         settingNext?.let { settingNext = null; return request(it, user = true) }
-        nextTypedText()?.let { return request(it, user = true) }
+        nextWritten(urgent = false)?.let { (send, user) -> return request(send, user) }
         if (!textsBeforeBlocked()) nextOfTurn()?.let { return request(it, user = false) }
         // I-267: a cancelled attempt's open request is answered Reject, again after each read that still shows it.
         if (cancelWatch) store.approval?.takeIf { it.kind == CompanionApprovalKind.BOARD_PAIR }
@@ -1026,6 +1053,10 @@ internal class BleDirectSession(
         // turns, so they went about 30 seconds apart. A text due goes first, and the one on its way is asked about
         // every other turn while others wait behind it.
         val open = chats.filter { it.composerEnabled }
+        // I-320: a text left a minute without an answer counts as unanswered, and the screen says so at once.
+        if (open.map { model.noteUnanswered(it.binding) }.any { it }) changed()
+        // D-306: a contact's chat whose texts go unanswered is restarted by itself (no Accept, no button).
+        autoRestart(chats, idle)?.let { return request(it, user = false) }
         open.firstNotNullOfOrNull { model.resendDue(it.binding) }?.let { return request(it, user = false) }
         if (followTurn++ % 2 == 0) open.firstOrNull { model.othersWaitBehind(it.binding) }
             ?.let { model.pollDelivery(it.binding) }?.let { return request(it, user = false) }
@@ -1062,11 +1093,6 @@ internal class BleDirectSession(
         }
         routineLast = false
         if (ready.isEmpty()) return false
-        // D-276 (I-320): texts left a minute without an answer count toward the send pause. I-330: the screen hears of
-        // a new pause at once, so it never shows Send while the send path is paused.
-        if (ready.map { model.noteUnanswered(it.binding) }.any { it }) changed()
-        // D-306: a contact's chat whose texts go unanswered is restarted by itself (no Accept, no button).
-        autoRestart(chats, idle)?.let { return request(it, user = false) }
         // The text turn: a receipt still to give (D-264), then new texts, then delivery, for the chats in turn.
         val turn = textTurn++
         val inTurn = ready.indices.map { ready[(turn + it) % ready.size].binding }
@@ -1107,7 +1133,7 @@ internal class BleDirectSession(
         if (!idle || store.available != true || !store.blockedKnown || store.people.againActive) return null
         for (chat in chats) {
             val id = restartId(chat.binding.peer)
-            if (id !in store.restartAllowed || !store.model.newestUnanswered(chat.binding)) continue
+            if (id !in store.restartAllowed || !store.model.headUnanswered(chat.binding)) continue
             val contact = store.contacts.all().firstOrNull { it.sameKey(chat.binding.peer) } ?: continue
             if (store.blocked.any { it?.contentEquals(chat.binding.peer) == true }) continue
             val command = store.people.startAgain(contact, store.peerName(chat) ?: "", quiet = true) ?: return null
@@ -1353,10 +1379,13 @@ internal class BleDirectSession(
                     V1PendingStops.cancel(it.binding)
                     store.peerLocations.remove(it.binding)
                 }
-                // I-527: the other phone has this text; ask about the next one it may have collected with it.
+                // I-527: the other phone has this text. D-428: the next one goes at once; else ask about another that
+                // went out before.
                 if (result is CompanionDirectResult.Delivery && result.phase == CompanionDirectDelivery.COLLECTED)
-                    model.conversations.firstOrNull { it.slot == result.slot && it.generation == result.generation }
-                        ?.let { model.pollDelivery(it.binding) }?.let { queue.addFirst(it) }
+                    model.conversations.firstOrNull { it.slot == result.slot && it.generation == result.generation }?.let {
+                        if (model.goesNow(it.binding)) sendNext.putIfAbsent(it.binding, false)
+                        else model.pollDelivery(it.binding)?.let { ask -> queue.addFirst(ask) }
+                    }
                 // I-328: a notice about a chat the device no longer has (ended, or the device erased) goes with it.
                 val noticeChat = store.noticeChat
                 if (result is CompanionDirectResult.Conversation && noticeChat != null && model.conversation(noticeChat) == null)
@@ -1501,64 +1530,28 @@ internal class BleDirectSession(
         finish(request)
     }
 
-    /**
-     * OT-0454 (D-276): a typed text goes when its turn comes only if its chat is not paused by then. If the chat
-     * paused while it waited, it is held back with the chat's other waiting texts and its notice names them; they
-     * are not sent by themselves. Quick statuses and a Try again copy still go.
-     */
-    private fun nextTypedText(): CompanionDirectCommand.Send? {
+    /** The message on its way in the next chat of [sendNext] that is due; [urgent]: only Need assistance. */
+    private fun nextWritten(urgent: Boolean): Pair<CompanionDirectCommand, Boolean>? {
         while (true) {
-            val next = textNext.firstOrNull() ?: return null
-            if (pausedChat(next) == null) return textNext.removeFirst()
-            val held = textNext.filter { it.text.slot == next.text.slot && pausedChat(it) != null }
-            textNext.removeAll { send -> held.any { it === send } }
-            hold(held)
+            val binding = sendNext.keys.firstOrNull { !urgent || store.model.urgentWaits(it) } ?: return null
+            val user = sendNext.remove(binding) == true
+            store.model.resendDue(binding)?.let { return it to user }
         }
     }
 
-    /** The chat of a new typed text that its chat's pause now holds back, or null when it may go. */
-    private fun pausedChat(send: CompanionDirectCommand.Send): CompanionDirectBinding? {
-        if (V1SendPause.alwaysSent(send.text.text)) return null
-        val model = store.model
-        val chat = model.conversations.firstOrNull { it.slot == send.text.slot } ?: return null
-        val message = model.messages(chat.binding).firstOrNull { it.outgoing && it.messageId == send.text.messageId }
-            ?: return null
-        if (!model.waitingNew(message)) return null
-        return chat.binding.takeIf { model.pause(it).paused }
-    }
-
-    private fun hold(sends: List<CompanionDirectCommand.Send>) {
-        val binding = sends.firstNotNullOfOrNull { pausedChat(it) } ?: return
-        val texts = sends.mapNotNull { store.model.withdraw(binding, it.text.messageId) }
-        if (texts.isEmpty()) return
-        store.refuse(V1DirectSendGuard.PAUSED, binding, V1DirectChatRules.unsent(V1DirectSendGuard.PAUSED.notice, texts))
-        changed()
-    }
-
     /**
-     * #581 review: what waits for the lane never goes once an update is needed. Texts are marked not sent (they can
-     * be sent again later); a waiting action is undone and the chat says why.
+     * #581 review: what waits for the lane never goes once an update is needed. Texts stay in their queue; a waiting
+     * action is undone and the chat says why.
      */
     fun dropWaiting(notice: String) {
         if (closed) return
         if (settingNext != null) { settingNext = null; contactsOnlySaved(false); changed() }
         val waiting = userNext
-        val sends = statusNext + textNext
-        if (waiting == null && sends.isEmpty()) return
+        if (waiting == null && sendNext.isEmpty()) return
         userNext = null
         userNextSlot = null
-        statusNext.clear()
-        textNext.clear()
-        when (waiting) {
-            is CompanionDirectCommand.Send -> store.model.conversations.firstOrNull { it.slot == waiting.text.slot }
-                ?.let { store.model.notSent(it.binding, waiting.text.messageId) }
-            null -> Unit
-            else -> abandon(waiting)
-        }
-        sends.forEach { send ->
-            store.model.conversations.firstOrNull { it.slot == send.text.slot }
-                ?.let { store.model.notSent(it.binding, send.text.messageId) }
-        }
+        sendNext.clear()
+        waiting?.let(::abandon)
         notify(notice)
         changed()
     }
@@ -1567,30 +1560,18 @@ internal class BleDirectSession(
         closed = true
         settingNext = null
         store.contactsOnlySaving = null
-        val waitingSend = userNext ?: statusNext.firstOrNull() ?: textNext.firstOrNull() ?: pending?.command?.takeIf(::ends)
+        val shown = userNext != null || sendNext.isNotEmpty() || pending?.command?.let(::ends) == true
         pending?.let { abandon(it.command) }
-        // I-330: a text waiting for the lane never left this phone either: it goes once the chat is back and says
-        // nothing about the other device (it doesn't count toward the send pause).
-        when (val waiting = userNext) {
-            is CompanionDirectCommand.Send -> store.model.conversations.firstOrNull { it.slot == waiting.text.slot }
-                ?.let { store.model.notSent(it.binding, waiting.text.messageId) }
-            null -> Unit
-            else -> abandon(waiting)
-        }
-        // I-322: quick statuses still waiting never left this phone; they go once the chat is back (I-334: typed too).
-        (statusNext + textNext).forEach { send ->
-            store.model.conversations.firstOrNull { it.slot == send.text.slot }
-                ?.let { store.model.notSent(it.binding, send.text.messageId) }
-        }
+        // Texts waiting for the lane never left this phone: they stay in their queue and go once the chat is back.
+        userNext?.let(::abandon)
         pending = null
         userNext = null
         userNextSlot = null
-        statusNext.clear()
-        textNext.clear()
+        sendNext.clear()
         queue.clear()
         turnNext.clear()
         store.model.linkChanged()
-        if (waitingSend != null) changed()
+        if (shown) changed()
     }
 
     /** A request that will get no answer: never sent again by itself, and the invitation ends. */
@@ -1671,7 +1652,8 @@ internal class BleDirectSession(
         val exchange = CompanionDirectConfigurationCodec.encode(command)?.let { payload -> allocate()?.let { it to payload } }
         if (exchange == null) {
             if (command is CompanionDirectCommand.ContactsOnly && user) contactsOnlySaved(false)
-            if (user) { abandon(command); notify("Your device didn't take this. Try again.", chatOf(command)); changed() }
+            if (command is CompanionDirectCommand.Send) finish(Pending(0u, command, user))
+            else if (user) { abandon(command); notify("Your device didn't take this. Try again."); changed() }
             return false
         }
         val (id, payload) = exchange

@@ -46,4 +46,23 @@
         <item quantity="many">%d непрочитаних</item>
         <item quantity="other">%d непрочитаного</item>
     </plurals>
+    <string name="direct_message">Повідомлення</string>
+    <string name="direct_send">Надіслати</string>
+    <string name="direct_queue">У чергу</string>
+    <string name="direct_queued">У черзі</string>
+    <string name="direct_queue_full">Черга заповнена</string>
+    <string name="direct_sending">Надсилається…</string>
+    <string name="direct_failed_retrying">Не вдалося надіслати. Повторна спроба.</string>
+    <string name="direct_failed_will_retry">Не вдалося надіслати. Спроба повториться.</string>
+    <string name="direct_failed">Не вдалося надіслати.</string>
+    <string name="direct_delivered">Доставлено</string>
+    <string name="direct_edit">Змінити</string>
+    <string name="direct_delete">Видалити</string>
+    <string name="direct_save">Зберегти</string>
+    <string name="direct_editing">Змінити повідомлення в черзі</string>
+    <string name="direct_edit_missed">Це повідомлення вже надсилалося, тому його не змінено.</string>
+    <string name="direct_send_quick">Надіслати: %1$s</string>
+    <string name="direct_queue_quick">У чергу: %1$s</string>
+    <string name="direct_edit_spoken">Змінити: %1$s</string>
+    <string name="direct_delete_spoken">Видалити: %1$s</string>
 </resources>

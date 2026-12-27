@@ -29,12 +29,12 @@ class V1DirectSendWhileOffTest {
     @Test
     fun aTextWrittenWhileTheDeviceIsOffIsKeptAndGoesOnceWhenItIsBack() {
         // Board A off: nothing can reach it, but the chat was Ready.
-        assertTrue(model.sendLater(alice, "r3"))
+        assertTrue(model.write(alice, "r3"))
         val kept = model.messages(alice).single()
         assertTrue(kept.outgoing)
-        assertEquals(CompanionDirectDelivery.FAILED, kept.delivery)
-        assertEquals("Failed sending. Will retry.", V1DirectChatRules.deliveryText(kept))
-        assertFalse(model.pause(alice).paused, "a text that never left the phone says nothing about the other device")
+        assertTrue(kept.onPhone)
+        assertEquals("Failed sending. Will retry.", V1DirectChatRules.deliveryText(kept, deviceOff = true))
+        assertFalse(kept.missedAck, "a text that never left the phone says nothing about the other device")
 
         // About a minute later board A is back and lists the chat again (same keys).
         now += 60_000L
@@ -52,7 +52,7 @@ class V1DirectSendWhileOffTest {
     fun aChatThatIsNotReadyKeepsNothing() {
         model.onResult(CompanionDirectResult.Conversation(0, CompanionDirectState.ACCEPTED, 0uL, alice))
         var refused: V1DirectSendGuard? = null
-        assertFalse(model.sendLater(alice, "r3") { refused = it })
+        assertFalse(model.write(alice, "r3") { refused = it })
         assertEquals(V1DirectSendGuard.CHAT_NOT_READY, refused)
         assertTrue(model.messages(alice).isEmpty())
     }

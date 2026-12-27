@@ -56,6 +56,12 @@ class V1DirectSavedChatsTest {
             bytes = null
             return true
         }
+        /** As an app before D-428 left them: given up after 24 hours. */
+        fun giveUp() {
+            val kept = V1DirectChatSnapshotCodec.decode(checkNotNull(bytes))!!
+            bytes = V1DirectChatSnapshotCodec.encode(kept.copy(chats = kept.chats.map { c -> c.copy(messages = c.messages.map {
+                if (it.outgoing) it.copy(gaveUp = true, onPhone = false) else it }) }))
+        }
         fun texts() = bytes?.let(V1DirectChatSnapshotCodec::decode)?.chats.orEmpty().flatMap { c -> c.messages.map { it.text } }
     }
 
@@ -74,7 +80,7 @@ class V1DirectSavedChatsTest {
     private fun delivery(id: UInt, phase: CompanionDirectDelivery, generation: ULong = 8uL) =
         CompanionDirectResult.Delivery(0, generation, id, phase)
     private fun send(m: V1DirectConversations, b: CompanionDirectBinding, text: String) =
-        (m.send(b, text) as CompanionDirectCommand.Send).text.messageId
+        assertTrue(m.write(b, text)).let { m.resendDue(b); m.messages(b).last().messageId }
 
     @Test
     fun historyIsBackAfterTheAppWasStopped() {
@@ -132,13 +138,16 @@ class V1DirectSavedChatsTest {
     fun aTextCollectedAfterItsDayStillTurnsToDeliveredAlsoAfterAnAppRestart() {
         // I-528: the app stopped asking after 24 hours, so a text collected later stayed "Sending…" for good.
         val disk = Disk()
+        val earlier = app(disk)
+        read(earlier, 0 to alice)
+        val id = send(earlier, alice, "see you there")
+        earlier.sendAnswered(alice, id, CompanionDirectStatus.OK)
+        earlier.onResult(delivery(id, CompanionDirectDelivery.DELIVERED))
+        assertNull(earlier.pollLateDelivery(alice), "still asked about the usual way")
+        now += DIRECT_RESEND_WINDOW_MILLIS
+        disk.giveUp()
         val first = app(disk)
         read(first, 0 to alice)
-        val id = send(first, alice, "see you there")
-        first.sendAnswered(alice, id, CompanionDirectStatus.OK)
-        first.onResult(delivery(id, CompanionDirectDelivery.DELIVERED))
-        assertNull(first.pollLateDelivery(alice), "still asked about the usual way")
-        now += DIRECT_RESEND_WINDOW_MILLIS
         assertNull(first.resendDue(alice), "it no longer goes again")
         assertNull(first.pollDelivery(alice))
         val ask = CompanionDirectCommand.PollDelivery(0, 8uL, id)
@@ -178,13 +187,14 @@ class V1DirectSavedChatsTest {
         first.sendAnswered(alice, id, CompanionDirectStatus.OK)
         first.onResult(delivery(id, CompanionDirectDelivery.DELIVERED))
         // Never reached the other device: never asked about late.
-        val failed = send(first, alice, "two")
+        val failed = send(first, alice, V1DirectChatRules.assistanceLabel)
         first.sendAnswered(alice, failed, CompanionDirectStatus.OK)
         first.onResult(delivery(failed, CompanionDirectDelivery.FAILED))
+        disk.giveUp()
         now += DIRECT_LATE_WINDOW_MILLIS - 2
         val second = app(disk)
         read(second, 0 to alice)
-        assertNull(second.resendDue(alice), "both are past their 24 hours")
+        assertNull(second.resendDue(alice), "an earlier app gave both up")
         assertEquals(CompanionDirectCommand.PollDelivery(0, 8uL, id), second.pollLateDelivery(alice))
         assertNull(second.pollLateDelivery(alice))
         now += 1
@@ -350,15 +360,15 @@ class V1DirectSavedChatsTest {
         read(m, 0 to alice)
         assertEquals(0, disk.saves, "nothing to keep yet")
         val id = send(m, alice, "one")
-        assertEquals(1, disk.saves)
+        assertEquals(2, disk.saves, "written, then gone to the device")
         repeat(5) { m.pollReceived(alice); m.pollDelivery(alice); listed(m, 0, alice) }
-        assertEquals(1, disk.saves, "polls and unchanged reads write nothing")
+        assertEquals(2, disk.saves, "polls and unchanged reads write nothing")
 
         disk.failing = true
         m.sendAnswered(alice, id, CompanionDirectStatus.OK)
         disk.failing = false
         listed(m, 0, alice)
-        assertEquals(2, disk.saves)
+        assertEquals(3, disk.saves)
         assertEquals(CompanionDirectDelivery.QUEUED, V1DirectChatSnapshotCodec.decode(disk.bytes!!)!!.chats.single().messages.single().delivery)
     }
 
