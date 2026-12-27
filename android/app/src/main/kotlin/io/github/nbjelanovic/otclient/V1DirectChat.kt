@@ -696,6 +696,7 @@ internal class BleDirectSession(
         is CompanionDirectCommand.BlockKey, is CompanionDirectCommand.ContactsOnly -> CompanionFeature.CONTACTS_ONLY_BLOCKED
         is CompanionDirectCommand.Again, CompanionDirectCommand.ReadStart -> CompanionFeature.START_CHAT_AGAIN
         is CompanionDirectCommand.Reopen -> CompanionFeature.LOCATION_AFTER_END
+        is CompanionDirectCommand.SendFirst -> CompanionFeature.SEND_FIRST
         is CompanionDirectCommand.End -> CompanionFeature.LOCATION_AFTER_END.takeIf { command.keepLocation }
         is CompanionDirectCommand.Search, is CompanionDirectCommand.ReadHeard, is CompanionDirectCommand.Ask,
         CompanionDirectCommand.ReadOutgoing, is CompanionDirectCommand.ReadRequest, is CompanionDirectCommand.Answer ->
@@ -1689,6 +1690,7 @@ internal class BleDirectSession(
         is CompanionDirectCommand.Unblock -> CompanionDirectOperation.UNBLOCK
         is CompanionDirectCommand.ReadBlocked -> CompanionDirectOperation.READ_BLOCKED
         is CompanionDirectCommand.Send -> CompanionDirectOperation.SEND
+        is CompanionDirectCommand.SendFirst -> CompanionDirectOperation.SEND_FIRST
         is CompanionDirectCommand.PollReceived -> CompanionDirectOperation.RECEIVED
         is CompanionDirectCommand.PollDelivery -> CompanionDirectOperation.DELIVERY
         is CompanionDirectCommand.PollLocation -> CompanionDirectOperation.LOCATION

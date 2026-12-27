@@ -414,6 +414,13 @@ public:
     void introduced_ending(std::size_t index);
     // True when this board has a pair (QR-joined or introduced) with `member` in `group`.
     [[nodiscard]] bool paired(std::uint64_t group, const identity::roster::PublicKey& member);
+    // I-562: whether this removed member's board has taken its removal since
+    // this board started (administrator's board).
+    [[nodiscard]] bool removal_taken(std::uint64_t group, const identity::roster::PublicKey& member) const {
+        for (const auto& pair : pairs_)
+            if (pair.used && !pair.introduced && pair.group == group && pair.peer == member) return pair.removal_taken;
+        return false;
+    }
     // Gateway build (D-374): when a frame or an acknowledgement last came from
     // `member` on this boot, over any pair with it in `group`; 0 for never.
     [[nodiscard]] std::uint64_t last_heard(std::uint64_t group, const identity::roster::PublicKey& member) const {
@@ -472,6 +479,9 @@ private:
         bool local_is_admin{false};
         // Admin side: the roster version fully delivered on this boot.
         std::uint32_t roster_done{0};
+        // I-562: its board took a roster that no longer lists it, so its pair
+        // is not needed for telling it any more.
+        bool removal_taken{false};
         std::uint32_t roster_version{0};
         std::uint16_t roster_offset{0};
         Flight flight{Flight::none};

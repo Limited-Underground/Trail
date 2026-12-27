@@ -365,6 +365,13 @@ bool BoardGroupMessagesRuntime::begin() {
             if (owner.messenger_ != nullptr) owner.messenger_->join_completed(group);
         },
         this);
+    // I-562: a join that needs a place asks which removed members know it.
+    register_removal_taken_handler(
+        [](void* context, std::uint64_t group, const identity::roster::PublicKey& member) {
+            auto& owner = *static_cast<BoardGroupMessagesRuntime*>(context);
+            return owner.messenger_ != nullptr && owner.messenger_->removal_taken(group, member);
+        },
+        this);
     // D-337 (I-425): a member's Leave from the phone.
     register_leave_handler(
         [](void* context, std::uint64_t group) {
@@ -492,6 +499,7 @@ void BoardGroupMessagesRuntime::close() {
     register_member_accepted_handler(nullptr, nullptr);
     register_leave_handler(nullptr, nullptr);
     register_join_completed_handler(nullptr, nullptr);
+    register_removal_taken_handler(nullptr, nullptr);
     // The messenger first: its open introduced links borrow the introducer's lanes.
     if (messenger_ != nullptr) {
         messenger_->reset();

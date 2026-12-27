@@ -89,6 +89,12 @@ class CompanionDirectConfigurationTest {
         assertNull(codec.encode(CompanionDirectCommand.Begin(CompanionDirectRole.JOIN, 0)))
         assertNull(codec.encode(CompanionDirectCommand.Read(8)))
         assertNull(codec.encode(CompanionDirectCommand.Accept(CompanionDirectBinding(peer, ByteArray(32)))))
+        // I-563: the urgent form has its own number and the same body.
+        val urgent = CompanionDirectCommand.SendFirst(CompanionDirectText(3, 0x0807060504030201uL, 0x0a0b0c0du, "Meet at the ridge"))
+        assertContentEquals(row("send-first"), codec.encode(urgent))
+        val decoded = codec.decodeCommand(row("send-first")) as CompanionDirectCommand.SendFirst
+        assertContentEquals(row("send-first"), codec.encode(decoded))
+        assertEquals(0uL, CompanionFeature.BEFORE_VERSION_CHECK and CompanionFeature.SEND_FIRST.mask)
         assertNull(codec.encode(CompanionDirectCommand.Send(CompanionDirectText(0, 1uL, 1u, ""))))
         assertNull(codec.encode(CompanionDirectCommand.Send(CompanionDirectText(0, 1uL, 1u, "x".repeat(91)))))
         assertNull(codec.encode(CompanionDirectCommand.Send(CompanionDirectText(0, 0uL, 1u, "hi"))))

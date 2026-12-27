@@ -4057,6 +4057,11 @@ def test_qr_join_keys_staged_before_commit():
             "messaging_held_groups(held, held_count)" in join and "group_leave_kept(room.leave_group, version)" in join and
             "persistence::free_pair_key_room(keys, room, dropped)" in join,
             "a join with no room must first free pair-key places of groups no longer held (I-424)")
+    require("free_removed_member_place(*keys, d);" in stage and
+            "group->qr_join_roster(d, join_current)" in join and
+            "kept->state.roster_version == d.roster_version" in join and
+            "persistence::free_pair_place(keys, room, dropped)" in join,
+            "a join with no room in its own group must free a removed member's place, never a present one's (I-562)")
     activate = join[join.index("void BoardGroupJoinRuntime::activate_pair("):join.index("void BoardGroupJoinRuntime::note_fresh_group(")]
     reconcile = join[join.index("void BoardGroupJoinRuntime::reconcile_staged_keys("):]
     require("note_fresh_group(d.group)" in activate and "note_fresh_group(group)" in reconcile,

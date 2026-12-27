@@ -31,6 +31,8 @@ enum class CompanionFeature(val bit: Int) {
     LOCATION_AFTER_END(19),
     /** I-539: the two devices prove to each other that they know a chat's code. Bit 18 is groups nearby. */
     CODE_PROOF(20),
+    /** I-563 (D-428): an urgent chat text goes before the texts the device holds (OTDC 32). Bit 21 is kept for servers. */
+    SEND_FIRST(22),
     ;
 
     val mask: ULong get() = 1uL shl bit
@@ -45,7 +47,7 @@ enum class CompanionFeature(val bit: Int) {
          */
         val BEFORE_VERSION_CHECK: ULong =
             ALL and GROUP_END_PROGRESS.mask.inv() and GROUP_COMING.mask.inv() and GROUP_ADMIN.mask.inv() and
-                LOCATION_AFTER_END.mask.inv() and CODE_PROOF.mask.inv()
+                LOCATION_AFTER_END.mask.inv() and CODE_PROOF.mask.inv() and SEND_FIRST.mask.inv()
     }
 }
 
