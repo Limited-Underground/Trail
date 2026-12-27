@@ -4171,7 +4171,7 @@
     "${ROOT}/firmware/components/companion/include/opentrail/committed_packet_session.hpp": "24b80a88c12036caf40e609e09f6695d1d3127a94f400345ed1aaad0fd10b1b4",
     "${ROOT}/firmware/components/companion/include/opentrail/packet_v1_selected_core.hpp": "a50bbf0bff099eb0f1687d738aa7118d1e9c6356d109261f4eadb04cd236433f",
     "${ROOT}/firmware/components/protocol/include/opentrail/packet_v1.hpp": "138037bdf7ddd23d1781bc7102befb8acf6984620169c2f5ac9be681126f42dd",
-    "${ROOT}/firmware/components/delivery/include/opentrail/delivery_controller.hpp": "e50ae8ec59ec6c9b995351d652721a43b9533ca7721f4893b177ef0e310ded10",
+    "${ROOT}/firmware/components/delivery/include/opentrail/delivery_controller.hpp": "5da1de11b7479b5d829087795c4e94f2bd10dbfe1778f1e7e56592ae2be2574f",
     "${ROOT}/firmware/components/radio/include/opentrail/radio_transport.hpp": "0695a39f60889f68e53942ac1d21e80f3ed580cc4aaa8348b6e1d85aa87ed4c4",
     "${ROOT}/firmware/components/companion/include/opentrail/committed_enrollment_authority.hpp": "482651ce270f9b9d5074a8bcd5010807aa8ad14f894af0a77683108a254ce0cd",
     "${ROOT}/firmware/components/security_evaluation/include/opentrail/pair_radio_driver.hpp": "21f5ae14dfdd68ad8265639153d8fc95962c919f8eec1e8b56e45c417c685bc4",
@@ -4247,7 +4247,7 @@
     "${SODIUM}/src/libsodium/crypto_hash/sha512/hash_sha512.c": "fca3b25c288cff440005ac36c4247f8df5ff3d38117e260eae8366d78178b641",
     "${SODIUM}/src/libsodium/crypto_hash/sha512/cp/hash_sha512_cp.c": "5b796efeaf882feda2e79c62d060d36208f2a469b52df9649c23b39253ca408b",
     "${ROOT}/firmware/components/protocol/src/packet_v1.cpp": "0724e46660a3cf39ca062a4585869b1ac73df36eb70c61098ea7b16f9659d61f",
-    "${ROOT}/firmware/components/delivery/src/delivery_controller.cpp": "cf063e2d5bca4a1bf2795a2787a152068d2a86e069074cabc4b9db9bf9686124",
+    "${ROOT}/firmware/components/delivery/src/delivery_controller.cpp": "ce99419536fb63eb75811ac76f20b9b906e44b3f8370841366da65153150e5f5",
     "${ROOT}/firmware/targets/heltec_v4_pair_radio_eval/main/pair_radio_driver.cpp": "a7936f37b6b237a9ec190cba05acbc90d8ccf64e0908fa51619138f1bfe28e88",
     "${ROOT}/tests/host/pair_radio_driver_stubs/driver/gpio.h": "087feaac1555429015e45c5a6df41ab3a3837de4275e3ab34b849f89af463b5f",
     "${ROOT}/tests/host/pair_radio_driver_stubs/esp_timer.h": "1320eb3030a7677c4fd153835ae5a08043d05a60382a1567f360d48358d7b4e6"
