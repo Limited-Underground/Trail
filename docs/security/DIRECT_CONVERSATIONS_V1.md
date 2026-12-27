@@ -94,6 +94,14 @@ D-294: a chat on one phone is never removed or changed by the other side. D-295 
 - **An ended chat that still carries location (I-538)** is not an open chat: `forget` and `block_key` delete its keys at once instead of refusing.
 - Vectors: OTDC 26, 27 and 28 and the start again byte in `tests/fixtures/companion_direct_configuration_v1.tsv`; the 46-byte probe, the contact secret and the again tag in `tests/fixtures/discovery_v1.tsv`.
 
+## Back in range (I-511)
+
+When two boards meet again after a while apart, one may have finished a key change while the other still waits for its last frame.
+
+- The waiting board repeats its sixth frame. If it hears a packet it cannot read, it repeats it at once: the other board may already be using the new keys. The packet proves nothing and is not used for anything else. The other board answers each exact repeat with an exact copy of the last frame. Both are limited, and the attempt still ends after 60 seconds.
+- A request to start the chat again renews no keys within 30 seconds of hearing that device in the chat. A board that lost its keys starts new ones itself.
+- Texts that waited on the board go before the contact secret, and before the name too once the other board is known to have the keys.
+
 ## End chat while someone shares location (I-538)
 
 End chat ends the conversation, not location sharing (D-416). If neither person shares, End chat deletes the chat's keys at once, as before. If either person shares, **the board keeps the chat's encrypted link after End chat, for location only**. So "End chat forgets the keys" is no longer true in that case.

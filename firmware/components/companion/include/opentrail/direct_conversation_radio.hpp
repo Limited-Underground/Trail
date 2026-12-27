@@ -128,6 +128,9 @@ public:
     static constexpr std::size_t kHeld = 4;
     // A rekey attempt lasts 60 s (F5RekeySession::kAttemptMs); then wait this long.
     static constexpr std::uint64_t kStartRetryMs = 65000;
+    // I-511: the other board's request to start again changes nothing this
+    // long after it was heard on the keys in use.
+    static constexpr std::uint64_t kAskedHeardMs = 30000;
     // After a refused open or a failed rekey, the conversation rests this long.
     static constexpr std::uint64_t kSlotRestMs = 60000;
     // Unanswered attempts before another accepted conversation gets the radio.
@@ -329,7 +332,8 @@ public:
     }
     // I-511: this device, whose chat works here, asked to start it again: it
     // may not hear this board on these keys, so they are renewed beside the
-    // live ones (I-320), at most once every kStartRetryMs.
+    // live ones (I-320), at most once every kStartRetryMs and not within
+    // kAskedHeardMs of hearing it on these keys.
     void asked_again(const DirectIdentity& peer, std::uint64_t now);
     [[nodiscard]] std::optional<std::size_t> live_slot() const {
         return live_ ? std::optional<std::size_t>{live_->slot} : std::nullopt;
@@ -485,6 +489,7 @@ private:
     // The rekey's answer to a frame from the other board (I-350: a repeat of
     // the frame already offered goes again at once).
     void answer(const Rekey::Frame& frame);
+    void ask_last_frame(std::uint64_t now);
     void send_offer(std::uint64_t now);
     void ensure_text(std::uint64_t now);
     void drop_text();
@@ -561,8 +566,14 @@ private:
     Queued queued_{Queued::none};
     std::uint64_t queued_latest_ms_{0}, next_offer_ms_{0}, next_start_ms_{0}, next_switch_ms_{0}, next_retire_ms_{0};
     // repeat_answers_: extra copies of pending_ sent because the other board
-    // repeated the frame it answers (I-350).
-    unsigned accepted_offers_{0}, repeat_answers_{0}, attempts_{0};
+    // repeated the frame it answers (I-350). packet_asks_: extra copies of the
+    // sixth frame, sent because the other board already uses the new keys.
+    unsigned accepted_offers_{0}, repeat_answers_{0}, packet_asks_{0}, attempts_{0};
+    std::uint64_t next_packet_ask_ms_{0};
+    // I-511: the last handshake frame taken was the seventh, so the other board
+    // has the new keys; and whether that, or a packet, showed it for the keys
+    // in use.
+    bool last_frame_heard_{false}, peer_ready_{false};
     std::uint32_t activation_steps_{0}, activations_completed_{0};
     std::array<std::uint64_t, DirectConversationOwner::kConversations> rest_until_{};
     std::size_t next_pick_{0};

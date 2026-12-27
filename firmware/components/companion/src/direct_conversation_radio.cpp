@@ -25,8 +25,15 @@ constexpr auto kPurpose = security_evaluation::EnrollmentCandidateSession::kDire
 // keys (its handoff boundary), so two copies in one or two passes of a busy
 // board left that board without keys until its attempt ended 60 s later. The
 // last frame (kind 7) waits for nothing: it goes twice, and again whenever the
-// other board repeats the frame it answers (at most kMaxRepeatAnswers more).
+// other board repeats the frame it answers (at most kMaxLastFrameAnswers more).
 constexpr unsigned kQuickOffers = 2, kMaxStartOffers = 12, kMaxHandshakeOffers = 10, kMaxRepeatAnswers = 8;
+// I-511 (walk 2026-12-26): a board that waits for the last frame (kind 7) and
+// hears packets it cannot read asks for it again at once: its own sixth frame
+// goes again, at most this many extra times and 1 s apart.
+constexpr unsigned kMaxPacketAsks = 12;
+// So the last frame may answer every one of those copies: the board that waits
+// for it has no keys until it arrives.
+constexpr unsigned kMaxLastFrameAnswers = kMaxHandshakeOffers + kMaxPacketAsks;
 constexpr std::uint64_t kRetryMs = 1000, kReofferMs = 4000, kReofferSpreadMs = 1000, kHandshakeReofferMs = 2000;
 
 bool same(const security_evaluation::F5RekeySession::Frame& a,
@@ -162,6 +169,9 @@ bool DirectConversationRadio::open(std::size_t slot, const DirectBinding& bindin
     pending_ = {};
     accepted_offers_ = 0;
     repeat_answers_ = 0;
+    packet_asks_ = 0;
+    next_packet_ask_ms_ = 0;
+    last_frame_heard_ = false;
     attempts_ = 0;
     next_offer_ms_ = 0;
     next_start_ms_ = 0;
@@ -180,6 +190,7 @@ void DirectConversationRadio::drop_text() {
         text_.reset();
         fail_queued_sends();
     }
+    peer_ready_ = false;
     // A receipt in flight stays queued for the next session (I-213).
     receipt_out_ = 0;
     // D-287: the next lease sends this board's name again.
@@ -402,6 +413,10 @@ void DirectConversationRadio::note_heard(std::uint64_t now) {
 void DirectConversationRadio::asked_again(const DirectIdentity& peer, std::uint64_t now) {
     if (!live_ || !(live_->binding.peer == peer) || !text_ || !rekey_ || renew_ || rekey_->candidate_active() ||
         now < next_asked_ms_) return;
+    // I-511: the other board was just heard on these keys, or on the handshake
+    // that makes them: it has them, or gets them from the last frame's repeats.
+    // One that lost its keys since then starts new ones itself.
+    if (heard_ms_ && now >= *heard_ms_ && now - *heard_ms_ < kAskedHeardMs) return;
     next_asked_ms_ = now + kStartRetryMs;
     renew_ = true;
     next_start_ms_ = std::min(next_start_ms_, now);
@@ -435,6 +450,7 @@ void DirectConversationRadio::offer(const Rekey::Frame& frame) {
     pending_ = frame;
     accepted_offers_ = 0;
     repeat_answers_ = 0;
+    packet_asks_ = 0;
     next_offer_ms_ = 0;
 }
 
@@ -442,13 +458,26 @@ void DirectConversationRadio::offer(const Rekey::Frame& frame) {
 // already offered here. The other board missed it: it goes again at once.
 void DirectConversationRadio::answer(const Rekey::Frame& frame) {
     if (frame.size && same(frame, pending_)) {
-        if (repeat_answers_ < kMaxRepeatAnswers) {
+        const bool last = frame.size > 5 && frame.bytes[5] == 7;
+        if (repeat_answers_ < (last ? kMaxLastFrameAnswers : kMaxRepeatAnswers)) {
             ++repeat_answers_;
             next_offer_ms_ = 0;
         }
         return;
     }
     offer(frame);
+}
+
+// I-511: the other board already uses the new keys, so it has the sixth frame,
+// and this board missed the last one. The packet itself proves nothing and is
+// not read; it only brings the next copy of a frame offered here anyway. The
+// other board answers a repeat with its last frame.
+void DirectConversationRadio::ask_last_frame(std::uint64_t now) {
+    if (!rekey_ || !rekey_->candidate_active() || pending_.size <= 5 || pending_.bytes[5] != 6 ||
+        packet_asks_ >= kMaxPacketAsks || now < next_packet_ask_ms_) return;
+    ++packet_asks_;
+    next_packet_ask_ms_ = now + kRetryMs;
+    next_offer_ms_ = 0;
 }
 
 void DirectConversationRadio::send_offer(std::uint64_t now) {
@@ -458,7 +487,7 @@ void DirectConversationRadio::send_offer(std::uint64_t now) {
     // Kinds 2 to 6 wait for the other board's next frame (I-350).
     const bool awaits_answer = kind >= 2 && kind <= 6;
     const unsigned limit = (start ? kMaxStartOffers : awaits_answer ? kMaxHandshakeOffers : kQuickOffers) +
-                           repeat_answers_;
+                           repeat_answers_ + packet_asks_;
     if (accepted_offers_ >= limit || now < next_offer_ms_) return;
     // Each copy leaves at least 1 s before the attempt ends.
     const auto end = rekey_->attempt_deadline();
@@ -561,6 +590,7 @@ void DirectConversationRadio::ensure_text(std::uint64_t now) {
         return;
     }
     text_generation_ = grant->generation;
+    peer_ready_ = last_frame_heard_;
     since_ms_ = now;
 }
 
@@ -1115,6 +1145,7 @@ void DirectConversationRadio::service(bool allowed, bool may_send) {
         pending_ = {};
         accepted_offers_ = 0;
         repeat_answers_ = 0;
+        packet_asks_ = 0;
     }
 
     const bool ready = rekey_->ready();
@@ -1165,10 +1196,14 @@ void DirectConversationRadio::service(bool allowed, bool may_send) {
     step_end(Step::offer);
     if (text_) {
         take_inbound(now);
+        // I-511: texts that waited go before the name and the secret once the
+        // other board is known to hold these keys. Until then the name goes
+        // first: a text spent on a board that is not ready yet would fail.
+        if (peer_ready_) send_held(now);
         send_name(now);
+        send_held(now);
         send_secret(now);
         send_receipt(now);
-        send_held(now);
         step_end(Step::text_frames);
         text_->service(now);
         step_end(Step::text_session);
@@ -1230,17 +1265,23 @@ bool DirectConversationRadio::on_receive(const std::uint8_t* frame, std::size_t 
             return true;
         }
         if (accepted) {
+            last_frame_heard_ = frame[5] == 7;
             note_heard(now);
             answer(response);
         }
         return accepted || offer_frame(frame, size);
     }
-    if (!packet_frame(frame, size) || !text_) return false;
+    if (!packet_frame(frame, size)) return false;
+    if (!text_) {
+        ask_last_frame(now);
+        return false;
+    }
     const auto ingress = text_->receive({frame, size}, now);
     // I-320: the other board answers on these keys (a new authenticated DATA
     // or ACK; a replayed duplicate does not count): no renewal is needed.
     if (ingress != DirectTextSession::Ingress::refused && ingress != DirectTextSession::Ingress::duplicate) {
         renew_ = false;
+        peer_ready_ = true;
         note_heard(now);
     }
     switch (ingress) {
@@ -1282,6 +1323,7 @@ bool DirectConversationRadio::on_receive(const std::uint8_t* frame, std::size_t 
     case DirectTextSession::Ingress::duplicate:
         return true;
     case DirectTextSession::Ingress::refused:
+        ask_last_frame(now);  // perhaps sent on the keys a renewal beside these is making
         if (text_->send_state() == DirectTextSession::SendState::closed) drop_text();
         return false;
     }
