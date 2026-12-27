@@ -4123,6 +4123,51 @@ class BleCompanionRuntimeTest {
         owner.close()
     }
 
+    @Test
+    fun aJoinUnderWayHoldsBackPositionsAndTheGroupCheckForAMinuteAtMost() {
+        // I-550 (2026-12-26 bench): the board answered questions about its other groups while it was joining one.
+        val wire = GroupRosterResponseFixture
+        val f = ConfigurationFixture(profile = 5, withSessionOwner = true, groupChat = {})
+        f.name(); f.clock()
+        val owner = assertNotNull(f.owner)
+        val asked = mutableListOf<Int>()
+        var step = 0
+        var served: UInt? = null
+        fun runFor(millis: Long) = repeat((millis / 250).toInt()) {
+            f.scheduler.advanceBy(250)
+            val frame = f.last()
+            if (frame.kind != CompanionGroupConfigurationCodec.REQUEST_KIND || served == frame.exchangeId) return@repeat
+            served = frame.exchangeId
+            val op = frame.payload[5].toInt()
+            asked += op
+            f.respond(0x8f, when (op) {
+                wire.DISCOVER -> wire.message(wire.DISCOVER)
+                wire.READ_ROSTER -> wire.rosterAnswer(frame.payload)
+                8 -> wire.message(8) + byteArrayOf(step.toByte(), 1, 0, 0) + byteArrayOf(9, 0, 0, 0, 0, 0, 0, 0)
+                else -> wire.message(op, wire.MISSING)
+            })
+        }
+        runFor(20_000)
+        asked.clear()
+        runFor(20_000)
+        assertTrue(13 in asked && wire.READ_ROSTER in asked, "$asked")
+        step = 4
+        // Skipped while another question is out; the Group tab asks again.
+        var tries = 0
+        while (!f.runtime.submitBoardGroupAction(V1BoardGroupAction.JoinProgress)) {
+            assertTrue(++tries < 20)
+            runFor(250)
+        }
+        runFor(1_000)
+        asked.clear()
+        runFor(45_000)
+        assertTrue(asked.isNotEmpty() && asked.all { it == 11 }, "only the texts: $asked")
+        // The phone may never hear how the join ended.
+        runFor(30_000)
+        assertTrue(13 in asked && wire.READ_ROSTER in asked, "$asked")
+        owner.close()
+    }
+
     /** I-501: the group's administrator is asked of the board only without this phone's own record, and only with bit 17. */
     @Test
     fun onlyABoardWithTheFeatureIsAskedWhoAdministersAGroupThisPhoneHasNoRecordOf() {

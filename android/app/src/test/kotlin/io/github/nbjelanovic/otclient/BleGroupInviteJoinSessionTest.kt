@@ -95,7 +95,6 @@ class BleGroupInviteJoinSessionTest {
         h.deliver(wire.message(JOIN) + le16(0) + le16(invite.size))
         h.expect(wire.message(JOIN) + le16(96) + le16(invite.size) + invite.copyOfRange(96, invite.size))
         h.deliver(wire.message(JOIN) + le16(96) + le16(invite.size) + wire.scope() + inviteId)
-        (0..3).forEach(h::missing)
         assertTrue(assertNotNull(h.session.state.notice).contains("accepted the invitation to Crew"))
         assertNull(h.session.state.invite)
         assertEquals(2, h.sent.count { it.payload[5] == JOIN.toByte() })
@@ -111,7 +110,6 @@ class BleGroupInviteJoinSessionTest {
         assertTrue(h.session.submit(V1BoardGroupAction.Join(invite)))
         h.deliver(wire.message(JOIN) + le16(0) + le16(invite.size))
         h.deliver(wire.message(JOIN) + le16(96) + le16(invite.size) + wire.scope() + inviteId)
-        (0..3).forEach(h::missing)
         assertTrue(assertNotNull(h.session.state.notice).contains("Joining finishes"))
         // Still under way: the note stays.
         assertTrue(h.session.submit(V1BoardGroupAction.JoinProgress))
@@ -126,6 +124,99 @@ class BleGroupInviteJoinSessionTest {
         val text = joinProgressText(progress)
         assertTrue(text.startsWith("The join didn't happen. You were not added"), text)
         assertTrue(text.contains("no room") && text.contains("new invitation"), text)
+    }
+
+    @Test
+    fun aJoinedGroupIsReadFirstAndAloneAndTheJoinItselfReadsNothing() {
+        // I-550 (2026-12-26 bench): the chat opened 20 s after "Joined". The device lists the group only once the
+        // administrator's device has sent it the roster; the phone kept reading every group meanwhile.
+        val h = Harness()
+        val otherRoster = wire.threeMemberRoster().also { it[12] = 9 }
+        val otherScope = wire.scopeFor(otherRoster).also { it[32] = 9 }
+        h.refresh()
+        for (offset in otherRoster.indices step 42)
+            h.deliver(wire.rosterResult(0, offset, bytes = otherRoster, scope = otherScope))
+        (1..3).forEach(h::missing)
+        while (h.session.busy) h.deliver(wire.message(h.last.payload[5].toInt(), wire.MISSING))
+        val other = h.session.state.groups.single()
+        fun progress(step: Int) {
+            assertTrue(h.session.submit(V1BoardGroupAction.JoinProgress))
+            h.deliver(wire.message(JOIN_PROGRESS) + byteArrayOf(step.toByte(), 1, 0, 0) + wire.groupIdBytes())
+        }
+
+        val invite = descriptor()
+        assertTrue(h.session.submit(V1BoardGroupAction.Join(invite)))
+        h.deliver(wire.message(JOIN) + le16(0) + le16(invite.size))
+        var sent = h.sent.size
+        h.deliver(wire.message(JOIN) + le16(96) + le16(invite.size) + wire.scope() + inviteId)
+        assertEquals(sent, h.sent.size, "nothing is asked: the groups are as they were")
+        assertFalse(h.session.busy || h.session.state.busy)
+        assertTrue(other === h.session.state.groups.single())
+        assertTrue(h.session.joinRunning)
+        progress(4)
+        assertTrue(h.session.joinRunning)
+        progress(6)
+        assertTrue(h.session.joinRunning && joinedGroupMissing(h.session.state))
+
+        // Not listed yet: one question for the first free place, and the groups stay.
+        sent = h.sent.size
+        assertTrue(h.session.submit(V1BoardGroupAction.Reread))
+        h.missing(1)
+        assertEquals(sent + 1, h.sent.size)
+        assertFalse(h.session.busy)
+        assertTrue(other === h.session.state.groups.single())
+
+        // Listed: only that group is read, and it shows before anything else is asked.
+        sent = h.sent.size
+        assertTrue(h.session.submit(V1BoardGroupAction.Reread))
+        h.roster(1)
+        assertEquals(sent + (wire.rosterBytes().size + 41) / 42, h.sent.size)
+        assertEquals(listOf(other.groupId, wire.GROUP_ID), h.session.state.groups.map { it.groupId })
+        assertTrue(other === h.session.state.groups.first())
+        assertFalse(h.session.joinRunning || joinedGroupMissing(h.session.state))
+
+        // From now on a read is of all groups again, with the members' pair states after it.
+        assertTrue(h.session.submit(V1BoardGroupAction.Reread))
+        h.deliver(wire.rosterResult(0, 0, bytes = otherRoster, scope = otherScope))
+        h.roster(1)
+        (2..3).forEach(h::missing)
+        assertEquals(wire.GROUP_PAIRS, h.last.payload[5].toInt())
+    }
+
+    @Test
+    fun aJoinedGroupElsewhereIsFoundByAFullReadAndAStoppedJoinEndsTheWait() {
+        val h = Harness()
+        val invite = descriptor()
+        fun join() {
+            assertTrue(h.session.submit(V1BoardGroupAction.Join(invite)))
+            h.deliver(wire.message(JOIN) + le16(0) + le16(invite.size))
+            h.deliver(wire.message(JOIN) + le16(96) + le16(invite.size) + wire.scope() + inviteId)
+        }
+        fun progress(step: Int) {
+            assertTrue(h.session.submit(V1BoardGroupAction.JoinProgress))
+            h.deliver(wire.message(JOIN_PROGRESS) + byteArrayOf(step.toByte(), 1, 0, 0) + wire.groupIdBytes())
+        }
+        h.emptyRoster()
+        join()
+        progress(4)
+        progress(7)
+        assertFalse(h.session.joinRunning)
+        // A new join: the old one's result is gone until the device speaks of this one.
+        join()
+        assertNull(h.session.state.joinProgress)
+        assertTrue(h.session.joinRunning)
+        progress(6)
+        repeat(4) {
+            assertTrue(h.session.submit(V1BoardGroupAction.Reread))
+            h.missing(0)
+            assertFalse(h.session.busy)
+        }
+        assertTrue(h.session.submit(V1BoardGroupAction.Reread))
+        (0..1).forEach(h::missing)
+        h.roster(2)
+        h.missing(3)
+        assertEquals(2, h.session.state.groups.single().slot)
+        assertFalse(h.session.joinRunning)
     }
 
     @Test
@@ -264,7 +355,6 @@ class BleGroupInviteJoinSessionTest {
         h.expect(wire.message(JOIN) + le16(0) + le16(invite.size) + invite.copyOfRange(0, 96))
         h.deliver(wire.message(JOIN) + le16(0) + le16(invite.size))
         h.deliver(wire.message(JOIN) + le16(96) + le16(invite.size) + wire.scope() + inviteId)
-        (0..3).forEach(h::missing)
         assertTrue(assertNotNull(h.session.state.notice).contains("accepted the invitation to Crew"))
 
         // A read lost on the way frees the lane the same way.

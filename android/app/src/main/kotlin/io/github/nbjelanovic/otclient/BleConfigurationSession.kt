@@ -216,6 +216,8 @@ internal class BleConfigurationSession(
     /** I-550: the groups wait to be read again, with the ones shown kept meanwhile. */
     val groupRereadDue: Boolean get() = !closed && groups?.rereadDue == true
     fun rereadGroups(): Boolean = !closed && !busy && groups?.reread() == true
+    /** I-550: a group join is under way; what can wait does. */
+    val groupJoinRunning: Boolean get() = !closed && groups?.joinRunning == true
     /** I-551: asks whether the live groups are still as shown. */
     fun checkGroups(): Boolean = !closed && !busy && groups?.check() == true
 

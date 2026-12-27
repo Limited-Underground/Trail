@@ -195,6 +195,9 @@ internal fun V1BoardGroupPanel(
     // F8 step 2e: while an invite is live, a join was just accepted, or the
     // device reports a join under way, ask the device every 2 seconds.
     var watchJoinUntil by remember { mutableLongStateOf(0L) }
+    // I-550: the device's last word on the join; nothing more to ask.
+    val joinFinished = state.joinProgress?.finished == true
+    LaunchedEffect(joinFinished) { if (joinFinished) watchJoinUntil = 0L }
     val invite = state.invite
     val watching = connected && currentRoster &&
         (invite != null || state.joinProgress?.active == true || watchJoinUntil > 0L)
@@ -222,7 +225,7 @@ internal fun V1BoardGroupPanel(
     }
 
     // The join check compares codes on two device screens (D-221 Q-13).
-    V1KeepScreenOnWhile(watching)
+    V1KeepScreenOnWhile(watching || readingJoined)
 
     // Visual Batch 2 items 2.6 and 2.7 (D-349): a list of groups; Join, Create and each group open their own page.
     val page = V1GroupPage.parse(pageKey)
@@ -754,8 +757,8 @@ private const val END_PROGRESS_POLL_MS = 5_000L
 private const val JOIN_WATCH_MS = 300_000L
 private const val AUTO_REFRESH_TRIES = 5
 private const val AUTO_REFRESH_RETRY_MS = 1_000L
-private const val JOINED_REFRESH_TRIES = 30
-private const val JOINED_REFRESH_PAUSE_MS = 3_000L
+private const val JOINED_REFRESH_TRIES = 45
+private const val JOINED_REFRESH_PAUSE_MS = 2_000L
 
 /**
  * I-264: this device has joined a group (it is the one joining, not the administrator's device) and the
