@@ -114,6 +114,8 @@ When two boards meet again after a while apart, one may have finished a key chan
 - The waiting board repeats its sixth frame. If it hears a packet it cannot read, it repeats it at once: the other board may already be using the new keys. The packet proves nothing and is not used for anything else. The other board answers each exact repeat with an exact copy of the last frame. Both are limited, and the attempt still ends after 60 seconds.
 - A request to start the chat again renews no keys within 30 seconds of hearing that device in the chat. A board that lost its keys starts new ones itself.
 - Texts that waited on the board go before the contact secret, and before the name too once the other board is known to have the keys.
+- A board has one chat on the radio at a time. After it asks for new keys, it gives the radio to no other waiting chat for 3 seconds, so the answer is heard. If another contact's board asks in that time, that contact still gets the radio: it is certainly in reach.
+- Once new keys arrive, no other chat takes the radio until they are in use.
 
 ## End chat while someone shares location (I-538)
 
