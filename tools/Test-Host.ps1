@@ -1131,6 +1131,17 @@ $builds = @(
         )
     },
     @{
+        Name = 'direct message kinds and kept records (OT-0713)'
+        Output = Join-Path $buildDirectory 'server_direct_store_tests.exe'
+        Sources = @(
+            (Join-Path $projectRoot 'firmware\components\delivery\src\server_direct_areas.cpp'),
+            (Join-Path $projectRoot 'firmware\components\delivery\src\server_direct_wire.cpp'),
+            (Join-Path $projectRoot 'firmware\components\delivery\src\server_direct_store.cpp'),
+            (Join-Path $projectRoot 'firmware\components\delivery\src\group_frame.cpp'),
+            (Join-Path $projectRoot 'tests\host\server_direct_store_tests.cpp')
+        )
+    },
+    @{
         Name = 'gateway link dev-0: JSON, WebSocket framing and outbox (D-374, D-385)'
         Output = Join-Path $buildDirectory 'gateway_link_dev0_tests.exe'
         Sources = @(

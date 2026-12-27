@@ -17,6 +17,11 @@ set(OPENTRAIL_F12_CUT_HOLD_MS "8000" CACHE STRING "F12 cut image: length of each
 # Groups nearby and request to join (docs/security/GROUPS_NEARBY_V1.md): not in
 # V1. Off in every normal build and refused in V1 production until it is benched.
 option(OPENTRAIL_GROUPS_NEARBY "Build groups nearby with request to join" OFF)
+# Direct messages between a server's board and one member
+# (docs/security/SERVER_DIRECT_MESSAGES_V1.md): not in V1. Off in every normal
+# build and refused in V1 production until it is benched. The storage areas are
+# known to every build either way.
+option(OPENTRAIL_SERVER_DIRECT "Build direct messages with a group's server" OFF)
 # Board-pinned qualification builds keep their existing release-generation path.
 # A V1 tester build must use a qualified product radio and security composition.
 option(OPENTRAIL_V1_PRODUCTION "Request a MeshTrail V1 tester build" OFF)
@@ -30,7 +35,8 @@ if(OPENTRAIL_V1_PRODUCTION)
             OPENTRAIL_LORA_F7_PHONE_TEST
             OPENTRAIL_LORA_F6_PHONE_TEST
             OPENTRAIL_F12_CUT_TEST
-            OPENTRAIL_GROUPS_NEARBY)
+            OPENTRAIL_GROUPS_NEARBY
+            OPENTRAIL_SERVER_DIRECT)
         if(${bench_switch})
             list(APPEND enabled_bench_switches "${bench_switch}")
         endif()
@@ -66,6 +72,9 @@ endif()
 
 if(OPENTRAIL_GROUPS_NEARBY AND NOT OPENTRAIL_RADIO_RUNTIME)
     message(FATAL_ERROR "Groups nearby requires the radio runtime (Link Test or the gateway build)")
+endif()
+if(OPENTRAIL_SERVER_DIRECT AND NOT OPENTRAIL_RADIO_RUNTIME)
+    message(FATAL_ERROR "Direct messages with a server require the radio runtime (Link Test or the gateway build)")
 endif()
 
 if(NOT OPENTRAIL_CONNECTION_DIAGNOSTICS AND NOT OPENTRAIL_DIAGNOSTIC_SENSOR_DISPLAY)
