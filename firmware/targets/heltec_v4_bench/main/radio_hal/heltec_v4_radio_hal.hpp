@@ -49,6 +49,12 @@ public:
     // read all-zero input for each, an error status, and the driver faulted.
     [[nodiscard]] uint32_t spi_failures() const { return spi_failures_; }
 
+#if defined(OPENTRAIL_TX_WAIT_DIAG) && OPENTRAIL_TX_WAIT_DIAG
+    // I-554: when the V4.2 front end's CSD (GPIO2) and CPS (GPIO46) last changed.
+    struct FrontEndTimes { int64_t csd_off{0}, csd_on{0}, cps_on{0}; bool csd{false}, cps{false}; };
+    [[nodiscard]] FrontEndTimes front_end_times() const { return front_end_; }
+#endif
+
 private:
     // Its own SPI is never started; only its pin and timing calls are used.
     Esp32RadioLibHal pins_;
@@ -61,6 +67,9 @@ private:
     // receive half, kSpiBounceBytes each.
     uint8_t* dma_{nullptr};
     uint32_t spi_failures_{0};
+#if defined(OPENTRAIL_TX_WAIT_DIAG) && OPENTRAIL_TX_WAIT_DIAG
+    FrontEndTimes front_end_{};
+#endif
 };
 
 }  // namespace opentrail::target::heltec_v4_bench

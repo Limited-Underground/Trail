@@ -3,6 +3,9 @@
 #include "driver/gpio.h"
 #include "esp_check.h"
 #include "esp_heap_caps.h"
+#if defined(OPENTRAIL_TX_WAIT_DIAG) && OPENTRAIL_TX_WAIT_DIAG
+#include "esp_timer.h"
+#endif
 #include "spi_bounce_transfer.hpp"
 
 namespace opentrail::target::heltec_v4_bench {
@@ -22,7 +25,19 @@ void HeltecV4RadioHal::term() { spiEnd(); }
 
 void HeltecV4RadioHal::pinMode(uint32_t pin, uint32_t mode) { pins_.pinMode(pin, mode); }
 
-void HeltecV4RadioHal::digitalWrite(uint32_t pin, uint32_t value) { pins_.digitalWrite(pin, value); }
+void HeltecV4RadioHal::digitalWrite(uint32_t pin, uint32_t value) {
+    pins_.digitalWrite(pin, value);
+#if defined(OPENTRAIL_TX_WAIT_DIAG) && OPENTRAIL_TX_WAIT_DIAG
+    const bool high = value != 0;
+    if (pin == 2 && high != front_end_.csd) {
+        front_end_.csd = high;
+        (high ? front_end_.csd_on : front_end_.csd_off) = esp_timer_get_time();
+    } else if (pin == 46 && high != front_end_.cps) {
+        front_end_.cps = high;
+        if (high) front_end_.cps_on = esp_timer_get_time();
+    }
+#endif
+}
 
 uint32_t HeltecV4RadioHal::digitalRead(uint32_t pin) { return pins_.digitalRead(pin); }
 

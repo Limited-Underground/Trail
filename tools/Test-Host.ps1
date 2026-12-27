@@ -1249,6 +1249,16 @@ $builds = @(
         )
     },
     @{
+        Name = 'product LoRa driver, transmit wait test build (I-554: each case, record, order)'
+        Output = Join-Path $buildDirectory 'heltec_v4_tx_wait_driver_tests.exe'
+        Arguments = @('-I', (Join-Path $projectRoot 'tests\host\heltec_v4_lora_stubs'), '-DOPENTRAIL_TX_WAIT_DIAG=1')
+        Sources = @(
+            (Join-Path $projectRoot 'firmware\targets\heltec_v4_bench\main\heltec_v4_lora.cpp'),
+            (Join-Path $projectRoot 'tests\host\heltec_v4_lora_driver_tests.cpp'),
+            (Join-Path $projectRoot 'firmware\components\radio\src\lora_airtime.cpp')
+        )
+    },
+    @{
         Name = 'signed USB update session and trial boot (A11 step 3)'
         Output = Join-Path $buildDirectory 'usb_update_tests.exe'
         Sources = @(

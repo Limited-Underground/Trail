@@ -151,6 +151,9 @@ public:
     std::optional<Received> take_received(std::uint64_t now, bool text_room = true);
     void service(std::uint64_t now);
     bool frame_eligible(radio::ByteView exact_frame, std::uint64_t now);
+#if defined(OPENTRAIL_TX_WAIT_DIAG) && OPENTRAIL_TX_WAIT_DIAG
+    bool diagnostic_key_check(std::uint64_t now) { return permitted(now); }  // I-554 test build only
+#endif
     SendState send_state() const { return send_state_; }
     [[nodiscard]] bool location_in_flight() const { return location_queued_; }
     [[nodiscard]] bool receipt_in_flight() const { return receipt_queued_; }

@@ -44,6 +44,9 @@
 #include "esp_mac.h"
 #include "heltec_v4_lora.hpp"
 #include "f12_cut_hold.hpp"
+#if OPENTRAIL_TX_WAIT_DIAG
+#include "tx_wait_diag_bench.hpp"
+#endif
 #include "lora_link_test.hpp"
 #include "board_pairing_runtime.hpp"
 #include "board_messaging_runtime.hpp"
@@ -179,6 +182,10 @@ namespace link_test = opentrail::target::heltec_v4_bench::lora_link_test;
 constexpr bool kLinkTestBeacons = OPENTRAIL_LORA_LINK_TEST;
 HeltecV4SecureRandom g_board_pairing_random;
 opentrail::target::heltec_v4_bench::HeltecV4Lora g_lora{g_board_pairing_random};
+#if OPENTRAIL_TX_WAIT_DIAG
+namespace tx_wait_diag = opentrail::target::heltec_v4_bench::tx_wait_diag;
+tx_wait_diag::Bench g_tx_wait{};  // I-554 test build only
+#endif
 opentrail::ui::compact_status_footer::Direction g_lora_activity{
     opentrail::ui::compact_status_footer::Direction::none};
 std::uint64_t g_lora_activity_at_ms{0};
@@ -274,6 +281,9 @@ bool lora_transmit_permitted(void*) {
     if (direct.frame_queued()) return direct.launch_allowed();
     if (g_board_messaging.owns_radio()) return g_board_messaging.queued_launch_allowed(
         static_cast<std::uint64_t>(esp_timer_get_time() / 1000));
+#if OPENTRAIL_TX_WAIT_DIAG
+    if (g_tx_wait.wants_key_check(g_lora)) g_tx_wait.key_check(direct.diagnostic_key_check());
+#endif
     if (!g_pairing_frame_queued) return true;
     // The driver calls again after CAD. Never reuse the app poll's timestamp.
     return g_board_pairing.queued_launch_allowed(
@@ -697,6 +707,9 @@ extern "C" void app_main() {
 #endif
 #if OPENTRAIL_RADIO_RUNTIME
     link_test::Beaconer beaconer{lora_link_test_tag()};
+#if OPENTRAIL_TX_WAIT_DIAG
+    g_tx_wait.start();
+#endif
     g_lora.set_transmit_permission(&lora_transmit_permitted, nullptr);
     // D-286 to D-288: sharing kept by the board, from its own GNSS fix first.
     if (auto* location = opentrail::target::heltec_v4_bench::companion_location_owner_started()) {
@@ -916,6 +929,9 @@ extern "C" void app_main() {
         if (g_lora.running()) {
             const auto before = g_lora.counters();
             g_lora.service(elapsed_ms);
+#if OPENTRAIL_TX_WAIT_DIAG
+            g_tx_wait.service(g_lora, elapsed_ms);
+#endif
             if (g_lora.counters().tx_completed != before.tx_completed) {
                 g_lora_activity = opentrail::ui::compact_status_footer::Direction::tx;
                 g_lora_activity_at_ms = elapsed_ms;
@@ -971,6 +987,15 @@ extern "C" void app_main() {
                              static_cast<unsigned>(opentrail::protocol::air::frame_type(rx.data(), got.received_bytes)));
                 }
                 link_test::Beacon incoming{};
+#if OPENTRAIL_TX_WAIT_DIAG
+                {
+                    link_test::Beacon heard{};
+                    const bool beacon = link_test::decode(rx.data(), got.received_bytes, heard);
+                    g_tx_wait.heard(rx.data(), got.received_bytes, beacon ? heard.sequence : 0,
+                                    beacon ? tx_wait_diag::tagged(heard.heard_from) : tx_wait_diag::kNoCase,
+                                    got.metadata.rssi_dbm, got.metadata.snr_db_quarter, elapsed_ms);
+                }
+#endif
                 if (kLinkTestBeacons && link_test::decode(rx.data(), got.received_bytes, incoming) &&
                     beaconer.heard(incoming)) {
                     const auto raw = g_lora.last_packet_status();
@@ -1199,6 +1224,9 @@ extern "C" void app_main() {
                 kLinkTestBeacons) {
                 link_test::Beacon outgoing{};
                 if (beaconer.due(elapsed_ms, outgoing)) {
+#if OPENTRAIL_TX_WAIT_DIAG
+                    outgoing.heard_from = tx_wait_diag::tag(g_tx_wait.next(g_lora, outgoing.sequence));
+#endif
                     const auto frame = link_test::encode(outgoing);
                     const auto sent = g_lora.send({frame.data(), frame.size()}, elapsed_ms);
                     ESP_LOGI(kLogTag, "lora_link tx seq=%lu heard_from=%08lx heard_seq=%lu queued=%u",

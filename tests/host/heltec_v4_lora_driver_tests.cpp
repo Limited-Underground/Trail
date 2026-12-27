@@ -670,7 +670,80 @@ void test_front_end_rules() {
 }
 }  // namespace
 
+#if defined(OPENTRAIL_TX_WAIT_DIAG) && OPENTRAIL_TX_WAIT_DIAG
+namespace diag = opentrail::target::heltec_v4_bench::tx_wait_diag;
+
+// I-554 test build: each case's wait comes between the channel check and the
+// transmit, the setpoint stays the board's own, and only "kept" leaves the
+// front end on in standby.
+void test_tx_wait_diag() {
+    diag::Order order;
+    std::uint32_t seed = 1;
+    const auto random = [&seed] { return seed = seed * 1664525U + 1013904223U; };
+    bool changed = false;
+    std::array<std::uint8_t, diag::kCases> first{};
+    for (unsigned block = 0; block < 50; ++block) {
+        unsigned seen = 0;
+        for (std::size_t i = 0; i < diag::kCases; ++i) {
+            const auto which = order.next(random);
+            seen |= 1U << which;
+            if (block == 0) first[i] = which;
+            else changed |= first[i] != which;
+        }
+        EXPECT(seen == (1U << diag::kCases) - 1U);
+    }
+    EXPECT(changed);
+    EXPECT(diag::tagged(diag::tag(5)) == 5);
+    EXPECT(diag::tagged(diag::tag(diag::kCases)) == diag::kNoCase);
+    EXPECT(diag::tagged(0x12345605) == diag::kNoCase);
+
+    std::array<diag::Record, 3> memory{};
+    diag::Ring ring;
+    diag::Record record{};
+    ring.add(record);  // no memory: nothing kept
+    EXPECT(ring.kept() == 0);
+    ring.attach(memory.data(), memory.size());
+    for (std::uint32_t i = 1; i <= 5; ++i) { record.sequence = i; ring.add(record); }
+    EXPECT(ring.kept() == 3 && ring.read(0, record) && record.sequence == 3);
+    EXPECT(ring.read(2, record) && record.sequence == 5 && !ring.read(3, record));
+
+    const std::array<std::uint8_t, 3> frame{1, 2, 3};
+    for (std::uint8_t which = 0; which <= diag::kCases; ++which) {
+        mock::reset();
+        TestRandom source;
+        HeltecV4Lora radio{source};
+        radio.set_board_check(kOwnBoard, kOwnMemory);
+        radio.set_transmit_permission([](void*) { return true; }, nullptr);
+        EXPECT(radio.start());
+        const auto power = mock::begin_settings.power_dbm;
+        EXPECT(power == 2);
+        const auto chosen = which == diag::kCases ? diag::kNoCase : which;
+        radio.set_tx_case(chosen);
+        EXPECT(radio.send({frame.data(), frame.size()}, 0).accepted());
+        int idle_supply = -1;
+        std::int64_t checked = 0, sent = 0;
+        mock::callback = [&](const std::string& name) {
+            if (name == "standby") idle_supply = mock::table_modes[0].values[0];
+            if (name == "cad_result") checked = mock::now_us;
+            if (name == "start_tx") sent = mock::now_us;
+        };
+        radio.launch_queued(0);
+        EXPECT(sent - checked == static_cast<std::int64_t>(diag::wait_us(chosen)));
+        EXPECT(idle_supply == (chosen == static_cast<std::uint8_t>(diag::Case::kept_on) ? 1 : 0));
+        EXPECT(mock::table_modes[0].values[0] == 0);  // back to off for the next standby
+        EXPECT(radio.take_tx_record(record) && record.which == chosen && record.setpoint_dbm == 2 && record.sent);
+        EXPECT(record.wait_us == diag::wait_us(chosen) && record.bytes == 3);
+        EXPECT(!radio.take_tx_record(record));
+        EXPECT(radio.tx_case() == diag::kNoCase);
+        mock::callback = {};
+    }
+}
+#endif
+
 int main() {
+#if defined(OPENTRAIL_TX_WAIT_DIAG) && OPENTRAIL_TX_WAIT_DIAG
+    test_tx_wait_diag();
+#endif
     unsigned groups = 0;
     test_normal_tx_and_rx();
     test_rx_before_tx();

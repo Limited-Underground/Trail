@@ -23,6 +23,10 @@
 #include "opentrail/radio_transport.hpp"
 #include "opentrail/secure_random.hpp"
 
+#if defined(OPENTRAIL_TX_WAIT_DIAG) && OPENTRAIL_TX_WAIT_DIAG
+#include "tx_wait_diag.hpp"
+#endif
+
 namespace opentrail::target::heltec_v4_bench {
 
 struct LoraCounters {
@@ -95,6 +99,14 @@ public:
     // Discard a queued frame when its owner retires. Leaves an in-flight TX alone.
     void discard_queued();
 
+#if defined(OPENTRAIL_TX_WAIT_DIAG) && OPENTRAIL_TX_WAIT_DIAG
+    // I-554: the case of the next frame sent, given just before send(); and the
+    // record of the last transmit, once.
+    void set_tx_case(std::uint8_t which) { tx_case_ = which; }
+    [[nodiscard]] std::uint8_t tx_case() const { return tx_case_; }
+    [[nodiscard]] bool take_tx_record(tx_wait_diag::Record& out);
+#endif
+
 private:
     bool ok(std::int16_t result);
     bool read_irq(std::uint16_t& irq);
@@ -161,6 +173,11 @@ private:
     bool transmitting_{false};
     bool receiving_{false};
     bool faulted_{false};
+#if defined(OPENTRAIL_TX_WAIT_DIAG) && OPENTRAIL_TX_WAIT_DIAG
+    std::uint8_t tx_case_{tx_wait_diag::kNoCase};
+    tx_wait_diag::Record tx_record_{};
+    bool tx_recorded_{false};
+#endif
     TransmitPermission permission_{nullptr};
     void* permission_context_{nullptr};
 };

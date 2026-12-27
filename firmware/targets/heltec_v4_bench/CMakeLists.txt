@@ -14,6 +14,9 @@ option(OPENTRAIL_F12_CUT_TEST "Hold after each counter or receive-floor write fo
 option(OPENTRAIL_F12_CUT_INTRODUCED_ONLY "F12 cut image: hold on introduced pair lanes only, log the other paths" OFF)
 # Shorter holds suit a scripted reset; 8 s leaves an operator time to act.
 set(OPENTRAIL_F12_CUT_HOLD_MS "8000" CACHE STRING "F12 cut image: length of each hold in ms (500 to 60000)")
+# I-554 desk diagnostic: vary and record the time between the front end coming on
+# and each transmit. Link Test on a Heltec V4.2 only; never a product build.
+option(OPENTRAIL_TX_WAIT_DIAG "Vary and record the front end's wait before each link test transmit" OFF)
 # Groups nearby and request to join (docs/security/GROUPS_NEARBY_V1.md): not in
 # V1. Off in every normal build and refused in V1 production until it is benched.
 option(OPENTRAIL_GROUPS_NEARBY "Build groups nearby with request to join" OFF)
@@ -30,6 +33,7 @@ if(OPENTRAIL_V1_PRODUCTION)
             OPENTRAIL_LORA_F7_PHONE_TEST
             OPENTRAIL_LORA_F6_PHONE_TEST
             OPENTRAIL_F12_CUT_TEST
+            OPENTRAIL_TX_WAIT_DIAG
             OPENTRAIL_GROUPS_NEARBY)
         if(${bench_switch})
             list(APPEND enabled_bench_switches "${bench_switch}")
@@ -94,6 +98,9 @@ if(NOT OPENTRAIL_F12_CUT_HOLD_MS MATCHES "^[1-9][0-9][0-9][0-9]?[0-9]?$" OR
 endif()
 if(OPENTRAIL_F12_CUT_TEST AND NOT OPENTRAIL_LORA_LINK_TEST)
     message(FATAL_ERROR "The F12 power-cut hold requires the LoRa link test")
+endif()
+if(OPENTRAIL_TX_WAIT_DIAG AND (NOT OPENTRAIL_LORA_LINK_TEST OR OPENTRAIL_F12_CUT_TEST))
+    message(FATAL_ERROR "The transmit wait diagnostic requires the LoRa link test and excludes the F12 power-cut hold")
 endif()
 if(OPENTRAIL_CONFIRMATION_EVALUATION)
     get_filename_component(OPENTRAIL_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
@@ -180,6 +187,9 @@ set_property(CACHE OPENTRAIL_BOARD PROPERTY STRINGS heltec_v4_2 heltec_v4_3 thin
 if(NOT OPENTRAIL_BOARD STREQUAL "heltec_v4_2" AND NOT OPENTRAIL_BOARD STREQUAL "heltec_v4_3" AND
    NOT OPENTRAIL_BOARD STREQUAL "thinknode_g3")
     message(FATAL_ERROR "OPENTRAIL_BOARD must be heltec_v4_2, heltec_v4_3 or thinknode_g3, not '${OPENTRAIL_BOARD}'")
+endif()
+if(OPENTRAIL_TX_WAIT_DIAG AND NOT OPENTRAIL_BOARD STREQUAL "heltec_v4_2")
+    message(FATAL_ERROR "The transmit wait diagnostic is for the Heltec V4.2's front end only")
 endif()
 if(OPENTRAIL_BOARD STREQUAL "thinknode_g3")
     if(NOT OPENTRAIL_GATEWAY)

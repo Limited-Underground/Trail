@@ -104,16 +104,30 @@ inline bool dio1() {
 }
 }  // namespace radio_mock
 
+#if defined(OPENTRAIL_TX_WAIT_DIAG) && OPENTRAIL_TX_WAIT_DIAG
+namespace radio_mock {
+struct RfModeView { unsigned mode; std::array<int, 5> values; };
+inline const RfModeView* table_modes = nullptr;
+}  // namespace radio_mock
+#endif
+
 class Module {
 public:
     static constexpr std::size_t RFSWITCH_MAX_PINS = 5;
     static constexpr unsigned MODE_IDLE = 0, MODE_RX = 1, MODE_TX = 2;
+#if defined(OPENTRAIL_TX_WAIT_DIAG) && OPENTRAIL_TX_WAIT_DIAG
+    using RfSwitchMode_t = radio_mock::RfModeView;
+#else
     struct RfSwitchMode_t { unsigned mode; std::array<int, 5> values; };
+#endif
     template<class Hal> Module(Hal*, std::uint32_t nss, std::uint32_t dio1, std::uint32_t reset, std::uint32_t busy) {
         radio_mock::module_pins = {nss, dio1, reset, busy};
     }
     void setRfSwitchTable(const std::uint32_t* pins, const RfSwitchMode_t* modes) {
         radio_mock::table_first_pin = pins[0];
+#if defined(OPENTRAIL_TX_WAIT_DIAG) && OPENTRAIL_TX_WAIT_DIAG
+        radio_mock::table_modes = modes;
+#endif
         for (unsigned i = 0; i < 3; ++i) radio_mock::table_first_levels[i] = modes[i].values[0];
         (void)radio_mock::op("table");
     }

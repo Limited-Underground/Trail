@@ -151,9 +151,11 @@ def without_lora_link_test(source: str) -> str:
     # D-374: the gateway build (radio runtime plus the dev-0 link) the same way.
     # OT-0658: groups nearby the same way, and as the only block allowed inside
     # another one: exactly its guard, itself without a branch or a deeper block.
-    nested_guard = "#if OPENTRAIL_GROUPS_NEARBY"
+    # I-554: the transmit wait diagnostic (Link Test image) likewise.
+    nested_guards = ("#if OPENTRAIL_GROUPS_NEARBY", "#if OPENTRAIL_TX_WAIT_DIAG")
     flags = ("OPENTRAIL_LORA_LINK_TEST", "OPENTRAIL_RADIO_RUNTIME", "OPENTRAIL_LORA_F7_PHONE_TEST",
-             "OPENTRAIL_LORA_F6_PHONE_TEST", "OPENTRAIL_GATEWAY", "OPENTRAIL_GROUPS_NEARBY")
+             "OPENTRAIL_LORA_F6_PHONE_TEST", "OPENTRAIL_GATEWAY", "OPENTRAIL_GROUPS_NEARBY",
+             "OPENTRAIL_TX_WAIT_DIAG")
     guards = {f"#if {flag}" for flag in flags}
     guards.add("#if OPENTRAIL_LORA_F7_PHONE_TEST || OPENTRAIL_LORA_F6_PHONE_TEST")
     kept, inside, nested = [], False, False
@@ -167,7 +169,7 @@ def without_lora_link_test(source: str) -> str:
                     "LoRa link test flag used outside an exact opt-in block")
             kept.append(line)
             continue
-        if directive == nested_guard and not nested and opened != nested_guard:
+        if directive in nested_guards and not nested and opened not in nested_guards:
             nested = True
             continue
         require(not directive.startswith(("#if", "#else", "#elif")),
@@ -183,10 +185,12 @@ def without_lora_link_test(source: str) -> str:
 
 def without_groups_nearby(source: str) -> str:
     # OT-0658: what every build without groups nearby compiles. The exact-text
-    # checks of the V1 radio paths apply to this.
-    guard = r"^[ ]*#if OPENTRAIL_GROUPS_NEARBY[ ]*\n(?:(?![ ]*#(?:if|el)).*\n)*?[ ]*#endif\b.*\n"
+    # checks of the V1 radio paths apply to this. I-554: nor the transmit wait
+    # diagnostic, a Link Test image.
+    guard = r"^[ ]*#if OPENTRAIL_(?:GROUPS_NEARBY|TX_WAIT_DIAG)[ ]*\n(?:(?![ ]*#(?:if|el)).*\n)*?[ ]*#endif\b.*\n"
     kept = re.sub(guard, "", source, flags=re.MULTILINE)
     require("OPENTRAIL_GROUPS_NEARBY" not in kept, "groups nearby must stand in exact blocks of its own")
+    require("OPENTRAIL_TX_WAIT_DIAG" not in kept, "the transmit wait diagnostic must stand in exact blocks of its own")
     return kept
 
 
@@ -531,6 +535,8 @@ def test_contract() -> None:
         "main/board_phone_text_backend.hpp",  # D-143 opt-in app-task F7 bridge
         "main/f12_cut_hold.cpp",  # F12 B12 power-cut hold, Link Test bench image only
         "main/f12_cut_hold.hpp",
+        "main/tx_wait_diag.hpp",  # I-554 transmit wait diagnostic, Link Test image only
+        "main/tx_wait_diag_bench.hpp",
         "main/companion_phone_text_gatt.hpp",  # D-143 route on existing protected attributes
         "main/board_pairing_result.hpp",  # D-111: guarded pure result projection, real-session tested
         # D-371: board selection (Heltec V4.2 or V4.3), the V4.3 KCT8103L front end
@@ -4341,6 +4347,29 @@ def test_f12_cut_hold_surface() -> None:
             in hook, "without the opt-in the hold and the hook are empty inline functions")
 
 
+def test_tx_wait_diag_surface() -> None:
+    # I-554: the varied transmit waits are a default-off Link Test image for
+    # the V4.2 only. Without the opt-in no line of it is compiled.
+    cmake = (TARGET / "CMakeLists.txt").read_text(encoding="utf-8")
+    component = (TARGET / "main/CMakeLists.txt").read_text(encoding="utf-8")
+    require(bool(re.search(r'option\(OPENTRAIL_TX_WAIT_DIAG "[^"]+" OFF\)', cmake)) and
+            "if(OPENTRAIL_TX_WAIT_DIAG AND (NOT OPENTRAIL_LORA_LINK_TEST OR OPENTRAIL_F12_CUT_TEST))" in cmake and
+            'if(OPENTRAIL_TX_WAIT_DIAG AND NOT OPENTRAIL_BOARD STREQUAL "heltec_v4_2")' in cmake,
+            "the transmit wait diagnostic must be a default-off Link Test option for the V4.2")
+    require("OPENTRAIL_TX_WAIT_DIAG=$<AND:$<BOOL:${OPENTRAIL_LORA_LINK_TEST}>,$<BOOL:${OPENTRAIL_TX_WAIT_DIAG}>>"
+            in component, "its define must be off unless Link Test is on")
+    guard = re.compile(r"#if (?:defined\(OPENTRAIL_TX_WAIT_DIAG\) && )?OPENTRAIL_TX_WAIT_DIAG\n.*?#(?:else|endif)", re.S)
+    components = ROOT / "firmware/components/companion/include/opentrail"
+    for path in (SOURCE, TARGET / "main/heltec_v4_lora.cpp", TARGET / "main/heltec_v4_lora.hpp",
+                 TARGET / "main/radio_hal/heltec_v4_radio_hal.cpp", TARGET / "main/radio_hal/heltec_v4_radio_hal.hpp",
+                 components / "direct_conversation_radio.hpp", components / "direct_text_session.hpp"):
+        text = path.read_text(encoding="utf-8")
+        require(guard.search(text) is not None, f"{path.name} carries its part of the diagnostic")
+        rest = guard.sub("", text)
+        require("tx_wait" not in rest and "diagnostic_key_check" not in rest and "TX_WAIT_DIAG" not in rest,
+                f"{path.name} must compile nothing of the diagnostic without the opt-in")
+
+
 def test_radio_hal_spi_never_allocates_per_transfer() -> None:
     """I-347: the product radio HAL copies every SPI transfer through one DMA block made once."""
     hal_dir = TARGET / "main" / "radio_hal"
@@ -4456,7 +4485,8 @@ def test_v1_production_radio_runtime() -> None:
     require(switches is not None and set(switches[1].split()) == {
         "OPENTRAIL_CONNECTION_DIAGNOSTICS", "OPENTRAIL_CONFIRMATION_EVALUATION",
         "OPENTRAIL_LORA_LINK_TEST", "OPENTRAIL_LORA_F7_TEXT_TEST", "OPENTRAIL_LORA_F7_PHONE_TEST",
-        "OPENTRAIL_LORA_F6_PHONE_TEST", "OPENTRAIL_F12_CUT_TEST", "OPENTRAIL_GROUPS_NEARBY"},
+        "OPENTRAIL_LORA_F6_PHONE_TEST", "OPENTRAIL_F12_CUT_TEST", "OPENTRAIL_TX_WAIT_DIAG",
+        "OPENTRAIL_GROUPS_NEARBY"},
             "V1 production must refuse every bench switch")
     require('MeshTrail V1 production rejects enabled bench switches' in cmake,
             "the refusal must name the enabled bench switches")
@@ -4902,7 +4932,7 @@ def main() -> int:
     tests = (*tests, test_f5_messaging_runtime_surface, test_companion_gatt_layout_migration,
              test_f7_link_test_text_surface, test_f7_phone_text_surface, test_f6_phone_status_surface,
              test_f5_exchange_fits_status_session_cap,
-             test_f5_start_offer_repeats_while_attempt_open, test_f12_cut_hold_surface,
+             test_f5_start_offer_repeats_while_attempt_open, test_f12_cut_hold_surface, test_tx_wait_diag_surface,
              test_radio_hal_spi_never_allocates_per_transfer, test_v1_production_radio_runtime,
              test_v1_production_has_no_board_pair, test_v1_production_quiet_pairing_screens,
              test_v1_production_nvs_encryption, test_signed_usb_update_path,

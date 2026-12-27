@@ -16,7 +16,11 @@ inline constexpr std::array<std::uint8_t, 4> kMagic{'O', 'T', 'L', 'T'};
 inline constexpr std::uint8_t kVersion = 1;
 // magic(4) version(1) sender(4) sequence(4) heard_from(4) heard_sequence(4)
 inline constexpr std::size_t kBeaconBytes = 21;
+#if defined(OPENTRAIL_TX_WAIT_DIAG) && OPENTRAIL_TX_WAIT_DIAG
+inline constexpr std::uint64_t kBasePeriodMs = 2000;  // I-554: more frames per case
+#else
 inline constexpr std::uint64_t kBasePeriodMs = 5000;
+#endif
 
 struct Beacon {
     std::uint32_t sender{0};

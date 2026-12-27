@@ -15,6 +15,10 @@ public:
     std::uint32_t digitalRead(std::uint32_t pin) { return (pin == 13 || pin == 47) && radio_mock::busy_stuck ? 1U : 0U; }
     void digitalWrite(std::uint32_t, std::uint32_t) {}
     void spiBeginTransaction() {}
+#if defined(OPENTRAIL_TX_WAIT_DIAG) && OPENTRAIL_TX_WAIT_DIAG
+    struct FrontEndTimes { std::int64_t csd_off{0}, csd_on{0}, cps_on{0}; bool csd{false}, cps{false}; };
+    FrontEndTimes front_end_times() const { return {}; }
+#endif
     void spiEndTransaction() {}
     // GetStatus (0xC0, NOP): chip mode in bits 6-4 of the second byte.
     void spiTransfer(std::uint8_t* out, std::size_t length, std::uint8_t* in) {

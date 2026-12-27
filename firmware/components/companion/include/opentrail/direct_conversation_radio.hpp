@@ -347,6 +347,11 @@ public:
     void launch_dropped();
     // Asked by the driver before launch: the exact queued copy is still current.
     [[nodiscard]] bool launch_allowed();
+#if defined(OPENTRAIL_TX_WAIT_DIAG) && OPENTRAIL_TX_WAIT_DIAG
+    // I-554 test build only: a direct text's own launch check, for its timing.
+    // True when a live chat's keys were read and are current. Sends nothing.
+    bool diagnostic_key_check() { return allowed_ && live_ && text_ && text_->diagnostic_key_check(port_.now_ms()); }
+#endif
     [[nodiscard]] bool has_work() const;
     // I-419 (bench 2026-12-17 late): the chat's only work is a key renewal
     // whose START the other board has not answered: nothing queued, no text,

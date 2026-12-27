@@ -12,7 +12,12 @@ namespace {
 
 constexpr std::uint32_t kFemPins[Module::RFSWITCH_MAX_PINS] = {
     7, 2, 46, RADIOLIB_NC, RADIOLIB_NC};
+#if defined(OPENTRAIL_TX_WAIT_DIAG) && OPENTRAIL_TX_WAIT_DIAG
+// I-554: writable, so the "kept" case can leave the front end on in standby.
+Module::RfSwitchMode_t kFemModes[] = {
+#else
 const Module::RfSwitchMode_t kFemModes[] = {
+#endif
     {Module::MODE_IDLE, {0, 0, 0, 0, 0}},
     {Module::MODE_RX, {1, 1, 0, 0, 0}},
     {Module::MODE_TX, {1, 1, 1, 0, 0}},
@@ -126,6 +131,9 @@ bool HeltecV4Lora::standby_confirmed() {
 void HeltecV4Lora::discard_queued() {
     if (tx_bytes_ == 0) return;
     tx_bytes_ = 0;
+#if defined(OPENTRAIL_TX_WAIT_DIAG) && OPENTRAIL_TX_WAIT_DIAG
+    tx_case_ = tx_wait_diag::kNoCase;
+#endif
     ++counters_.tx_prelaunch_dropped;
 }
 
@@ -189,6 +197,10 @@ bool HeltecV4Lora::start() {
     } else {
         fem_off();
         module_.setRfSwitchTable(kFemPins, kFemModes);
+#if defined(OPENTRAIL_TX_WAIT_DIAG) && OPENTRAIL_TX_WAIT_DIAG
+        // The pins stay outputs and can also be read back for the record.
+        for (const auto pin : {7, 2, 46}) (void)gpio_input_enable(static_cast<gpio_num_t>(pin));
+#endif
     }
     // TCXO voltage of the board, regulator LDO off (DC-DC), as in the OT-234 driver.
     constexpr auto& profile = kBenchProfile;
@@ -462,6 +474,11 @@ void HeltecV4Lora::launch_queued(std::uint64_t now_ms) {
     // Standby ends RX without clearing the IRQs. Preserve a frame that
     // completed after service() but before standby. CAD would clear it.
     const auto started_us = esp_timer_get_time();
+#if defined(OPENTRAIL_TX_WAIT_DIAG) && OPENTRAIL_TX_WAIT_DIAG
+    // The front end's supply and CSD stay on through this frame's standby in
+    // the "kept" case only. A fault still switches them off directly.
+    kFemModes[0].values[0] = kFemModes[0].values[1] = tx_case_ == static_cast<std::uint8_t>(tx_wait_diag::Case::kept_on);
+#endif
     if (!ok(radio_.standby())) return;
     receiving_ = false;
     std::uint16_t irq = 0;
@@ -486,6 +503,9 @@ void HeltecV4Lora::launch_queued(std::uint64_t now_ms) {
         return;
     }
 
+#if defined(OPENTRAIL_TX_WAIT_DIAG) && OPENTRAIL_TX_WAIT_DIAG
+    const auto checked_us = esp_timer_get_time();
+#endif
     // The region may change during CAD. Ask again immediately before TX.
     if (!transmit_permitted()) {
         ++counters_.tx_refused;
@@ -504,10 +524,48 @@ void HeltecV4Lora::launch_queued(std::uint64_t now_ms) {
             return;
         }
     }
+#if defined(OPENTRAIL_TX_WAIT_DIAG) && OPENTRAIL_TX_WAIT_DIAG
+    if (const auto wait_us = tx_wait_diag::wait_us(tx_case_); wait_us != 0) hal_.delayMicroseconds(wait_us);
+    const auto call_us = esp_timer_get_time();
+#endif
     // A failure returned by the TX operation can leave launch uncertain.
     // The pre-launch drop counter covers only a provably unlaunched queue entry.
     if (!ok(radio_.startTransmit(tx_.data(), queued_bytes))) return;
     transmitting_ = true;
+#if defined(OPENTRAIL_TX_WAIT_DIAG) && OPENTRAIL_TX_WAIT_DIAG
+    const auto sent_us = esp_timer_get_time();
+    const auto times = hal_.front_end_times();
+    tx_record_ = {};
+    tx_record_.at_ms = static_cast<std::uint32_t>(sent_us / 1000);
+    tx_record_.off_us = static_cast<std::uint32_t>(times.csd_on - times.csd_off);
+    tx_record_.on_us = static_cast<std::uint32_t>(times.cps_on - times.csd_on);
+    tx_record_.wait_us = static_cast<std::uint32_t>(call_us - checked_us);
+    tx_record_.launch_us = static_cast<std::uint32_t>(sent_us - call_us);
+    tx_record_.bytes = static_cast<std::uint8_t>(queued_bytes);
+    tx_record_.which = tx_case_;
+    unsigned bit = 0;
+    for (const auto pin : {7, 2, 46}) {
+        if (gpio_get_level(static_cast<gpio_num_t>(pin)) != 0) {
+            tx_record_.pins = static_cast<std::uint8_t>(tx_record_.pins | (1U << bit));
+        }
+        ++bit;
+    }
+    tx_record_.setpoint_dbm = kBenchProfile.power_dbm;
+    tx_record_.sent = true;
+    tx_record_.head = {tx_[0], tx_[1]};
+    tx_recorded_ = true;
+    tx_case_ = tx_wait_diag::kNoCase;
+    kFemModes[0].values[0] = kFemModes[0].values[1] = 0;
+#endif
 }
+
+#if defined(OPENTRAIL_TX_WAIT_DIAG) && OPENTRAIL_TX_WAIT_DIAG
+bool HeltecV4Lora::take_tx_record(tx_wait_diag::Record& out) {
+    if (!tx_recorded_) return false;
+    out = tx_record_;
+    tx_recorded_ = false;
+    return true;
+}
+#endif
 
 }  // namespace opentrail::target::heltec_v4_bench
