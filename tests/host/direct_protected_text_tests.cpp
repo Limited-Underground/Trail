@@ -18,6 +18,7 @@
 #include <cstring>
 #include <chrono>
 #include <cstdio>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -1098,6 +1099,13 @@ struct Air {
     // I-350: the next copies of each F5 handshake kind (index 1 to 7, from
     // either board) that are lost, and how many were.
     std::array<unsigned, 8> lose_kind{};
+    // I-511: out of reach (nothing arrives), and the share of frames lost at a
+    // weak signal, in percent, from its own repeatable random numbers.
+    bool out_of_reach{false};
+    unsigned weak_percent{0};
+    std::uint32_t weak_seed{1};
+    // I-511: packets are lost until a new handshake is answered.
+    bool lose_packets_until_answer{false};
     unsigned lost_handshake{0};
     struct InFlight {
         std::uint64_t due{};
@@ -1116,6 +1124,18 @@ struct Air {
                frame[3] == static_cast<std::uint8_t>(protocol::v1::Type::data);
     }
     bool lost(bool from_a, const Packet& frame) {
+        if (out_of_reach) return true;
+        if (lose_packets_until_answer) {
+            if (frame.size() > 5 && std::memcmp(frame.data(), "OTF5", 4) == 0) {
+                if (frame[5] == 2) lose_packets_until_answer = false;
+            } else {
+                return true;
+            }
+        }
+        if (weak_percent) {
+            weak_seed = weak_seed * 1664525U + 1013904223U;
+            if ((weak_seed >> 16) % 100 < weak_percent) return true;
+        }
         if (frame.size() > 5 && std::memcmp(frame.data(), "OTF5", 4) == 0 && frame[5] < lose_kind.size() &&
             lose_kind[frame[5]] != 0) {
             --lose_kind[frame[5]];
@@ -1143,7 +1163,11 @@ struct Air {
             const auto air_version = opentrail::protocol::air::classify(frame.data(), frame.size());
             CHECK((air_version.family == opentrail::protocol::air::Family::f5_rekey ||
                    air_version.family == opentrail::protocol::air::Family::pair_packet) && !air_version.newer());
-            if (to && !lost(from_a, frame)) {
+            const bool gone = !to || lost(from_a, frame);
+            if (getenv("AIRLOG")) std::fprintf(stderr, "%8.1f %c %s%u size %u%s\n", sa.now / 1000.0, from_a ? 'X' : 'Y',
+                start_offer(frame) || std::memcmp(frame.data(), "OTF5", 4) == 0 ? "K" : "p",
+                std::memcmp(frame.data(), "OTF5", 4) == 0 ? frame[5] : frame[3], (unsigned)frame.size(), gone ? " LOST" : "");
+            if (!gone) {
                 if (latency_ms == 0) (void)to->on_receive(frame.data(), frame.size());
                 else flying.push_back(InFlight{sa.now + latency_ms, from_a, frame});
             }
@@ -3108,6 +3132,120 @@ struct Chat {
     }
 };
 
+// I-511 (walk 2026-12-26): board Y was out of reach, both boards kept running,
+// and three texts wait on board X. Back in contact Y also asks to start the
+// chat again every 4 s for the first 90 s, as it did on the walk. Returns how
+// long the last text took to be delivered.
+struct Return {
+    std::uint64_t delivered_ms{0};
+    std::uint64_t sessions{0};
+};
+Return back_in_reach(Chat& chat, Air& air, std::uint32_t first_id, const std::function<void()>& contact) {
+    const auto slot = *chat.owner_x.scope_slot(*chat.binding_x);
+    const Packet note{'b', 'a', 'c', 'k'};
+    std::array<bool, 3> done{};
+    const auto slot_y = *chat.owner_y.scope_slot(*chat.binding_y);
+    std::uint32_t cursor = 0;
+    const auto phones = [&] {
+        // Phone Y collects what arrived, so its board has room for the next.
+        DirectReceivedText in{};
+        if (const auto gen_y = generation(chat.owner_y, *chat.binding_y))
+            while (chat.radio_y.received(slot_y, gen_y, cursor, in) == DirectResult::ok) cursor = in.message_id;
+        // Phone X sends each text and sends a failed one again (same id).
+        // During a key change they wait on the board.
+        const auto live_gen = generation(chat.owner_x, *chat.binding_x);
+        const auto gen = live_gen ? live_gen : chat.owner_x.held_generation(*chat.binding_x);
+        if (gen == 0) return;
+        for (std::uint32_t i = 0; i < done.size(); ++i) {
+            if (done[i]) continue;
+            DirectConfigurationDelivery phase{};
+            const auto known = chat.radio_x.delivery(slot, gen, first_id + i, phase) == DirectResult::ok;
+            if (known && phase == DirectConfigurationDelivery::delivered) done[i] = true;
+            else if (!known || phase == DirectConfigurationDelivery::failed)
+                (void)chat.radio_x.send(slot, gen, first_id + i, note.data(), note.size());
+        }
+    };
+    air.out_of_reach = true;
+    for (unsigned i = 0; i < 1500; ++i) {  // 150 s
+        air.tick(100);
+        if (i % 10 == 0) phones();
+    }
+    CHECK(!done[0] && !done[1] && !done[2]);
+    air.out_of_reach = false;
+    if (getenv("AIRLOG")) std::fprintf(stderr, "%8.1f CONTACT\n", air.sa.now / 1000.0);
+    contact();
+    Return result{};
+    auto last = generation(chat.owner_x, *chat.binding_x);
+    std::uint64_t spent = 0;
+    while (spent < 240000 && !(done[0] && done[1] && done[2])) {
+        air.tick(100);
+        spent += 100;
+        if (spent % 1000 == 0) phones();
+        if (spent < 90000 && spent % 4000 == 0) chat.radio_x.asked_again(chat.binding_x->peer, chat.sx.now);
+        const auto gen = generation(chat.owner_x, *chat.binding_x);
+        if (getenv("AIRLOG")) { static std::uint64_t gx=0, gy=0; const auto nx=generation(chat.owner_x,*chat.binding_x), ny=generation(chat.owner_y,*chat.binding_y);
+            if (nx!=gx||ny!=gy) { gx=nx; gy=ny; std::fprintf(stderr,"%8.1f   gen X %llu Y %llu done %d%d%d\n", air.sa.now/1000.0,(unsigned long long)nx,(unsigned long long)ny,done[0],done[1],done[2]); } }
+        if (gen && gen != last) {
+            last = gen;
+            ++result.sessions;
+        }
+    }
+    result.delivered_ms = spent;
+    air.weak_percent = 0;
+    air.lose_kind = {};
+    air.run(70000);  // settle before the next round
+    return result;
+}
+
+void radio_back_in_reach() {
+    f5_test::active_case = "I-511: back in reach, each handshake frame lost";
+    Chat chat(1, 81, 7);
+    chat.sx.now = chat.sy.now = 200000;
+    Air air{chat.radio_x, chat.radio_y, chat.qx, chat.qy, chat.sx, chat.sy};
+    air.latency_ms = 300;
+    CHECK(chat.radio_x.set_own_name(reinterpret_cast<const std::uint8_t*>("Ana"), 3));
+    CHECK(chat.radio_y.set_own_name(reinterpret_cast<const std::uint8_t*>("Bo"), 2));
+    CHECK(air.until_ready(chat.owner_x, *chat.binding_x, chat.owner_y, *chat.binding_y, 30000));
+    air.run(20000);
+    std::uint32_t id = 100;
+    std::uint64_t worst = 0;
+    // Kind 8: the seventh frame ten times, as when its board is hardly heard.
+    for (unsigned kind = 0; kind <= 8; ++kind) {
+        const auto result = back_in_reach(chat, air, id, [&] {
+            // Both quick copies; of the last frame more, as at a weak signal.
+            air.lose_packets_until_answer = kind != 0;
+            if (kind != 0) air.lose_kind[std::min(kind, 7U)] = kind == 8 ? 10 : kind == 7 ? 4 : 2;
+        });
+        id += 10;
+        std::fprintf(stderr, "I-511 kind %u lost: three texts after %llu ms, %llu key changes\n", kind,
+                     static_cast<unsigned long long>(result.delivered_ms),
+                     static_cast<unsigned long long>(result.sessions));
+        worst = std::max(worst, result.delivered_ms);
+        // One key change is enough: the other board's requests add none.
+        CHECK(result.sessions <= 1);
+    }
+    CHECK(worst <= 60000);
+    constexpr unsigned kRounds = 40;
+    for (unsigned percent : {20U, 40U}) {
+        std::uint64_t total = 0, most = 0;
+        unsigned late = 0;
+        for (unsigned round = 0; round < kRounds; ++round) {
+            const auto result = back_in_reach(chat, air, id, [&] {
+                air.weak_percent = percent;
+                air.weak_seed = 1 + percent * 100 + round;
+            });
+            id += 10;
+            total += result.delivered_ms;
+            most = std::max(most, result.delivered_ms);
+            late += result.delivered_ms > 120000 ? 1U : 0U;
+        }
+        std::fprintf(stderr, "I-511 %u%% of all frames lost: mean %llu ms, worst %llu ms, %u of %u over 2 minutes\n",
+                     percent, static_cast<unsigned long long>(total / kRounds),
+                     static_cast<unsigned long long>(most), late, kRounds);
+        CHECK(late <= (percent == 20 ? 0U : kRounds / 10));
+    }
+}
+
 void radio_scope_names_another_chat() {
     namespace se = opentrail::security_evaluation;
     f5_test::active_case = "I-191: chats A-B and C-B, same identity on B";
@@ -3912,6 +4050,12 @@ int main(int argc, char** argv) {
     if (argc == 2 && std::strcmp(argv[1], "scope-mismatch") == 0) {
         direct_text_test::radio_scope_names_another_chat();
         std::cout << "PASS 1 direct protected text groups (scope-mismatch)\n";
+        return 0;
+    }
+    // I-511: back in reach with frames lost and texts waiting.
+    if (argc == 2 && std::strcmp(argv[1], "back-in-reach") == 0) {
+        direct_text_test::radio_back_in_reach();
+        std::cout << "PASS 1 direct protected text groups (back-in-reach)\n";
         return 0;
     }
     // I-511: three boards sharing their radios after a range walk.
