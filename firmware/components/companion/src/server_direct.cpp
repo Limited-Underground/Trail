@@ -688,6 +688,13 @@ std::size_t ServerDirect::waiting_to(const Chat& chat) const {
     return n;
 }
 
+bool ServerDirect::open(const State& state) const {
+    const bool on = state.administrator ? gateway_ && store_.board().server_on
+                                        : state.notice_server && state.notice_on && !state.turned_off;
+    // Not while the answer is still to come: it may end the chat.
+    return on && state.next_out != 0 && (state.answer == AnswerState::ready || state.answer == AnswerState::no_room);
+}
+
 ServerDirect::Sent ServerDirect::send(const Chat& chat, std::uint32_t tag, const std::uint8_t* text, std::size_t size,
                                       std::uint64_t now_ms) {
     now_ms_ = now_ms;
@@ -697,12 +704,7 @@ ServerDirect::Sent ServerDirect::send(const Chat& chat, std::uint32_t tag, const
     const auto index = find_state(chat);
     if (index == kNone || !present_[index]) return {Status::missing};
     auto state = store_.state(index);
-    const bool open = state.administrator ? gateway_ && store_.board().server_on
-                                          : state.notice_server && state.notice_on && !state.turned_off;
-    // Not while the answer is still to come: it may end the chat.
-    if ((tag != 0 && tag != state.tag) || !open || state.next_out == 0 ||
-        (state.answer != AnswerState::ready && state.answer != AnswerState::no_room))
-        return {Status::refused};
+    if ((tag != 0 && tag != state.tag) || !open(state)) return {Status::refused};
     if (waiting_to(chat) >= kPerMember) return {Status::full};
     // A waiting text is never pushed out. The oldest finished one makes room
     // once its result was read, or on a member's board after a day.
@@ -743,6 +745,33 @@ const ServerDirect::Text* ServerDirect::sent(const Chat& chat, std::uint32_t tag
     if (!store_.ready()) return nullptr;
     const auto i = find_sent(chat, tag, number);
     return i == kNone ? nullptr : &store_.sent(i);
+}
+
+const ServerDirect::Text* ServerDirect::sent_in(std::uint64_t group, std::uint32_t tag, std::uint32_t number) const {
+    if (!store_.ready() || gateway_) return nullptr;
+    for (std::size_t i = 0; i < Store::kTexts; ++i) {
+        const auto& text = store_.sent(i);
+        if (text.state != TextState::empty && text.chat.group == group && text.tag == tag && text.number == number)
+            return &text;
+    }
+    return nullptr;
+}
+
+ServerDirect::Status ServerDirect::turn(const Chat& chat, bool off) {
+    if (!store_.ready()) return Status::unavailable;
+    const auto index = find_state(chat);
+    if (index == kNone || !present_[index]) return Status::missing;
+    auto state = store_.state(index);
+    if (state.administrator) return Status::refused;
+    if (state.turned_off != off) {
+        state.turned_off = off;
+        if (!save(index, state)) return Status::uncertain;
+        // Said at once, not after the waits of an earlier unanswered round.
+        work_[index].held = false;
+        work_[index].tries = 0;
+    }
+    settle_chat(index);
+    return store_.ready() ? Status::ok : Status::uncertain;
 }
 
 bool ServerDirect::reported(const Chat& chat, std::uint32_t tag, std::uint32_t number) {
@@ -790,6 +819,8 @@ std::optional<ServerDirect::Info> ServerDirect::info(const Chat& chat) const {
     out.server = state.administrator ? gateway_ : state.notice_server;
     out.on = state.administrator ? store_.board().server_on : state.notice_on;
     out.answer = state.administrator ? state.answer : wanted_answer(index);
+    out.off = !state.administrator && state.turned_off;
+    out.can_send = present_[index] && open(state);
     out.last_sent = state.next_out - 1;
     out.waiting = static_cast<std::uint8_t>(waiting_to(chat));
     return out;

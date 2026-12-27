@@ -12,6 +12,9 @@
 #include <string_view>
 
 #include "group_test_fixtures.hpp"
+#if OPENTRAIL_SERVER_DIRECT
+#include "opentrail/server_direct_phone.hpp"
+#endif
 #include "opentrail/configuration_store.hpp"
 #include "opentrail/evaluation_replay_store.hpp"
 #include "opentrail/group_member_messenger.hpp"
@@ -2756,6 +2759,95 @@ void test_direct_owner_not_read() {
     std::fprintf(stderr, "  direct with the owner not read: ok\n");
 }
 
+// The phone commands (group operations 29 to 33) on a member's board.
+void test_direct_phone() {
+    using namespace companion;
+    using Op = ServerDirectOperation;
+    using St = ServerDirectStatus;
+    Served s(true, false);
+    ServerDirectPhone phone{false};
+    const auto ask = [&](ServerDirectCommand c) { return phone.execute(s.b.messenger.get(), c, s.w.now); };
+    const auto command = [](Op op, std::uint32_t tag = 0, std::uint32_t number = 0) {
+        ServerDirectCommand c{op, kGroup, tag, number};
+        return c;
+    };
+    const auto write = [&](std::uint32_t tag, std::string_view words) {
+        auto c = command(Op::send, tag);
+        c.text.size = static_cast<std::uint8_t>(words.size());
+        std::copy(words.begin(), words.end(), c.text.bytes.begin());
+        return ask(c);
+    };
+    expect(phone.execute(nullptr, command(Op::state), 1).status == St::unavailable, "no messenger yet");
+    expect(ask(command(Op::state)).status == St::missing, "no notice, no chat");
+    s.w.run(1800);
+    auto state = ask(command(Op::state));
+    expect(state.status == St::ok && state.group == kGroup && state.tag != 0 && state.server && state.on &&
+               state.can_send && !state.turned_off && state.waiting == 0 && state.number == 0, "a chat with the server");
+    auto other = command(Op::state);
+    other.group = kGroup + 1;
+    expect(ask(other).status == St::missing, "not of another group");
+    // Send, then its delivery.
+    expect(write(state.tag + 1, "old chat").status == St::stale, "a text written in an older chat");
+    const auto sent = write(state.tag, "hello server");
+    expect(sent.status == St::ok && sent.number == 1 && sent.tag == state.tag, "sent");
+    expect(ask(command(Op::delivery, state.tag, 1)).delivery == ServerDirectDelivery::waiting, "waiting");
+    expect(ask(command(Op::delivery, state.tag, 2)).status == St::missing, "no such number");
+    state = ask(command(Op::state));
+    expect(state.waiting == 1 && state.number == 1, "the last number sent, for an answer that got lost");
+    expect(s.say_to(s.b, "hello Bob").status == DirectStatus::ok, "the server writes");
+    expect(say(s.a, "for the group", s.w.now).recipients == 2, "and to the group");
+    s.w.run(200);
+    const auto done = ask(command(Op::delivery, state.tag, 1));
+    expect(done.delivery == ServerDirectDelivery::delivered && done.reason == ServerDirectReason::none, "delivered");
+    expect(s.b.messenger->direct(s.w.now)->sent(s.chat(s.b, false), state.tag, 1)->reported, "its place is free");
+    // Read, and collect with the next read. Neither side shows the other's.
+    ServerDirectCommand read{Op::read};
+    const auto got = ask(read);
+    expect(got.status == St::ok && got.group == kGroup && got.tag == state.tag && got.number == 1 && got.skipped == 0 &&
+               std::string_view(reinterpret_cast<const char*>(got.text.bytes.data()), got.text.size) == "hello Bob",
+           "the private text");
+    expect(ask(read).serial == got.serial, "again until collected");
+    expect(inbox_has(s.b, "for the group") && !inbox_has(s.b, "hello Bob"), "the group chat has only its own");
+    read.after = got.serial;
+    expect(ask(read).status == St::missing && Served::got(s.b, "hello Bob") == 0, "collected");
+    // Four wait, a fifth does not.
+    s.w.apart = true;
+    for (int i = 0; i < 4; ++i) expect(write(state.tag, "more").status == St::ok, "waits");
+    expect(write(state.tag, "one too many").status == St::full, "full");
+    // Off, and on.
+    auto turn = command(Op::turn);
+    expect(ask(turn).status == St::ok && ask(command(Op::state)).turned_off, "turned off");
+    expect(write(state.tag, "x").status == St::refused, "nothing more goes");
+    const auto ended = ask(command(Op::delivery, state.tag, 3));
+    expect(ended.delivery == ServerDirectDelivery::failed && ended.reason == ServerDirectReason::off, "ended");
+    turn.on = true;
+    expect(ask(turn).on && !ask(command(Op::state)).turned_off, "on again");
+    s.w.apart = false;
+    s.w.run(9000);
+    expect(ask(command(Op::state)).can_send && write(state.tag, "last").status == St::ok, "works again");
+    const auto last = ask(command(Op::state)).number;
+    // After leaving, the results are still there; the chat is not.
+    expect(s.b.messenger->request_leave(kGroup), "leave");
+    s.b.port->wipe_pairs();
+    s.b.messenger->invalidate();
+    s.w.run(20);
+    expect(ask(command(Op::state)).status == St::missing && write(state.tag, "x").status == St::missing, "no chat");
+    expect(ask(command(Op::delivery, state.tag, last)).reason == ServerDirectReason::removed, "but the last result");
+
+    // The app's word, kept until the board can save it.
+    phone.app_shows(false);
+    phone.service(nullptr, s.w.now);
+    expect(phone.pending(), "not saved yet");
+    phone.service(s.b.messenger.get(), s.w.now);
+    expect(!phone.pending() && !s.b.messenger->direct(s.w.now)->store().board().app_can, "saved");
+    // A phone at the gateway's board gets nothing.
+    ServerDirectPhone at_gateway{true};
+    for (const auto op : {Op::state, Op::turn, Op::send, Op::read, Op::delivery})
+        expect(at_gateway.execute(s.a.messenger.get(), command(op, state.tag, 1), s.w.now).status == St::refused,
+               "refused at the gateway");
+    std::fprintf(stderr, "  direct phone commands: ok\n");
+}
+
 void test_direct_ends() {
     using Reason = delivery::ServerDirectText::Reason;
     // Removed, and not told: the keys are there, the roster decides (row 15).
@@ -2920,8 +3012,9 @@ int main() {
     test_direct_older_member();
     test_direct_gives_way();
     test_direct_ends();
+    test_direct_phone();
     test_direct_owner_not_read();
-    std::printf("PASS 6 direct message groups over real pairs\n");
+    std::printf("PASS 7 direct message groups over real pairs\n");
 #endif
     std::printf("PASS 49 F8 member message groups\n");
     return 0;

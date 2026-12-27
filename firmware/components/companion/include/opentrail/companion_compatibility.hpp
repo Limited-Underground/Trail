@@ -54,8 +54,8 @@ enum class Feature : std::uint8_t {
     // I-539: a chat by code is reviewed only after both boards proved the code
     // (OTDC statuses 9 to 11).
     chat_code_proof = 20,
-    // Kept for direct messages with a server (docs/security/
-    // SERVER_DIRECT_MESSAGES_V1.md), which no build has yet.
+    // Private texts with a group's server: group operations 29 to 33. No normal
+    // build has it.
     server_direct = 21,
     // I-563 (D-428): an urgent chat text goes before the texts the board
     // holds (OTDC 32).

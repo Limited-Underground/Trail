@@ -1,6 +1,6 @@
 # Direct messages between the server and one member
 
-Status: design, 2026-12-27 (OT-0708, D-426). The storage areas are in every build (OT-0712). The kinds, the kept records (OT-0713) and the messenger part (OT-0714) exist behind the [build switch](#build-switch), without a way to use them yet: no phone or gateway command. None of it ran on a board. It ships after bench testing and stays out of every normal build until then; the V1 scope does not change.
+Status: design, 2026-12-27 (OT-0708, D-426). The storage areas are in every build (OT-0712). The kinds, the kept records (OT-0713), the messenger part (OT-0714) and the phone commands (OT-0715) exist behind the [build switch](#build-switch). There is no gateway command and no app screen yet, so nobody can use it. None of it ran on a board. It ships after bench testing and stays out of every normal build until then; the V1 scope does not change.
 
 MeshTrail Server runs a group through its gateway board, which is the group's administrator. This adds private texts between that server and one member, both ways. The commands between the server and its board are in the [gateway contract](../firmware/GATEWAY_LINK_COMMANDS.md#direct-messages-planned-not-built).
 
@@ -150,7 +150,7 @@ On the phone the history stays, read-only, until the person deletes the chat. Th
 
 The person can turn private texts from this server off, and on again. The server is told ("turned off"), waiting texts end as `failed`, and new ones are not accepted. The board keeps the setting for that membership. It is separate from the group: group texts and the roster still arrive. Leaving the group is how to stop those.
 
-This differs from Block in a normal chat, which the other side never notices. Here silence would either report texts as delivered that nobody sees, or keep the gateway trying for a day. For a server that may be running an event, a clear "turned off" is better. The choice is [listed below](#choices-to-confirm).
+This differs from Block in a normal chat, which the other side never notices. Here silence would either report texts as delivered that nobody sees, or keep the gateway trying for a day. For a server that may be running an event, a clear "turned off" is better.
 
 Blocking the gateway's key as a contact does not apply: it is never a contact.
 
@@ -173,15 +173,17 @@ Blocking the gateway's key as a contact does not apply: it is never a contact.
 
 ### Phone commands
 
-Group operations 29 to 33 with feature bit 21, in the frames of the other group commands. The bytes are fixed with the code.
+Group operations 29 to 33 with feature bit 21, in the frames of the other group commands. The bytes are in `companion_server_direct_configuration.hpp`, with shared test vectors in `tests/fixtures/companion_server_direct_v1.tsv`.
 
 | Operation | Does |
 |---|---|
-| 29 Server Chat State | For one group: is it run by a server, are private texts on, turned off here, how many wait, the last number sent |
+| 29 Server Chat State | For one group: is it run by a server, are private texts on, turned off here, can a text be sent now, the chat tag, how many wait, the last number sent |
 | 30 Turn On or Off | For one group |
-| 31 Send | Text to the group's server. Answers with its number |
-| 32 Read | Oldest received private text after a serial, as Read Group Messages |
-| 33 Delivery | Waiting, delivered or failed, for one number |
+| 31 Send | Text to the group's server, under the chat tag the app shows. Answers with its number, or "stale" when the chat started anew |
+| 32 Read | Oldest received private text after a serial. The board drops the texts up to that serial: the phone has them |
+| 33 Delivery | Waiting, delivered or failed with the reason, for one number. Also after the chat ended |
+
+When the answer to a send is lost, the app reads the last number sent: if it went up, the text was accepted. The board tells the server whether the connected app has the feature bit.
 
 A phone paired with a **gateway** board does not get these: 29 to 33 are refused there. The texts belong to the server, and the phone could otherwise collect one before the server has it.
 
@@ -266,9 +268,11 @@ Each step is one or more small pull requests, with host tests, behind the switch
 4. Gateway commands and messages. Needs the protected link for use beyond a bench.
 5. Bench: gateway and two members, one of them on older firmware. Measure lowest free internal RAM with four groups and the protected link.
 
-## Choices to confirm
+## Settled choices
 
-| Choice | Proposed |
+Settled on 2026-12-27.
+
+| Choice | |
 |---|---|
 | Turning private texts off | The server is told. The alternative, silence as with Block, reports texts as delivered that nobody sees. |
 | Before the protected link exists | Bench only, with made-up texts. |
