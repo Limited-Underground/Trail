@@ -419,6 +419,7 @@ says what it carries. These are the kinds in the code
 | 8 | "want": asks the sender for a missing text number (D-377) |
 | 9 | "gone": the sender no longer keeps that text (D-377) |
 | 10 | reserved for a [relayed text](GROUP_DELIVERY_V1.md#relaying-later); not built |
+| 11 to 14 | reserved for [direct messages with a server](SERVER_DIRECT_MESSAGES_V1.md) (11 to 13) and the request between two members (14); not built |
 
 The first design had 7 as roster fetch, 8 as leave and 9 as group closed. The
 roster is sent without being fetched, and a group ends with a last roster
