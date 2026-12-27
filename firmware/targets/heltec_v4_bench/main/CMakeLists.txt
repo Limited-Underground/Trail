@@ -318,6 +318,10 @@ if(OPENTRAIL_USB_UPDATE)
     # script does not KEEP: name it so it is never collected.
     target_link_libraries(${COMPONENT_LIB} INTERFACE "-u lu_generation_descriptor")
 endif()
+if(OPENTRAIL_LORA_LINK_TEST AND OPENTRAIL_TX_WAIT_DIAG)
+    # As for the radio: custom options are absent from IDF's early pass.
+    target_link_libraries(${COMPONENT_LIB} PRIVATE idf::esp_driver_usb_serial_jtag)
+endif()
 if(OPENTRAIL_EFUSE_REHEARSAL)
     target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_hmac_calculate" "-u __wrap_esp_hmac_calculate")
 endif()
