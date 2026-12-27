@@ -195,7 +195,16 @@ class Copies {
 public:
     bool offer(const RadioFrame& frame, const Timing&, std::uint64_t now);
     bool accepted(const RadioFrame& frame, const Timing&, std::uint64_t now, std::uint64_t jitter_ms = 0);
+    // I-550: the peer is there and needs this frame: its next copy may go
+    // `wait_ms` after the last one instead of the usual spacing. Only for a
+    // frame that has gone out before, kSoonerCopies times per frame at most
+    // (whatever the peer sends), and beside the quick copies, not from them.
+    static constexpr unsigned kSoonerCopies = 8;
+    void sooner(Kind kind, std::uint64_t wait_ms);
 private:
+    std::uint64_t spacing(std::size_t index, Kind kind, Side side) const;
+    std::array<std::optional<std::uint64_t>, 11> sooner_{};
+    std::array<unsigned, 11> sooner_used_{};
     std::array<RadioFrame, 11> frame_{};
     std::array<unsigned, 11> accepted_{};
     std::array<std::uint64_t, 11> accepted_at_{};

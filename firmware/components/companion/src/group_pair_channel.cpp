@@ -37,7 +37,9 @@ constexpr std::size_t kLongestLabel = sizeof(kIntroducedLabel) > sizeof(kLabel) 
 // From the admin to the member, and back.
 constexpr std::uint8_t kFromAdmin = 0, kFromMember = 1;
 // Group texts are rare: allow a few attempts and up to 40 seconds.
-constexpr delivery::DeliveryPolicy kPolicy{true, 4, 5000, 40000};
+// I-550 (bench 2026-12-26): a frame the radio could not take in one poll waited
+// the whole 5 s of an unanswered one; the first roster after a join did.
+constexpr delivery::DeliveryPolicy kPolicy{true, 4, 5000, 40000, 250};
 
 }  // namespace
 

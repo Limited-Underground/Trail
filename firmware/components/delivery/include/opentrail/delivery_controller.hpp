@@ -24,6 +24,9 @@ struct DeliveryPolicy {
     std::uint8_t maximum_attempts{1};
     std::uint32_t retry_interval_ms{0};
     std::uint32_t expiry_ms{0};
+    // I-550: how soon a frame the radio was too busy to take is offered again
+    // (acknowledged classes). 0: after the retry interval, as an unanswered one.
+    std::uint32_t busy_retry_ms{0};
 };
 
 // Host-test policy values only. Radio/regulatory measurements must replace

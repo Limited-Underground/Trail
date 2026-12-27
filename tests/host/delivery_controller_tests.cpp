@@ -149,6 +149,27 @@ void test_transient_transport_rejection_does_not_burn_attempt() {
     EXPECT(event.event.attempts == 1);
 }
 
+// I-550: a busy radio may be asked again sooner than an unanswered peer.
+void test_busy_radio_is_asked_again_after_its_own_interval() {
+    FakeRadioTransport radio(32);
+    DeliveryController controller(radio);
+    radio.fail_next_send(RadioError::busy);
+    EXPECT(controller.enqueue(6, MessageClass::chat, {true, 2, 5000, 40000, 250}, {frame.data(), frame.size()}, 0)
+               .accepted());
+    controller.service(0);
+    controller.service(249);
+    EXPECT(radio.status().transmit_queue_depth == 0);
+    controller.service(250);
+    EXPECT(radio.status().transmit_queue_depth == 1);
+    // Unanswered, it still waits the whole retry interval.
+    controller.service(5249);
+    EXPECT(radio.status().transmit_queue_depth == 1);
+    controller.service(5250);
+    EXPECT(radio.status().transmit_queue_depth == 2);
+    EXPECT(controller.acknowledge(6, 5300));
+    EXPECT(controller.next_event().event.attempts == 2);
+}
+
 void test_unacknowledged_transient_rejection_uses_bounded_backoff() {
     FakeRadioTransport radio(32);
     DeliveryController controller(radio);
@@ -252,6 +273,7 @@ int main() {
     test_expiry_wins_over_later_retry();
     test_unacknowledged_class_sends_once();
     test_transient_transport_rejection_does_not_burn_attempt();
+    test_busy_radio_is_asked_again_after_its_own_interval();
     test_unacknowledged_transient_rejection_uses_bounded_backoff();
     test_permanent_transport_rejection_and_enqueue_validation();
     test_duplicate_message_id_and_queue_capacity();
@@ -260,6 +282,6 @@ int main() {
         std::cerr << failures << " delivery controller assertion(s) failed\n";
         return EXIT_FAILURE;
     }
-    std::cout << "PASS: 9 delivery controller scenarios\n";
+    std::cout << "PASS: 10 delivery controller scenarios\n";
     return EXIT_SUCCESS;
 }

@@ -386,7 +386,24 @@ void lost_quick_copies_then_slow_repeats() {
     std::vector<std::uint64_t> gaps;
     for (std::size_t i = 1; i < sent.size(); ++i) gaps.push_back(sent[i] - sent[i - 1]);
     CHECK(gaps.size() >= 4 && (gaps[1] != gaps[0] || gaps[2] != gaps[0]));
-    CHECK(gaps[0] >= 3000 && gaps[0] < 3000 + qr::kCopyJitterMs + 100);
+    // The joiner is heard, so the lost confirmation goes again soon (I-550).
+    CHECK(gaps[0] >= 600 && gaps[0] < 3000);
+
+    // Its quick and its sooner copies are all lost too: the slow ones carry on.
+    Link slow;
+    slow.deliver = [](Side from, const qr::RadioFrame& f, unsigned copy) {
+        return !(from == Side::admin && label(f) == static_cast<int>(Kind::confirmed) && copy < 13);
+    };
+    CHECK(slow.open());
+    slow.run();
+    CHECK(slow.admin_side.phase() == Phase::committed && slow.joiner_side.phase() == Phase::committed);
+    std::uint64_t before = 0, longest = 0;
+    for (std::size_t i = 0; i < slow.log.size(); ++i) {
+        if (slow.log[i] != std::make_pair(Side::admin, static_cast<int>(Kind::confirmed))) continue;
+        if (before) longest = std::max(longest, slow.log_at[i] - before);
+        before = slow.log_at[i];
+    }
+    CHECK(longest >= qr::kSlowCopyMs && longest < qr::kSlowCopyMs + qr::kCopyJitterMs + 200);
 }
 
 // I-392: frames sent in the same poll collide. With the random jitter on every
@@ -1009,6 +1026,244 @@ void noise_three_goes_again_only_when_needed() {
     }
 }
 
+// I-550 (bench 2026-12-26): two boards with the times measured there. A pass
+// takes time (phone commands, signatures, storage), a frame takes its airtime,
+// a radio that sends or listens before sending hears nothing, and it holds one
+// received frame until the next pass. The result is the time from the
+// joiner's first frame until both boards have committed.
+template<class AdminSide = GroupQrJoinConversation, class JoinerSide = GroupQrJoinConversation>
+struct TimedJoin {
+    Link link;  // its invite, ports and identities
+    AdminSide admin{Side::admin, crypto, link.admin, link.a, link.admin, link.ar, bytes<16>(3)};
+    JoinerSide joiner{Side::joiner, crypto, link.joiner, link.j, link.joiner, link.jr, bytes<16>(4)};
+    // Loses a frame on the air: (sender, label, copy).
+    std::function<bool(Side, int, unsigned)> lost = [](Side, int, unsigned) { return false; };
+    std::uint32_t seed{1};
+    unsigned frames{0}, missed{0};
+    std::map<std::pair<Side, int>, unsigned> copies;
+    std::string trace;
+
+    struct Radio {
+        std::uint64_t busy_until{0}, launch_at{0}, deaf_from{0}, deaf_until{0}, ends_at{0};
+        std::optional<qr::RadioFrame> held, queued, air;
+        se::GroupQrJoinPace pace;
+    };
+    Radio a, j;
+
+    std::uint32_t random(std::uint32_t below) {
+        seed = seed * 1664525u + 1013904223u;
+        return (seed >> 16) % below;
+    }
+    static std::uint64_t receive_ms(const qr::RadioFrame& f) {
+        return label(f) == 1 ? 1100 : label(f) == 2 ? 400 : label(f) > 100 ? 40 : 60;
+    }
+    template<class C>
+    void poll(C& c, Radio& me, Radio& other) {
+        const auto now = link.clock;
+        if (me.air && now >= me.ends_at) {
+            const auto frame = *me.air;
+            me.air.reset();
+            const auto key = std::make_pair(c.side(), label(frame));
+            const bool deaf = other.deaf_until > me.deaf_from;  // it sent or listened meanwhile
+            if (lost(c.side(), key.second, copies[key]++) || deaf || other.held) ++missed;
+            else other.held = frame;
+        }
+        if (me.queued && now >= me.launch_at) {
+            if (other.air && now > other.deaf_from) {  // the channel is busy: back off
+                me.launch_at = now + 45 + random(220);
+                me.deaf_until = now + 1;
+                return;
+            }
+            me.air = me.queued;
+            me.queued.reset();
+            me.deaf_from = now;
+            me.ends_at = me.deaf_until = now + 7 + me.air->size * 37 / 100;
+            me.pace.launched(now);
+            c.sent(true);
+            ++frames;
+            trace += (c.side() == Side::admin ? " A" : " J") + std::to_string(label(*me.air)) + "@" + std::to_string(now);
+        }
+        if (me.queued || me.air || now < me.busy_until) return;
+        std::uint64_t cost = 25 + (random(100) < 45 ? 120 + random(120) : 0);  // a phone command
+        if (me.held) {
+            const auto frame = *me.held;
+            me.held.reset();
+            cost += receive_ms(frame);
+            me.pace.received(now);
+            CHECK(c.receive(frame.bytes.data(), frame.size));
+        }
+        const auto before = c.phase();
+        c.service();
+        if (c.phase() != before && c.phase() == decltype(before)::prepared) cost += 300;
+        if (c.phase() != before && c.phase() == decltype(before)::committing) cost += 120;
+        qr::RadioFrame out{};
+        if (me.pace.may_launch(now) && c.next(out)) {
+            me.queued = out;
+            me.launch_at = now + cost;
+        }
+        me.busy_until = now + cost;
+    }
+    std::uint64_t run() {
+        CHECK(joiner.open(link.invite, link.joiner_timing, 7));
+        const auto started = link.clock;
+        const auto done = [](const auto& c) { return c.phase() == std::decay_t<decltype(c.phase())>::committed; };
+        while (!(done(admin) && done(joiner)) && link.clock - started < 60000) {
+            poll(joiner, j, a);
+            poll(admin, a, j);
+            ++link.clock;
+        }
+        CHECK(done(admin) && done(joiner));
+        return link.clock - started;
+    }
+};
+
+struct Times { std::uint64_t mean, worst; };
+template<class Join = TimedJoin<>>
+Times timed(const std::function<bool(Side, int, unsigned)>& lost) {
+    Times out{0, 0};
+    constexpr std::uint32_t kRuns = 20;
+    for (std::uint32_t seed = 1; seed <= kRuns; ++seed) {
+        Join join;
+        join.seed = seed * 7919u;
+        std::array<std::uint8_t, 2> skip{};
+        for (std::uint32_t i = 0; i < seed; ++i) (void)join.link.ar.fill(skip.data(), 2);
+        join.lost = lost;
+        const auto took = join.run();
+        out.mean += took;
+        out.worst = std::max(out.worst, took);
+    }
+    out.mean /= kRuns;
+    return out;
+}
+const std::vector<std::pair<Side, int>> kEveryFrame{
+    {Side::joiner, 1}, {Side::joiner, 101}, {Side::admin, 2}, {Side::admin, 102}, {Side::joiner, 103},
+    {Side::joiner, 3}, {Side::admin, 3}, {Side::joiner, 4}, {Side::admin, 4}, {Side::joiner, 5}, {Side::admin, 5},
+    {Side::joiner, 6}, {Side::admin, 6}};
+
+// I-550: how long a join takes with the bench's times, without loss, with each
+// frame lost once, and with the losses measured on 2026-12-26. Before, the
+// same model took 17.5 s on average (21 s at most) for the joiner's lost
+// admission; the boards took 16.8 s.
+void one_lost_frame_costs_little() {
+    const auto clean = timed<>([](Side, int, unsigned) { return false; });
+    CHECK(clean.mean < 7500 && clean.worst < 9500);
+    for (const auto& one : kEveryFrame) {
+        const auto lost = timed<>([one](Side side, int kind, unsigned copy) {
+            return side == one.first && kind == one.second && copy == 0;
+        });
+        CHECK(lost.mean < 12000 && lost.worst < 15000);
+        // Once the handshake is over, a lost frame costs about 2 s.
+        if (one.second >= 3 && one.second <= 6) CHECK(lost.mean < 9800 && lost.worst < 12500);
+    }
+    // Both admissions sent at the same moment, both lost.
+    const auto both = timed<>([](Side, int kind, unsigned copy) { return kind == 3 && copy == 0; });
+    CHECK(both.mean < 11000 && both.worst < 13500);
+    // The boards take turns: each two-way frame goes from the joiner first, and
+    // most joins then miss no frame at all.
+    unsigned without_a_miss = 0;
+    for (std::uint32_t seed = 1; seed <= 20; ++seed) {
+        TimedJoin<> turns;
+        turns.seed = seed * 7919u;
+        (void)turns.run();
+        if (turns.missed != 0) continue;
+        ++without_a_miss;
+        for (const int kind : {3, 4, 5, 6})
+            CHECK(turns.trace.find(" J" + std::to_string(kind) + "@") <
+                  turns.trace.find(" A" + std::to_string(kind) + "@"));
+    }
+    CHECK(without_a_miss >= 12);
+}
+
+// I-550: a frame that comes before the one this board misses is kept, asks for
+// the missing one at once, and is used later through the same checks.
+void early_frames_are_kept_and_checked() {
+    const auto kind_of = [](Kind k) { return static_cast<int>(k); };
+    for (const auto from : {Side::joiner, Side::admin}) {
+        for (const auto missing : {Kind::admission, Kind::confirmed, Kind::prepared}) {
+            const auto early = static_cast<Kind>(kind_of(missing) + 1);
+            for (const bool forged : {false, true}) {
+                Link link;
+                auto& sender = from == Side::joiner ? link.joiner_side : link.admin_side;
+                auto& reader = from == Side::joiner ? link.admin_side : link.joiner_side;
+                auto& port = from == Side::joiner ? link.a : link.j;
+                bool held_back = true;
+                link.deliver = [&](Side side, const qr::RadioFrame& f, unsigned) {
+                    return !(held_back && side == from && label(f) == kind_of(missing));
+                };
+                CHECK(link.open());
+                while (!link.seen.count({from, kind_of(early)})) {
+                    CHECK(link.clock < 60000);
+                    if (forged) {
+                        // The early frame itself is changed on the air.
+                        bool arrives = false;
+                        auto frame = link.take(sender, arrives);
+                        if (frame && label(*frame) == kind_of(early)) frame->bytes[frame->size - 1] ^= 1;
+                        if (frame && arrives) CHECK(reader.receive(frame->bytes.data(), frame->size));
+                    } else {
+                        link.step(sender, reader);
+                    }
+                    link.clock += 100;
+                    if (link.seen.count({from, kind_of(early)})) break;
+                    link.step(reader, sender);
+                }
+                // Nothing moved on: the reader waits where the missing frame is due.
+                const auto waiting = reader.phase();
+                const auto kept = port.kinds;
+                reader.service();
+                CHECK(reader.phase() == waiting && port.kinds == kept);
+                CHECK(waiting == (missing == Kind::admission ? Phase::admission :
+                                  missing == Kind::confirmed ? Phase::confirmation : Phase::prepared));
+                // Its own frame goes again well before the usual 2.3 to 4 s.
+                const auto own = std::make_pair(reader.side(), kind_of(missing));
+                const auto sent_before = link.seen[own];
+                const auto asked = link.clock;
+                held_back = false;
+                while (link.seen[own] == sent_before) {
+                    CHECK(link.clock - asked <= 700);
+                    link.clock += 100;
+                    link.step(reader, sender);
+                }
+                link.run(30000);
+                CHECK(link.admin_side.phase() == Phase::committed && link.joiner_side.phase() == Phase::committed);
+                CHECK(link.clock - asked < (forged ? 8000u : 5000u));
+                CHECK(link.a.kinds == std::vector<Kind>({Kind::prepared, Kind::committed}) && link.j.kinds == link.a.kinds);
+                // A true early frame was used; a changed one was not and had to come again.
+                if (forged) CHECK((link.seen[{from, kind_of(early)}] >= 2));
+            }
+        }
+    }
+
+    // False early frames alone never move the join on, and make the board send
+    // no more than its bounded copies.
+    Link flood;
+    flood.deliver = [](Side side, const qr::RadioFrame& f, unsigned) {
+        return !(side == Side::joiner && label(f) == static_cast<int>(Kind::admission));
+    };
+    CHECK(flood.open());
+    while (flood.admin_side.phase() != Phase::admission) flood.run(100);
+    for (const auto kind : {Kind::confirmed, Kind::prepared, Kind::committed}) {
+        for (int i = 0; i < 200; ++i) {
+            qr::RadioFrame f{};
+            f.size = kind == Kind::confirmed ? 104 : 168;
+            std::copy_n("OTGJ", 4, f.bytes.begin());
+            f.bytes[4] = flood.invite.bytes[4];
+            f.bytes[5] = static_cast<std::uint8_t>(kind);
+            f.bytes[6] = static_cast<std::uint8_t>(Side::joiner);
+            f.bytes[20] = static_cast<std::uint8_t>(i);
+            CHECK(flood.admin_side.receive(f.bytes.data(), f.size));
+            flood.admin_side.service();
+            qr::RadioFrame out{};
+            if (flood.admin_side.next(out)) {
+                flood.admin_side.sent(true);
+                ++flood.seen[{Side::admin, label(out)}];
+            }
+            flood.clock += 100;
+        }
+    }
+    CHECK(flood.admin_side.phase() == Phase::admission && flood.a.kinds.empty() && flood.a.transcript_asks == 0);
+    CHECK((flood.seen[{Side::admin, static_cast<int>(Kind::admission)}] <= 1 + 4 + qr::Copies::kSoonerCopies + 60 / 8));
+}
+
 // I-550: the spacing of join frames and what waits for a join.
 void join_pace() {
     using Pace = se::GroupQrJoinPace;
@@ -1628,6 +1883,8 @@ int main() {
     board_current_rules();
     invite_signature_checked_once();
     noise_three_goes_again_only_when_needed();
+    one_lost_frame_costs_little();
+    early_frames_are_kept_and_checked();
     join_pace();
     board_review_and_storage_failures();
     join_on_a_board_without_a_display();
@@ -1636,6 +1893,6 @@ int main() {
     join_with_board_reviews();
     code_page_waits_for_the_button_owner();
     cancel_at_code_then_join_again();
-    std::cout << "PASS 27 QR join conversation groups (pinned libsodium)\n";
+    std::cout << "PASS 29 QR join conversation groups (pinned libsodium)\n";
     return EXIT_SUCCESS;
 }
