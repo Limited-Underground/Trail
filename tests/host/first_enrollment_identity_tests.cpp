@@ -253,7 +253,9 @@ struct Session {
         for (const auto store : {Group::Store::roster, Group::Store::catalog, Group::Store::join,
                                  Group::Store::qr_receipts, Group::Store::qr_pair_keys, Group::Store::qr_lanes,
                                  Group::Store::numbers, Group::Store::receive, Group::Store::pair_records,
-                                 Group::Store::pair_lanes, Group::Store::inbox, Group::Store::outbox}) {
+                                 Group::Store::pair_lanes, Group::Store::inbox, Group::Store::outbox,
+                                 Group::Store::direct_inbox, Group::Store::direct_outbox,
+                                 Group::Store::direct_state}) {
             stores.push_back(std::make_unique<Group>(store));
             assert(stores.back()->ready());
         }

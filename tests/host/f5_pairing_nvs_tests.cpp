@@ -13,6 +13,7 @@
 #include <vector>
 #include "direct_nvs_storage.hpp"
 #include "opentrail/direct_conversation_owner.hpp"
+#include "opentrail/server_direct_areas.hpp"
 #include "pairing_nvs_storage.hpp"
 #include "opentrail/group_message_numbers.hpp"
 #include "opentrail/group_qr_pair_lanes.hpp"
@@ -1396,6 +1397,93 @@ void clear_frees_message_records_in_the_board_stores() {
  }
 }
 
+// OT-0712: going back to a build without direct messages. Every area is filled
+// as a build with them would; this build mounts it, its groups keep working,
+// and a forgotten group takes its records along.
+void going_back_with_direct_message_records() {
+ namespace d=opentrail::delivery;
+ constexpr std::array<GroupStore::Store,3> stores{GroupStore::Store::direct_inbox,GroupStore::Store::direct_outbox,
+                                                  GroupStore::Store::direct_state};
+ const auto fill=[&] {
+  fake::reset();
+  { Storage first; CHECK(first.ready()); fake::put(first.external(Store::journal),0x1f); }
+  for(const auto* area:d::kServerDirectAreas)
+   for(std::size_t i=0;i<area->records;++i) {
+    d::ServerDirectKey key{};
+    d::server_direct_key(*area,i,key);
+    fake::seed(key,area->record_bytes,area->name);
+    // Group 7 and group 8 in turn; the last state record is the board's own.
+    const bool own=area==&d::kServerDirectState && i+1==area->records;
+    d::server_direct_seal(*area,1,own ? 0 : 7+i%2,fake::media.at({area->name,key}).value.data());
+   }
+ };
+ fill();
+ {
+  const auto before=fake::media;
+  const auto changes=fake::changes();
+  Storage pairing; CHECK(pairing.ready());
+  CHECK(fake::media==before && fake::changes()==changes);
+  // Groups and chats are written as before.
+  GroupStore roster(GroupStore::Store::roster); CHECK(roster.ready());
+  RosterBytes blob{};
+  CHECK(roster.write_blob(kPartition,kRoster,"g0",blob.data(),blob.size())==GroupError::none);
+  CHECK(roster.commit(kPartition,kRoster)==GroupError::none);
+  target::DirectNvsStorage chats; CHECK(chats.ready());
+  for(std::size_t i=0;i<stores.size();++i) {
+   const auto& area=*d::kServerDirectAreas[i];
+   GroupStore store(stores[i]); CHECK(store.ready());
+   CHECK(d::forget_server_direct(store,area,7));
+   std::size_t left=0;
+   for(const auto& entry:fake::media) if(entry.first.first==area.name) ++left;
+   CHECK(left==(area.records+1)/2);  // the board's own record stays
+   for(std::size_t r=1;r<area.records;r+=2) {
+    d::ServerDirectKey key{}; d::server_direct_key(area,r,key);
+    CHECK(fake::media.at({area.name,key}).value==before.at({area.name,key}).value);
+   }
+  }
+  d::ServerDirectKey own{}; d::server_direct_key(d::kServerDirectState,20,own);
+  CHECK(fake::media.count({d::kServerDirectState.name,own})==1);
+ }
+ CHECK(fake::handles.empty());
+ // And after a restart, back on either build.
+ { Storage pairing; CHECK(pairing.ready()); }
+ // Without such records nothing is made here.
+ fake::reset();
+ {
+  Storage pairing; CHECK(pairing.ready());
+  const auto spaces=fake::namespaces;
+  for(std::size_t i=0;i<stores.size();++i) {
+   GroupStore store(stores[i]); CHECK(store.ready());
+   CHECK(d::forget_server_direct(store,*d::kServerDirectAreas[i],7));
+  }
+  CHECK(fake::namespaces==spaces && fake::media.empty());
+ }
+ // An erase that fails is reported and can be repeated after a restart.
+ fill();
+ {
+  Storage pairing; CHECK(pairing.ready());
+  GroupStore store(GroupStore::Store::direct_inbox); CHECK(store.ready());
+  fake::fail_at_commit=fake::commits+3;
+  CHECK(!d::forget_server_direct(store,d::kServerDirectInbox,7));
+ }
+ fake::fail_at_commit=0;
+ {
+  Storage pairing; CHECK(pairing.ready());
+  GroupStore store(GroupStore::Store::direct_inbox); CHECK(store.ready());
+  CHECK(d::forget_server_direct(store,d::kServerDirectInbox,7));
+ }
+ // Exact keys and sizes only.
+ for(const auto* area:d::kServerDirectAreas) {
+  d::ServerDirectKey key{}, past{};
+  d::server_direct_key(*area,0,key);
+  d::server_direct_key(*area,area->records,past);
+  fake::refused(past,area->record_bytes,area->name);
+  fake::refused(key,area->record_bytes+1,area->name);
+  fake::refused(key,area->record_bytes-1,area->name);
+  fake::refused("x00",area->record_bytes,area->name);
+ }
+}
+
 void direct_scope_budget() {
     using Direct = target::DirectNvsStorage;
     namespace budget = target::board_storage_budget;
@@ -2004,6 +2092,7 @@ int main(int argc,char** argv) {
  refuse_unknown_seal_or_legacy_extra(); ++groups;
  legacy_roster_record_admitted(); ++groups;
  clear_frees_message_records_in_the_board_stores(); ++groups;
+ going_back_with_direct_message_records(); ++groups;
  direct_scope_budget(); ++groups;
  reject_direct_media_and_mutation_growth(); ++groups;
  // F8 member messages: the QR pair lanes, sender numbers and receive

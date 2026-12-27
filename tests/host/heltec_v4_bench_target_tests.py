@@ -362,6 +362,8 @@ def admitted_target_sources(cmake: str) -> list[str]:
             "evaluation source set must remain exact and opt-in")
     group_sources = {
         "pairing_nvs_storage.cpp",
+        # OT-0712: the direct message areas, known to every build.
+        "${OPENTRAIL_COMPONENT_ROOT}/delivery/src/server_direct_areas.cpp",
         "companion_group_runtime.cpp",
         "heltec_group_roster_identity.cpp",
         "${OPENTRAIL_COMPONENT_ROOT}/companion/src/companion_group_owner.cpp",
@@ -379,7 +381,7 @@ def admitted_target_sources(cmake: str) -> list[str]:
     # D-371: + heltec_board_check.cpp (V4.3 radio hold and the board check, every build).
     # A11 step 3: + usb_update_runtime.cpp and the shared usb_update.cpp (USB update builds).
     # I-515: + first_enrollment_identity.cpp (every build).
-    require(len(ordinary_tokens) == 73 and len(set(ordinary_tokens)) == 73 and
+    require(len(ordinary_tokens) == 74 and len(set(ordinary_tokens)) == 74 and
             "first_enrollment_identity.cpp" in ordinary_tokens and
             "heltec_board_check.cpp" in ordinary_tokens and
             group_sources.issubset(ordinary_tokens) and
@@ -1565,7 +1567,7 @@ def test_protected_root_key_roster_adapter_surface() -> None:
             path = TARGET / "main" / token
         require(path.is_file(), f"linked source is missing: {token}")
         other_linked_sources.append(path)
-    require(len(other_linked_sources) == 79,  # D-371: + heltec_board_check.cpp; A11 step 3: + 2; I-515: + 1
+    require(len(other_linked_sources) == 80,  # D-371: + heltec_board_check.cpp; A11 step 3: + 2; I-515: + 1; OT-0712: + 1
             "non-injection gate must scan every other linked source")
     runtime_sources = "\n".join(
         path.read_text(encoding="utf-8") for path in other_linked_sources)
@@ -1640,7 +1642,7 @@ def test_protected_root_configuration_security_adapter_surface() -> None:
             path = TARGET / "main" / token
         require(path.is_file(), f"linked source is missing: {token}")
         other_linked_sources.append(path)
-    require(len(other_linked_sources) == 79,  # D-371: + heltec_board_check.cpp; A11 step 3: + 2; I-515: + 1
+    require(len(other_linked_sources) == 80,  # D-371: + heltec_board_check.cpp; A11 step 3: + 2; I-515: + 1; OT-0712: + 1
             "configuration/security gate must scan every other linked source")
     runtime_sources = "\n".join(
         path.read_text(encoding="utf-8") for path in other_linked_sources)
@@ -2638,8 +2640,8 @@ def test_application_surface() -> None:
     ):
         require(required in cmake,
                 f"target must link accepted companion surface: {required}")
-    require(len(admitted_target_sources(cmake)) == 80,  # D-371: + heltec_board_check.cpp; A11 step 3: + 2; I-515: + 1
-            "target must admit 73 ordinary and seven evaluation source units")
+    require(len(admitted_target_sources(cmake)) == 81,  # D-371: + heltec_board_check.cpp; A11 step 3: + 2; I-515: + 1
+            "target must admit 74 ordinary and seven evaluation source units")
     require("REQUIRES" in cmake and all(
         dependency in cmake for dependency in (
             "bt", "bootloader_support", "efuse", "esp_partition", "esp_security",
