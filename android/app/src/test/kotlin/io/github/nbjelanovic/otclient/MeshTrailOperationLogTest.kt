@@ -70,11 +70,11 @@ class MeshTrailOperationLogTest {
         val log = MeshTrailOperationLog(directory)
         val kind = MeshTrailLogKind.CHAT_SEND_REFUSED
         assertTrue(V1DirectSendGuard.entries.all { kind.accepts(it.name) })
-        assertTrue(log.append(1, kind, V1DirectSendGuard.PAUSED.name))
+        assertTrue(log.append(1, kind, V1DirectSendGuard.QUEUE_FULL.name))
         assertFalse(log.append(2, kind, "after a restart from note20"))
-        assertFalse(log.append(3, kind, "PAUSED after a restart"))
+        assertFalse(log.append(3, kind, "QUEUE_FULL after a restart"))
         val records = MeshTrailOperationLog(directory).exportText().lines().filter { it.startsWith("+") }
-        assertEquals(listOf("+1s  Chat send refused: PAUSED"), records)
+        assertEquals(listOf("+1s  Chat send refused: QUEUE_FULL"), records)
     }
 
     @Test fun groupSendRefusalExportsOnlyTheCheckName() {

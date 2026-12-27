@@ -74,22 +74,6 @@ class V1DirectChatScreensTest {
     }
 
     @Test
-    fun theScreenShowsThePauseTheSendPathReads() {
-        // I-330: the chat entry carries the pause worked out from the chat's whole history; the screen uses it as given.
-        val paused = V1DirectChatEntry(chat.conversation, emptyList(), pause = V1SendPauseState(true, false, "board b off 2"))
-        compose.setContent {
-            MaterialTheme {
-                V1DirectConversationScreen(paused, V1DirectChatState(available = true, chats = listOf(paused)),
-                    onAction = { true }, onBack = {}, nowMillis = { 0L }, choices = statuses, draft = "Hello",
-                    onDraftChange = {})
-            }
-        }
-        compose.onNodeWithText(V1SendPause.NOTICE).assertExists()
-        compose.onNodeWithText("Send").assertIsNotEnabled()
-        compose.onNodeWithContentDescription("Send: Need assistance").assertIsEnabled()
-    }
-
-    @Test
     fun aLeftoverHalfFinishedChatSaysWhatToDo() {
         // I-252, bench 2026-12-09: an attempt dropped after this device accepted; the chat stayed, "Waiting for the
         // other device", and nothing was ever going to finish it.

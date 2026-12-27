@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,6 +22,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Badge
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
@@ -388,13 +390,37 @@ internal fun V1DirectConversationScreen(
     // I-334: Send stays on while the app is busy; a text tapped while an earlier request is out waits its turn.
     // I-442 (D-264): with the device off, a text in a Ready chat is kept and goes by itself once the device is back.
     val canSend = chat.conversation.composerEnabled
-    // I-322 (D-276): quick statuses always send. One tapped while an earlier request is out waits its turn.
-    val canSendStatus = canSend
-    // I-330: the pause the send path itself reads (the chat's whole history), not one worked out from the shown part.
-    val pause = chat.pause
+    // D-428: with an earlier message still to arrive, a new one is queued behind it, and the button says so. The queue
+    // is the one the send path itself reads (I-330: the chat's whole history).
+    val queue = chat.queue
+    var editing by rememberSaveable(key) { mutableStateOf<Long?>(null) }
+    var editText by rememberSaveable(key) { mutableStateOf("") }
+    var editMissed by remember(key) { mutableStateOf(false) }
+    val edited = editing?.let { id -> chat.messages.firstOrNull { it.outgoing && it.messageId.toLong() == id } }
+    val editable = edited != null && edited.onPhone && queue.queued(edited)
+    // D-428: one that already went out may have arrived, so Delete says so first.
+    var deleting by rememberSaveable(key) { mutableStateOf<Long?>(null) }
+    val asked = deleting?.let { id -> chat.messages.firstOrNull { it.outgoing && it.messageId.toLong() == id } }
+        ?.takeIf { it.retrying && V1DirectChatRules.mayDelete(it, V1DirectChatRules.delivery(it, chat.awaitingAccept, queue, deviceOff = !connected)) }
+    LaunchedEffect(deleting, asked == null) { if (asked == null) deleting = null }
+    if (asked != null) AlertDialog(onDismissRequest = { deleting = null },
+        title = { Text(stringResource(R.string.direct_delete_title)) },
+        text = { Text(stringResource(R.string.direct_delete_sent)) },
+        confirmButton = { TextButton(onClick = {
+            deleting = null
+            onAction(V1DirectAction.DeleteQueued(chat.binding, asked.messageId))
+        }) { Text(stringResource(R.string.direct_delete)) } },
+        dismissButton = { TextButton(onClick = { deleting = null }) { Text(stringResource(R.string.direct_cancel)) } })
+    /** Its turn came while it was being changed: it goes as it was, and the new words are kept for the next message. */
+    fun missed() {
+        if (editText != edited?.text && draft.isEmpty()) onDraftChange(editText)
+        editing = null
+        editMissed = true
+    }
+    LaunchedEffect(editing, editable) { if (editing != null && !editable) missed() }
     // I-330: a Send the app turns away always says why; with no reason from the app, a short one is shown here.
     var sendRefused by remember(key) { mutableStateOf(false) }
-    fun send(text: String): Boolean = onAction(V1DirectAction.Send(chat.binding, text)).also { sendRefused = !it }
+    fun send(text: String): Boolean = onAction(V1DirectAction.Send(chat.binding, text)).also { sendRefused = !it; editMissed = false }
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -428,37 +454,69 @@ internal fun V1DirectConversationScreen(
                 else R.string.direct_empty), style = MaterialTheme.typography.bodyMedium)
             V1DirectChatRules.history(chat.messages, chat.names).forEach { row ->
                 when (row) {
-                    is V1DirectHistoryItem.Text -> DirectBubble(row.message, nowMillis(), chat.awaitingAccept)
+                    is V1DirectHistoryItem.Text -> {
+                        val message = row.message
+                        val shown = V1DirectChatRules.delivery(message, chat.awaitingAccept, queue, deviceOff = !connected)
+                        val changeable = editing == null && message.outgoing && message.retrying
+                        DirectBubble(message, nowMillis(), shown,
+                            onEdit = { editText = message.text; editing = message.messageId.toLong(); editMissed = false }
+                                .takeIf { changeable && message.onPhone && queue.queued(message) },
+                            onDelete = {
+                                if (message.onPhone) onAction(V1DirectAction.DeleteQueued(chat.binding, message.messageId))
+                                else deleting = message.messageId.toLong()
+                                Unit
+                            }
+                                .takeIf { changeable && V1DirectChatRules.mayDelete(message, shown) })
+                    }
                     is V1DirectHistoryItem.Name -> DirectNameLine(row.line)
                 }
             }
             V1DirectChatRules.notice(state, chat.binding, sendRefused)?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
-            V1SendPauseNotice(pause, enabled = canSend) { send(it) }
+            if (editMissed) Text(stringResource(R.string.direct_edit_missed), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error)
         }
         Row(Modifier.fillMaxWidth().testTag(V1_QUICK_MESSAGES_TAG).horizontalScroll(rememberScrollState())
             .padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             choices.forEach { value ->
-                val allowed = if (V1SendPause.alwaysSent(value)) canSendStatus else canSend && pause.allows(value)
+                // D-428: Need assistance always goes, ahead of the queue; the other quick messages are queued like a text.
+                val spoken = stringResource(if (queue.waits && !V1DirectQueue.urgent(value)) R.string.direct_queue_quick
+                    else R.string.direct_send_quick, value)
                 SuggestionChip(onClick = { send(value) },
-                    enabled = allowed && V1DirectChatRules.refusal(value) == null,
-                    label = { Text(value) }, modifier = Modifier.semantics { contentDescription = "Send: $value" })
+                    enabled = canSend && queue.allows(value) && V1DirectChatRules.refusal(value) == null,
+                    label = { Text(value) }, modifier = Modifier.semantics { contentDescription = spoken })
             }
         }
-        val refusal = V1DirectChatRules.refusal(draft).takeIf { draft.isNotEmpty() }
+        val written = if (editing != null) editText else draft
+        val refusal = V1DirectChatRules.refusal(written).takeIf { written.isNotEmpty() }
+        val full = editing == null && canSend && queue.full
+        if (editing != null) Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.direct_editing), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+            TextButton(onClick = { editing = null }) { Text(stringResource(R.string.direct_cancel)) }
+        }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(value = draft,
-                onValueChange = { onDraftChange(V1TextLimit.cap(it, V1TextLimit.DIRECT)) },
-                label = { Text("Message") },
+            OutlinedTextField(value = written,
+                onValueChange = { value ->
+                    V1TextLimit.cap(value, V1TextLimit.DIRECT).let { if (editing != null) editText = it else onDraftChange(it) }
+                },
+                label = { Text(stringResource(R.string.direct_message)) },
                 minLines = 1, maxLines = 4, isError = refusal != null, modifier = Modifier.weight(1f),
-                supportingText = refusal?.let { { Text(it) } })
+                supportingText = (refusal ?: stringResource(R.string.direct_queue_full).takeIf { full })?.let { { Text(it) } })
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Button(onClick = { if (send(draft)) onDraftChange("") },
-                    enabled = canSend && V1DirectChatRules.refusal(draft) == null && pause.allows(draft),
-                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Send") }
-                Text(V1DirectChatRules.counter(draft), style = MaterialTheme.typography.bodySmall,
+                val change = editing
+                if (change != null) Button(onClick = {
+                    if (onAction(V1DirectAction.EditQueued(chat.binding, change.toUInt(), editText))) editing = null else missed()
+                }, enabled = V1DirectChatRules.refusal(editText) == null,
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.direct_save)) }
+                else Button(onClick = { if (send(draft)) onDraftChange("") },
+                    enabled = canSend && V1DirectChatRules.refusal(draft) == null && queue.allows(draft),
+                    modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(stringResource(if (queue.waits && !V1DirectQueue.urgent(draft)) R.string.direct_queue else R.string.direct_send))
+                }
+                Text(V1DirectChatRules.counter(written), style = MaterialTheme.typography.bodySmall,
                     color = if (refusal != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
@@ -481,11 +539,11 @@ internal fun V1LookalikeWarning(contact: String) = Text(V1PeopleNearbyText.looka
     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
 
 @Composable
-private fun DirectBubble(message: V1DirectMessage, nowMillis: Long, awaitingAccept: Boolean = false) {
+private fun DirectBubble(message: V1DirectMessage, nowMillis: Long, shown: V1DirectDeliveryText,
+    onEdit: (() -> Unit)? = null, onDelete: (() -> Unit)? = null) {
     val urgent = !message.outgoing && message.text == V1DirectChatRules.assistanceLabel
     // Shown as failed only once MeshTrail has stopped trying again (D-264).
-    val failed = message.outgoing && !message.retrying && (message.delivery == CompanionDirectDelivery.FAILED ||
-        message.delivery == CompanionDirectDelivery.UNCONFIRMED)
+    val failed = message.outgoing && shown == V1DirectDeliveryText.FAILED
     val side = if (!message.outgoing) Alignment.Start else Alignment.End
     Box(Modifier.fillMaxWidth(), contentAlignment = if (!message.outgoing) Alignment.CenterStart else Alignment.CenterEnd) {
         Box(Modifier.fillMaxWidth(0.85f).wrapContentWidth(side)) {
@@ -498,14 +556,26 @@ private fun DirectBubble(message: V1DirectMessage, nowMillis: Long, awaitingAcce
                     Text(message.text, style = MaterialTheme.typography.bodyLarge, fontWeight = if (urgent) FontWeight.Bold else null)
                     val meta = listOfNotNull(
                         V1ConversationRules.timeLabel(message.atMillis, nowMillis).takeIf { it.isNotEmpty() },
-                        V1DirectChatRules.deliveryText(message, awaitingAccept).takeIf { message.outgoing },
+                        stringResource(shown.resource).takeIf { message.outgoing },
                     ).joinToString(" · ")
                     if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.bodySmall,
                         color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (onEdit != null || onDelete != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        onEdit?.let { DirectBubbleButton(R.string.direct_edit, R.string.direct_edit_spoken, message.text, it) }
+                        onDelete?.let { DirectBubbleButton(R.string.direct_delete, R.string.direct_delete_spoken, message.text, it) }
+                    }
                 }
             }
         }
     }
+}
+
+/** D-428: Edit or Delete under a queued message; spoken with the message it is about. */
+@Composable
+private fun DirectBubbleButton(label: Int, spoken: Int, text: String, onClick: () -> Unit) {
+    val description = stringResource(spoken, text)
+    TextButton(onClick, Modifier.heightIn(min = 48.dp).semantics { contentDescription = description },
+        contentPadding = PaddingValues(horizontal = 8.dp)) { Text(stringResource(label)) }
 }
 
 @Composable

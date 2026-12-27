@@ -231,30 +231,17 @@ protected provider in the opt-in Debug bench path. See
 the [OT-0314 progress entry](PROGRESS_LOG.md#ot-0314-queue-meshtrail-text-while-the-board-is-away).
 Phone and board acceptance remain open.
 
-The app now stops adding traffic to a person or group whose messages aren't
-acknowledged (D-276): after 2 unanswered messages in a row (in a group, none
-acknowledged by any member) the chat pauses sending, says why and offers Try again;
-any acknowledgement (also a late one) or any message heard lifts it, and quick
-statuses, Need assistance included, are never paused. Host-tested in a topic, bench pending
+Private chats have a message queue (D-428): one message per chat is on its way, up to ten more wait on the phone in
+the order written, can be edited or deleted, and go by themselves once the one before is on the other phone. Need
+assistance goes ahead of all of them. The queue is kept across an app or phone restart. Host-tested, bench pending
+([record](progress/2026-12-27-OT-0710.md)).
+In a group chat the app stops adding traffic when messages aren't acknowledged (D-276): after 2 messages in a row that
+no member acknowledged the chat pauses sending, says why and offers Try again; any acknowledgement (also a late one) or
+any message heard lifts it, and quick statuses, Need assistance included, are never paused
 ([progress entry](PROGRESS_LOG.md#ot-0414-pause-sending-after-two-unanswered-messages-d-276)). Part of #118.
-In chats outside a group a text the other device leaves a minute without an answer now counts too, also
-when the device keeps it queued or refuses it as busy, and quick statuses wait their turn instead of
-being refused while the device is busy (2026-12-11 bench, I-320 and I-322;
-[progress entry](PROGRESS_LOG.md#ot-0426-send-pause-and-quick-statuses-with-a-busy-device-i-320-i-322)).
-A text or quick status tapped while the app reads the board's status now waits its turn instead of being
-dropped without a word, and any Send still turned away says why in its chat and is logged by check name
-(2026-12-11 PM bench, I-330; host-tested in a topic, bench pending;
+A text or quick status tapped while the app reads the board's status or an earlier request is out waits its turn, and
+any Send still turned away says why in its chat and is logged by check name (I-330, I-334;
 [progress entry](PROGRESS_LOG.md#ot-0428-a-chat-message-is-never-turned-away-without-a-word-i-330)).
-Texts held while the other device is away now reach it in the order they were sent: newer ones wait behind
-the oldest, which keeps its slow resend timer, and all follow at once when the other device is heard again
-(2026-12-13 recheck, I-351; host-tested in a topic, bench pending;
-[progress entry](PROGRESS_LOG.md#ot-0437-texts-held-for-an-unreachable-chat-arrive-in-the-order-they-were-sent-i-351-i-350-traced)).
-Send stays on while the app is busy: a typed text tapped while an earlier request is out waits its turn, in tap
-order, in chats outside a group and in group chats (2026-12-11 bench, I-334; host-tested in a topic, phone check pending;
-[progress entry](PROGRESS_LOG.md#ot-0445-send-stays-on-while-the-app-is-busy-i-334)).
-In a chat outside a group a waiting text whose chat paused meanwhile is now held back and named, not sent
-(D-276; host-tested in a topic, bench pending;
-[progress entry](PROGRESS_LOG.md#ot-0454-a-text-waiting-its-turn-in-a-chat-outside-a-group-is-held-if-the-chat-paused-meanwhile-d-276)).
 End, Remove from contacts and Block follow D-295 and D-296 on the board: End keeps the other device trusted, so
 either person can start the chat again from Contacts without a search, a code or an Accept, also while the other
 device is not discoverable (a request only the two boards' contact secret can make); Remove makes the board forget
