@@ -982,6 +982,30 @@ class V1EndRemoveBlockTest {
         assertEquals("Your device didn't save that. Try again.", h.session.state().notice)
     }
 
+    /** I-558: the switch was turned away while another tapped action was out; now it waits, shows so, and says a failure. */
+    @Test
+    fun contactsOnlyWaitsForAnotherActionAndSaysWhenItFailed() {
+        val h = Harness()
+        h.session.connected(); h.drainReads()
+        assertTrue(h.session.submit(V1DirectAction.ReadContactsOnly)); h.answer(contactsOnly(false))
+        assertTrue(h.session.submit(V1DirectAction.RemoveContact(peer)))
+        assertTrue(h.session.submit(V1DirectAction.SetContactsOnly(true)))
+        assertEquals(true, h.session.state().contactsOnlySaving)
+        assertEquals(false, h.session.state().contactsOnly)
+        h.answer(plainOf(CompanionDirectOperation.FORGET))
+        assertTrue(h.session.waiting); assertTrue(h.session.poll())
+        assertEquals(CompanionDirectCommand.ContactsOnly(CompanionContactsOnlyAction.ON), h.last.second)
+        h.answer(contactsOnly(true))
+        assertEquals(true, h.session.state().contactsOnly)
+        assertNull(h.session.state().contactsOnlySaving); assertFalse(h.session.state().contactsOnlyFailed)
+        // The shared lane is held; then the device does not answer.
+        assertTrue(h.session.submit(V1DirectAction.SetContactsOnly(false), laneFree = false))
+        assertTrue(h.session.poll())
+        h.session.lost(h.last.first)
+        assertEquals(true, h.session.state().contactsOnly)
+        assertNull(h.session.state().contactsOnlySaving); assertTrue(h.session.state().contactsOnlyFailed)
+    }
+
     @Test
     fun blockOffersHidingAndContactsOnlyOnce() {
         val h = Harness()

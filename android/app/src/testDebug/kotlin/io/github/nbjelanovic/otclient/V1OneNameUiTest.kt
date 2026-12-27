@@ -19,6 +19,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
@@ -68,6 +69,37 @@ class V1OneNameUiTest {
         ui.onNode(hasSetTextAction()).performTextReplacement("Megan")
         ui.onNodeWithText(text(R.string.ds_save_name)).performScrollTo().assertIsEnabled().performClick()
         ui.runOnIdle { assertEquals(listOf("save Megan null"), names.calls) }  // null: Discoverable stays as it is
+    }
+
+    @Test fun savingIsShownAndTheKeyboardsDoneSaves() {
+        // I-558: a read in the background does not block the button; the open keyboard covers it, so Done saves too.
+        names.state = names.state.copy(busy = true)
+        ui.setContent { MaterialTheme { names.Card(V1SettingsChip.NAME) } }
+        ui.onNodeWithText(text(R.string.ds_save_name)).performScrollTo().assertIsEnabled()
+        ui.onNode(hasSetTextAction()).performTextReplacement("Megan!")
+        ui.onNode(hasSetTextAction()).performImeAction()
+        ui.runOnIdle { assertTrue(names.calls.isEmpty()) }  // Not a name the device takes.
+        ui.onNode(hasSetTextAction()).performTextReplacement("Megan")
+        ui.onNode(hasSetTextAction()).performImeAction()
+        ui.runOnIdle {
+            assertEquals(listOf("save Megan null"), names.calls)
+            names.state = names.state.copy(busy = false, saving = V1SettingsItem.NAME)
+        }
+        ui.onNodeWithText(text(R.string.ds_saving)).performScrollTo().assertIsNotEnabled()
+        ui.runOnIdle { names.state = names.state.copy(saving = null, saveFailed = V1SettingsItem.NAME) }
+        ui.onNodeWithText(text(R.string.ds_name_not_saved)).performScrollTo().assertExists()
+        ui.onNodeWithText(text(R.string.ds_save_name)).performScrollTo().assertIsEnabled()
+    }
+
+    @Test fun aSaveTheAppCannotTakeIsSaid() {
+        names.accepts = false
+        var card by mutableStateOf(V1SettingsChip.NAME)
+        ui.setContent { MaterialTheme { names.Card(card) } }
+        ui.onNodeWithText(text(R.string.ds_save_name)).performScrollTo().performClick()
+        ui.onNodeWithText(text(R.string.ds_name_not_saved)).performScrollTo().assertExists()
+        ui.runOnIdle { card = V1SettingsChip.NEARBY }
+        ui.onNodeWithText(text(R.string.ds_save)).performScrollTo().performClick()
+        ui.onNodeWithText(text(R.string.ds_not_saved)).performScrollTo().assertExists()
     }
 
     @Test fun halfASaveIsSaidAndCanBeTriedAgain() {
@@ -122,6 +154,7 @@ class V1OneNameUiTest {
 /** Three contacts (one renamed, one renamed to look like the third) and a device with two different stored names. */
 internal class V1OneNameFixture {
     val calls = mutableListOf<String>()
+    var accepts = true
     var state by mutableStateOf(BleConfigurationState(
         available = true, editorSessionId = 1, deviceName = "Camp", nameRevision = 1u,
         regionAvailable = true, regionSelectionId = 1, regionRevision = 1u,
@@ -160,8 +193,8 @@ internal class V1OneNameFixture {
                 permissionWasDenied = false,
                 authorizationState = DeviceAuthorizationUiState.None,
             )
-            "savePersonName" -> { calls += "save ${args!![0]} ${args[1]}"; true }
-            "writeDeviceName", "writePublicProfile" -> { calls += method.name; true }
+            "savePersonName" -> { calls += "save ${args!![0]} ${args[1]}"; accepts }
+            "writeDeviceName", "writePublicProfile" -> { calls += method.name; accepts }
             "equals" -> proxy === args?.get(0)
             "hashCode" -> System.identityHashCode(proxy)
             "toString" -> "TestController"

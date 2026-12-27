@@ -28,6 +28,8 @@
     <string name="ds_nearby_title">Personen in der Nähe</string>
     <string name="ds_nearby_body">Personen in der Nähe können dich über deinen Namen finden und einen Chat anfragen. Deinen Standort und deine Gruppe sehen sie nicht.</string>
     <string name="ds_save">Speichern</string>
+    <string name="ds_saving">Wird gespeichert…</string>
+    <string name="ds_not_saved">Es wurde nicht bestätigt, dass dies gespeichert ist. Versuche es noch einmal.</string>
     <string name="ds_change_needs_update">Dein Gerät braucht ein Update, um das zu ändern.</string>
     <string name="ds_region_title">Funkregion</string>
     <string name="ds_region_not_chosen">Noch nicht gewählt</string>

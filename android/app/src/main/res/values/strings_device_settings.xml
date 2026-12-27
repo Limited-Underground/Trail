@@ -27,6 +27,8 @@
     <string name="ds_nearby_title">People nearby</string>
     <string name="ds_nearby_body">People nearby can find you by your name and ask to chat. They can\'t see your location or your group.</string>
     <string name="ds_save">Save</string>
+    <string name="ds_saving">Saving…</string>
+    <string name="ds_not_saved">Couldn\'t confirm this was saved. Try again.</string>
     <string name="ds_change_needs_update">Your device needs an update to change this.</string>
     <string name="ds_region_title">Radio region</string>
     <string name="ds_region_not_chosen">Not chosen yet</string>

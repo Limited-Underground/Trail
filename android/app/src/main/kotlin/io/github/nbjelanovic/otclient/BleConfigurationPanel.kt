@@ -5,6 +5,8 @@ package io.github.nbjelanovic.otclient
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -13,9 +15,11 @@ import androidx.compose.runtime.saveable.Saver
 import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import io.github.nbjelanovic.otprotocol.CompanionPublicProfileCodec
 
@@ -60,6 +64,15 @@ internal fun BleConfigurationPanel(session: BleActiveSession, controller: TrailU
         if(onboarding && stage==V1SetupStage.COMPLETE && !state.busy) completeSetup(scope)
     }
     fun submit(command: V1OnboardingCommand): Boolean = binding.submit(scope,command,onboarding)
+    // I-558: a save waits for the device by itself. One the app can't take at all is said where it was pressed.
+    var refused by remember(scope) { mutableStateOf<V1SettingsItem?>(null) }
+    val focus=LocalFocusManager.current
+    fun save(item: V1SettingsItem, command: V1OnboardingCommand) {
+        focus.clearFocus()
+        refused=item.takeIf { !submit(command) }
+    }
+    val idle=state.saving==null
+    fun failed(item: V1SettingsItem) = idle && (state.saveFailed==item || refused==item)
 
     // Read each saved value by itself (the device answers one request at a time). A write
     // needs a fresh readback first; "Try again" appears only when the reads asked by themselves
@@ -71,9 +84,9 @@ internal fun BleConfigurationPanel(session: BleActiveSession, controller: TrailU
     LaunchedEffect(state.nameRevision) { if(state.nameRevision!=null) nameRead=V1SettingsRead() }
     LaunchedEffect(state.regionRevision) { if(state.regionRevision!=null) regionRead=V1SettingsRead() }
     LaunchedEffect(state.publicRevision) { if(state.publicRevision!=null) publicRead=V1SettingsRead() }
-    LaunchedEffect(scope,onboarding,stage,state.busy,state.nameRevision,state.regionRevision,state.publicRevision,
+    LaunchedEffect(scope,onboarding,stage,state.busy,state.saving,state.nameRevision,state.regionRevision,state.publicRevision,
         nameRead,regionRead,publicRead) {
-        if(state.busy) return@LaunchedEffect
+        if(state.busy || state.saving!=null) return@LaunchedEffect
         val wantsName = !onboarding || stage==V1SetupStage.NAME_DEVICE
         val wantsRegion = state.regionAvailable && V1OnboardingProjection.nameVerified(state) &&
             (!onboarding || stage==V1SetupStage.CONFIRM_RADIO_REGION)
@@ -132,16 +145,20 @@ internal fun BleConfigurationPanel(session: BleActiveSession, controller: TrailU
         if(state.publicName!=null) publicText=state.publicName
         publicVisible=if(onboarding && revision==0uL) true else discoverable
     }
-    val nameWritable = !state.busy && state.nameRevision!=null && state.nameRevision!=ULong.MAX_VALUE &&
+    val nameWritable = idle && state.nameRevision!=null && state.nameRevision!=ULong.MAX_VALUE &&
         V1PersonName.valid(name.trim())
-    val regionWritable = !state.busy && state.regionRevision!=null && state.regionRevision!=ULong.MAX_VALUE
-    val publicWritable = !state.busy && state.publicRevision!=null && state.publicRevision!=ULong.MAX_VALUE
+    val regionWritable = idle && state.regionRevision!=null && state.regionRevision!=ULong.MAX_VALUE
+    val publicWritable = idle && state.publicRevision!=null && state.publicRevision!=ULong.MAX_VALUE
+    // I-558: the open keyboard covers the button, so its Done saves too.
+    val nameReady = nameWritable && (publicWritable || !state.publicProfileAvailable)
+    fun saveName() = save(V1SettingsItem.NAME,V1OnboardingCommand.SaveName(name.trim()))
+    fun saveSetupName() = save(V1SettingsItem.NAME,V1OnboardingCommand.WriteName(name.trim()))
     fun validPublic(value: String) = V1PublicName.create(value)!=null && CompanionPublicProfileCodec.validName(value)
     val busyNotice: @Composable () -> Unit = {
-        if(state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if(state.busy || !idle) LinearProgressIndicator(Modifier.fillMaxWidth())
         // The session's default text describes a session without settings; this panel only runs with them.
         // D-423: a read after a failed save says "confirmed"; the failure is what counts and is said at the name.
-        if(state.notice.isNotBlank() && state.notice!=BleConfigurationState().notice &&
+        if(state.notice.isNotBlank() && state.notice!=BleConfigurationState().notice && state.saveFailed==null &&
             state.nameSave!=V1NameSave.FAILED && state.nameSave!=V1NameSave.HALF)
             Text(state.notice, style=MaterialTheme.typography.bodySmall)
     }
@@ -157,10 +174,11 @@ internal fun BleConfigurationPanel(session: BleActiveSession, controller: TrailU
                 V1SetupStage.NAME_DEVICE -> {
                     Text(stringResource(R.string.ds_name_body_setup))
                     OutlinedTextField(value=name,onValueChange={ editor=editor.edit(it) },label={ Text(stringResource(R.string.ds_name_label)) },
-                        enabled=!state.busy,singleLine=true,modifier=Modifier.fillMaxWidth())
+                        enabled=idle,singleLine=true,modifier=Modifier.fillMaxWidth(),
+                        keyboardOptions=KeyboardOptions(imeAction=ImeAction.Done),keyboardActions=KeyboardActions(onDone={ if(nameWritable) saveSetupName() }))
                     if(name.isNotEmpty() && !V1PersonName.valid(name.trim())) Text(stringResource(R.string.ds_public_invalid))
-                    Button(onClick={ submit(V1OnboardingCommand.WriteName(name.trim())) },enabled=nameWritable,
-                        modifier=Modifier.fillMaxWidth()) { Text(stringResource(R.string.ds_save_continue)) }
+                    NameSaveProblem(null,failed(V1SettingsItem.NAME))
+                    SaveButton(R.string.ds_save_continue,state.saving==V1SettingsItem.NAME,nameWritable,Modifier.fillMaxWidth()) { saveSetupName() }
                     RetryRead(state.nameRevision==null && nameRead.gaveUp && !state.busy) { nameRead=V1SettingsRead() }
                 }
                 V1SetupStage.CONFIRM_RADIO_REGION -> {
@@ -168,9 +186,10 @@ internal fun BleConfigurationPanel(session: BleActiveSession, controller: TrailU
                         Text(stringResource(R.string.ds_region_needs_update))
                     } else {
                         Text(stringResource(R.string.ds_region_body))
-                        V1RegionChoices(regionChoice,!state.busy) { regionChoice=it.catalogId }
-                        Button(onClick={ regionChoice?.let { submit(V1OnboardingCommand.WriteRegion(it)) } },
-                            enabled=regionWritable && regionChoice!=null,modifier=Modifier.fillMaxWidth()) { Text(stringResource(R.string.ds_save_region)) }
+                        V1RegionChoices(regionChoice,idle) { regionChoice=it.catalogId }
+                        SaveProblem(failed(V1SettingsItem.REGION))
+                        SaveButton(R.string.ds_save_region,state.saving==V1SettingsItem.REGION,regionWritable && regionChoice!=null,
+                            Modifier.fillMaxWidth()) { regionChoice?.let { save(V1SettingsItem.REGION,V1OnboardingCommand.WriteRegion(it)) } }
                         RetryRead(state.regionRevision==null && regionRead.gaveUp && !state.busy) { regionRead=V1SettingsRead() }
                     }
                 }
@@ -182,19 +201,21 @@ internal fun BleConfigurationPanel(session: BleActiveSession, controller: TrailU
                         val deviceName = state.deviceName?.trim().orEmpty()
                         val useDeviceName = V1PersonName.valid(deviceName)
                         val publicName = if(useDeviceName) deviceName else publicText.trim()
+                        val finishReady=publicWritable && V1PersonName.valid(publicName)
+                        fun finishSetup() = save(V1SettingsItem.NAME,V1OnboardingCommand.SaveName(publicName,publicVisible))
                         Text(stringResource(R.string.ds_profile_body_setup))
                         if(!useDeviceName) {
                             OutlinedTextField(value=publicText,onValueChange={ publicText=it;publicEdited=true },
-                                label={ Text(stringResource(R.string.ds_name_label)) },enabled=!state.busy,singleLine=true,
-                                modifier=Modifier.fillMaxWidth())
+                                label={ Text(stringResource(R.string.ds_name_label)) },enabled=idle,singleLine=true,
+                                modifier=Modifier.fillMaxWidth(),keyboardOptions=KeyboardOptions(imeAction=ImeAction.Done),
+                                keyboardActions=KeyboardActions(onDone={ if(finishReady) finishSetup() }))
                             if(publicText.isNotEmpty() && !V1PersonName.valid(publicText.trim()))
                                 Text(stringResource(R.string.ds_public_invalid))
                         }
-                        NameSaveProblem(state.nameSave)
-                        VisibilitySwitch(publicVisible,!state.busy && state.publicRevision!=null) { publicVisible=it;publicEdited=true }
+                        NameSaveProblem(state.nameSave.takeIf { idle },failed(V1SettingsItem.NAME))
+                        VisibilitySwitch(publicVisible,idle && state.publicRevision!=null) { publicVisible=it;publicEdited=true }
                         // D-423: a name from step 3 is on the device already; another one is saved in both places.
-                        Button(onClick={ submit(V1OnboardingCommand.SaveName(publicName,publicVisible)) },
-                            enabled=publicWritable && V1PersonName.valid(publicName),modifier=Modifier.fillMaxWidth()) { Text(stringResource(R.string.ds_finish)) }
+                        SaveButton(R.string.ds_finish,state.saving==V1SettingsItem.NAME,finishReady,Modifier.fillMaxWidth()) { finishSetup() }
                         RetryRead(state.publicRevision==null && publicRead.gaveUp && !state.busy) { publicRead=V1SettingsRead() }
                     }
                 }
@@ -214,11 +235,11 @@ internal fun BleConfigurationPanel(session: BleActiveSession, controller: TrailU
             // D-423: the two names were different before, or only half was saved. Nothing changes until Save.
             if(state.nameSave!=V1NameSave.FAILED && state.nameSave!=V1NameSave.HALF) V1PersonName.differing(state)?.let { Text(stringResource(R.string.ds_name_differs, it)) }
             OutlinedTextField(value=name,onValueChange={ editor=editor.edit(it) },label={ Text(stringResource(R.string.ds_name_label)) },
-                enabled=!state.busy,singleLine=true,modifier=Modifier.fillMaxWidth())
+                enabled=idle,singleLine=true,modifier=Modifier.fillMaxWidth(),
+                keyboardOptions=KeyboardOptions(imeAction=ImeAction.Done),keyboardActions=KeyboardActions(onDone={ if(nameReady) saveName() }))
             if(name.isNotEmpty() && !V1PersonName.valid(name.trim())) Text(stringResource(R.string.ds_public_invalid))
-            NameSaveProblem(state.nameSave)
-            Button(onClick={ submit(V1OnboardingCommand.SaveName(name.trim())) },
-                enabled=nameWritable && (publicWritable || !state.publicProfileAvailable)) { Text(stringResource(R.string.ds_save_name)) }
+            NameSaveProblem(state.nameSave.takeIf { idle },failed(V1SettingsItem.NAME))
+            SaveButton(R.string.ds_save_name,state.saving==V1SettingsItem.NAME,nameReady) { saveName() }
             val nameGaveUp=state.nameRevision==null && nameRead.gaveUp
             val publicGaveUp=state.publicProfileAvailable && state.publicRevision==null && publicRead.gaveUp
             RetryRead((nameGaveUp || publicGaveUp) && !state.busy) {
@@ -233,23 +254,41 @@ internal fun BleConfigurationPanel(session: BleActiveSession, controller: TrailU
                 // one is saved. Said here, not left to the switch.
                 if(state.publicRevision!=null && state.publicName==null)
                     Text(stringResource(R.string.ds_not_discoverable_no_name),color=MaterialTheme.colorScheme.error)
-                VisibilitySwitch(publicVisible,!state.busy && state.publicRevision!=null) { publicVisible=it;publicEdited=true }
-                Button(onClick={ state.publicName?.let { submit(V1OnboardingCommand.WritePublicProfile(it,publicVisible)) } },
-                    enabled=publicWritable && state.publicName?.let(::validPublic)==true) { Text(stringResource(R.string.ds_save)) }
+                VisibilitySwitch(publicVisible,idle && state.publicRevision!=null) { publicVisible=it;publicEdited=true }
+                SaveProblem(failed(V1SettingsItem.NEARBY))
+                SaveButton(R.string.ds_save,state.saving==V1SettingsItem.NEARBY,publicWritable && state.publicName?.let(::validPublic)==true) {
+                    state.publicName?.let { save(V1SettingsItem.NEARBY,V1OnboardingCommand.WritePublicProfile(it,publicVisible)) }
+                }
                 RetryRead(state.publicRevision==null && publicRead.gaveUp && !state.busy) { publicRead=V1SettingsRead() }
             } else Text(stringResource(R.string.ds_change_needs_update))
             // D-295: kept by the device (a device on older firmware has no such setting: not shown).
-            val contactsOnly=(controller.state as? TrailAppUiState.BluetoothDevice)?.directChat?.contactsOnly
-            LaunchedEffect(session.sessionNonce) { if(contactsOnly==null) controller.submitDirectAction(V1DirectAction.ReadContactsOnly) }
-            if(contactsOnly!=null) ContactsOnlySwitch(contactsOnly) { controller.submitDirectAction(V1DirectAction.SetContactsOnly(it)) }
+            val direct=(controller.state as? TrailAppUiState.BluetoothDevice)?.directChat
+            LaunchedEffect(session.sessionNonce) {
+                if(direct?.contactsOnly!=null) return@LaunchedEffect
+                // I-558: a read turned away because another action waits is asked again; before, the switch stayed away.
+                repeat(V1SettingsRead.MAX_REFUSED) {
+                    if(controller.submitDirectAction(V1DirectAction.ReadContactsOnly)) return@LaunchedEffect
+                    delay(V1SettingsRead.RETRY_MILLIS)
+                }
+            }
+            if(direct?.contactsOnly!=null) {
+                var contactsRefused by remember(session.sessionNonce) { mutableStateOf(false) }
+                ContactsOnlySwitch(direct.contactsOnlySaving ?: direct.contactsOnly,direct.contactsOnlySaving==null) {
+                    contactsRefused=!controller.submitDirectAction(V1DirectAction.SetContactsOnly(it))
+                }
+                if(direct.contactsOnlySaving!=null) Text(stringResource(R.string.ds_saving),style=MaterialTheme.typography.bodySmall)
+                SaveProblem(direct.contactsOnlySaving==null && (direct.contactsOnlyFailed || contactsRefused))
+            }
         }
         if (shown(V1SettingsChip.REGION)) V1SettingsCard(stringResource(R.string.ds_region_title)) {
             if(state.regionAvailable && V1OnboardingProjection.nameVerified(state)) {
                 val notYet = stringResource(R.string.ds_region_not_chosen).takeIf { state.regionRevision==0uL } ?: stringResource(R.string.ds_region_not_checked)
                 Text(stringResource(R.string.ds_saved, V1RadioRegion.fromSelectionId(state.regionSelectionId)?.label ?: notYet))
-                V1RegionChoices(regionChoice ?: state.regionSelectionId,!state.busy) { regionChoice=it.catalogId }
-                Button(onClick={ regionChoice?.let { submit(V1OnboardingCommand.WriteRegion(it)) } },
-                    enabled=regionWritable && regionChoice!=null) { Text(stringResource(R.string.ds_save_region)) }
+                V1RegionChoices(regionChoice ?: state.regionSelectionId,idle) { regionChoice=it.catalogId }
+                SaveProblem(failed(V1SettingsItem.REGION))
+                SaveButton(R.string.ds_save_region,state.saving==V1SettingsItem.REGION,regionWritable && regionChoice!=null) {
+                    regionChoice?.let { save(V1SettingsItem.REGION,V1OnboardingCommand.WriteRegion(it)) }
+                }
                 RetryRead(state.regionRevision==null && regionRead.gaveUp && !state.busy) { regionRead=V1SettingsRead() }
             } else if(!state.regionAvailable) {
                 Text(stringResource(R.string.ds_region_needs_update))
@@ -259,7 +298,10 @@ internal fun BleConfigurationPanel(session: BleActiveSession, controller: TrailU
         }
         if (shown(V1SettingsChip.CLOCK)) V1SettingsCard(stringResource(R.string.ds_clock_title)) {
             Text(stringResource(R.string.ds_clock_body))
-            OutlinedButton(onClick={ controller.synchronizeDisplayTime() },enabled=!state.busy) { Text(stringResource(R.string.ds_clock_button)) }
+            SaveProblem(failed(V1SettingsItem.CLOCK))
+            OutlinedButton(onClick={ refused=V1SettingsItem.CLOCK.takeIf { !controller.synchronizeDisplayTime() } },enabled=idle) {
+                Text(stringResource(if(state.saving==V1SettingsItem.CLOCK) R.string.ds_saving else R.string.ds_clock_button))
+            }
         }
     }
 }
@@ -330,24 +372,36 @@ private fun RetryRead(visible: Boolean, retry: () -> Unit) {
 
 /** D-423: the device did not confirm the name in both places; it stays until a save (or a later read) shows it did. */
 @Composable
-private fun NameSaveProblem(save: V1NameSave?) {
-    val text=when(save) {
-        V1NameSave.FAILED -> R.string.ds_name_not_saved
-        V1NameSave.HALF -> R.string.ds_name_half_saved
+private fun NameSaveProblem(save: V1NameSave?, failed: Boolean) {
+    val text=when {
+        save==V1NameSave.HALF -> R.string.ds_name_half_saved
+        save==V1NameSave.FAILED || failed -> R.string.ds_name_not_saved
         else -> return
     }
     Text(stringResource(text),color=MaterialTheme.colorScheme.error)
 }
 
+/** I-558: the device did not confirm this card's save. */
 @Composable
-private fun ContactsOnlySwitch(checked: Boolean, onChange: (Boolean) -> Unit) {
+private fun SaveProblem(visible: Boolean) {
+    if(visible) Text(stringResource(R.string.ds_not_saved),color=MaterialTheme.colorScheme.error)
+}
+
+/** I-558: one press is enough; the button says so until the device has answered. */
+@Composable
+private fun SaveButton(@androidx.annotation.StringRes label: Int, saving: Boolean, enabled: Boolean, modifier: Modifier=Modifier, onClick: () -> Unit) {
+    Button(onClick=onClick,enabled=enabled && !saving,modifier=modifier) { Text(stringResource(if(saving) R.string.ds_saving else label)) }
+}
+
+@Composable
+private fun ContactsOnlySwitch(checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
         Column(Modifier.weight(1f)) {
             // D-295: "Only my contacts can ask to chat", saved on the device at once.
             Text(stringResource(R.string.ds_contacts_only_title))
             Text(stringResource(R.string.ds_contacts_only_help),style=MaterialTheme.typography.bodySmall)
         }
-        Switch(checked=checked,onCheckedChange=onChange)
+        Switch(checked=checked,onCheckedChange=onChange,enabled=enabled)
     }
 }
 

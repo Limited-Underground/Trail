@@ -1533,7 +1533,7 @@ class BleCompanionRuntimeTest {
         gatt.emit(BleGattEvent.StreamIndication(checkNotNull(codec.encodeFrame(
             io.github.nbjelanovic.otprotocol.CompanionConfigurationFrame(0x86,17u,read.exchangeId,namePayload)))))
         assertEquals(0uL,assertIs<BleRuntimeState.Ready>(runtime.state).session.configuration.nameRevision)
-        assertFalse(runtime.synchronizeDisplayTime()) // Automatic clock sync follows the name result.
+        assertFalse(runtime.readDeviceName()) // Automatic clock sync follows the name result.
         val time=checkNotNull(codec.decodeFrame(gatt.commands.last()));assertEquals(read.exchangeId+1u,time.exchangeId)
         val challenge=checkNotNull(codec.encodeTime(io.github.nbjelanovic.otprotocol.CompanionTimePayload(2,challenge=12u)))
         gatt.emit(BleGattEvent.StreamIndication(checkNotNull(codec.encodeFrame(
@@ -1580,7 +1580,7 @@ class BleCompanionRuntimeTest {
         gatt.emit(BleGattEvent.StreamIndication(checkNotNull(codec.encodeFrame(
             io.github.nbjelanovic.otprotocol.CompanionConfigurationFrame(0x86,17u,read.exchangeId,namePayload,3)))))
         assertEquals(0uL,assertIs<BleRuntimeState.Ready>(runtime.state).session.configuration.nameRevision)
-        assertFalse(runtime.synchronizeDisplayTime()) // Automatic clock sync follows the name result.
+        assertFalse(runtime.readDeviceName()) // Automatic clock sync follows the name result.
         val time=checkNotNull(codec.decodeFrame(gatt.commands.last(),3));assertEquals(read.exchangeId+1u,time.exchangeId)
         val challenge=checkNotNull(codec.encodeTime(io.github.nbjelanovic.otprotocol.CompanionTimePayload(2,challenge=12u)))
         gatt.emit(BleGattEvent.StreamIndication(checkNotNull(codec.encodeFrame(
@@ -1596,7 +1596,7 @@ class BleCompanionRuntimeTest {
             assertTrue(runtime.readRadioRegion())
             val regionRead=checkNotNull(codec.decodeFrame(gatt.commands.last(),3))
             assertEquals(6,regionRead.kind)
-            assertFalse(runtime.synchronizeDisplayTime())
+            assertFalse(runtime.readDeviceName())
             val snapshot=checkNotNull(codec.encodeRegion(io.github.nbjelanovic.otprotocol.CompanionRegionPayload(
                 0x81,revision=revision,selectionId=if(revision==0uL) 0 else selection.id-1)))
             gatt.emit(BleGattEvent.StreamIndication(checkNotNull(codec.encodeFrame(
@@ -1678,6 +1678,125 @@ class BleCompanionRuntimeTest {
         assertEquals(count + 3, f.gatt.commands.size)
         resumed.close()
         owner.close()
+    }
+
+    // I-558 (2026-12-27 bench): a save pressed while the app read the device's status was dropped without a word.
+    private fun ConfigurationFixture.settings() = readySession().configuration
+    private fun ConfigurationFixture.profileReply(kind: Int, revision: ULong, name: String, visible: Boolean = true) =
+        respond(0x8a, checkNotNull(io.github.nbjelanovic.otprotocol.CompanionPublicProfileCodec.encode(
+            io.github.nbjelanovic.otprotocol.CompanionPublicProfilePayload(kind, revision = revision, name = name, visible = visible))))
+    private fun ConfigurationFixture.nameReply(kind: io.github.nbjelanovic.otprotocol.CompanionNameKind, revision: ULong, name: String = "") =
+        respond(0x86, checkNotNull(io.github.nbjelanovic.otprotocol.CompanionNamePayloadCodec.encode(
+            io.github.nbjelanovic.otprotocol.CompanionNamePayload(kind, revision, name))))
+    private fun ConfigurationFixture.regionReply(kind: Int, revision: ULong, id: Int = 1) =
+        respond(0x88, checkNotNull(codec.encodeRegion(CompanionRegionPayload(kind, revision = revision, selectionId = id))))
+    /** Every setting read, then a status read out on the shared lane. */
+    private fun heldSettings(): ConfigurationFixture {
+        val f = ConfigurationFixture(profile = 5)
+        f.name(); f.clock()
+        assertTrue(f.runtime.readRadioRegion()); f.regionReply(0x81, 1u)
+        assertTrue(f.runtime.readPublicProfile()); f.profileReply(0x81, 3u, "Jake")
+        f.runtime.setStatusRefreshForeground(true)
+        f.scheduler.advanceBy(0)
+        assertEquals(1, f.last().kind, "a status read holds the lane")
+        assertFalse(f.settings().busy)
+        return f
+    }
+
+    @Test fun aNameSavedDuringAStatusReadWaitsAndGoesByItself() {
+        val f = heldSettings()
+        val count = f.gatt.commands.size
+        assertTrue(f.runtime.savePersonName("Board B", null))
+        assertEquals(V1SettingsItem.NAME, f.settings().saving, "the screen says so at once")
+        assertEquals(count, f.gatt.commands.size)
+        assertFalse(f.runtime.savePersonName("Other", null), "one save at a time")
+        f.statusReply(f.readySession().snapshot)
+        assertEquals(8, f.last().kind)
+        assertEquals("Board B", checkNotNull(io.github.nbjelanovic.otprotocol.CompanionPublicProfileCodec.decode(f.last().payload)).name)
+        f.profileReply(0x82, 4u, "Board B")
+        assertEquals(4, f.last().kind)
+        assertEquals(V1SettingsItem.NAME, f.settings().saving, "half is not saved")
+        f.nameReply(io.github.nbjelanovic.otprotocol.CompanionNameKind.APPLIED, 2u, "Board B")
+        assertEquals(V1NameSave.SAVED, f.settings().nameSave)
+        assertNull(f.settings().saving); assertNull(f.settings().saveFailed)
+        f.runtime.close()
+        assertFalse(f.scheduler.hasOpenTimers())
+    }
+
+    @Test fun theOtherSettingsWaitTheSameWay() {
+        listOf(V1SettingsItem.NEARBY to 8, V1SettingsItem.REGION to 6, V1SettingsItem.CLOCK to 5).forEach { (item, kind) ->
+            val f = heldSettings()
+            assertTrue(when (item) {
+                V1SettingsItem.NEARBY -> f.runtime.writePublicProfile("Jake", false)
+                V1SettingsItem.REGION -> f.runtime.writeRadioRegion(2)
+                else -> f.runtime.synchronizeDisplayTime()
+            }, "$item")
+            assertEquals(item, f.settings().saving)
+            f.statusReply(f.readySession().snapshot)
+            assertEquals(kind, f.last().kind, "$item")
+            when (item) {
+                V1SettingsItem.NEARBY -> f.profileReply(0x82, 4u, "Jake", false)
+                V1SettingsItem.REGION -> f.regionReply(0x82, 2u, 2)
+                else -> f.clock()
+            }
+            assertNull(f.settings().saving, "$item"); assertNull(f.settings().saveFailed, "$item")
+            f.runtime.close()
+        }
+    }
+
+    @Test fun aSaveThatWaitedBehindAReadReadsWhatThatReadCleared() {
+        val f = heldSettings()
+        f.statusReply(f.readySession().snapshot)
+        assertTrue(f.runtime.readDeviceName())  // Clears the public profile's revision too.
+        assertTrue(f.runtime.savePersonName("Board B", null))
+        f.nameReply(io.github.nbjelanovic.otprotocol.CompanionNameKind.SNAPSHOT, 1u, "Jake")
+        assertEquals(1, checkNotNull(io.github.nbjelanovic.otprotocol.CompanionPublicProfileCodec.decode(f.last().payload)).kind)
+        f.profileReply(0x81, 3u, "Jake", false)
+        val write = checkNotNull(io.github.nbjelanovic.otprotocol.CompanionPublicProfileCodec.decode(f.last().payload))
+        assertEquals(2, write.kind); assertEquals("Board B", write.name)
+        assertFalse(write.visible, "Discoverable stays as the device has it")
+        f.runtime.close()
+    }
+
+    @Test fun aSaveWithoutAnAnswerSaysSoUntilTheDeviceShowsIt() {
+        val f = heldSettings()
+        assertTrue(f.runtime.writeRadioRegion(2))
+        f.statusReply(f.readySession().snapshot)
+        f.scheduler.advanceBy(BOARD_REQUEST_TIMEOUT_MILLIS)
+        assertNull(f.settings().saving)
+        assertEquals(V1SettingsItem.REGION, f.settings().saveFailed)
+        assertTrue(f.runtime.readRadioRegion()); f.regionReply(0x81, 1u, 1)
+        assertEquals(V1SettingsItem.REGION, f.settings().saveFailed, "the device still has the old region")
+        assertTrue(f.runtime.readRadioRegion()); f.regionReply(0x81, 2u, 2)
+        assertNull(f.settings().saveFailed, "only the answer was lost")
+        f.runtime.close()
+    }
+
+    @Test fun aSaveTheLinkCutShortIsSaidOnTheNextConnection() {
+        val f = heldSettings()
+        assertTrue(f.runtime.savePersonName("Board B", null))
+        val connections = f.facade.connections.size
+        f.facade.connections.last().emit(BleGattEvent.Disconnected)
+        repeat(20) { if (f.facade.connections.size == connections) f.scheduler.runNext() }
+        f.negotiate(18u); f.name("Jake"); f.clock()
+        assertNull(f.settings().saving, "it is not sent by itself later")
+        assertEquals(V1SettingsItem.NAME, f.settings().saveFailed)
+        f.runtime.close()
+    }
+
+    @Test fun aSaveThatNeverGetsItsTurnFailsInTime() {
+        val f=ConfigurationFixture(profile=127,optIn=true);f.name();f.clock()
+        val source=assertNotNull(f.runtime.createGroupConfirmationSource(V1GroupConfirmationAuthority()))
+        source.pollOffer();f.respond(0x89,ConfirmationTestPayloads.offer())
+        assertTrue(source.submit(assertNotNull(source.pollOffer()),V1GroupConfirmationDecision.CONFIRM))
+        source.close()  // The lane stays held for this connection.
+        val count=f.gatt.commands.size
+        assertTrue(f.runtime.synchronizeDisplayTime())
+        f.scheduler.advanceBy(SETTINGS_WRITE_WAIT_MILLIS-1);assertEquals(V1SettingsItem.CLOCK,f.settings().saving)
+        f.scheduler.advanceBy(1)
+        assertNull(f.settings().saving);assertEquals(V1SettingsItem.CLOCK,f.settings().saveFailed)
+        assertEquals(count,f.gatt.commands.size)
+        f.runtime.disconnect();assertFalse(f.scheduler.hasOpenTimers())
     }
 
     @Test fun protectedDeviceParametersReachSessionAndRedactedLogAfterBothPages() {
@@ -5854,7 +5973,7 @@ class BleCompanionRuntimeTest {
         val controller=checkNotNull(f.controller)
         assertTrue(controller.refreshGroupConfirmation()); assertEquals(7,f.last().kind)
         val read=f.last().exchangeId
-        assertFalse(f.runtime.readDeviceName());assertFalse(f.runtime.synchronizeDisplayTime());assertFalse(f.runtime.submitAction(quickStatus()))
+        assertFalse(f.runtime.readDeviceName());assertFalse(f.runtime.readRadioRegion());assertFalse(f.runtime.submitAction(quickStatus()))
         f.facade.clockWatchers.single().callback()
         assertEquals(read,f.last().exchangeId)
         f.now=400
@@ -5883,7 +6002,7 @@ class BleCompanionRuntimeTest {
         val offer=assertNotNull(source.pollOffer());assertTrue(source.submit(offer,V1GroupConfirmationDecision.CONFIRM))
         source.close();assertFalse(f.runtime.readDeviceName());assertFalse(f.runtime.submitAction(quickStatus()))
         f.scheduler.advanceBy(6_000)
-        assertFalse(f.runtime.synchronizeDisplayTime());assertFalse(f.runtime.submitAction(quickStatus()))
+        assertFalse(f.runtime.readRadioRegion());assertFalse(f.runtime.submitAction(quickStatus()))
         f.runtime.disconnect();assertFalse(f.scheduler.hasOpenTimers())
         assertFailsWith<IllegalStateException>{source.pollResult()}
     }

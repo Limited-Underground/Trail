@@ -91,7 +91,11 @@ internal class V1OnboardingBinding(
     fun submit(scope: V1OnboardingScope, command: V1OnboardingCommand, onboarding: Boolean = true): Boolean {
         val ready = runtime() as? BleRuntimeState.Ready ?: return false
         val state = ready.session.configuration
-        if (!scope.matches(ready.session) || !state.available || state.busy) return false
+        if (!scope.matches(ready.session) || !state.available || state.saving != null) return false
+        // I-558: a save waits while the app is busy with the device; a read is asked again by the screen.
+        val read = command == V1OnboardingCommand.ReadName || command == V1OnboardingCommand.ReadRegion ||
+            command == V1OnboardingCommand.ReadPublicProfile
+        if (read && state.busy) return false
         val stage = V1OnboardingProjection.stage(ready)
         val permitted = when (command) {
             V1OnboardingCommand.ReadName -> !onboarding || stage == V1SetupStage.NAME_DEVICE

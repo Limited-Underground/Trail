@@ -28,6 +28,8 @@
     <string name="ds_nearby_title">Људи у близини</string>
     <string name="ds_nearby_body">Људи у близини могу да вас пронађу по имену и затраже разговор. Не виде вашу локацију ни групу.</string>
     <string name="ds_save">Сачувај</string>
+    <string name="ds_saving">Чување…</string>
+    <string name="ds_not_saved">Није потврђено да је сачувано. Покушајте поново.</string>
     <string name="ds_change_needs_update">Уређају је потребно ажурирање да бисте ово променили.</string>
     <string name="ds_region_title">Радио регион</string>
     <string name="ds_region_not_chosen">Још није изабран</string>
