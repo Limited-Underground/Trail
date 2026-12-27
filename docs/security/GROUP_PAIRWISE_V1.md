@@ -1018,6 +1018,14 @@ Under D-170 (b) the join runs only in Link Test builds
     to this board's identity and protected by a CRC.
   - Writing the same keys again is a no-op. Any other keys for that pair are
     refused.
+  - A removed member's keys keep their place, because the administrator's
+    board sends the removal over them. When a new member joins and all five
+    places are taken, one removed member's place is freed (I-562): first one
+    whose board has taken its removal since this board started. A member of
+    the present roster, or a device whose join is committed and not on the
+    roster yet, never loses its place. A removed board that was away until
+    then no longer hears of its removal from this board; the other members
+    refuse it as before.
   - Stop Trust overwrites the group's record with an empty one, because group
     storage never erases. It reports uncertain if that cannot be confirmed.
   - Factory reset erases the whole partition.

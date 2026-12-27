@@ -80,6 +80,11 @@ void group_leave_dropped(std::uint64_t group);
 void group_join_completed(std::uint64_t group);
 using JoinCompletedHandler = void (*)(void*, std::uint64_t group);
 void register_join_completed_handler(JoinCompletedHandler handler, void* context);
+// I-562: whether a removed member's board has taken its removal. False
+// without a handler (no messaging in this build).
+bool group_removal_taken(std::uint64_t group, const identity::roster::PublicKey& member);
+using RemovalTakenHandler = bool (*)(void*, std::uint64_t group, const identity::roster::PublicKey& member);
+void register_removal_taken_handler(RemovalTakenHandler handler, void* context);
 // I-199: whether the board's message-number and receive records can serve
 // `groups` (its live groups and the one about to be made). Create and Join ask
 // before making one. Without a handler (no messaging in this build) there is

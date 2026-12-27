@@ -15,6 +15,7 @@
 #include "opentrail/configuration_store.hpp"
 #include "opentrail/evaluation_replay_store.hpp"
 #include "opentrail/group_member_messenger.hpp"
+#include "opentrail/group_qr_pair_key_room.hpp"
 
 using namespace opentrail;
 using group_test::Air;
@@ -104,6 +105,9 @@ public:
         e.transmit = tx;
         e.receive = rx;
         expect(keys_.store(kGroup, e) == persistence::GroupQrPairKeyError::none, "pair keys kept");
+    }
+    bool free_place(const persistence::GroupQrPairPlaceRoom& room, std::size_t& dropped) {
+        return persistence::free_pair_place(keys_, room, dropped) == persistence::GroupQrPairKeyError::none;
     }
     bool refuse_mark{false};
     // F12: the kept pair at (g, p) says its lanes have started.
@@ -2460,7 +2464,57 @@ void test_member_leave_ends_on_own_rejoin() {
     std::fprintf(stderr, "  leave ends on own rejoin: ok\n");
 }
 
+// I-562: five members, two removed. The one in range takes its removal, the
+// other does not. A new member gets the place of the first, with its own keys
+// on that place's counter records, and texts go both ways.
+void test_new_member_takes_a_removed_members_place() {
+    Board a(77), b(87), c(97), d(107), e(117), f(127), g(137);
+    a.port->admin = true;
+    a.port->hold(make_roster(6, {a.key, b.key, c.key, d.key, e.key, f.key}));
+    for (auto* member : {&b, &c, &d, &e, &f}) pair_up(a, *member, random_digest());
+    World w{{&a, &b, &c, &d, &e, &f}};
+    w.run(400);
+    expect(say(a, "to all five", w.now).recipients == 5, "five members");
+    w.run(200);
+    expect(inbox_has(c, "to all five") && !a.messenger->removal_taken(kGroup, c.key), "a member is not removed");
+    // D is off; C is in range.
+    w.boards = {&a, &b, &c, &e, &f};
+    expect(a.port->remove_member(kGroup, c.key) && a.port->remove_member(kGroup, d.key), "two removed");
+    a.messenger->invalidate();
+    w.run(400);
+    expect(a.messenger->removal_taken(kGroup, c.key), "C's board took its removal");
+    expect(!a.messenger->removal_taken(kGroup, d.key), "D's board did not");
+    expect(!a.messenger->removal_taken(kGroup, b.key), "B is still a member");
+    const std::array<roster::PublicKey, 4> keep{a.key, b.key, e.key, f.key};
+    const std::array<roster::PublicKey, 1> told{c.key};
+    persistence::GroupQrPairPlaceRoom room{};
+    room.group = kGroup;
+    room.keep = keep.data();
+    room.keep_count = keep.size();
+    room.told = told.data();
+    room.told_count = told.size();
+    std::size_t dropped = 0;
+    expect(a.port->free_place(room, dropped) && dropped == 1, "one place freed");
+    pair_up(a, g, random_digest());
+    a.port->hold(make_roster(9, {a.key, b.key, e.key, f.key, g.key}));
+    a.messenger->invalidate();
+    w.boards = {&a, &b, &c, &e, &f, &g};
+    w.run(400);
+    expect(!a.messenger->removal_taken(kGroup, g.key), "the new member starts clean");
+    const auto sent = say(a, "welcome g", w.now);
+    expect(sent.status == Messenger::Status::ok && sent.recipients == 4, "four members now");
+    w.run(300);
+    const auto done = a.messenger->delivery(kGroup, sent.number);
+    expect(done && done->delivered == 4 && done->failed == 0, "all four confirmed");
+    expect(inbox_has(g, "welcome g") && !inbox_has(c, "welcome g"), "the new member has it, the removed one not");
+    expect(say(g, "hello from g", w.now).status == Messenger::Status::ok, "the new member writes");
+    w.run(200);
+    expect(inbox_has(a, "hello from g"), "and is heard");
+    std::fprintf(stderr, "  a new member takes a removed member's place: ok\n");
+}
+
 int main() {
+    test_new_member_takes_a_removed_members_place();
     test_lanes();
     test_lost_lanes();
     test_lost_lane_stops_pair();
@@ -2509,6 +2563,6 @@ int main() {
     test_member_leave_unseen_removal_then_readded();
     test_member_leave_removal_fails_then_works();
     test_member_leave_ends_on_own_rejoin();
-    std::printf("PASS 48 F8 member message groups\n");
+    std::printf("PASS 49 F8 member message groups\n");
     return 0;
 }
