@@ -1,5 +1,5 @@
 # Heltec V4.3 radio-off build-only application.
-# Target sources: app_main.cpp only. Shared sources: the same 41
+# Target sources: app_main.cpp only. Shared sources: the same 42
 # firmware/components files, in the same order, as the Heltec V4 default build
 # (heltec_v4_bench/main/CMakeLists.txt); heltec_v43_radio_off_target_tests.py
 # keeps the two lists equal. No radio driver, no RadioLib, no Bluetooth.
@@ -7,6 +7,7 @@ set(OPENTRAIL_COMPONENT_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../../components")
 idf_component_register(
     SRCS
         "app_main.cpp"
+        "${OPENTRAIL_COMPONENT_ROOT}/delivery/src/server_direct_areas.cpp"
         "${OPENTRAIL_COMPONENT_ROOT}/ui/src/oled_presentation.cpp"
         "${OPENTRAIL_COMPONENT_ROOT}/time/src/oled_clock.cpp"
         "${OPENTRAIL_COMPONENT_ROOT}/time/src/oled_time_admission.cpp"
