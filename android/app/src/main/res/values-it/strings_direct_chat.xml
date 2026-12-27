@@ -57,6 +57,8 @@
     <string name="direct_delivered">Consegnato</string>
     <string name="direct_edit">Modifica</string>
     <string name="direct_delete">Elimina</string>
+    <string name="direct_delete_title">Eliminare questo messaggio?</string>
+    <string name="direct_delete_sent">Potrebbe essere già arrivato. Eliminandolo si interrompono solo i nuovi invii.</string>
     <string name="direct_save">Salva</string>
     <string name="direct_editing">Modifica messaggio in coda</string>
     <string name="direct_edit_missed">Questo messaggio era già in fase di invio, quindi non è stato modificato.</string>

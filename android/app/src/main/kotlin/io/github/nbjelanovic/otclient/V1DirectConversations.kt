@@ -60,11 +60,17 @@ private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
  * D-428 (I-563): others wait behind it ([V1DirectQueue]), so it is never given up, and one that did not reach the other
  * device goes again every [DIRECT_RESEND_FIRST_MILLIS]. One the other device has only waits for its phone: its copies
  * ask for the receipt, up to [DIRECT_RESEND_DELIVERED_MILLIS] apart. After [DIRECT_RESEND_WINDOW_MILLIS] both go every
- * [DIRECT_RESEND_MAX_MILLIS]. Hearing the other device sends it at once, whatever the wait.
+ * [DIRECT_RESEND_MAX_MILLIS]. Hearing the other device sends it at once, whatever the wait. The repeats of several
+ * waiting chats go at least [DIRECT_REPEAT_GAP_MILLIS] apart.
  */
 internal const val DIRECT_RESEND_FIRST_MILLIS = 60_000L
 internal const val DIRECT_RESEND_DELIVERED_MILLIS = 5L * 60_000L
 internal const val DIRECT_RESEND_MAX_MILLIS = 30L * 60_000L
+/**
+ * D-428: an unanswered text keeps the device's radio busy for about 12 s. Repeats in different chats go this far apart,
+ * the longest due first, so group messages and positions always find it free in between.
+ */
+internal const val DIRECT_REPEAT_GAP_MILLIS = 20_000L
 internal const val DIRECT_RESEND_WINDOW_MILLIS = 24L * 60L * 60_000L
 /**
  * I-528: a text an app before D-428 gave up after 24 hours no longer goes again, but one that reached the other device
@@ -245,6 +251,10 @@ class V1DirectConversations(
      * its chat is gone. With others waiting behind that message this is the only sign of it.
      */
     private val copyOut = HashMap<CompanionDirectBinding, Copy>()
+    /** When a message last went again, in any chat; null: not since the app started. */
+    private var lastRepeat: Long? = null
+    /** Chats whose other device was just heard, or whose person here just wrote: a repeat there waits for no other chat. */
+    private val repeatNow = HashSet<CompanionDirectBinding>()
     private var nextMessageId = firstMessageId.coerceIn(1u, TEXT_ID_MAX)
     // D-264: other phones' ids already shown here, and receipts the board has not taken yet.
     private val seen = HashMap<CompanionDirectBinding, LinkedHashSet<UInt>>()
@@ -619,7 +629,7 @@ class V1DirectConversations(
         }
         // The person is there now, so the message on its way is tried at once (D-381: that try allows a restart).
         wroteAt[binding] = now
-        messages[binding]?.let { dueNow(it, now) }
+        dueNow(binding, now)
         drafts.remove(binding)
         save()
         return true
@@ -666,12 +676,22 @@ class V1DirectConversations(
         val conversation = conversation(binding)?.takeIf { it.composerEnabled } ?: return null
         val list = messages[binding] ?: return null
         val now = elapsedMillis()
-        val index = dueIndex(list, now) ?: return null
+        val index = dueIndex(binding, list, now) ?: return null
         return resend(conversation, binding, list, index, now).also { save() }
     }
 
+    /** The next copy that is due in any of [chats]: Need assistance first, then the one due the longest. */
+    fun resendNext(chats: List<CompanionDirectBinding>): CompanionDirectCommand? {
+        val now = elapsedMillis()
+        return chats.mapNotNull { chat ->
+            val list = messages[chat].orEmpty()
+            dueIndex(chat, list, now)?.let { chat to list[it] }
+        }.minWithOrNull(compareBy({ !V1DirectQueue.urgent(it.second.text) }, { it.second.nextAttemptMillis }))
+            ?.let { resendDue(it.first) }
+    }
+
     /** The message on its way, when a copy of it goes now. */
-    private fun dueIndex(list: List<V1DirectMessage>, now: Long): Int? {
+    private fun dueIndex(binding: CompanionDirectBinding, list: List<V1DirectMessage>, now: Long): Int? {
         val head = V1DirectQueue.head(list)
         val m = list.getOrNull(head) ?: return null
         val waits = when (m.delivery) {
@@ -682,15 +702,20 @@ class V1DirectConversations(
             CompanionDirectDelivery.QUEUED -> overdue(m, now)
             else -> true
         }
-        return head.takeIf { waits && now >= m.nextAttemptMillis }
+        return head.takeIf { waits && now >= m.nextAttemptMillis && !givesWay(binding, m, now) }
     }
+
+    /** [m] only goes again because its time came, and another repeat went moments ago ([DIRECT_REPEAT_GAP_MILLIS]). */
+    private fun givesWay(binding: CompanionDirectBinding, m: V1DirectMessage, now: Long): Boolean =
+        !m.onPhone && m.heldSinceMillis == 0L && !V1DirectQueue.urgent(m.text) && binding !in repeatNow &&
+            lastRepeat?.let { now - it < DIRECT_REPEAT_GAP_MILLIS } == true
 
     private fun overdue(m: V1DirectMessage, now: Long) =
         m.takenAtMillis > 0L && now - m.takenAtMillis >= DIRECT_NO_ANSWER_MILLIS
 
     /** The chat's message on its way goes now. */
     fun goesNow(binding: CompanionDirectBinding): Boolean = conversation(binding)?.composerEnabled == true &&
-        dueIndex(messages[binding].orEmpty(), elapsedMillis()) != null
+        dueIndex(binding, messages[binding].orEmpty(), elapsedMillis()) != null
 
     /** Need assistance is the message on its way in this chat. */
     fun urgentWaits(binding: CompanionDirectBinding): Boolean = queue(binding).urgent
@@ -700,7 +725,7 @@ class V1DirectConversations(
         val now = elapsedMillis()
         return conversations.any { chat ->
             val list = messages[chat.binding].orEmpty()
-            chat.composerEnabled && dueIndex(list, now)?.let { list[it].delivery != CompanionDirectDelivery.DELIVERED } == true
+            chat.composerEnabled && dueIndex(chat.binding, list, now)?.let { list[it].delivery != CompanionDirectDelivery.DELIVERED } == true
         }
     }
 
@@ -718,7 +743,9 @@ class V1DirectConversations(
      * I-351: the other device was just heard from, so the texts held for it (failed or unconfirmed) go again now, in
      * order (resendDue), not when their timers say.
      */
-    private fun dueNow(list: MutableList<V1DirectMessage>, now: Long) {
+    private fun dueNow(binding: CompanionDirectBinding, now: Long) {
+        val list = messages[binding] ?: return
+        repeatNow += binding
         for (i in list.indices) {
             val m = list[i]
             if (m.retrying && m.nextAttemptMillis > now && (m.delivery == CompanionDirectDelivery.FAILED ||
@@ -735,8 +762,10 @@ class V1DirectConversations(
         val index = V1DirectQueue.head(list)
         val m = list.getOrNull(index)?.takeIf { it.delivery == CompanionDirectDelivery.DELIVERED } ?: return
         val now = elapsedMillis()
-        if (now - (lastIssue[binding]?.elapsed ?: 0L) >= DIRECT_RECEIPT_GRACE_MILLIS && m.nextAttemptMillis > now)
+        if (now - (lastIssue[binding]?.elapsed ?: 0L) >= DIRECT_RECEIPT_GRACE_MILLIS && m.nextAttemptMillis > now) {
             list[index] = m.copy(nextAttemptMillis = now, attempts = 0)
+            repeatNow += binding
+        }
     }
 
     /** The device's answer about [m], which the other device has: [phase] is that of its newest copy. */
@@ -787,6 +816,8 @@ class V1DirectConversations(
             else -> DIRECT_RESEND_FIRST_MILLIS
         }
         lastSendFirst = m.onPhone
+        if (!m.onPhone) lastRepeat = now
+        repeatNow -= binding
         // One the device only had no time for yet (busy) stays as it is; any other first copy starts afresh.
         list[i] = m.copy(generation = conversation.generation, attempts = m.attempts + 1, nextAttemptMillis = now + wait,
             sentElapsedMillis = since, wentAtMillis = m.wentAtMillis.takeIf { it > 0L } ?: nowMillis(), onPhone = false,
@@ -835,7 +866,7 @@ class V1DirectConversations(
         // D-428: heard after the last copy went (a position too): the message on its way goes again now, not when its
         // timer says. The same old position read again changes nothing.
         val now = elapsedMillis()
-        if (now - (nowMillis() - atMillis) > (lastIssue[binding]?.elapsed ?: Long.MIN_VALUE)) messages[binding]?.let { dueNow(it, now) }
+        if (now - (nowMillis() - atMillis) > (lastIssue[binding]?.elapsed ?: Long.MIN_VALUE)) dueNow(binding, now)
     }
 
     /**
@@ -1000,7 +1031,7 @@ class V1DirectConversations(
                     cursors[binding] = conversation.generation to result.text.messageId
                     heard(binding)
                     // I-351: the other device was just heard: texts held for it go again now, in order.
-                    messages[binding]?.let { dueNow(it, elapsedMillis()) }
+                    dueNow(binding, elapsedMillis())
                     receiptDue(binding)
                     val sender = result.senderId
                     val known = seen.getOrPut(binding) { LinkedHashSet() }
@@ -1049,7 +1080,7 @@ class V1DirectConversations(
                                     heldSinceMillis = if (m.heldSinceMillis > 0L) at else 0L)
                             }
                             // I-351: the texts held behind it follow now, in order.
-                            dueNow(list, at)
+                            dueNow(conversation.binding, at)
                         }
                     }
                 }
@@ -1194,7 +1225,10 @@ class V1DirectConversations(
         // D-324: a chat first seen Ready on this run, or Ready under new keys (the devices just agreed them), counts
         // as heard now. A new connection to this phone's own device is not hearing the other one.
         if (result.state == CompanionDirectState.READY) {
+            val firstRead = binding !in heardAt && binding !in repeatNow
             if (binding !in heardAt || heardGeneration[binding] != result.generation) heard(binding)
+            // Only the first read since the app started: the chats' repeats still go one after the other (D-428).
+            if (firstRead) repeatNow -= binding
             heardGeneration[binding] = result.generation
         }
         // New keys (a restart or rekey): the board no longer answers for texts sent under the old ones.
@@ -1207,6 +1241,9 @@ class V1DirectConversations(
         val cameReady = renewed && previous != null && previous.binding == binding &&
             previous.state != CompanionDirectState.READY
         messages[binding]?.let { list ->
+            // The other device agreed new keys or came back: its repeat waits for no other chat's.
+            if (cameReady || renewed && list.any { it.retrying && it.generation != 0uL && it.generation != result.generation })
+                repeatNow += binding
             for (i in list.indices) {
                 val m = list[i]
                 // D-428: only on this phone so far: nothing is unconfirmed, and it goes when its turn comes.
@@ -1284,6 +1321,7 @@ class V1DirectConversations(
         lastIssue.remove(old)
         wroteAt.remove(old)
         copyOut.remove(old)
+        repeatNow.remove(old)
         heardAt.remove(old)
         heardGeneration.remove(old)
         requestedAt.remove(old)
@@ -1294,6 +1332,7 @@ class V1DirectConversations(
         lastIssue.remove(binding)
         wroteAt.remove(binding)
         copyOut.remove(binding)
+        repeatNow.remove(binding)
         heardAt.remove(binding)
         heardGeneration.remove(binding)
         requestedAt.remove(binding)
@@ -1310,6 +1349,7 @@ class V1DirectConversations(
         lastIssue.remove(binding)
         wroteAt.remove(binding)
         copyOut.remove(binding)
+        repeatNow.remove(binding)
         heardAt.remove(binding)
         heardGeneration.remove(binding)
         requestedAt.remove(binding)

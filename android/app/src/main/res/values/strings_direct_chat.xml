@@ -56,6 +56,8 @@
     <string name="direct_delivered">Delivered</string>
     <string name="direct_edit">Edit</string>
     <string name="direct_delete">Delete</string>
+    <string name="direct_delete_title">Delete this message?</string>
+    <string name="direct_delete_sent">It may already have arrived. Deleting it only stops sending it again.</string>
     <string name="direct_save">Save</string>
     <string name="direct_editing">Edit queued message</string>
     <string name="direct_edit_missed">This message was already being sent, so it wasn\'t changed.</string>

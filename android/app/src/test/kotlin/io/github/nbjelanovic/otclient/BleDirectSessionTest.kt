@@ -729,6 +729,39 @@ class BleDirectSessionTest {
     }
 
     @Test
+    fun severalChatsThatDoNotAnswerLeaveTheTurnsForPositionsAndReads() {
+        // D-428: every chat has a failing message; the positions are asked for as often as without them.
+        fun asked(failing: Boolean): Pair<Int, List<Long>> {
+            val h = Harness()
+            h.session.connected()
+            h.drainReads((0 until 8).associateWith { slot -> readResult(slot, CompanionDirectState.READY, 3uL).also { it[20] = slot.toByte() } })
+            val chats = h.store.model.conversations.map { it.binding }
+            assertEquals(8, chats.size)
+            val sends = mutableListOf<Long>()
+            var positions = 0
+            fun reply() = when (val c = h.last.second) {
+                is CompanionDirectCommand.Send -> { sends += h.now; h.answer(plain(CompanionDirectOperation.SEND)) }
+                is CompanionDirectCommand.PollDelivery -> h.answer(delivery(c.slot, 3uL, c.messageId, CompanionDirectDelivery.FAILED))
+                is CompanionDirectCommand.PollLocation -> { positions++; h.answer(plain(CompanionDirectOperation.LOCATION, CompanionDirectStatus.BUSY)) }
+                is CompanionDirectCommand.PollReceived -> h.answer(plain(CompanionDirectOperation.RECEIVED, CompanionDirectStatus.BUSY))
+                is CompanionDirectCommand.Read -> h.answer(readResult(c.slot, CompanionDirectState.READY, 3uL).also { it[20] = c.slot.toByte() })
+                else -> h.session.lost(h.last.first)
+            }
+            if (failing) chats.forEach { assertTrue(h.session.submit(V1DirectAction.Send(it, "hello"))); reply() }
+            repeat(100) { h.now += 3_000; if (h.session.poll()) reply() }  // the first copies fail
+            sends.clear(); positions = 0
+            repeat(400) { h.now += 3_000; if (h.session.poll()) reply() }
+            return positions to sends
+        }
+        val (quiet, none) = asked(failing = false)
+        val (busy, sends) = asked(failing = true)
+        assertTrue(none.isEmpty())
+        assertTrue(sends.size > 20, "they do go again: ${sends.size}")
+        assertTrue(sends.zipWithNext().all { (a, b) -> b - a >= DIRECT_REPEAT_GAP_MILLIS }, "$sends")
+        assertTrue(quiet > 0 && busy * 4 >= quiet * 3, "positions $busy, without waiting chats $quiet")
+    }
+
+    @Test
     fun aQueuedMessageIsChangedOrDeletedWithoutTheDevice() {
         // D-428: only this phone has it, so neither waits for the request that is out.
         val h = Harness()

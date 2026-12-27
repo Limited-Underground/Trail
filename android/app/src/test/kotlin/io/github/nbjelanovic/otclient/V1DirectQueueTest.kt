@@ -166,6 +166,62 @@ class V1DirectQueueTest {
 
     // ---- Need assistance ----
 
+    /** Eight chats, each with a message that failed at the same moment. */
+    private fun eightFailing(): List<CompanionDirectBinding> {
+        val all = (0 until 8).map { binding(1 + 8 * it) }
+        all.forEachIndexed { slot, chat -> m.onResult(CompanionDirectResult.Conversation(slot, CompanionDirectState.READY, 5uL, chat)) }
+        all.forEachIndexed { slot, chat ->
+            val id = write("to $slot", chat)
+            goes(chat)
+            phase(id, CompanionDirectDelivery.FAILED, slot)
+        }
+        return all
+    }
+    private fun nextOf(chats: List<CompanionDirectBinding>): String? {
+        val sent = (m.resendNext(chats) as? CompanionDirectCommand.Send)?.text ?: return null
+        m.sendAnswered(chats[sent.slot], sent.messageId, CompanionDirectStatus.OK)
+        phase(sent.messageId, CompanionDirectDelivery.FAILED, sent.slot)
+        return sent.text
+    }
+
+    @Test
+    fun severalWaitingChatsRepeatOneAtATimeAndEachGetsItsTurn() {
+        val all = eightFailing()
+        val went = mutableListOf<Pair<Long, String>>()
+        repeat(8 * 60) { pass(1_000); nextOf(all)?.let { went += elapsed to it } }
+        assertTrue(went.zipWithNext().all { (a, b) -> b.first - a.first >= DIRECT_REPEAT_GAP_MILLIS }, "$went")
+        val turns = went.groupingBy { it.second }.eachCount()
+        assertEquals(8, turns.size, "none is left out: $turns")
+        assertTrue(turns.values.max() - turns.values.min() <= 1, "$turns")
+    }
+
+    @Test
+    fun afterAnAppRestartWaitingChatsDoNotAllRepeatAtOnce() {
+        val all = eightFailing()
+        m = app(500u)
+        all.forEachIndexed { slot, chat -> m.onResult(CompanionDirectResult.Conversation(slot, CompanionDirectState.READY, 5uL, chat)) }
+        assertNotNull(nextOf(all))
+        assertNull(nextOf(all))
+        pass(DIRECT_REPEAT_GAP_MILLIS)
+        assertNotNull(nextOf(all))
+        assertNull(nextOf(all))
+    }
+
+    @Test
+    fun aRepeatInAnotherChatNeverHoldsUpANewMessageAnAnswerOrNeedAssistance() {
+        val all = eightFailing()
+        pass(DIRECT_RESEND_FIRST_MILLIS)
+        assertEquals("to 0", nextOf(all))
+        // The person here writes, the other person writes, Need assistance: each goes at once.
+        write("more", all[3])
+        assertEquals("to 3", nextOf(all))
+        m.onResult(CompanionDirectResult.Received(CompanionDirectText(5, 5uL, 1u, "here"), 77u))
+        assertEquals("to 5", nextOf(all))
+        write(help, all[6])
+        assertEquals(help, nextOf(all))
+        assertNull(nextOf(all))
+    }
+
     @Test
     fun needAssistanceGoesAheadAndNothingElseGoesUntilItArrived() {
         val one = write("one")

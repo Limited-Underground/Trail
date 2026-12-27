@@ -22,6 +22,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Badge
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
@@ -397,6 +398,19 @@ internal fun V1DirectConversationScreen(
     var editMissed by remember(key) { mutableStateOf(false) }
     val edited = editing?.let { id -> chat.messages.firstOrNull { it.outgoing && it.messageId.toLong() == id } }
     val editable = edited != null && edited.onPhone && queue.queued(edited)
+    // D-428: one that already went out may have arrived, so Delete says so first.
+    var deleting by rememberSaveable(key) { mutableStateOf<Long?>(null) }
+    val asked = deleting?.let { id -> chat.messages.firstOrNull { it.outgoing && it.messageId.toLong() == id } }
+        ?.takeIf { it.retrying && V1DirectChatRules.mayDelete(it, V1DirectChatRules.delivery(it, chat.awaitingAccept, queue, deviceOff = !connected)) }
+    LaunchedEffect(deleting, asked == null) { if (asked == null) deleting = null }
+    if (asked != null) AlertDialog(onDismissRequest = { deleting = null },
+        title = { Text(stringResource(R.string.direct_delete_title)) },
+        text = { Text(stringResource(R.string.direct_delete_sent)) },
+        confirmButton = { TextButton(onClick = {
+            deleting = null
+            onAction(V1DirectAction.DeleteQueued(chat.binding, asked.messageId))
+        }) { Text(stringResource(R.string.direct_delete)) } },
+        dismissButton = { TextButton(onClick = { deleting = null }) { Text(stringResource(R.string.direct_cancel)) } })
     /** Its turn came while it was being changed: it goes as it was, and the new words are kept for the next message. */
     fun missed() {
         if (editText != edited?.text && draft.isEmpty()) onDraftChange(editText)
@@ -447,7 +461,11 @@ internal fun V1DirectConversationScreen(
                         DirectBubble(message, nowMillis(), shown,
                             onEdit = { editText = message.text; editing = message.messageId.toLong(); editMissed = false }
                                 .takeIf { changeable && message.onPhone && queue.queued(message) },
-                            onDelete = { onAction(V1DirectAction.DeleteQueued(chat.binding, message.messageId)); Unit }
+                            onDelete = {
+                                if (message.onPhone) onAction(V1DirectAction.DeleteQueued(chat.binding, message.messageId))
+                                else deleting = message.messageId.toLong()
+                                Unit
+                            }
                                 .takeIf { changeable && V1DirectChatRules.mayDelete(message, shown) })
                     }
                     is V1DirectHistoryItem.Name -> DirectNameLine(row.line)

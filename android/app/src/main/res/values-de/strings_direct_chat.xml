@@ -56,6 +56,8 @@
     <string name="direct_delivered">Zugestellt</string>
     <string name="direct_edit">Bearbeiten</string>
     <string name="direct_delete">Löschen</string>
+    <string name="direct_delete_title">Diese Nachricht löschen?</string>
+    <string name="direct_delete_sent">Sie ist vielleicht schon angekommen. Löschen beendet nur das erneute Senden.</string>
     <string name="direct_save">Speichern</string>
     <string name="direct_editing">Wartende Nachricht bearbeiten</string>
     <string name="direct_edit_missed">Diese Nachricht wurde schon gesendet und daher nicht geändert.</string>

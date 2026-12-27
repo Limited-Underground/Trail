@@ -1057,7 +1057,7 @@ internal class BleDirectSession(
         if (open.map { model.noteUnanswered(it.binding) }.any { it }) changed()
         // D-306: a contact's chat whose texts go unanswered is restarted by itself (no Accept, no button).
         autoRestart(chats, idle)?.let { return request(it, user = false) }
-        open.firstNotNullOfOrNull { model.resendDue(it.binding) }?.let { return request(it, user = false) }
+        model.resendNext(open.map { it.binding })?.let { return request(it, user = false) }
         if (followTurn++ % 2 == 0) open.firstOrNull { model.othersWaitBehind(it.binding) }
             ?.let { model.pollDelivery(it.binding) }?.let { return request(it, user = false) }
         ticks++

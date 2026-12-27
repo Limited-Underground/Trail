@@ -57,6 +57,8 @@
     <string name="direct_delivered">Isporučeno</string>
     <string name="direct_edit">Uredi</string>
     <string name="direct_delete">Izbriši</string>
+    <string name="direct_delete_title">Izbrisati ovu poruku?</string>
+    <string name="direct_delete_sent">Možda je već stigla. Brisanje samo zaustavlja ponovno slanje.</string>
     <string name="direct_save">Sačuvaj</string>
     <string name="direct_editing">Uredi poruku u redu</string>
     <string name="direct_edit_missed">Ova poruka se već slala, pa nije promenjena.</string>

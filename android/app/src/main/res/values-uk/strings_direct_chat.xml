@@ -58,6 +58,8 @@
     <string name="direct_delivered">Доставлено</string>
     <string name="direct_edit">Змінити</string>
     <string name="direct_delete">Видалити</string>
+    <string name="direct_delete_title">Видалити це повідомлення?</string>
+    <string name="direct_delete_sent">Можливо, його вже доставлено. Видалення лише припиняє повторне надсилання.</string>
     <string name="direct_save">Зберегти</string>
     <string name="direct_editing">Змінити повідомлення в черзі</string>
     <string name="direct_edit_missed">Це повідомлення вже надсилалося, тому його не змінено.</string>

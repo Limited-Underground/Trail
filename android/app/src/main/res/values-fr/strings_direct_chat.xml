@@ -57,6 +57,8 @@
     <string name="direct_delivered">Remis</string>
     <string name="direct_edit">Modifier</string>
     <string name="direct_delete">Supprimer</string>
+    <string name="direct_delete_title">Supprimer ce message ?</string>
+    <string name="direct_delete_sent">Il est peut-être déjà arrivé. Le supprimer arrête seulement les nouveaux envois.</string>
     <string name="direct_save">Enregistrer</string>
     <string name="direct_editing">Modifier le message en attente</string>
     <string name="direct_edit_missed">Ce message était déjà en cours d’envoi, il n’a donc pas été modifié.</string>

@@ -6,7 +6,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -84,7 +87,18 @@ class V1DirectQueueUiTest {
         // The one on its way may go only while it is failing.
         messages = listOf(sent(1u, "Leaving now", CompanionDirectDelivery.FAILED))
         compose.onNodeWithContentDescription("Edit: Leaving now").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Delete: Leaving now").assertExists()
+        compose.onNodeWithContentDescription("Delete: Leaving now").performClick()
+        compose.onNodeWithText("It may already have arrived. Deleting it only stops sending it again.").assertExists()
+        compose.onNodeWithText("Cancel").performClick()
+        assertEquals(1, actions.size)
+        compose.onNodeWithContentDescription("Delete: Leaving now").performClick()
+        compose.onNode(hasText("Delete") and hasAnyAncestor(isDialog())).performClick()
+        assertEquals(V1DirectAction.DeleteQueued(binding, 1u), actions.last())
+        // It arrived while the question was open: nothing is left to delete.
+        compose.onNodeWithContentDescription("Delete: Leaving now").performClick()
+        messages = listOf(sent(1u, "Leaving now", CompanionDirectDelivery.COLLECTED))
+        compose.onNodeWithText("Delete this message?").assertDoesNotExist()
+        assertEquals(2, actions.size)
     }
 
     @Test fun editingChangesTheQueuedMessageAndKeepsTheDraft() {
