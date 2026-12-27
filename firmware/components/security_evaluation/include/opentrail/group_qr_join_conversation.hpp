@@ -20,9 +20,15 @@
 // Retries follow qr::Copies (a few quick exact copies per phase, then slow
 // ones until the deadline, each wait with a random jitter, I-392). A
 // Noise message follows its companion QR frame each time that frame is
-// accepted by the radio (Noise 3 only with a repeated admission, I-550). A repeated peer frame from an earlier phase makes the
-// board offer its own frame of that phase again, so one lost frame does not
-// stall the exchange. The trusted local ports (approvals, durable receipts,
+// accepted by the radio (Noise 3 only with a repeated admission, I-550). A
+// repeated peer frame from an earlier phase makes the board offer its own frame
+// of that phase again, so one lost frame does not stall the exchange.
+// I-550: a peer frame that comes before the one this board still misses is kept
+// (one per kind, in RAM, gone with the conversation) and goes through the same
+// checks as any received frame once its phase is reached; this board then
+// repeats its own current frame at once, which makes the peer repeat the missing
+// one. The admin's first copy of each two-way frame waits a moment for the
+// joiner's, so the boards take turns instead of sending at the same time. The trusted local ports (approvals, durable receipts,
 // clock, issued invites) stay with the board's qr::Authority; this class adds
 // only the Noise result. Host model only: no radio callbacks, one app task.
 
@@ -263,6 +269,13 @@ public:
 
     // Advances local work: approvals, the transcript and the receipts.
     void service() {
+        advance();
+        // Each kept frame whose phase is reached is received now.
+        while (take_early()) advance();
+    }
+
+private:
+    void advance() {
         if (terminal()) return;
         if (phase_ != Phase::idle && outer_.now() >= deadline_) { fail(); return; }
         // D-353: the other board is outside this board's window, or this
@@ -318,6 +331,7 @@ public:
         if (phase_ == Phase::committing && peer_committed_) phase_ = Phase::committed;
     }
 
+public:
     // The next frame to send now, if any. Report the radio's answer with sent().
     bool next(RadioFrame& out) {
         if (phase_ == Phase::idle || phase_ == Phase::failed) return false;
@@ -328,6 +342,7 @@ public:
         for (const auto kind : {Kind::start, Kind::reply, Kind::admission, Kind::confirmed,
                                 Kind::prepared, Kind::committed, Kind::aborted}) {
             if (!local(kind).size || sent_once_[index(kind)] || (latest_ != kind && !behind(kind))) continue;
+            if (yields(kind, now)) continue;
             if (!copies_.offer(local(kind), timing_, now)) continue;
             pending_ = local(kind);
             out = pending_;
@@ -338,7 +353,7 @@ public:
             out = pending_;
             return true;
         }
-        if (latest_ && copies_.offer(local(*latest_), timing_, now)) {
+        if (latest_ && !yields(*latest_, now) && copies_.offer(local(*latest_), timing_, now)) {
             pending_ = local(*latest_);
             out = pending_;
             return true;
@@ -361,6 +376,14 @@ public:
         const bool repeat = sent_once_[index(kind)];
         sent_once_[index(kind)] = true;
         if (echo_ && *echo_ == kind) echo_.reset();
+        sent_at_[index(kind)] = outer_.now();
+        // I-550: twice per frame, while the peer is heard, the wait for its
+        // answer is shorter; an exchange without loss answers well inside it.
+        if (brisk_[index(kind)] < 2 && !terminal() &&
+            (kind == Kind::start || (heard_ && outer_.now() - heard_at_ < kHeardMs))) {
+            ++brisk_[index(kind)];
+            copies_.sooner(kind, (kind == Kind::start ? 3000 : side_ == Side::joiner ? 1500 : 1900) + jitter() / 2);
+        }
         // Each accepted copy carries this board's Noise message along with it.
         if (kind == Kind::start && noise_local_[0].size) follow_ = noise_local_[0];
         if (kind == Kind::reply) {
@@ -420,6 +443,7 @@ private:
     void remember(const RadioFrame& frame) {
         const auto kind = static_cast<Kind>(frame.bytes[5]);
         local(kind) = frame;
+        made_at_[index(kind)] = outer_.now();
         latest_ = kind;
     }
     bool fail() {
@@ -457,6 +481,7 @@ private:
 
     void on_noise(const qr_join::NoiseFrame& frame) {
         if (phase_ == Phase::idle || frame.scope != scope_ || qr_join::noise_sender(frame.stage) == side_) return;
+        hear();
         auto& last = noise_peer_[frame.stage - 1];
         if (last.size) {
             // A repeat: the peer has not seen this board's next Noise message.
@@ -489,7 +514,12 @@ private:
     void on_qr(const RadioFrame& frame) {
         const auto kind = static_cast<Kind>(frame.bytes[5]);
         if (frame.bytes[6] == static_cast<std::uint8_t>(side_)) return;
+        if (phase_ != Phase::idle) hear();
         if (phase_ == Phase::committed || phase_ == Phase::aborted) {
+            // A repeat just after this board's own copy crossed it or answers
+            // it: two finished boards do not keep answering each other.
+            const auto own = index(phase_ == Phase::committed ? Kind::committed : Kind::aborted);
+            if (sent_once_[own] && outer_.now() - sent_at_[own] < kCrossedMs) return;
             if (kind == Kind::committed || kind == Kind::aborted) {
                 const bool repeat = (kind == Kind::committed && peer_committed_) ||
                                     (kind == Kind::aborted && peer_aborted_);
@@ -505,18 +535,30 @@ private:
         case Kind::admission:
             if (peer_admission_) { echo(Kind::admission); return; }
             peer_admission_ = session_->accept_admission(frame);
+            // The joiner is past a Noise 3 this admin never got: the Reply
+            // again brings it.
+            if (peer_admission_ && side_ == Side::admin && !noise_peer_[2].size) copies_.sooner(Kind::reply, kAnswerMs);
+            if (peer_admission_) late(kind);
             return;
         case Kind::confirmed:
             if (peer_confirmation_) { echo(Kind::confirmed); return; }
+            if (phase_ == Phase::handshake || phase_ == Phase::admission) { keep_early(kind, frame, peer_admission_); return; }
             peer_confirmation_ = session_->accept_confirmation(frame);
+            if (peer_confirmation_) { answered(Kind::admission); late(kind); }
             return;
         case Kind::prepared: case Kind::committed: case Kind::aborted: {
             const bool repeat = (kind == Kind::prepared && peer_prepared_) ||
                                 (kind == Kind::committed && peer_committed_) ||
                                 (kind == Kind::aborted && peer_aborted_);
+            if (!repeat && kind != Kind::aborted && !receipt_due(kind)) {
+                keep_early(kind, frame, kind == Kind::prepared ? peer_confirmation_ : peer_prepared_);
+                return;
+            }
             if (!session_->accept_receipt(frame)) return;
             if (repeat) { echo(kind); return; }
-            if (kind == Kind::prepared) peer_prepared_ = true;
+            if (kind == Kind::prepared) answered(Kind::confirmed);
+            if (kind == Kind::committed) answered(Kind::prepared);
+            if (kind == Kind::prepared) { peer_prepared_ = true; late(kind); }
             if (kind == Kind::committed) peer_committed_ = true;
             if (kind == Kind::aborted) peer_aborted_ = true;
             return;
@@ -527,8 +569,88 @@ private:
     }
 
     void echo(Kind kind) {
-        // An admission from the admin means it has Noise 3 (it makes none before).
-        if (local(kind).size) echo_ = kind;
+        // No answer for a frame the peer has shown it holds; and two quick ones
+        // per frame, so two boards' answers cannot keep each other going.
+        if (!local(kind).size || peer_has_[index(kind)]) return;
+        echo_ = kind;
+        if (quick_answers_[index(kind)] < 2) {
+            ++quick_answers_[index(kind)];
+            copies_.sooner(kind, kAnswerMs);
+        }
+    }
+
+    // ---- I-550: turns, early frames and quick answers ----
+
+    void hear() {
+        heard_ = true;
+        heard_at_ = outer_.now();
+    }
+    // The peer's accepted next frame shows that it has this board's `kind`.
+    void answered(Kind kind) {
+        peer_has_[index(kind)] = true;
+        if (echo_ == kind) echo_.reset();
+    }
+    // The joiner goes first, so its frame only now, well after the admin's own,
+    // is most likely a repeat: the joiner has not had the admin's either.
+    void late(Kind kind) {
+        if (side_ == Side::admin && sent_once_[index(kind)] && outer_.now() - sent_at_[index(kind)] >= kAnswerMs)
+            echo(kind);
+    }
+    bool peer_sent(Kind kind) const {
+        switch (kind) {
+        case Kind::admission: return peer_admission_;
+        case Kind::confirmed: return peer_confirmation_;
+        case Kind::prepared: return peer_prepared_;
+        case Kind::committed: return peer_committed_;
+        default: return true;
+        }
+    }
+    // The admin's first copy of a two-way frame waits for the joiner's.
+    bool yields(Kind kind, std::uint64_t now) const {
+        return side_ == Side::admin && !sent_once_[index(kind)] && !peer_ahead_ && !peer_sent(kind) &&
+               now - made_at_[index(kind)] < kYieldMs;
+    }
+    // Whether this board can use the peer's receipt yet (the session refuses
+    // it before that).
+    bool receipt_due(Kind kind) {
+        return kind == Kind::prepared ? local(Kind::confirmed).size != 0 && peer_confirmation_
+                                      : local(Kind::prepared).size != 0 && peer_prepared_;
+    }
+    static std::size_t early_slot(Kind kind) {
+        return kind == Kind::confirmed ? 0 : kind == Kind::prepared ? 1 : 2;
+    }
+    // Nothing is taken from a kept frame before its checks; the newest copy
+    // replaces an older one, so a false frame cannot hold the place.
+    void keep_early(Kind kind, const RadioFrame& frame, bool have_the_one_before) {
+        auto& kept = early_[early_slot(kind)];
+        if (frame.size > kept.bytes.size()) return;
+        std::memcpy(kept.bytes.data(), frame.bytes.data(), frame.size);
+        kept.size = static_cast<std::uint8_t>(frame.size);
+        // Only this board's own approval or next poll is awaited: nothing is missing.
+        if (have_the_one_before) return;
+        peer_ahead_ = true;
+        if (phase_ == Phase::handshake) {
+            if (side_ == Side::admin) copies_.sooner(Kind::reply, kAnswerMs);
+        } else if (latest_) {
+            copies_.sooner(*latest_, kAnswerMs);
+        }
+    }
+    bool take_early() {
+        if (!session_ || terminal()) return false;
+        for (const auto kind : {Kind::confirmed, Kind::prepared, Kind::committed}) {
+            auto& kept = early_[early_slot(kind)];
+            if (!kept.size) continue;
+            if (kind == Kind::confirmed ? phase_ == Phase::handshake || phase_ == Phase::admission : !receipt_due(kind))
+                return false;
+            RadioFrame frame{};
+            std::memcpy(frame.bytes.data(), kept.bytes.data(), kept.size);
+            frame.size = kept.size;
+            kept = {};
+            peer_ahead_ = false;
+            if (!peer_sent(kind)) on_qr(frame);
+            return true;
+        }
+        return false;
     }
 
     void on_start(const RadioFrame& frame) {
@@ -674,6 +796,23 @@ private:
     Key transmit_{}, receive_{};
     bool keys_split_{false}, keys_staged_{false}, keys_given_{false};
     bool noise_three_sent_{false};
+    // I-550. How soon an answer may follow this board's last copy; how long
+    // the admin's first copy waits for the joiner's; how recently the peer was
+    // heard for a brisk repeat; how close two finished boards' copies crossed.
+    static constexpr std::uint64_t kAnswerMs = 600;
+    static constexpr std::uint64_t kYieldMs = 1200;
+    static constexpr std::uint64_t kHeardMs = 4000;
+    static constexpr std::uint64_t kCrossedMs = 1200;
+    struct EarlyFrame {
+        std::array<std::uint8_t, 168> bytes{};
+        std::uint8_t size{};
+    };
+    std::array<EarlyFrame, 3> early_{};
+    std::array<std::uint64_t, 11> made_at_{}, sent_at_{};
+    std::array<std::uint8_t, 11> brisk_{}, quick_answers_{};
+    std::array<bool, 11> peer_has_{};
+    std::uint64_t heard_at_{0};
+    bool heard_{false}, peer_ahead_{false};
 };
 
 }  // namespace opentrail::security_evaluation

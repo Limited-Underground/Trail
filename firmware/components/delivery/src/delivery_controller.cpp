@@ -149,7 +149,8 @@ void DeliveryController::service(std::uint64_t now_ms) {
                 pending.next_attempt_at_ms = saturating_add(
                     now_ms,
                     pending.policy.requires_acknowledgement
-                        ? pending.policy.retry_interval_ms
+                        ? (pending.policy.busy_retry_ms != 0 ? pending.policy.busy_retry_ms
+                                                             : pending.policy.retry_interval_ms)
                         : kTransientRejectionBackoffMs);
             }
             continue;

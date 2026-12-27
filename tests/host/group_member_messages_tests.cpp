@@ -425,6 +425,25 @@ void test_roster_then_texts() {
     std::fprintf(stderr, "  roster then texts: ok\n");
 }
 
+// I-550 (bench 2026-12-26): right after a join the radio is still taken for a
+// poll or two. The first roster piece goes as soon as it is free, not 5 s later.
+void test_first_roster_after_a_busy_radio() {
+    Board a(11), b(21);
+    a.port->admin = true;
+    a.port->hold(make_roster(2, {a.key, b.key}));
+    pair_up(a, b, random_digest());
+    World w{{&a, &b}};
+    a.air.busy = true;
+    w.run(8);
+    expect(w.first_sent == 0 && !b.port->held, "nothing goes while the radio is busy");
+    a.air.busy = false;
+    w.run(4);
+    expect(w.first_sent != 0, "the first piece goes within 0.4 s of a free radio");
+    w.run(10);
+    expect(b.port->held && b.port->roster_bytes == a.port->roster_bytes, "the member holds the roster a second later");
+    std::fprintf(stderr, "  first roster after a busy radio: ok\n");
+}
+
 // Exact replay of a delivered DATA frame, before and after a restart.
 void test_replay() {
     Board a(11), b(21);
@@ -2447,6 +2466,7 @@ int main() {
     test_lost_lane_stops_pair();
     test_lanes_mark();
     test_roster_then_texts();
+    test_first_roster_after_a_busy_radio();
     test_replay();
     test_foreign_frame_opens_no_link();
     test_restarts();
@@ -2489,6 +2509,6 @@ int main() {
     test_member_leave_unseen_removal_then_readded();
     test_member_leave_removal_fails_then_works();
     test_member_leave_ends_on_own_rejoin();
-    std::printf("PASS 47 F8 member message groups\n");
+    std::printf("PASS 48 F8 member message groups\n");
     return 0;
 }
