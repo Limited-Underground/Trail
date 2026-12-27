@@ -36,6 +36,7 @@ def run() -> int:
         str(ROOT/'firmware/components/delivery/src/group_receive_state.cpp'),
         str(ROOT/'firmware/components/delivery/src/group_inbox.cpp'),
         str(ROOT/'firmware/components/delivery/src/group_frame.cpp'),
+        str(ROOT/'firmware/components/delivery/src/server_direct_areas.cpp'),
         str(ROOT/'firmware/components/persistence/src/configuration_store.cpp'),'-o',str(exe)])
     commands=[]
     for index,cmd in enumerate([command,[str(exe)],[str(exe),'--reset-before-register']]):

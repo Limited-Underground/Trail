@@ -1123,6 +1123,14 @@ $builds = @(
         )
     },
     @{
+        Name = 'direct message storage areas (OT-0712)'
+        Output = Join-Path $buildDirectory 'server_direct_areas_tests.exe'
+        Sources = @(
+            (Join-Path $projectRoot 'firmware\components\delivery\src\server_direct_areas.cpp'),
+            (Join-Path $projectRoot 'tests\host\server_direct_areas_tests.cpp')
+        )
+    },
+    @{
         Name = 'gateway link dev-0: JSON, WebSocket framing and outbox (D-374, D-385)'
         Output = Join-Path $buildDirectory 'gateway_link_dev0_tests.exe'
         Sources = @(

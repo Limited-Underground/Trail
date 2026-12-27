@@ -13,7 +13,7 @@ This is the D-142 / I-085 radio-off image for the Heltec V4.3 (PCB print
 KCT8103L front end), issue #385. The V4.2 image must not run on this board:
 the front-end control pins differ. This target:
 
-- compiles, unchanged, the same 41 shared `firmware/components` sources as
+- compiles, unchanged, the same 42 shared `firmware/components` sources as
   the Heltec V4 default build (a host test keeps the lists equal);
 - adds a V4.3 board layer, `board/heltec_v43_board.h`, read from Heltec's
   exact-print V4.3 schematic: the pin map and the radio-off hold;

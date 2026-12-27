@@ -159,6 +159,8 @@ idf_component_register(
         "companion_group_runtime.cpp"
         "heltec_group_roster_identity.cpp"
         "pairing_nvs_storage.cpp"
+        # OT-0712: in every build, with the radio or without.
+        "${OPENTRAIL_COMPONENT_ROOT}/delivery/src/server_direct_areas.cpp"
         "companion_name_storage.cpp"
         "companion_region_storage.cpp"
         "companion_public_profile_storage.cpp"

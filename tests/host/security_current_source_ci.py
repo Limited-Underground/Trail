@@ -312,6 +312,7 @@ def run(output, cached_component=None, part="all"):
                    f5_components / "delivery/src/group_receive_state.cpp",
                    f5_components / "delivery/src/group_inbox.cpp",
                    f5_components / "delivery/src/group_frame.cpp",
+                   f5_components / "delivery/src/server_direct_areas.cpp",
                    f5_components / "persistence/src/configuration_store.cpp",
                    ROOT / "tests/host/f5_pairing_nvs_tests.cpp"],
                   [ROOT / "tests/host/f5_pairing_nvs_stubs", f5_target, f5_components / "companion/include", *base,
@@ -330,6 +331,7 @@ def run(output, cached_component=None, part="all"):
                    f5_components / "companion/src/companion_device_name_codec.cpp",
                    f5_components / "companion/src/direct_text_session.cpp",
                    f5_components / "companion/src/direct_conversation_radio.cpp", f5_target / "pairing_nvs_storage.cpp",
+                   f5_components / "delivery/src/server_direct_areas.cpp",
                    # D-296: the contact secret both boards derive (discovery tokens).
                    f5_components / "companion/src/discovery_tokens.cpp",
                    f5_components / "location/src/v1_location_frame.cpp",
@@ -572,7 +574,7 @@ def run(output, cached_component=None, part="all"):
                   ROOT / "firmware/components/persistence/src/configuration_store.cpp",
                   *[ROOT / "firmware/components/delivery/src" / name for name in
                     ("group_message_numbers.cpp", "group_receive_state.cpp", "group_kept_inbox.cpp",
-                     "group_kept_outbox.cpp", "group_inbox.cpp", "group_frame.cpp")],
+                     "group_kept_outbox.cpp", "server_direct_areas.cpp", "group_inbox.cpp", "group_frame.cpp")],
                   ROOT / "firmware/components/identity/src/group_roster.cpp",
                   ROOT / "firmware/components/companion/src/device_factory_reset_executor.cpp",
                   *[ROOT / "firmware/targets/heltec_v4_bench/main" / name for name in
