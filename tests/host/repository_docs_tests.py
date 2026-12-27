@@ -93,10 +93,11 @@ class RepositoryDocsTests(unittest.TestCase):
                    "## 2026-09-08\n\n### OT-171 Work completed\n")
         self.write("docs/progress/2026-09-12-OT-175.md",
                    "### OT-175 Newest day\n\nRegisters: OT-175 - newest\n\n[Result](../testing/result.md#result)\n")
-        self.write("docs/progress/2026-09-10-OT-176.md", "### OT-176 Same day, higher\n\nRegisters: OT-176 - same\n")
+        self.write("docs/progress/2026-09-10-OT-176.md", "### OT-176 Same day, higher\n\nRegisters: OT-176 - same\n\n"
+                   "[Next](2026-09-12-OT-175.md)\n")
         self.write("docs/progress/2026-09-10-OT-171.md", "### OT-171 Same day, lower\n")
         self.write("docs/progress/2026-09-09-OT-171.md", "### OT-171 Gap day\n")
-        self.write("docs/progress/2026-09-20-OT-171.md", "### OT-171 Too new to fold\n")
+        self.write("docs/progress/2026-09-20-OT-171.md", "### OT-171 Too new to fold\n\n[Earlier](2026-09-12-OT-175.md)\n")
         self.write("README.md", "# Trail\n[Latest](docs/progress/2026-09-12-OT-175.md#ot-175-newest-day)\n")
         self.assertEqual([], self.problems())
         moved = fold(self.root, date(2026, 9, 15))
@@ -109,6 +110,9 @@ class RepositoryDocsTests(unittest.TestCase):
                  "## 2026-09-08", "### OT-171 Work completed"]
         self.assertEqual(sorted(log.index(item) for item in order), [log.index(item) for item in order])
         self.assertIn("Registers: OT-175 - newest", log)
+        self.assertIn("[Next](PROGRESS_LOG.md)", log)
+        self.assertIn("[Earlier](../PROGRESS_LOG.md)",
+                      (self.root / "docs/progress/2026-09-20-OT-171.md").read_text(encoding="utf-8"))
         self.assertNotIn("\n\n\n", log)
         self.assertIn("(docs/PROGRESS_LOG.md#ot-175-newest-day)", (self.root / "README.md").read_text(encoding="utf-8"))
         self.assertEqual(["2026-09-20-OT-171.md"], sorted(p.name for p in (self.root / "docs/progress").iterdir()))

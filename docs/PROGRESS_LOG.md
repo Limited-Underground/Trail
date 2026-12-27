@@ -2,7 +2,2480 @@
 
 MeshTrail was called OpenTrail during early development. Older entries keep the names used at the time.
 
+New entries are added as separate files in [docs/progress](progress/) and moved into this page from time to time,
+so the newest work may be there and not here yet.
+
+## 2026-12-27
+
+### OT-0707 A setting saved while the app is busy waits its turn
+
+Registers: OT-0707 — a save pressed in Settings or setup is never dropped without a word (I-558). Part of #100.
+
+On the 2026-12-27 bench two of three presses on "Save name" did nothing: no message, and the board logged no write.
+The app asks the device one thing at a time. While it read the device's status, or had another request out that the
+Settings page is not told about, the button looked ready but the runtime turned the save away, and the page ignored
+that answer.
+
+What changed:
+
+- A save of the name, Discoverable or the radio region, and "Set clock from phone", now waits when the app is busy
+  and goes before the automatic questions as soon as the device is free. Setup's saves do the same. If a read
+  meanwhile cleared a value the save needs, that value is read first.
+- The button says "Saving…" from the press until the device has answered.
+- A save without an answer, or one that could not go within 20 seconds, says so next to the button until the next
+  save or until a read shows the device has it. If the connection ends first, the next connection to the same device
+  says so; nothing is sent later by itself. The clock is left out of that: it is set on every connection anyway.
+- "Only my contacts can ask to chat" waits beside another tapped action instead of being turned away, shows the
+  chosen value with "Saving…", and says when it was not saved.
+- The keyboard's Done saves the name, since the open keyboard covers the button.
+- The new texts are in all ten languages.
+
+A name changed on the other device still takes up to about 40 seconds to show in an open chat. The phone rereads its
+chats about every tenth routine question, some 30 seconds or more apart. I left that as it is: a shorter interval
+costs every chat more questions all the time, for a change that is rare.
+
+Tests: a name, Discoverable, region and clock save during a status read; a save behind a read that clears what it
+needs; no answer; no turn within 20 seconds; a connection that ends first; contacts-only beside another action; the
+page's "Saving…", failure texts and the keyboard's Done. Nine of them fail with the change switched off. Host tests
+only; not yet tried on a phone and board.
+
+## 2026-12-26
+
+### OT-0705 One name, and changed names in direct chats (I-555)
+
+Registers: OT-0705 — the app asks for one name and saves it in both places; a contact takes its device's new name.
+
+Part of #100. Desk work; no board or phone touched for the change, and no firmware change.
+
+- On the bench, changing "Your name" did nothing for others, and after changing the nearby name the other phone kept
+  the old one, because a saved contact name was never replaced.
+- Settings and setup now ask for one name. The app saves it first as the name others see, then as the device's own.
+  Discoverable and "Only my contacts can ask" stay as they are. When the two stored names differ, the public one is
+  shown and nothing is written until Save. When only half is confirmed, the app says that and Save does the rest.
+- When the other device sends a different name inside its protected chat, the contact takes it everywhere, and the chat
+  gets one line: "Board A is now Megan". It is not unread and makes no notification.
+- A new name that looks like another contact's is shown as "Mallory (now Ana)" with the warning "Not the device you
+  know as Ana". A nickname always wins. At most 5 changes a day are taken from one device. The rules are in
+  [DIRECT_CONVERSATIONS_V1.md](security/DIRECT_CONVERSATIONS_V1.md#a-changed-name-d-423).
+- Groups keep the name from joining, and Settings says so.
+- Checks: new tests cover each rule, a restart, a board that sends no name and two contacts with the same name.
+  Without the change 16 of them fail. The focused settings, setup, chat, contact and screen-size tests pass (403).
+- Not proven: nothing here was tried on phones and boards yet.
+
+### OT-0704 A chat recovers sooner when two boards come back into range
+
+Registers: OT-0704 — I-511: after a range walk, a chat took minutes to deliver waiting texts at a weak signal.
+
+Part of #100. Desk work; no board touched.
+
+- **What the walk logs of 2026-12-26 showed.** One board had finished a key change and already sent on the new keys. The other waited about a minute for the last handshake frame, which it had most likely missed. A third key change followed that nobody needed: the other device had asked to start the chat again, though the chat had just worked. The board's name and contact secret then went before the texts that were waiting.
+- **Changes**, all in `DirectConversationRadio`:
+  - A board that waits for the last frame and hears a packet it cannot read offers its sixth frame again at once (at most 12 extra copies, 1 s apart). The packet is not used for anything else.
+  - The last frame answers every repeat of the sixth: up to 22 times, where it stopped after 8. After that the waiting board had no way to finish and waited for the attempt to end.
+  - A request to start the chat again changes nothing within 30 s of hearing the other board in that chat. A board that lost its keys starts new ones itself, as before.
+  - Texts held on the board go before the contact secret, and before the name too once the other board is known to have the keys.
+- **No security check changed.** The handshake, its 60 s limit, the key checks and the frame formats are as they were. The repeated frames are exact copies.
+- **Host test** (`direct_protected_text_tests back-in-reach`): two boards out of reach for 150 s with three texts waiting, then in reach again, while the other phone asks to start the chat again every 4 s. Time until all three texts are delivered:
+
+| Lost after contact | Before | Now |
+|---|---|---|
+| Each handshake frame in turn, its first copies | 17 to 25 s, 2 key changes | 14 to 20 s, 1 key change |
+| The last frame, ten copies | 28 s, 2 key changes | 27 s, 1 key change |
+| 20 % of all frames (40 runs) | mean 24 s, worst 52 s | mean 17 s, worst 60 s |
+| 40 % of all frames (40 runs) | mean 56 s, worst 190 s, 4 over 2 minutes | mean 47 s, worst 159 s, 2 over 2 minutes |
+
+- **What this does not show.** The simulated radio has no collisions and no slow loop passes, so the old code does better here than on the walk. At 40 % loss two runs still pass 2 minutes: three lost copies of one text start another key change. The bench has to confirm 2 minutes at a weak signal.
+
+### OT-0702 One lost frame no longer stalls a group join
+
+Registers: OT-0702 — keep a join frame that comes early, take turns, answer a missing frame at once, and send the first roster as soon as the radio is free (I-550). Part of #100.
+
+I measured the join of OT-0698 on two Heltec V4.2 boards (Link Test, tree `0877d257`): 16.8 s from the joiner's first frame to committed on both. Loop passes were short, but one lost frame cost about 10 s:
+
+- The two boards sent their admissions within 0.1 s of each other. The admin was listening before its own send, left receive for that, and missed the joiner's.
+- The joiner had the admin's admission and went on. Its confirmation, prepared and committed frames each reached the admin one phase too early, were dropped, and came again only after 2.3 to 4 s.
+
+The new roster reached the joiner 14 s after the admin committed. 3.7 s of that was one loop pass (keys, new roster, group links). Then the first roster piece met a radio that was still taken by a join frame. The pair link treated "radio busy" like "no answer" and waited its full 5 s.
+
+Changed, no frame format and no check:
+
+- A confirmation, prepared or committed frame that comes before the one this board still misses is kept: the newest of each kind, in RAM, gone with the conversation. It is used only when its phase is reached, through the same code and checks as a received frame.
+- When such a frame arrives and the one before it is missing, the board sends its own current frame again at once. The other board answers a repeat with the missing frame. Boards on earlier firmware already answer that way.
+- The admin's first copy of each two-way frame waits up to 1.2 s for the joiner's, so the boards take turns.
+- While the other board is heard, the first two repeats of a frame wait about 1.5 to 2.4 s instead of 2.3 to 4 s. The first two repeats of the Start wait 3 to 3.5 s instead of 5 to 6 s.
+- These sooner copies are limited to 8 per frame, whatever is received. A frame the other board has shown it holds is not sent again, and two finished boards no longer answer each other's answers.
+- A group pair link asks a busy radio again after 250 ms. An unanswered frame still waits 5 s.
+
+A model of two boards with the bench's times (20 runs each, two boards with this change; "before" is two boards without it):
+
+| Case | Before, mean / worst | Now, mean / worst |
+|---|---|---|
+| No frame lost on the air | 8.7 / 18.6 s | 6.8 / 8.6 s |
+| The joiner's admission lost, as on the bench | 17.5 / 21.4 s | 8.0 / 9.9 s |
+| Both admissions lost | 17.4 / 22.6 s | 9.4 / 11.1 s |
+| Any other single frame after the handshake | 10.5 to 14.6 / 25.3 s | 7.5 to 9.6 / 11.6 s |
+| Any single handshake frame | 11.4 to 14.0 / 23.8 s | 8.2 to 11.1 / 13.4 s |
+
+With this change on one board only, the model is between the two columns or close to the old one, and every join completes. The first roster piece should leave about 5 s sooner; the long pass after the join and the 1.2 s in which the joiner opens the new link remain, so I expect the roster about 9 s after the admin commits.
+
+Tests: two new join groups (times with every frame lost once, both admissions lost, turns; early frames in every phase from both sides, true and changed, and a flood of false ones), a busy radio before the first roster, and the busy interval of the delivery controller. Nothing here has run on a board yet.
+
+### OT-0701 A joined group is read first, and a join is left in peace (I-550)
+
+Registers: OT-0701 — after a join the app reads only the new group, and asks little while the devices join.
+
+Part of #100. Desk work from one bench log; no board or phone touched for the change.
+
+- On the bench the group's chat opened 20 s after "Joined". The board's log splits that time: the administrator's
+  device needed 13 s to send the new group's roster over radio, and until then the joined device has no group to
+  list. The app took the other 7 s: it was reading and checking all groups when the roster came.
+- The app now asks only for the place the new group will take, one question every 2 seconds, and reads just that group
+  once it is there. Its chat can then open. The members' pair states come after it. Every fifth try reads all
+  groups, should the group be in another place.
+- An accepted invitation no longer makes the app read all groups again. It changes no group, and that read ran while
+  the devices were starting to talk.
+- While a join runs, the other members' positions and the 10-second check of the groups wait, for a minute at most.
+  Group texts are still read. The app stops asking about the join once the device says how it ended; before, it
+  went on for 5 minutes.
+- No wording or layout changed. The result of an earlier join goes away when a new one is accepted.
+- Checks: new tests cover the read of the one place, a group in another place, a stopped join and the quiet minute.
+  They fail without the change. The focused group, connection and Group tab tests pass.
+- Not proven: the time saved is not measured on phones and boards. The 13 s on radio are not changed by this.
+
+### OT-0700 Group pages read less and follow the device (I-550, I-551)
+
+Registers: OT-0700 — the app reads its device's groups in fewer questions and notices a group that changed by itself.
+
+Part of #100. Desk work from two bench logs; no board or phone touched for the change.
+
+- Joining a group felt slow. The board logs show why on the app's side: a read of the groups fetched every page of
+  every group, about 0.4 s a page. After one Join the phone asked about 27, then 34, then 47 group questions, nearly
+  without a pause, for about a minute. Meanwhile the page had no groups and every button was off ("Waiting for your
+  device").
+- A roster is named by its digest, so one read whole and checked on this connection is now known again by its first
+  page. A read of unchanged groups is 4 questions, one per place. Only a new or changed roster is read whole. The
+  digest check on a full read is as before, and the group's state (live, removed, ended) is always the device's
+  latest answer.
+- The reads nobody asked for (the tab opens, a join finished, a leave waits) keep the groups on the page, with its
+  buttons on. A tapped action goes first. One that fails changes nothing.
+- The device had learned that a group ended, and the page showed it as live until Refresh. The app now asks every
+  10 seconds whether each live group is still the one shown, one question per group, and reads the groups again only
+  when one changed. It covers an ended group, one this device was removed from, and new members.
+- No wording or layout changed. The reads after a tapped Create, Invite, Join or Refresh still empty the page until
+  the device answers, only for a shorter time.
+- Checks: new tests cover the known roster, a changed first page, the app's own read with a tap in the middle and
+  with failures, and a group that ends on the device while nothing is tapped. They fail without the change. 533
+  focused tests pass.
+- Not proven: the time saved is not measured on phones and boards.
+
+### OT-0699 A board without a display can take part in a group join
+
+Registers: OT-0699 — the QR join's review passes on a board without a display, for exactly the request it was asked about.
+
+Part of #100.
+
+On 2026-12-26 a board could not join a group on the ThinkNode G3. The G3 stopped after the handshake without an error, because the join waited for a review page on a display the G3 does not have.
+
+On such a board the review now runs without being drawn. All its checks stay: the exact request, the order of the pages and the deadline. The cryptographic checks and boards with a display are unchanged. Only the QR join uses this; board pairing and direct chats still need a phone's approval. A join that waits more than 2 s for its review now says so in the log, on every board.
+
+Host tests: a whole join with no display on the admin's side, on the joiner's side and on both, committed and stored; the stop seen on the bench, reproduced; a request that differs in any field, a late one and a wrong one are not passed. With the real input and display code, no review starts while the display is off. Lesson L-46 in `docs/firmwright/LESSONS.md` covers this and OT-0695. Not yet run on a board.
+
+### OT-0698 A group join spends less time on the boards
+
+Registers: OT-0698 — where a QR group join spends its time on two boards, and the cuts that change no frame, check or stored record (I-550).
+
+Part of #100.
+
+I measured one join on 2026-12-26 with two Heltec V4 boards side by side (firmware `e78148cf`, US915 Link Test, signal about -41 dBm): 24 s from Join to "Joined" on the phone. The boards' own exchange took 16.3 s of it. From the logs of both boards:
+
+| Part of the 16.3 s | Time | Notes |
+|---|---|---|
+| Airtime | about 1 to 1.5 s | 68 ms for 168 bytes, about 90 ms for 220 bytes |
+| Listening before sending | none seen | the two back-offs came after the join |
+| Waiting for a resend | about 2.8 s | one lost frame: two frames reached the joining board during one slow pass |
+| Signature checks | about 5 s over both boards | about 70 ms each; 80 in one join, 52 of them on the same unchanged invite |
+| Storage | under 1 s | staged keys and receipts, partly inside the signing steps |
+| Waiting for the main loop | the rest, about 6 s | a frame was launched only one pass after it was made, and a pass took 400 to 600 ms on the joining board; about 285 ms of that were phone commands |
+
+The parts are read from log lines and overlap a little, so they are estimates. After "Joined", the admin board held back all group messages for 10 s, so the joining board got its first roster 17 s after the join was stored.
+
+A second join the same day (the ThinkNode G3 as admin at `158506be`, a V4.2 at `e78148cf`) took 23.4 s on the radio and lost nothing to the link. Its longest wait, 8 s from committing to committed on the joining board, was not a resend timer: the G3 made its last receipt at 192.4 s and stored the join at 192.7 s, but the receipt left the radio queue only at about 196.6 s, after the pair keys, the new roster and a group messenger pass. The joining board repeated its receipt four times meanwhile. The phone's 2 to 3 questions a second do hold up the join's frames: each took 100 to 290 ms of a pass, and every frame waited for one more pass before it was launched. Launching a frame in its own pass takes that extra pass away; fewer or quicker questions shorten the pass that remains.
+
+Changed, all local to one board:
+
+- The running invite's signature is checked once for exactly the same bytes and route. Whether it is still issued or pending, its times, group, joiner and epoch are read on every call as before, and every received frame's own signature is still checked. In the host test a join takes 28 signature checks on both boards together instead of 80.
+- The third Noise message goes out once. It is repeated with a repeated admission or when the admin repeats its Reply, until the admin's own admission shows that it has it.
+- A join frame is launched in the pass that made it. The radio still listens first and backs off as before. Join frames of one board are at least 500 ms apart, so that a slow board does not lose one.
+- The work after a finished join (pair keys into place, the new roster) waits up to 2 s for the board's last receipt to go out. The receipt and the keys are stored before it, and a restart at that point is recovered as before.
+- While join frames come and go, the group messenger's slow passes wait. A join with no frame for 3 s holds nothing back.
+- 1.5 s after a join ends, group messages (the new roster first) go again; the join still answers repeats for 10 s. Chats, people nearby and beacons wait the whole time as before.
+- The group owner checks a stored roster's signature once for the same bytes, signature and key. The record itself is still read from storage for every page the phone asks for and every look by the group messenger, so a changed, ended or erased roster is never answered from memory; only the answer of the signature check is remembered. In the host test every page cost one signature check and four key checks before, and a repeated read of an unchanged roster costs none now. The phone measured 0.4 to 0.5 s per page on the board; reading the board's identity from storage for each command is still part of that.
+- A phone group command that takes 200 ms or more is logged with its number and time.
+
+No frame or resend timer changed, so a board on `e78148cf` can be either side. Such a board acknowledges the roster only after its own 10 s; the sender's four tries over up to 40 s cover that.
+
+What I expect on the boards, to compare with the next measurement (estimates):
+
+| Change | Saves in a join like this one |
+|---|---|
+| Invite checked once | about 3.5 s over both boards |
+| Third Noise message once | about 1.4 s |
+| Frames launched in their own pass, at least 500 ms apart | about 1 to 3 s |
+| Last receipt before the work after the join | about 4 s, when the admin finishes first |
+| No frame lost to a slow pass | about 2.8 s, only when it happens |
+| Roster signature remembered, group work waiting | shorter passes; not estimated |
+
+Together the exchange should drop from about 16 s to 7 to 10 s, and the joining board should have its roster about 5 s after the join instead of 17 s when both boards run this firmware.
+
+Not changed, for later: reading the board's identity for every phone command, a separate task or queue for received frames, and the resend timers. Shorter timers would add traffic without removing the cause.
+
+Tests: `group_qr_join_conversation_tests` has three new groups (the last receipt still queued when the other board is done; the remembered invite with changed bytes, size, group, joiner, epoch and a withdrawn invite; the third Noise message lost one to three times; the pacing rules), and `companion_group_owner_tests` has two (remembered signature answers; roster pages with a record changed, ended and erased between reads) and now runs all its cases with the remembering checks, and `heltec_v4_bench_target_tests` checks the main loop's order. With the first or second change taken out, the new tests fail. The shorter join is not measured on boards yet.
+
+### OT-0697 A request to a person nearby becomes a chat (I-549)
+
+Registers: OT-0697 — the phone that asks a person nearby starts the chat once they accept.
+
+Part of #100. Desk work; no board or phone touched for the fix.
+
+- Seen on two phones: a request to a person nearby was accepted, the accepting board paired for 5 minutes, and the
+  asking phone stayed on "Waiting for an answer" and then said "No answer". The asking phone had read the start its
+  own board gave it and did not begin it. Its log step was "start not asked for".
+- This never worked. OT-0439 left a first-time start for the request cards, and OT-0506 built only the accepting
+  side. Nothing removed it later, and no test went past the answer.
+- The asking phone now begins the start of its own request, once: only while that request waits, only for the name of
+  the person asked, and at most 7 minutes after asking (5 for the answer, 2 for the boards to start). The board keeps
+  the pairing to the device behind the person picked, and the phone checks that device's key against the entry again
+  before it accepts. Any other start is left alone. If the chat does not come up, the page says there was no answer.
+- "Share my location when they accept" now belongs to that request, so another chat started meanwhile cannot take it.
+- The other device takes a request only for 5 minutes after it answered the search. A person found 4 minutes ago or
+  longer is now looked for again when asked, and asked as soon as found: a contact by their device's key, anyone else
+  by name once the search is over, if just one device uses it. Otherwise the page says "... isn't in the list any
+  more. Search again."
+- A chat request shows on Add a person too, as the same card as on Messages.
+- Checks: new tests follow the asking phone from the request through the start to a Ready chat, and the accepting
+  phone with an old chat with the same device still there. Others cover a start for another name, a start nobody
+  accepted, a late start, another device's key, and the old entry.
+  The asking phone's tests and the page test fail without the change; the accepting phone's passes with and without
+  it, as that side already worked. 400 focused tests pass.
+- Not proven: not tried on phones and boards.
+
+### OT-0696 The sharing list follows the chats (I-548)
+
+Registers: OT-0696 — the Location sharing list and its banner show the chats as the device reports them now.
+
+Part of #100. Desk work; no board or phone touched for the fix.
+
+- Seen on a phone: after End chat with sharing on, the Location sharing list went on saying "Chat open" instead of
+  "Chat ended, still sharing", for minutes and after a restart of the board. Positions went on and Stop worked.
+- The board's answer and the app's own record of the ended chat were right. The list is read again every second, but
+  it kept reading the chats as they were when Messages was opened: Compose compared the old and the new reader, a
+  reference to a local function, found them equal and kept the old one. The list now always reads the current chats.
+- The same old copy could leave out a chat started after Messages was opened, and could send Stop to a chat that had
+  since been started again under new keys. Both follow the current chats now.
+- The contact page reads the current chats directly and was not affected. No other screen uses this pattern. No
+  wording changed.
+- Checks: a new test drives the open list with the board's own answers: chat open, ended, gone, then a new chat under
+  new keys. It fails without the change.
+- Not proven: not tried on a phone.
+
+### OT-0695 The ThinkNode G3 start finds its own state partition
+
+Registers: OT-0695 — the factory-reset storage takes the `ot_state` address and size from the board description.
+
+Part of #100.
+
+The first Trail start on the G3 (2026-12-26) stopped at `companion security stage=7 detail=3`, before the identity, region, radio and Wi-Fi steps. The serial download command, the self-check and the Bluetooth controller worked.
+
+The factory-reset storage checks at every start that `ot_state` is where it expects it, and it had the Heltec address written in. On the G3 the partition is at 0x700000. It now uses `state_partition()` from `board_kind.hpp`, as the pairing storage already did. The Heltec address and size do not change.
+
+I read the rest of the G3 path for the same kind of mistake and found no other that the G3 image can reach. `docs/firmware/THINKNODE_G3_TARGET.md` lists what I checked, with the bench facts of the day.
+
+Host tests: new `factory_reset_state_partition_tests` runs the real storage code for the Heltec V4.2, V4.3 and the G3 against each board's own partition table. With the old address the G3 fails there as it did on the board. No firmware image was built for this change yet, and it has not run on a board.
+
+### OT-0694 The ThinkNode G3 radio runs its oscillator at 3.0 V
+
+Registers: OT-0694 — the TCXO supply voltage as a board setting, 3.0 V on the ThinkNode G3.
+
+Part of #100.
+
+The radio feeds its crystal oscillator (TCXO) from DIO3. The driver used 1.8 V on every board. The G3's factory firmware sets 3.0 V, and community reports say a G3 at 1.8 V often starts but does not transmit.
+
+The voltage is now part of the board description (`tcxo_voltage()` in `board_kind.hpp`): 3.0 V on the G3, and 1.8 V as before on the Heltec V4.2 and V4.3.
+
+The same table in the factory image confirms the radio pins, including DIO1 (15) and the antenna switch (45). `docs/firmware/THINKNODE_G3_TARGET.md` names the sources, and now says that the September test at 1.8 V only started the oscillator.
+
+Host tests: `heltec_v4_lora_driver_tests` in its three board builds. Not run on a board; the radio check in the bench plan is the first test on air.
+
+### OT-0693 A serial command puts the ThinkNode G3 in download mode
+
+Registers: OT-0693 — restart into the ROM download mode by one line on the USB serial console, ThinkNode G3 gateway build only.
+
+Part of #100.
+
+New firmware needs the chip's download mode. On the G3 that takes BOOT and RESET, which are under the cover, because its USB lines do not reset the board. The G3 image now listens for one exact line on the serial console and restarts into download mode, so the cover has to come off only once.
+
+- **Serial only, G3 only.** The gateway link, the radio and Bluetooth cannot reach it. The Heltec images do not contain it.
+- **Early.** It listens before the self-checks, Bluetooth, the radio and Wi-Fi. After a crash, a watchdog reset or a brown-out the next start waits 3 seconds for the line, so an image in a crash loop can still be replaced.
+- **Normal starts stay normal.** RESET and a power cycle clear the request, and every start of the app clears it too.
+- **Flash voltage.** GPIO45 feeds the radio's RF switch and also selects the flash voltage at reset, so it goes low before the restart.
+
+The ESP32-S3 manual (version 1.8, section 8.2) describes this way into download mode, with UART0 included; the ROM code and ESP-IDF 6.0.2 agree. It cannot help an image that fails before `app_main`. The note `docs/firmware/THINKNODE_G3_TARGET.md` lists what is documented and what only the board can show, and its bench plan now needs one opening: the cover goes back on after the command has worked.
+
+Host tests: `serial_download_mode_tests` (new: only the exact line counts) and `heltec_v4_bench_target_tests`. Not run on a board.
+
+### OT-0692 A group notice stays on its own page (I-543)
+
+Registers: OT-0692 — the Groups tab shows a device answer only on the page it belongs to.
+
+Part of #100. Desk work; no board or phone touched.
+
+- Seen on a phone: "Cleared. Its place on this device is free for another group." still showed 15 minutes later on
+  another group's page, on Join a group and on Create a group.
+- A notice now shows on the page where I tapped the action. When the app itself moves on after the answer, as from a
+  cleared group to the list, the notice goes along. Leaving the page drops it, and an answer that comes after I left
+  the page does not follow me.
+- Why the groups cannot be read still shows on every page. No wording changed.
+- Checks: the group page tests pass. With every notice shown on every page as before, the new test fails.
+- Not proven: not tried on a phone.
+
+### OT-0691 Location sharing goes on after End chat, with a list to stop it (I-538)
+
+Registers: OT-0691 — the app side of location after End chat: the list of whom I share with, and Stop for each person.
+
+Part of #100. Desk work; no board or phone touched.
+
+- Now: End chat closes the chat and nothing else. If I share my location with that person, sharing goes on, and so
+  does theirs. The End text says so when it is on, and says nothing about location when it is off.
+- Messages shows a line while I share with anyone, for example "You share your location with Ana and Marko". It opens
+  Location sharing: each person, whether the chat is open or ended, and Stop. A Stop the device has not taken yet is
+  said until it has, also when the device is not connected.
+- A contact whose chat has ended while location is still shared says so in Contacts. Their page shows their position,
+  my sharing and Stop. Start a chat opens the ended chat again without pairing. Remove and Block stop the sharing at
+  once, and their texts say so.
+- An ended chat's messages leave the phone as before. If the other person writes again, it is a new, empty chat, and
+  texts already read do not come back.
+- A copy of a text this phone already has can make the device open the ended chat. The app shows no chat then: it
+  sends the receipt and ends the chat again. A chat the device opened is shown when its first new text is read, when I
+  start a chat with that person, or after 30 seconds.
+- Remove from contacts no longer says that both people must accept again. It says to start a new chat.
+- When all 8 places on the device are in use, the app names the people whose ended chats still hold one.
+- Protocol: feature bit 19, direct chat operations 30 (end a chat, keep its location link) and 31 (open it again), and
+  the state "ended" (5). The app uses them only with a device that says it has them. With an older device End works as
+  it did, and the End text says that location is not sent until the next chat. Bit 18 stays kept for groups nearby.
+- The board's part is OT-0688. Its documents and shared test vectors describe the messages; until it is in, this
+  change shows only the list and the new texts.
+- Checks: the protocol tests and the focused app tests pass. With the new End, the immediate stop, the
+  line on Messages and the End text taken out, four of the new and changed tests fail; without holding an opened chat back, three fail.
+- Not proven: nothing was tried on a phone or against a board with OT-0688.
+
+### OT-0690 A chat by code opens by itself, without Accept (I-539)
+
+Registers: OT-0690 — the app side of chats by code without an Accept page, once the devices prove the code.
+
+Part of #100. Desk work; no board or phone touched.
+
+- Now: when the device reports that both devices proved they know the code, the app accepts by itself and the chat
+  opens on both phones. The page "Check the other device" with Accept, Decline and Block is gone. Cancel stays while
+  the devices look for each other.
+- What those pages said is now on the code pages: the code is the agreement to chat, so it goes only to the person I
+  want to chat with. The choice to share my location was there already; its text now says "when the chat starts".
+- A device that cannot prove a code (no feature bit 20) starts no chat by code. The page says it needs an update and
+  that Add a person still works; nothing is sent to it. When the other device is the older one, the app says so.
+- New answers from the device have their own words: the codes did not match, the other device needs an update, too many
+  wrong codes.
+- People nearby stays one request and one Accept.
+- Merge order: until the device has OT-0689, this app cannot start a chat by code with it. This change goes in
+  together with OT-0689, not before.
+- The shared test vectors listed status 9 as unknown. It is now "wrong code", so the unknown one is 12.
+- With location sharing after End chat (OT-0691): a new chat by code with someone whose chat had ended shows at once.
+  It is not held back until a first text, as a chat the device reopened by itself is.
+- The app's codec is checked against the board's vectors for ended chats and for the code's answers. It now refuses a
+  code answer on a step that cannot give one, as the board does.
+- Checks: 728 protocol and focused app tests pass, run after merging that change. With the
+  automatic Accept, the check before a chat starts and the update page taken out, nine tests fail.
+- Not proven: nothing was tried on a phone or against a board with OT-0689.
+
+### OT-0689 A chat by code needs no Accept: the boards prove the code (I-539)
+
+Registers: OT-0689 — I-539, board side: in a chat by code the two boards prove to each other that they know the typed code, without sending it (Part of #100).
+
+Until now the code only helped the two boards find each other and went on air in the clear, so each person had to tap Accept. Now one person shows the code, the other enters it, and the chat opens (D-417). People nearby keeps its one request and one Accept.
+
+- The proof is CPace with libsodium's ristretto255, inside the handshake and tied to it and to both boards' keys. It is checked against the published test vectors of the CPace draft.
+- One guess per attempt. A stranger's chance is 1 in 900,000 per attempt. After 5 wrong codes in 30 minutes the board starts no chat by code for a while. The [security document](security/DIRECT_CONVERSATIONS_V1.md#chats-by-code-the-boards-prove-the-code-i-539) gives the chances over repeated attempts and the limits of the proof.
+- The code is no longer on air. Frames carry a random number instead (pairing frame version 4).
+- A blocked device stays refused, also with the right code.
+- For the app, behind feature bit 20: `review` says ok only when the code is proven, and three new answers: wrong code, the other device needs an update, try again later. An app without the bit works as before, with its Accept.
+- **Both boards need this firmware for a chat by code.** With a board on older firmware the attempt ends without a chat.
+
+Tests on the PC: `cpace_ristretto255_tests` (new), `pairing_frame_tests`, `pairing_coordinator_tests`, `pairing_session_adapter_tests` (right and wrong code, every single frame lost, the other board gone, changed bits in each proof frame, no way around the proof), `direct_conversation_owner_tests`, `companion_direct_owner_tests`, new vectors, and `direct_protected_text_tests` with the proof over a real chat's storage. Link Test and production images build without warnings. Not yet on a board; how long the proof takes there is not measured.
+
+V1 progress: unchanged.
+
+### OT-0688 Location sharing goes on after End chat (I-538)
+
+Registers: OT-0688 — I-538, board side: End chat keeps the chat's encrypted link for location only while either person shares (Part of #100).
+
+Until now End chat deleted the chat's keys, so location sharing ended with it, for both people. Now sharing is a choice of its own (D-416).
+
+- End chat keeps the chat's encrypted link while either person shares, for location only. The keys go when both have stopped, or at once on Remove from contacts or Block. If nobody shares, they go at once as before.
+- A text from the other person opens the chat again. An ended chat that still shares keeps its place among the 8.
+- A text my phone already has, sent again because its receipt was lost, does not open the chat; the board only sends the receipt again. The board remembers the last 16 such texts, until it restarts.
+- New for the app, behind feature bit 19: chat commands 30 (`end_chat`) and 31 (`reopen`) and the chat state "ended". An app without that bit sees an open chat, and its End works as before.
+- "Stopped" in a chat is now repeated until the other device acknowledges it, 3 times in all. Before, one lost frame left the position on the other phone for up to 20 minutes, and here it would also have kept the link.
+- A chat that shared before a restart and still does now always gets its "stopped" later, also when no position went in between.
+- The new mark has a small record of its own (`ot_ended_v1`), so earlier firmware still reads the chats. A factory reset erases it.
+- Limits, also in the [security document](security/DIRECT_CONVERSATIONS_V1.md#end-chat-while-someone-shares-location-i-538): a person who shared and then disappears for good leaves the ended chat and its keys on my board until the place is needed or I remove or block them. A person who shares but never had a fix is not known as sharing.
+
+Tests on the PC: `direct_conversation_owner_tests` (End, reopen, Remove, Block, places, power cuts at each write), `companion_direct_owner_tests`, `companion_configuration_dispatcher_tests`, the new `direct_ended_storage_tests`, new vectors, and `direct_protected_text_tests` with two boards over the simulated radio (new case `ended-share`; `restart-end` for the restart). Link Test and production images build without warnings. Not yet on a board.
+
+V1 progress: unchanged.
+
+### OT-0687 A finished join opens the group's chat, and senders keep their name while the device is away (I-541, I-542)
+
+Registers: OT-0687 — after a join the app opens the group's chat once; the group chat names senders from the members last read.
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-541: after a join the phone stayed on the Groups list with "Joined. Your device is now in the group." Now, when the
+  device says the join finished and lists the group, that group's chat opens by itself, once. This holds for a scanned
+  invitation and for a typed invite code. With "Share and join" it opens after sharing has started, because the Groups
+  tab starts it.
+- Nobody is pulled away: opening another page or tab, or leaving the app (also a locked phone), ends the wait, and the
+  group is then simply on the list. Turning the phone does not end it.
+- I-542: on the 2026-12-26 bench the group chat said "Someone in the group" above a text while the device was off. The
+  names came only from the device's current list. The phone now keeps each group's members as last read (name,
+  administrator or not, and the short sender tag the texts carry) next to the group's name, and uses them while the
+  list is missing, also after an app restart and in notifications. A new read replaces them; Clear forgets them.
+- A phone that updates has no kept members until it has read the groups once.
+- Checks: `V1BoardGroupPanelUiTest`, `V1GroupChatUiTest`, `BleGroupRosterSessionTest`, `V1BoardGroupJoinRefreshTest`,
+  `V1GroupChatTest` and `V1GroupChatScreenTest`, 94 tests, pass. Without the changes three fail; without the rules that
+  end the wait three others fail.
+- The check on what the app may store on the phone now admits these members, in the group names' own store, which
+  stays out of backups and device transfer.
+- Not proven: a real join, and the chat with the device switched off, on a phone.
+
+### OT-0686 End group no longer shows a reading error (I-540)
+
+Registers: OT-0686 — the app accepts the device's answer to End group, which names the ended roster.
+
+Part of #100. Desk work; no board or phone touched.
+
+- What happened: on the 2026-12-26 bench the group page and the list said "Couldn't read groups from your device. Try
+  refreshing." after End group, for about 40 seconds, until the groups were read again.
+- Cause: the device had ended the group at once and answered so. Its answer names the new, ended roster, as the
+  protocol says, so its digest differs from the one the app sent. The app wanted the same one back, took the answer as
+  a failure and never read the groups. The board log agrees: End group answered ok, and no group read followed for 41
+  seconds. This can happen at every End group; the one repeated read added for I-454 comes later and could not help.
+- Now: for End group the app checks that the answer is for the same group and administrator, takes its new digest, and
+  shows the group as ended only when the read finds exactly that roster, ended. Other group actions are checked as
+  before.
+- The tests had the device answer with the old digest, which no board does. They now use the ended roster's own.
+- Checks: `BleGroupRosterSessionTest`, 23 tests, pass. Without the change three fail.
+- Not proven: End group on a phone with this change.
+
+### OT-0685 Stop sharing reaches the other person after a restart too (I-537)
+
+Registers: OT-0685 — I-537: one "stopped" for a position that went before the board restarted, in chats and groups (Part of #100).
+
+On the bench a board shared its position in a chat, restarted, and then sharing was turned off. The other phone kept showing the last position until its 20-minute limit. The board remembered only in RAM that a position had gone, so after the restart it sent no "stopped". Groups had the same gap.
+
+- In the first 20 minutes after a start, each chat and each group member the board already had gets one "stopped" if sharing with them is off, or is turned off before a new position went. After that nobody shows a position from before the start.
+- This covers a choice turned off just before the restart, and one that goes because the group's rule is Off.
+- In a group the members are told one after another, 2 seconds apart, because opening a member's link takes the board about 700 ms.
+- Nothing new is stored. The cost is one small frame per chat and per group member after a start, also where nothing was ever shared (the board does not know).
+- While the stored choices cannot be read, the board sends no "stopped": it does not know yet that sharing is off.
+- A pair or chat made after the start gets none, and an ended group gets none.
+- As before, it is said once: if that frame is lost, the position ages out.
+- A gateway board passes such a "stopped" on to the server as `position_gone`, also for a member who never shared.
+
+Tests on the PC: the new cases in `direct_protected_text_tests` (`restart-end`) and `group_member_messages_tests` failed before the change. Not yet on a board.
+
+V1 progress: unchanged.
+
+### OT-0684 Groups nearby: the board remembers whom the admin removed
+
+Registers: OT-0684 — groups nearby, step 2b: the last 8 devices the admin removed from each group, so a new request can say "You removed this device before"
+
+Part of #99. Host-tested and built; not yet on a board. Only with `OPENTRAIL_GROUPS_NEARBY`, which is off by default and refused in V1 production. V1 scope, V1 progress and the website figures do not change.
+
+- `RemovedDevices` keeps the last 8 keys for each of the board's four groups. The request card's "removed before" mark, always off until now, is answered from it.
+- Recorded in one place: the gateway's `group.remove`, after the new roster is stored and only if the member was on the old one. A member's own Leave takes another path and is not recorded.
+- The list ends with its group and is erased by factory reset. What it stores, where, and its limit on a board with many contacts are in [the design](security/GROUPS_NEARBY_V1.md#storage-and-memory).
+- A removal counts at once, also while the stored list cannot be read or written. A list that could not be read is never overwritten.
+
+**Checks**
+
+- `group_nearby_board_tests`, now 13 groups: removed and left, no room and a later write, a read error, changed bytes, a ninth removal, a second removal of the same device, two groups, the end of a group, and an end noticed only at the next start.
+- `group_nearby_mutants.py` removes 6 more checks; each removal fails the suite.
+- `gateway_group_port_tests` also runs with the switch on: told once for a stored removal; not for a repeat, a refusal, a failure or a Leave.
+- `heltec_v4_bench_target_tests`: the hook stays in the gateway's removal, and the gateway link uses groups nearby only behind the switch.
+- A gateway image with the switch on builds. The V1 production image with and without this change is compared in the pull request.
+
+**Preflight** ([firmware porting lessons](firmware-porting-lessons.md)): *target boundary*, one added source, only with the switch, listed in the target test. *Persistence*, as above; no partition or existing record changes. *Concurrency*, app task only; the gateway's command runs there. *Boot, USB, serial, reset, release manifest*: not changed, skipped. *Hardware*: not started.
+
+**Next:** the app's screens, then the bench. The bench reads the free NVS entries on a gateway board after a removal: with a full contact list there may be no room for this list, or even for the Discoverable setting.
+
+### OT-0683 Documents corrected to match the code
+
+Registers: OT-0683 — I-479, documents that no longer matched the firmware.
+
+Part of #100. Text and code comments only; no behavior changed.
+
+- **Overview pages** (`README.md`, `SECURITY.md`, the architecture, firmware and protocol guides, V1 acceptance, build and recovery): they still described the November freeze and a diagnostic exchange as the latest result. They now say what is built and shown on the bench (chats, groups, location sharing over the protected link), what is not switched on (secure boot, storage encryption) and what is open (field test, signed release). The November 2 diagnostic result and its limits stay.
+- **Group design** (`GROUP_PAIRWISE_V1.md`): the list of content kinds, the 163-byte frame, the 8-byte acknowledgement, position timing (every 5 minutes, old after 12.5, gone after 20) and member-to-member pairs match the code.
+- **Number for a relayed text:** 9 was reserved for it, but the code uses 9 for "gone". It is now **10**, reserved and not built (`GROUP_DELIVERY_V1.md`).
+- **Location sharing:** a new group member needs no tap from the others (D-375).
+- **Compatibility:** the radio runtime is in Link Test, V1 production and gateway builds.
+- **Repeater and Console:** the relay authority (sender signature, D-277) and the Console's serial link (D-278) are recorded as decided.
+- **`group_frame.hpp`:** comments only.
+
+### OT-0682 A removed device's chat request never pushes out someone else's (I-415)
+
+Registers: OT-0682 — the board's 3 waiting chat requests: one card for removed devices, and first-time requests keep their places.
+
+Part of #100. Desk work; no board or phone touched.
+
+- Since OT-0502 (D-328) a device I removed from my contacts can still ask to chat again, and its request waits for me
+  like a first-time one. The board keeps 3 waiting requests. With all 3 taken, a removed device's request replaced the
+  oldest, which could be someone's first request; and each removed device could take a place of its own.
+- Now all removed devices together have at most one card, and it takes only a free place. A newer request from the same
+  device still replaces its own card. When there is no room, the request is left alone: its counter is not used up,
+  so one of its repeats (it goes on for 5 minutes) is shown if a place is free by then.
+- When a first-time request finds all 3 places taken, the removed device's card gives way first, then the oldest
+  first-time request, as before. The limit of 6 new requests per 10 minutes is unchanged.
+- No change on the air or toward the phone.
+- Checks: `discovery_requests_tests` 23 groups (new: `a_removed_devices_card_never_takes_a_first_time_requests_place`,
+  which fails without the change) and `discovery_board_tests` 27 groups, run on the PC. The full host matrix and the
+  board builds run in CI. Not tried on boards; how fast the request goes out after Remove from contacts (#527, #530)
+  still needs its bench check.
+
+### OT-0681 The version check leaves room for later boards, and the first connection waits for Android (I-485, I-028)
+
+Registers: OT-0681 — the app and the PC tool ignore the version check's bytes 5 to 7; the app waits a second after a new bond before it asks for the board's services.
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-485: `docs/protocol/COMPATIBILITY.md` says a reader ignores the three bytes after the version. The board does; the
+  app and the PC tool (`tools/pc_member`) refused an answer in which they were not zero, so a later board could never
+  have used them. Both now ignore them. They still send zeros, and another version number is still refused.
+- I-028: on 2026-11-12, right after pairing a new board, Android answered the app's service lookup within 30 ms with an
+  empty list, and the first connection failed; a second try worked. Android looks up the services by itself at that
+  moment. Main still asked at once; the only help was one more try 250 ms later, which was there on that day too and
+  was not enough. The app now waits 1 second after a new bond before it asks. That retry stays. A board
+  paired before is asked at once, as today.
+- Checks: `CompanionCompatibilityTest`, `I028NewBondDiscoveryTest` (new), `I086PostRefreshGattTest` and
+  `ConnectedDeviceManifestPolicyTest`, 28 tests, and `pc_member_tests` (39) pass. Without the changes four tests fail:
+  the non-zero bytes (app and PC tool), the one-second wait, and nothing asked after the link has closed.
+- Not proven: whether 1 second is enough. That needs a phone that pairs a board it has no bond with.
+
+### OT-0680 The gateway board names the group of each position (I-535)
+
+Registers: OT-0680 — I-535: positions and stops per member and group on the gateway link (Part of #100).
+
+The development gateway sent one position per member without saying which group it was shared in. The server put everyone from every group on one map, and a position repeated each minute looked new (I-513).
+
+- `hello` says `positionGroups: true`. Every `position` has its `group`, and someone sharing in two groups goes out once for each.
+- Every position has `heardAgo`, the seconds since the board received it, worked out at each send.
+- When a member stops sharing in a group, the board sends `position_gone`. A position that only got old never causes one.
+- After every `welcome` each current position and each stop goes again.
+- The outbox keeps room for one position or stop per member and group, however many texts wait. It grows from 16 to 60 entries, about 38 KB of PSRAM, in the gateway image only.
+- `tools/gateway_link_client.py` shows the group, the age and the stops, and passes stops on.
+
+The shared group messenger now remembers that a member's last word was a stop, and when. Phones get the same answers as before, and nothing changes over the radio.
+
+Tests on the PC: `gateway_link_dev0_tests`, `gateway_commands_tests`, `group_member_messages_tests`, `heltec_v4_bench_target_tests` and `gateway_link_client_tests`. The Link Test image builds, and the changed gateway sources compile for the board; I have not built a gateway image. Not yet on a board, and not yet against a running server.
+
+V1 progress: unchanged. The gateway is a development build and not part of V1.
+
+### OT-0679 App documents and the licence list brought up to date (I-496)
+
+Registers: OT-0679 — out-of-date app documents, the app's licence list, and the shared group message vectors in the app's tests.
+
+Part of #100. Desk work; no board or phone touched, and nothing changes on screen.
+
+- `docs/security/V1_LOCATION_SHARING.md` no longer says that members accept a new member by a tap (D-375).
+- `android/docs/LANGUAGES.md`: 737 hard-coded texts, counted today with `tools/Get-AppHardcodedText.ps1`.
+- `android/docs/IP_THIRD_PARTY.md` now lists both ZXing libraries (core 3.5.3 and Android Embedded 4.3.0). Both are
+  under the Apache License 2.0, by their published Maven records. The app now carries that licence's text beside the
+  font and Unicode licences. The list still names direct inputs only; it is not a full transitive audit.
+- The comment in `V1PhoneGps.kt` said the phone's position is never sent to the device. That is true of this reading,
+  not of the position the phone gives its device while sharing; the comment now says so.
+- `CompanionGroupMessagesTest` now reads `tests/fixtures/companion_group_messages_v1.tsv`, the vectors the board and
+  the PC tool are tested with: the app takes and refuses all 40 as marked. 10 tests in the class pass.
+
+### OT-0677 A pairing that waits for a person no longer silences the board's groups
+
+Registers: OT-0677 — I-463, the rest: a pairing the other board answered but nobody finished still kept the board's group frames waiting for up to five minutes.
+
+Part of #100. Desk work; no board touched.
+
+- **What was left.** OT-0633 let group frames go while no other board had answered a pairing. As soon as one frame from the other board arrived, group frames waited until the attempt ended. When a person then did not approve, or the other board went away, that could take the rest of the five minutes. The board could not send group texts or confirm the ones it received.
+- **Now** the pairing also leaves the radio free while its exchange stands still: nothing heard from the other board and no new frame sent for 10 s (`PairingCoordinator::leaves_room()`). That is longer than three of the other board's repeats. The next frame from the other board, or the next new one to it, gives the pairing the radio to itself again. A decline and the time after an attempt ends are unchanged.
+- **Not changed:** direct chats still pause during any pairing, because a chat start is itself the pairing (D-232). Their texts wait and go afterwards. A start again that nobody answers ends after 60 s (OT-0654).
+- **Host test** (`pairing_coordinator_tests`, two boards on a simulated half-duplex radio, group frames waiting all the time):
+  - nobody answers: a group frame can always go within 1 s;
+  - the other board goes away after 2, 5, 9 or 20 s (20 runs each), or both people approve only after 2 to 3.5 minutes (200 runs): group frames wait 60 s at most, where they waited for the whole attempt before;
+  - all 200 of those pairings still complete, as many as without group frames.
+- Not run on a board.
+
+### OT-0676 A missed group text is also sent again on a timer (I-533)
+
+Registers: OT-0676 — I-533: a group text a member missed goes again on a timer, not only when that member is heard (Part of #100).
+
+On the bench a group text was sent while the other board was busy. The sender tried one round, then waited to hear that member. In a quiet group without location sharing nothing makes a member send, so the text was still waiting 7 minutes later with both boards side by side.
+
+The oldest waiting text now also goes again 1, 2 and 5 minutes after each unanswered round, then every 10 minutes, or every 30 minutes once the member has been silent for 10 minutes. An answer brings the other waiting texts at once, as before. The rules are in [GROUP_DELIVERY_V1.md](security/GROUP_DELIVERY_V1.md).
+
+Radio use stays bounded: one text per round (at most 4 frames), one timed round at a time on the board, and a 30 s pause after an unanswered one.
+
+`group_member_messages_tests` passes with 46 groups, four of them new:
+
+- A member that never answers, with three texts waiting: 12 rounds in 4 hours, and no work reported between rounds. A new text goes at once and starts the short waits again.
+- A member that missed one round and sends nothing itself gets the text by the first timed try. One that was away for 90 minutes gets all three texts within 31 minutes of coming back, each shown once.
+- A restart of the sender or of the receiver while a text waits: it still arrives, once.
+- Four members away and one near: 10 text rounds and 72 frames (rosters included) in an hour, never two timed rounds at once. The near member still gets its texts.
+
+Taking out the timer, the slow rate, the growing waits, the one-at-a-time rule, the pause or the new start after a new text each makes these tests fail.
+
+One existing test changed. `gap check ask limits` expected no further ask from the moment two boards went out of range. The timed tries are now heard until that moment, so one more ask may fall due within the 10 minutes a member counts as heard. After that there are none, as before.
+
+`group_introduced_pairs_tests` (11 groups) and the bench target checks pass. Not done: no firmware image was built and nothing ran on a board. The time to arrival on real boards is still to be measured.
+
+### OT-0674 The F12 cut image's hold time can be set at build time
+
+`OPENTRAIL_F12_CUT_HOLD_MS` sets how long the cut image holds after each write. It is 8000 unless the build sets it, and must be 500 to 60000. The start line and each hold line show the time used. No other image changes.
+
+Holds of 8 s swallowed all four tries of the other board's text round (5 s apart), so texts were missed because of the test itself. A scripted reset arrives within a fraction of a second, so 1.5 s is enough for it. An operator who cuts the power by hand still needs the 8 s.
+
+`tools/f12_cut_watch.py watch` now shows the hold time from the log line instead of a fixed 8 s.
+
+## 2026-12-25
+
+### OT-0675 After a reconnect a chat restart goes before the group reads (I-511)
+
+Registers: OT-0675 — I-511, app part: after a reconnect the app answers a waiting chat restart, and reads its chats, before the groups (Part of #100).
+
+On the bench a device was restarted. The other phone's app began the chat restart 6 seconds after this phone was connected, but this phone began its half only 25 seconds later: it read its groups for 14 seconds first, then the rest.
+
+- For a minute after connecting, the app asks its device every 3 seconds whether a chat restart waits, before any group read. Asking once would not have helped here: the restart came after the phone had connected.
+- A running restart's own steps also go before the group reads, about one a second.
+- The read of all groups kept the connection to itself until it was done. It now lets such a question go between two groups, then carries on where it was.
+- Right after connecting, the chats and their waiting texts are read before the groups, for at most 10 seconds.
+
+Group reads keep the rest of the time. One request at a time, busy handling and time limits are unchanged. A device that has no chat restarts is not asked early again on that connection.
+
+Expected: this phone begins its half within about 5 seconds of the request reaching its device, instead of 25. An estimate until measured on the bench.
+
+Tests: `V1EndRemoveBlockTest` (order, one minute, older devices) and `BleCompanionRuntimeTest` (a restart that waits already or comes during the group reads, and the groups still being read with a text always waiting).
+
+Focused direct-chat, group and runtime tests: 455 run, none failed. Without the change 5 of the new tests fail; there, a simulated restart that already waits when the phone connects is begun after 18 seconds, and with the change within 5. Not yet tried on phones.
+
+### OT-0674 An introduced group link opens with fewer flash checks
+
+Registers: OT-0674 — the first frame on a closed introduced group link makes 4 full flash checks instead of 24 (I-524).
+
+Part of #100.
+
+On the bench the first group frame on a closed introduced link took 1.7 s on one board and up to 2.4 s on the other. A full check reads the roster, the pair index, the pair record and all four lane records, about 35 ms together. It ran for every read and every write step.
+
+Now `GroupPairRecords` makes the full check:
+
+- once when a link opens (`storages()`),
+- again before every stored counter or floor change (`erase_slot()`).
+
+In between, reads use the lane images in memory. Those come only from a full check or from a write that was read back.
+
+| Full checks in the host test | Before | Now |
+|---|---|---|
+| First frame on a closed link | 24 | 4 |
+| Frame on an open link | 4 | 1 |
+
+By those counts the first frame should be about 0.7 s faster. That is an estimate; no board has run this.
+
+What stays the same: the order and bytes of every write, the read-back after it, the stored formats, the frames and the keys. So a power cut can leave the same states as before.
+
+What changes in safety:
+
+- A plain read no longer notices damaged or rolled-back flash. The next counter or floor change does, before it writes anything.
+- After a failed full check the borrowed lanes serve nothing more, also when the flash is good again. Only a new opening with its own full check lends them. It is not final, because a new roster reaches flash a moment before memory follows it.
+- After a failed write, or a lane that is not the one last written, the pair stays stopped until it is made again, as before.
+
+A text is kept at admission, before its floor is written. So the lane check withholds the ACK for a removed member's text, but it is the messenger's roster that refuses the text itself. The group owner tells the messenger of a new roster at once. This is not new.
+
+The `rx slow` log line now also gives the link's own steps in ms: `lanes`, `history`, `counters`, `floors`, `receive` and, within it, `admit`. About 0.9 s on the slower board is still unexplained.
+
+Host tests:
+
+- `group_pair_records_tests`: 17 groups pass, four of them new (check count, failed check, image follows read-back, member removed in flash). Two existing tests changed. In `same_epoch_rollback` a floor owner on a lane still borrowed now starts, and its first new frame is refused; borrowing again is refused at once (6 of 6 refusals). In `required_records` a lost lane is found at the next change instead of the next read.
+- Each of six deliberate faults in the new code made this program fail.
+- `group_introduced_pairs_tests` (13 groups), `group_member_messages_tests` (42), `f12_cut_point_tests` (3) and the bench target checks pass.
+
+In the F12 cut image the `owner` of an introduced link's hold line is now pair slot x 100000 + epoch. Before, it was the epoch alone, and two links on the same epoch looked like one. The call does nothing in any other image.
+
+`OPENTRAIL_F12_CUT_INTRODUCED_ONLY` (off by default, cut image only) makes the image pause on `group_introduced` alone. The other paths still log their lines, with `hold_ms=0`. A control run on a board that paused on every path took 176 s after a reset to its first introduced pair, and the introduction timed out on the way. `tools/f12_cut_watch.py check` reads both kinds of log; `watch` never calls for a cut at `hold_ms=0`.
+
+The Link Test image builds with 0 compiler warnings (Heltec V4.2). Not done: no power cut has run on a board. Eight power cuts on the bench are still to be run (path `group_introduced`, kinds `send_counter` on lanes 0 and 1 and `receive_floor` on lanes 2 and 3, each after `body` and after `committed`), and one during a link opening.
+
+### OT-0673 The chat just paired gets the radio first
+
+Registers: OT-0673 — after two boards pair again, their chat gets the chat radio before the board's other chats, with a limit (I-511).
+
+Part of #100.
+
+On the bench a board was off for about 100 s, and the app then started its chat again. The new pairing worked, but the text waited 35 s longer than needed: the other board gave its one chat radio to a third board first. From the code, the turn went to the next chat in the list. The board cannot know that a text waits, because a chat without keys has its texts still in the phone.
+
+Now:
+
+- **First turn.** A chat that never had keys gets the radio first, once per pairing.
+- **Hold.** Until its keys are ready it keeps the radio for at most 20 s, also when another board asks. After that the usual rules hold (15 s once the keys are ready).
+- **Limit.** A board gives at most one such turn in 2 minutes, for all its chats together. So a chat that keeps pairing again cannot shut out the others. A second new chat in that time waits for its normal turn.
+
+The other chat pays for this: its keys come after the first turn instead of before it.
+
+No frame format, trust rule or key rule changed.
+
+Host test `direct_protected_text_tests paired-first`, three boards with a chat between each two, 400 ms per frame:
+
+| Case | Before | Now |
+|---|---|---|
+| A pairs again with B while C has a text for A: A's text at B | 27 s | 15 s |
+| The same: C's text at A | 6 s | 33 s |
+| A pairs again every 25 s with a board that never answers: C's text at A | | 32 s |
+
+The first case fails without the change and also without the hold. The last one fails without the limit. The other cases of that test program pass.
+
+These times are simulated. No firmware image was built, and nothing ran on a board.
+
+### OT-0672 A text collected after 24 hours still turns to "Delivered" (I-528)
+
+Registers: OT-0672 — I-528: the app keeps asking about a direct text that reached the other device but was not collected within 24 hours (Part of #100).
+
+A text that reached the other device goes again for 24 hours until the other phone collects it. After that the app stopped asking about it as well, so a text collected later stayed "Sending…" for good.
+
+- A text known to have reached the other device is now asked about after its 24 hours too: once on each connection to my device and when the chat gets new keys, then every 5 minutes, until 7 days after it was sent.
+- These questions come last in a text turn, one per turn, so newer texts keep their pace.
+- An app restart neither forgets such a text nor starts its 7 days again.
+- A device that answers it has no record of the text is still asked: a receipt that arrives later makes the record again.
+- It says "Sending…" until its receipt comes, as before. It is not sent again after 24 hours.
+
+Limits: both devices keep this in memory only. If the other device restarts before its phone collects the text, and the 24 hours are over, the text is lost there and stays "Sending…". The same happens when the receipt is lost: a restart of the other device, or four failed tries to send it. My device keeps the delivery state of its newest 8 texts across all chats, so 8 newer texts before the next question hide a receipt.
+
+Tests: `V1DirectSavedChatsTest` (late receipt, app restarts, the 7 days) and `BleDirectSessionTest` (order and pace beside a newer text).
+
+Focused direct-chat, group and runtime tests: 450 run, none failed. With the late questions switched off, the 3 new tests fail. Not yet tried on phones.
+
+### OT-0671 "Delivered" shows within seconds of the other phone having the text (I-527)
+
+Registers: OT-0671 — I-527: the app reports received texts and asks for delivery much sooner (Part of #100).
+
+On the bench a text showed "Delivered" up to a minute after the other phone had it, although my device already held the receipt. The app asks the device about chats every 3 seconds, and the routine reads (chats, start requests, positions) took most of those turns. What was left was shared by new texts, receipts and delivery.
+
+- A received text is reported to the device as collected as soon as it is read, before the next text is asked for. Several receipts go one after the other.
+- Routine reads take at most every other turn, and those due together go in the same turn. Every other turn is for texts: a receipt still to give, new texts, and delivery.
+- When a text turns out to be delivered, the app asks about the next one at once.
+- Delivery is asked for in turn across all chats and all their texts. Before, a text that was never collected in one chat could keep the app from asking about the texts of the chats after it.
+- The same answer about a delivered text, given again, no longer counts as hearing the other device. Asked more often, it would have kept "Not answering since ..." away while the other device was off.
+
+Still one request at a time, with the same time limits and busy handling. Device status, location taps and group reads go before chat reads, as before. No extra radio traffic: the same receipts go, only earlier.
+
+Before this change, on the bench with both phones connected, "Delivered" came about 33 seconds after sending. Expected with both phones connected, one chat open: about 6 seconds, 13 at worst. That is an estimate until it is measured on the bench. With several chats, new texts are asked for one chat per text turn, so it takes longer.
+
+Not changed: after a reconnect the groups are still read before the chats.
+
+Tests: `BleDirectSessionTest` (both sides at the app's own pace, the share of the routine reads, every text of every chat) and `BleCompanionRuntimeTest` (group texts, group positions and device status while texts keep coming).
+
+Focused direct-chat, group and runtime tests: 447 run, none failed. Against the app code before this change, 7 of these tests fail; there the simulated wait after the other phone has collected two texts is up to 31.5 seconds, and with the change at most 8. Not yet tried on phones.
+
+## 2026-12-23
+
+### OT-0670 A chat frame no longer opens every shared group's link
+
+Registers: OT-0670 — a received frame opens a closed group link only when it belongs to it, and a frame that takes long says which step did.
+
+Part of #100.
+
+On the bench one received chat frame held a board's main loop for up to 3.9 s, and the phone's commands waited meanwhile. Two boards that share groups use the same sender and recipient in the frames of every group and of their direct chat. From the code, the group part tried such a frame on each closed group link of that sender, and opening a link reads its records and reserves counters in flash, about 0.7 s each. So each shared group made it slower.
+
+Now a closed link opens only for a text, position or roster frame that its kept keys authenticate. That check runs in memory, with the same steps as the real receive, and says nothing about replays: the opened link still decides whether the frame is new. An acknowledgement never opens a link, because a closed link has nothing in flight.
+
+What it does not change: rosters are still read again after a change (about 0.9 s with four groups), and a frame for a closed link still costs that one opening.
+
+A frame that takes 200 ms or more is now logged with its time, and the group part logs the time of its steps and how many links it opened. That shows on the bench where the rest goes.
+
+Host-tested on a PC: a frame under other keys opens nothing and writes nothing, an acknowledgement opens nothing, and a closed link's own text opens it and arrives. No firmware image was built, and the time has not been measured on a board.
+
+### OT-0669 A direct text has three statuses: Sending, Failed sending, Delivered (I-525, I-527)
+
+Registers: OT-0669 — I-525, I-527 (wording): the line under a text I sent in a direct chat says only whether it is on its way, failed or on the other phone (Part of #100).
+
+A text to a device that was off said "Waiting for them to answer" (OT-0502), as if the other person had it. A text on the other device but not yet on their phone said "Delivered to the device", which could mean either device. The steps in between are no longer shown.
+
+- "Sending…": from the tap until the text is on the other phone. A text on the other device whose phone is away stays "Sending…"; it never turns into a failure for that. So does a text this phone's own device was too busy to take, for its first minute.
+- "Failed sending. Retrying.": it failed before and is out again, or the chat is being started again for it. "Failed sending. Will retry.": it goes again by itself later.
+- "Failed sending.": 24 hours after it was first sent nothing sends it again.
+- "Delivered": the other phone has it.
+- "Not answering since ..." at the top of the chat, sending, resending, receipts and group chats are unchanged.
+
+Limits: when the other person removed this phone, the text says "Will retry" and does go again, but arrives only once the chat is started again, which only a new text from me does. The app cannot tell this from the other person being away. A text on the other device that their phone has not collected within 24 hours stays "Sending…", because the app stops asking about it. The older paired-device text view keeps "Delivered to the device".
+
+Tests: `V1DirectReceiptTest`, `V1EndRemoveBlockTest`, `V1DirectSendWhileOffTest`, `V1SendPauseTest`, `BleCompanionRuntimeTest` and `V1EndRemoveBlockUiTest` check the new words. Not checked on a phone.
+
+### OT-0668 The gateway sends members' names
+
+Registers: OT-0668 — the texts and positions the gateway forwards to the server carry the member's name from the group roster.
+
+Part of #100.
+
+On the bench the server's Messages page showed "Member 41c77aa6" for a member whose name its People page knew. The gateway put the ID form in every forwarded text and position, and never looked at the roster.
+
+Now both carry the member's roster name. The gateway already keeps the rosters it last read, to tell the server who joined and left; the name comes from there, so no message costs a flash read. A new name for a member that stays is taken over too.
+
+Just after a start or a roster change the roster may not be read yet. A text or position of a member without a known name then waits, for at most 12 seconds, and the texts keep their order. The ID form is sent only when there is still no name, or the member has none in the roster.
+
+What the server already stored under the ID form is not changed by this.
+
+Host-tested on a PC. No gateway image was built, and it has not run on a board.
+
+### OT-0667 A busy board says busy, not "not authorized"
+
+Registers: OT-0667 — a command written while the board still handles the one before it gets its own ATT error, so the app can keep the link.
+
+Part of #100.
+
+On the bench the phone disconnected twice from one board. Both times the phone had written a groups command while the board was still handling the command before it. The board handles one phone command at a time. It refused the second write with ATT error 0x08, the error it also gives when the link has lost its authorization, and the app hung up.
+
+The board now answers a command it is too busy for with ATT error 0x11 (insufficient resources). Nothing is done with the write, and the app may send it again on the same link. A link that may not send commands still gets 0x08, also when the board is busy. The log says `reason=7` for busy; `reason=1` is now only for the link itself. The rule is in the compatibility document.
+
+An app that does not know 0x11 still treats it as a failed link, as before. The app's part is separate work.
+
+Why the board was busy: in both cases one pass of the main loop took about 3.9 s, nearly all of it in the handling of one received direct chat frame, and the phone command before it waited that long. This change does not make that shorter.
+
+Host-tested on a PC. No firmware image was built, and it has not run on a board.
+
+### OT-0666 The app stays connected to a busy device (I-523, app part)
+
+Registers: OT-0666 — I-523: a request that meets a busy device waits and goes again on the same link, and the app no longer sends one while the device still works on the request before (Part of #100).
+
+On the bench a phone dropped its device twice in a minute. Each time the device refused a groups request because it was still working on the request before it, and the app took the refusal for a lost authorization and hung up.
+
+Why the second request went out: the app reads the device's readings (kind 0x09) in two pages with one limit of 5 s for both. The first page took about 4 s, so the second had 1 s left. The app then stopped waiting and gave the slot to the next request, while the device was still on the second page.
+
+Change:
+
+- Each page is waited for on its own (6 s, one second more than the device works on a request). The second page is asked only with at least 2 s of the 5 s left; otherwise the next reading asks again. An answer that comes too late to show frees the slot at once.
+- ATT error 0x11 on a command means the device is busy and took nothing. The app sends the same bytes again on the same link every 0.4 s, for up to 6 s, and the wait for the answer starts over. After that the command ends as unanswered and the link stays. The second page of readings is retried for 1 s only: the device takes it within 5 s of the first page and answers 0x08 later. A busy device is not taken for an older one: the version check is asked again.
+- ATT error 0x08 still means a lost authorization and ends the link, also from a device whose firmware uses it for "busy" too. With such firmware a busy device can still cost one reconnect, but the app no longer causes the case seen on the bench.
+
+Tests: four in AndroidGattCommandQueueTest and five in BleCompanionRuntimeTest, which replace `protectedDeviceParametersTimeoutUsesOriginalDeadlineAndKeepsStatusAvailable`. Not checked on a phone or a device.
+
+### OT-0665 The ThinkNode G3 takes its region from the settings file
+
+Registers: OT-0665 — the saved region of a gateway without a phone, from the build's settings file, ThinkNode G3 gateway build only.
+
+Part of #100.
+
+A board sends only once a US915 region is saved, and until now only a phone could save one. The G3 can never pair with a phone, so it could receive but not send. Its gateway settings file now takes a `region=us915` line.
+
+- **Same record as a phone's choice.** The board saves it at a start that finds none, and reads it back.
+- **Never replaced.** A stored region stays, whichever it is. After a read failure, or with a damaged or unknown record, the board writes nothing.
+- **Identity first.** The region is saved only once the board has its identity, because a board with anything stored never makes its first identity.
+- **No line, no transmit.** Any other value stops the build. The template has the line commented out. A Heltec build ignores it.
+
+The serial log says `saved region: kept`, `stored`, `not-set`, `no-identity`, `unreadable` or `failed`. The Heltec images do not contain this code.
+
+A browser set-up page for Wi-Fi, server address and region comes after the first bench session passes. The bench plan in `docs/firmware/THINKNODE_G3_TARGET.md` has the new log lines, and now expects BOOT and RESET by hand throughout.
+
+Host tests: `companion_region_storage_tests` (the new step on the real storage code: no line, first save, later starts, another stored region, damaged and unreadable records, failed saves), `gateway_settings_tests` (new: runs the real settings step on made-up files) and `heltec_v4_bench_target_tests`. Both gateway images build without warnings (ESP-IDF 6.0.2, made-up settings file with the region line, deleted afterwards): ThinkNode G3 1,657,376 bytes, 233,350 bytes of internal RAM left; Heltec V4.2 1,697,456 bytes, 126,816 bytes left, and without the region code. Not run on a board.
+
+### OT-0664 The debug app tells the walk logger how each text goes
+
+Registers: OT-0664 — debug-only text events for the walk logger and a longer operation log in test builds (Part of #100)
+
+On a range walk the app's own log kept only the last few minutes, and nothing tied a text to the place it was sent
+from. For range tests only:
+
+- **Text events.** The debug build tells the walk logger (`tools/walk-logger`, its contract in that README) when a
+  text is sent, accepted by the board, delivered or received: direct or group, a running number since the app
+  started and the time. A quick status counts as a text. A group text is delivered once every member has it; a
+  member the board has no pair with counts as not having it. Only that app can receive it, and only with the same
+  signature. It is sent off the chat thread, and a failure never reaches the chat.
+- **Operation log.** Test builds (debug and V1-Test) also log every change of each text's state, by number and phone
+  clock, and keep 2 MiB per segment instead of 32 KiB. The support report's log attachment may be 8 MiB there
+  instead of 128 KiB, so the whole log still goes with it.
+- **Never included:** the text, names, IDs or keys.
+- **Release:** no trace, no walk logger permission or name, the same log size and rows as before. The admission
+  checks and the release artifact inspection now look for it.
+
+A text sent before the app last started has no number, so what becomes of it later is not reported.
+
+### OT-0663 A new board can create or join a group without a board pairing first
+
+Registers: OT-0663 — identity creation when the paired phone first asks about groups, on boards with a screen (I-515).
+
+Part of #100.
+
+A board needs an identity to create or join a group. On a Heltec only the start of a pairing with another board or person made one, so on a new board, or after a factory reset, the app said "Your device can't manage groups right now." and Create and Join stayed off.
+
+**Now:** the app asks about groups right after it connects. If the board has no identity yet, it makes one then and answers yes to the same question. Creating a group, inviting and joining all use that identity, so the joining board gets it the same way, before a join can start.
+
+- **Same identity as a pairing makes:** same creation code, random source and storage. A later first pairing keeps it.
+- **Only for the paired phone:** the phone must be connected and own the board, with that ownership already saved. Background reads, other group commands and server commands never make an identity.
+- **Only when there is none:** nothing else holds the identity, its storage reads back empty, and the board has no stored groups, pairings, chats or contacts. If something is stored, the earlier identity was lost and a new one would not fit it. In every other case the board writes nothing, and the next question tries again.
+- **A new user's board passes that check.** Nothing writes a record to the `ot_state` partition before there is an identity. One source file writes there (groups, joins, message records, pairings, chats), and each of those needs an identity, a group or a paired peer first. Starting the board makes an empty namespace, which is not a record. The phone's ownership and Bluetooth bond, name, region, profile, location choice, the groups nearby choice (a build with that switch) and the USB update generation are kept in default NVS.
+- **After a factory reset** the emptied identity storage is still there, so "never used" cannot be the rule here as it is on the ThinkNode G3. "Empty, and nothing else stored" is.
+- **Unchanged:** a board that has an identity writes nothing, and boards with a screen keep the strict start check.
+
+**Power cut during the first save.** The board always starts again and stays paired with its phone. Cut before the first write, the next question makes the identity; cut after the last one, it is kept. Cut in between, the half-saved record is refused for good, because it cannot be told from a damaged one. The person then sees "Your device can't manage groups right now." every time, and pairing with another board or person is refused too. The way out is a factory reset, then pairing the phone again. No group exists yet at that point.
+
+Host tests: `first_enrollment_identity_tests` (each rule above, three starts and an update on the real `ot_state` storage code before the phone first asks, factory reset and then a group first, a power cut before and after every storage call followed by a restart with the strict start check), `companion_configuration_dispatcher_tests` (only the phone's question reaches the step) and `heltec_v4_bench_target_tests`. Not run on a board.
+
+### OT-0662 Waiting group texts outlive a pairing and a restart
+
+Registers: OT-0662 — a group text waiting for a member is given up only when that member is confirmed gone or after 24 hours, and the log says why.
+
+Part of #100.
+
+On a range walk with three boards, one member never got a group text that the sending board had kept for it. That board's log shows that a chat pairing was started while the text waited, and that two minutes after the pairing ended it heard the member again and sent nothing. Reading the code gave the cause. A pairing holds the board's identity for up to five minutes. The group messages code checks every 2 s, could not read the identity, took every pair in every group as ended, and marked every waiting text as not delivered, in storage too. The log of the moment the text was written is missing, so the match with the walk is very likely, not proven.
+
+The same happened in two more cases:
+
+- the pair records could not be read for a moment, for example after a failed write;
+- two members' boards made their pair again after one of them restarted.
+
+Now:
+
+- The identity stays known once read. While a pairing holds it, or while the pair records cannot be read, pairs and waiting texts stay, and the records are read again every 2 s. The limit is the text's own 24 hours of running time.
+- A text for a member whose pair is being made again waits for the new pair. It keeps waiting only while the signed roster lists that member.
+- A text is given up when the signed roster no longer lists the member, lists it as added again after the text was written, or says the group ended. Before, the admin's board kept trying a member it had removed, because it keeps its pair with that member.
+- If the pair table comes back in another order, each waiting text follows its member.
+- Every waiting text given up gets a log line with the group, its number and the reason: pair ended, member left the group, group ended, member added again since, waited 24 h (and whether the pair records were unreadable then), newer texts took its place, or group cleared. The text itself is never logged.
+
+A board keeps 24 waiting texts, at most 8 of one group. When that is full, a text everyone answered makes room first; otherwise the oldest waiting text goes, with a log line. This was so before.
+
+No frame format, stored record or trust rule changed.
+
+Host tests:
+- `group_member_messages_tests` (39 groups): five simulated minutes without the identity, and the same without the pair records. The text is still waiting, then arrives. After 24 hours it is given up with the reason, and an ended pair still ends its texts. A text also survives a restart of the sending board with the identity unreadable for five minutes after it. A removed member or an ended group ends the wait at once, and nothing more is sent when that board is back in range.
+- `group_introduced_pairs_tests` (11 groups): a text waits for a member whose board restarts, and arrives after the new pair is made. A removed member ends the wait.
+- With each of the three old behaviours put back, its test fails.
+
+Not changed: a text written while a pair with a member is still being made does not go to that member; the phone is told so.
+
+Next: on boards, a group text to a member out of range, a pairing started on the sending board, then the member back in range.
+
+### OT-0661 The app asks the device who administers a group (I-501, app part)
+
+Registers: OT-0661 — I-501: with the phone's own record of a group lost, the app takes the administrator from the device, so End group and Group settings are reachable again (Part of #100).
+
+The app knew a group's administrator only from this phone's own record. With app data cleared, or on a new phone, the administrator's phone offered Leave, which its device refuses, and End group and Group settings could not be reached.
+
+Change:
+
+- After a roster read the app sends Group Admin (operation 19, OT-0649) for each group it has no record of, and only to a device that reports feature bit 17. It comes after the members' pair states and changes no group; the groups stay usable meanwhile.
+- The phone's own record goes first, then the device's answer. The Group tab, group chats and notifications all use the two together.
+- The answer is kept for the connection while the device holds the group. No answer, `missing`, or an answer for another group leaves it unknown, and the next roster read asks again.
+- Joining with the administrator's own invitation no longer records this phone as a member once the device has said it is the administrator.
+- A device without bit 17 is never asked and works as before. One that refuses the command turns only this feature off for the connection.
+
+Tests: CompanionGroupMessagesTest `groupAdminSaysWhetherTheBoardIsTheAdministrator`, CompanionCompatibilityTest, three in BleGroupRosterSessionTest, `onlyABoardWithTheFeatureIsAskedWhoAdministersAGroupThisPhoneHasNoRecordOf` in BleCompanionRuntimeTest and two in V1BoardGroupPanelUiTest. Not checked on a phone or a device.
+
+### OT-0660 The ThinkNode G3 makes its own board identity at first start
+
+Registers: OT-0660 — identity creation at first start on a board without a screen, gateway build only, and the start check that has to accept it (D-396, I-515).
+
+Part of #100.
+
+A board needs an identity to create or join a group. Until now only the start of a pairing made one, which needs a phone, and the G3 can never pair with one. Its image now makes the identity at its first start. The Heltec images do not contain this code.
+
+- **Same identity as a pairing makes:** same creation code, random source and storage.
+- **Never replaced:** a stored identity is loaded first and kept. A new one is made only when that load finds nothing, all user storage and the Bluetooth bonds are empty, and the identity storage was never used. After a read failure, or with a damaged or lost record, the board writes nothing and says so in the serial log (`board identity: kept, created, unreadable, missing or failed`).
+- **Power loss during the first save:** the next start makes the identity, keeps the finished one, or refuses for good. A half-saved identity needs `erase-flash`; no group can exist by then.
+
+**The start check had to change too.** Stored data without a paired phone stops a board at start, as a sign of damaged pairing data. With its own identity the G3 would have stopped at its second start. A board without a screen now accepts stored data without a phone, and only when no Bluetooth bond is stored. Other boards keep the strict check. A Heltec gateway without a paired phone would meet the same stop once it holds a group; pairing it once, which the bench needs anyway, avoids that.
+
+**Bench note for the Heltec gateway:** both boards need an identity from one earlier pairing before `create` or a join works. The bench table in `docs/firmware/GATEWAY_BUILD_PROFILE.md` now says so.
+
+The saved region still needs a way in without a phone, so the G3 cannot send yet.
+
+Host tests: `first_enrollment_identity_tests` (power cut before and after each storage call of the first save, every single damaged bit, read failures, reset under way, second start), `heltec_enrollment_identity_owner_tests`, `device_factory_reset_executor_tests`, `factory_reset_target_composition_tests` and `heltec_v4_bench_target_tests`. Not run on a board.
+
+### OT-0659 Bench builds log the signal of every received frame and the noise between packets
+
+Registers: OT-0659 — signal, packet level and SNR of every frame, and an idle noise reading, in Link Test builds (I-512).
+
+Part of #100.
+
+On a range walk one Heltec V4.2 read another at -73 to -76 dBm with an SNR of -5 to -9 dB. Only heartbeats were logged, and nothing showed the noise itself. Link Test builds now log two more lines; other builds log and measure nothing new.
+
+- **Every received frame:** `lora_link frame bytes= family= rssi= snr_q= signal= type=`. `rssi` is all power in the channel while the packet arrived, `signal` the packet's own level. A frame of the walk that read -76 dBm at -6 dB SNR was a signal at -83 dBm.
+- **With each heartbeat of the log (about 5 s):** `lora_link idle_rssi median= lowest= readings=`, the channel power between packets. The board reads it at most every 250 ms, only while it receives and no packet waits, and not within 250 ms after a packet or a transmission. It is one short SPI read; the receiver keeps listening.
+
+**Receive gain, checked and not changed.** The firmware never sets the SX1262's boosted receive gain, so the chip keeps its default, the power saving gain (register 0x08AC = 0x94).
+
+- **V4.2:** the pins match the schematic: supply (GPIO7) on, CSD (GPIO2) 1, CPS (GPIO46) 0, CTX (DIO2) 0 in receive. I found no published truth table for the GC1109, so the amplifier being on is inferred.
+- **V4.3:** CTX (GPIO5) 0 in receive selects the amplifier. Measured on the bench before: 26.6 dB more than bypass.
+- **Boosted gain would help little.** It improves the chip alone by about 3 dB. Behind an amplifier with about 17 dB gain and 2 dB noise figure I estimate a few tenths of a dB, and nothing against noise that comes in at the antenna. It would also cost some current. A bench comparison comes first: heartbeats both ways, with noise and SNR, at one weak place.
+
+Host tests: `heltec_v4_lora_driver_tests` for both boards and `air_frame_version_tests` pass. Not run on a board yet.
+
+### OT-0658 Groups nearby and request to join: the board, behind a switch that is off
+
+Registers: OT-0658 — groups nearby, step 2: the board's owner, storage, phone commands and radio wiring, built only with `OPENTRAIL_GROUPS_NEARBY`
+
+Part of #99. Host-tested and built; not yet on a board. V1 scope, V1 progress and the website figures do not change.
+
+**What it adds** ([design](security/GROUPS_NEARBY_V1.md))
+
+- `OPENTRAIL_GROUPS_NEARBY` is off by default and refused in a V1 production build. It needs the radio runtime.
+- `GroupNearbyBoard` joins the search, the request, the answers and the admin's desk of OT-0651 into one owner on the app task, with the phone's session: a request survives a Bluetooth drop of 2 minutes, and another owner of the board sees none of it.
+- Group operations 20 to 28 for the phone, and feature bit 18. Both exist only with the switch.
+- An approved invite now goes through the whole group join. Every caller names the one route it expects. A route 2 invite is refused when it is scanned or pasted, and is never shown to the phone.
+- **The approved name is the name that joins.** The board keeps it with the invite and puts it in the roster, whatever name the join carries later. A name another member has, or one that cannot be shown, is refused before the invite is made. A device that is already a member keeps its name.
+- The radio sends these frames only when nothing else waits, after pairing, group joins, messages, chats and people nearby. A frame whose reason has ended is dropped just before it goes out.
+
+**Storage.** One 44-byte record in the default NVS partition: which groups are Discoverable. What happens to it on update, downgrade and factory reset is in [the design](security/GROUPS_NEARBY_V1.md#storage-and-memory). Factory reset erases its namespace in every build, so an image without the feature leaves nothing behind.
+
+**Checks**
+
+- New suite `group_nearby_board_tests`, 12 groups: whole boards with the real group owner, the real join and real pinned libsodium. It covers the name (approved as "Dad", the join says "Eve"; and the other way round), a rejoin, a join settled later from its receipt, one join at a time, a full group, the kept setting with each byte of its record changed, storage failures, a phone that goes away, and another owner.
+- `group_nearby_mutants.py` now also removes 27 checks from the board's owner and the group owner, one at a time. Each removal fails the new suite. The 36 of OT-0651 still fail theirs.
+- The group owner and dispatcher suites run with the switch off and on.
+- The whole native security run (`security_current_source_ci.py`) passes on `main` at `77ad2f0d` with this change, all 63 removals included.
+- `heltec_v4_bench_target_tests`: a new group for the switch. The rule that radio blocks in `app_main.cpp` may not nest now admits exactly one inner block, `#if OPENTRAIL_GROUPS_NEARBY`, without a branch or a deeper block.
+
+**Images, `main` (`f7a01352`) against this change with the switch off** (ESP-IDF 6.0.2, Heltec V4.2, same settings)
+
+| Image | `main` | This change | Text | Data | Internal RAM |
+|---|---:|---:|---:|---:|---:|
+| V1 production | 1,245,184 bytes | 1,245,184 bytes | +168 | +16 | 0 |
+| Link Test | 1,182,848 bytes | 1,182,992 bytes | +136 | +16 | 0 |
+| Link Test, switch on | | 1,210,576 bytes | +26,632 | +1,104 | +304 |
+
+With the switch on, the board also takes one block of about 10 KB in PSRAM when it starts. (The `size` tool reports 131 KB more there; that is two unused address ranges that each grew by a 64 KB page.)
+
+The images with the switch off are not byte for byte the same, but contain no groups nearby code. Of about 1,500 object files in each, 4 differ, the same 4 in both images:
+
+- `companion_group_owner.cpp`: `join()` (1,335 bytes) is now `join()` (433) and `accept_invite()` (1,072), because an approved request uses the same checks as Join. The checks and their order are the same. +170 bytes.
+- `heltec_v4_factory_reset_storage.cpp`: one more namespace name to erase: a 4-byte pointer and a 14-byte name.
+- `board_group_join_runtime.cpp`: in `GroupQrJoinBoardAuthority::current()`, two instructions swap places with a branch and use another register. Same size, same result.
+- `Module.cpp` of the radio library: its build time.
+
+The rest is alignment.
+
+**Review.** A second reading of the whole change found no way into a group without Approve, and four faults, all fixed here with tests: Off repeated after a failed save answered ok without writing; an approved invite stayed usable for up to 3 minutes after its join failed; a board stayed busy for up to 5 minutes after its own join ended; and a moment in which a chat pairing holds the identity dropped the waiting requests. The board suite stands in for `board_group_join_runtime.cpp`, so the two lines there that end an approval are checked in the source by the target test and still need the bench.
+
+**Preflight** ([firmware porting lessons](firmware-porting-lessons.md))
+
+1. *Target boundary:* no new board, partition, pin or dependency. The added sources are listed in the build file and checked by the target test.
+2. *Bytes and builds:* the images above. Skipped: a new release manifest, because nothing is released.
+3. *Boot, USB, serial, reset:* not changed; skipped.
+4. *Concurrency:* everything runs on the app task. Bluetooth callbacks only queue the command, as for the other group commands. Large state is in PSRAM. Still open: the app task's stack headroom with the switch on, to be read on the bench.
+5. *Persistence:* a save that fails leaves the setting as it was, except that Off always takes effect at once and is reported as uncertain; sending it again writes again. A record that cannot be read is never taken as empty. Factory reset erases and checks the namespace.
+6. *Composed target:* the suites above use the real owner and join. A Link Test image with the switch on builds.
+7. *Hardware:* not started.
+
+**Next:** the app's screens in ten languages, then the bench with two boards and two phones, then the gateway's commands.
+
+### OT-0657 The server gets each member's signal
+
+Registers: OT-0657 — signal strength per member in `group.roster`, in the gateway image only, with host tests, the contract's units and one bench row.
+
+Part of #100. Not yet on a board.
+
+What is built ([contract](firmware/GATEWAY_LINK_COMMANDS.md#members-in-grouproster)):
+- `rssi` (whole dBm), `snr` (dB, steps of 0.25) and `signalAgo` (seconds) for each member, from the last frame received directly from that member's board and proven by its keys. All three are left out until there is one.
+- `rssi` is the radio's signal RSSI, without the noise. The packet RSSI counts the noise too, so it hardly falls for a member far away.
+- Kept by member key in PSRAM, one value for all groups, and lost at a restart.
+- The bench client shows the signal, and the [bench table](firmware/GATEWAY_BUILD_PROFILE.md) has a row for it.
+
+Images, built in one folder from `main` a35b1ef1 with and without this change (ESP-IDF 6.0.2, no compiler warnings):
+- Gateway for the V4.3: 1,687,872 B, against 1,686,944 B. Static internal RAM left 126,832 B, the same as before.
+- Link Test (1,180,016 B) and V1 production (1,245,184 B): the same size, and only the hash of the build, the checksum and the image hash differ.
+
+Known limits:
+- One direction only: what the gateway receives from the member.
+- The handshake frames between two members are not counted, only frames of a finished pair.
+- The values have not been compared with a known signal on a board.
+
+### OT-0656 Group chats are kept across an app restart (I-504)
+
+Registers: OT-0656 — I-504: the phone saves group conversations, so an app restart no longer loses texts the board has already dropped (Part of #100).
+
+The board drops a received group text once the phone has read past it. The phone kept group conversations in memory only, so closing the app lost them for good.
+
+Change: group conversations and their read marks are saved in a file of their own, encrypted under an app key and outside Android backups, as chats outside a group are. The two share the file code (`AndroidV1SealedFile`).
+
+- A text is saved before the read that lets the board drop it. If saving fails, the app asks for the same text again at the next polls (5 seconds apart). After three failed tries (about 10 seconds) it reads on, because a phone that can't save must still show the texts that follow; the support log then says `PASSED_UNSAVED`, and later texts get one try each.
+- While saving keeps failing, group chats show "New messages may not be kept after MeshTrail closes. Check that this phone has free storage." Everything on screen is tried again at each poll; once it is saved the note goes and the log says `SAVED_AGAIN`.
+- A file that can't be read this time is never written over. One that can never be read is set aside.
+- Limits: the newest 200 messages over all groups, as on screen; at most about 31 KB.
+- Leaving a group, being removed and a group ending keep its texts, as today. Clear (which frees the group's place on the device) stops keeping that group's texts; they stay on screen until the app closes, as today. Setting up a device anew clears everything, as today.
+- The support log also names the clears: `CLEARED_NEW_SETUP` and `CLEARED_GROUP`.
+
+Tests: V1GroupChatSaveTest (a full phone included), V1GroupChatScreenTest, AndroidV1GroupChatStorageTest, BleGroupRosterSessionTest `clearForgetsARemovedGroupAndReadsItsPlaceBackFree`; full Android matrix. Encryption itself needs an Android Keystore, which the host tests don't have. Not checked on a phone.
+
+### OT-0654 Chats keep working after boards were out of range
+
+Registers: OT-0654 — several chats share one radio without closing each other, and a start again that nobody answers ends soon (I-511).
+
+Part of #100.
+
+On a range walk with three Heltec V4 boards, each with a chat to the other two, texts stopped for minutes after the boards heard each other again. The board logs showed three causes, all in the firmware:
+
+- **A start again with nobody on the other side.** A board answered a contact's request to start their chat again and then dropped its own start, because the chat worked for it. The asking board closed its chat radio and sent pairing frames for the request's full five minutes. Now the request is not answered while the chat works; that chat renews its keys instead. A dropped start also takes its stored answer with it, and a start again that hears nothing ends after 60 s (the answering phone may take up to 20 s to begin) with "no answer".
+- **Chats took the radio from each other.** A board's radio holds one chat at a time. Another chat's START took it after 5 s, even while the new keys were still being saved. Now a chat keeps the radio while its keys are being saved and for 15 s after they are ready. A START that names no chat of this board closes nothing.
+- **Waiting texts had no way to the radio.** Texts for a chat that did not hold the radio waited while an idle chat held it. Now an idle chat gives way to one with texts or receipts waiting, at most once a minute for each chat that stays silent.
+
+No frame format, trust rule or key rule changed. A chat still changes keys only through the existing signed rekey.
+
+Host tests:
+- `direct_protected_text_tests three-boards`: three boards, a chat between each two, 400 ms per frame. One board out of range for six minutes with texts waiting on both sides: all delivered 47 s after it is back in range (limit in the test: 120 s). Four texts from three boards right after that: 43 s. After five minutes with a third of the frames lost, everything was already delivered. Then ten idle minutes with no key change. The radio code from before this change fails the first step: 86 key changes in ten minutes and texts still undelivered.
+- `discovery_board_tests` (27 groups) and `pairing_session_adapter_tests` (99 groups) cover the unanswered start.
+
+These times are simulated. Next: the same walk with three boards on this firmware.
+
+### OT-0653 Waiting texts go as soon as the other device is back (I-511, app part)
+
+Registers: OT-0653 — I-511: a chat that works again after being out of range is not started again, and its waiting texts go at once, in order (Part of #100).
+
+Range walk 2026-12-23: after about ten minutes without contact, four texts stayed undelivered for more than ten minutes with the devices side by side.
+
+Cause in the app: a text that goes unanswered lets the app start the chat again once, by itself. Texts sent while that restart ran each allowed another, so a second one was asked for a second after the first had ended. The devices then agreed new keys and the chat worked, but the app still began the second restart when its start arrived. That closed the chat's radio on the device for 5 minutes, and meanwhile the app only asked about the restart, so it sent nothing. The oldest text had just been handed to the device ("Sent to your device"); the later ones wait for it, to keep their order.
+
+Change:
+
+- A chat is started again by itself only when the newest text the person sent has itself gone unanswered (a minute, or a failure), and the other device has not been heard since. Before, one new text started it at once if any older text was still unanswered.
+- A restart the app asked for by itself is dropped once the other device is heard in the chat (`CHAT_BACK` in the support log). A start that arrives after that is not begun. When a start arrives, the app reads the chat once more first, because it otherwise reads a chat only now and then and could miss that it is back. One the person asked for goes on.
+- Texts sent while a restart runs do not allow another when it ends; the next text sent does.
+- Waiting texts go before the app's routine reads, and the one on its way is asked about every other turn while others wait behind it. Before, they went about 30 seconds apart in the same test.
+- When the devices agree new keys or the other device is heard, the waits between tries start short again.
+
+A text always goes again with its own number, so the other phone shows it once. Texts keep the order they were sent; quick statuses, Need assistance included, go ahead of the others, as before.
+
+The device's own part of I-511 is OT-0654.
+
+Tests, all in V1EndRemoveBlockTest: `theWalksOldRestartRequestIsDroppedWhenItsStartComesAfterTheChatWorksAgain` replays the walk's 13:52 case; `aDeviceBackInRangeGetsTheWaitingTextsInOrderAndTheRestartIsDropped` (all waiting texts go once and in order within 30 seconds; after 3, 6, 10 and 13 seconds in the test); `aTextSentWhileARestartRunsDoesNotAllowAnotherStraightAfterIt`; `anOlderUnansweredTextDoesNotRestartTheChatTheMomentANewOneIsSent`. With the fix taken out they fail. Full Android matrix. Not checked on phones. Still to check at a bench session: the answering phone unplugged with its screen off for 10 minutes, because the app's timers stop while the phone sleeps and the device waits 60 seconds for the other side.
+
+### OT-0652 Walk logger test app for range tests
+
+Registers: OT-0652 — a separate Android test app that records position, height and MeshTrail text times during a range test (D-401)
+
+New standalone Android project [tools/walk-logger](../tools/walk-logger/README.md). It is not part of the MeshTrail App or its release build, and has no release build of its own.
+
+- Records position, accuracy, GPS height, height above sea level (Android 14 and later), speed and air pressure about every second in a foreground service, plus a steadier height. Writes CSV as it goes and GPX at Stop.
+- One tap marks a named place and counts down 30 s of standing still (for the first, radio-free walk, D-403). Leg, trees and stops for later radio tests.
+- Listens, only while recording, for a signature-protected text event from MeshTrail's debug build: event, direct or group, running number and time. The MeshTrail side is separate work.
+- No internet permission, no backup, no library in the app.
+
+Checked on the PC only: 18 unit tests, lint and debug build. On an Android 11 emulator: recording with the screen off and after the app was swiped away; a text event accepted from an app with the same signature, installed first, and refused from the shell; the same file resumed after the app was killed; Stop and GPX; files copied with `run-as`.
+
+Version 0.4.0 on the same emulator: updated over the first build, the icon in the app list and on the home screen, a recording started from it, both new marks.
+
+Not checked: a real phone, Android 12 and later, whether the test phone has a barometer, battery use, MeshTrail's own event.
+
+Version 0.4.0 (code 4): a launcher icon and an "Add to home screen" button; place marks for the arch and the photo spot; and an unfinished walk from an older version is left as it is instead of continued. The version code now goes up with every build that is handed over.
+
+### OT-0651 Groups nearby: host-tested core
+
+Registers: OT-0651 — groups nearby, step 1 of the build order: frames, code check, sealed answer, request handling and approved invites, tested on a PC and in no firmware image (D-355, D-398, D-400).
+
+Part of #99. No V1 behaviour changes. No device was used.
+
+- New: the frames, the code exchange and its sealed answer, the group answers, the admin's request desk, the search and the joiner's request ([design](security/GROUPS_NEARBY_V1.md)). No firmware target lists these files.
+- Changed in shared code: an invite now carries its route. The default stays QR, and the QR invite and join tests pass unchanged.
+- Added to the [gateway contract](firmware/GATEWAY_LINK_COMMANDS.md#asking-to-join-planned-not-built), as planned and not built: the commands and events for asking to join. Request numbers are random, so a late Approve never reaches another person.
+
+Checks:
+
+- `group_nearby_tests`: 15 scenario groups pass, with vectors made by a separate Python implementation, a full join over the existing conversation, and attackers in the middle.
+- `group_nearby_mutants.py` removes 36 checks one at a time; the tests fail each time. Both run in the native security suite.
+- Production and bench images are compared with `main` in the pull request.
+- A second independent review covered the code and the app, gateway and storage plans. It found no way into a group without approval. Its six findings in the code are fixed, and its seven gaps in the tests are closed. The points for the board, app and gateway steps are listed in the design.
+
+Next: the board step (storage, phone commands, a build switch that is off by default).
+
+V1 scope, V1 progress and the public website figures do not change.
+
+### OT-0650 A11 step 4: the rehearsal with virtual eFuses, prepared
+
+Registers: OT-0650 — the production image with virtual eFuses, the guards around it, and the bench table for the rehearsal.
+
+Part of #100. PC only; no board was touched and the bench is still open.
+
+[Rehearsal with virtual eFuses](firmware/EFUSE_REHEARSAL.md) has the build, the guards, the board choice, the backup and restore, the bench table and what still blocks step 5.
+
+- `OPENTRAIL_EFUSE_REHEARSAL` builds the V1 production image with secure boot, flash encryption in development mode and virtual eFuses kept in flash. Configure refuses it without either virtual option, and refuses secure boot, flash encryption and virtual eFuses in every other build.
+- `tools/efuse_rehearsal.py` proves from the linked programs that no eFuse burn function is in the image, that the binaries were made from those programs, and signs packs with a throwaway test key kept outside the repository. It also sends signed updates (LUUP1) at the bench.
+- Found on the way: the chip's HMAC unit reads the real eFuses, so NVS encryption cannot work with virtual ones. The rehearsal build computes that HMAC in software; the unit itself is first used in step 5.
+
+No V1 progress figure changes: A11 moves when the bench has passed.
+
+### OT-0649 A board says whether it administers a group
+
+Registers: OT-0649 — a phone that lost its own record of a group offered its administrator Leave instead of End group.
+
+Part of #100.
+
+The app knows a group's administrator only from its own record. After its data is cleared, or on a new phone, it offered Leave to the administrator, whose board refuses it, and End group and Group settings could not be reached.
+
+New companion group operation **Group Admin (19)**: the command names a group, the answer is the same group and one byte, 1 when this board is its administrator and 0 when it is not. It reads the held record in any roster state (active, removed or ended) and changes nothing. A group the board does not hold answers `missing`.
+
+**Feature bit 17 `group_admin`** marks boards that answer it. A separate operation keeps today's apps working: the results of Read Roster and Group Pairs have exact sizes and values, and an app that does not know a new field would refuse the whole answer.
+
+The app side is separate work: ask when its own record is missing, only on a board with bit 17.
+
+### OT-0648 An ended group's progress survives a board restart
+
+Registers: OT-0648 — "Ended for n of m members" counted only members reached since the administrator's board last started.
+
+Part of #100.
+
+When a group is ended, the administrator's board sends the "group ended" roster to each member and the app shows how many have it. The board kept that count in RAM, so a restart showed 0 again although those members already had the roster.
+
+The board now keeps, per ended group, which members' boards acknowledged the whole ended roster. It is one small record in the board's default storage (`ot_grpend_v1`), with a check value. Factory reset erases it. It holds up to four groups. A member already recorded writes nothing, and forgetting the group clears its entry. A damaged record loses only the count.
+
+The record changes only the number shown. After a restart the board still sends the ended roster again to each member it can reach, as before. The app and the companion commands are unchanged.
+
+The record is not in the group storage partition on purpose. An image refuses that whole partition when it finds a record it does not know, so a board that went back to an older image would lose the use of its groups. An older image leaves the new record alone.
+
+### OT-0647 Groups nearby and request to join: design and security review
+
+Registers: OT-0647 — groups that people nearby can find and ask to join, with Approve or Deny by the admin (D-355, D-398): design and security review, then firmware, app and gateway steps.
+
+Part of #99. Documentation only; nothing in the firmware or app changed.
+
+[Groups nearby and request to join](security/GROUPS_NEARBY_V1.md) extends the discovery that people nearby already uses. It covers the group reply, the request and code check, approval, limits, privacy, airtime, older devices, the server's commands, and devices without a phone.
+
+What reading the existing code settled:
+- The probe's "groups" question and the `join` request kind already exist, and V1 boards ignore the new frame types.
+- V1 groups have no shared key. Approval starts the same join as a QR invite.
+- A QR invite is accepted from any board that holds it, because it is never sent by radio. An invite sent by radio has to be tied to the approved device's key.
+- A short code made from the request alone could be copied by a stranger. The code needs a value from each side, with the joiner's fixed first.
+
+The five choices at the end of the design are settled (D-400): answer when asked, the admin checks the code and approves, tell the joiner at once after Deny, show a removed device marked, and no PIN for now.
+
+V1 scope, V1 progress and the public website figures do not change.
+
+### OT-0646 The gateway link sends the contract's ping
+
+Registers: OT-0646 — the gateway's server link closed after 90 s without traffic.
+
+Part of #100.
+
+On the 2026-12-23 bench the gateway joined the network, got the server's welcome and delivered a group text, then the link closed after 90 s without traffic. The dev-0 contract asks a gateway to send `ping` whenever it has sent nothing else for 30 s, and the server closes a link that is silent for 90 s. The `ping` message existed, but the link task never sent it.
+
+Once welcomed, the link task now sends `ping` when 30 s have passed since its last JSON message. WebSocket-level pongs do not reset that time, because the server does not count them. The 30 s rule (`ping_due`) is host-tested.
+
+Checks: gateway link host tests and a gateway image build with test settings. Not yet on a board: the bench check is a link that stays open for more than 90 s with no texts.
+
+### OT-0645 The gateway answers the server's group commands
+
+Registers: OT-0645 — the board side of the dev-1 gateway commands, in the gateway image only, with host tests for every command and its errors, a bench client that stands in for the server, and a bench table.
+
+Part of #100. Not yet on a board.
+
+What is built ([contract](firmware/GATEWAY_LINK_COMMANDS.md), [step 2 of the gateway profile](firmware/GATEWAY_BUILD_PROFILE.md)):
+- `group.list`, `create`, `invite`, `roster`, `remove`, `send`, `delivery`, `end` and `forget` run on the group owner that serves the phone, with its storage and signing. There is no second group implementation, and no key leaves the board.
+- `group.remove` uses the path a member's Leave takes on the administrator's board (D-337).
+- The last 8 changing commands are remembered by id, so a command sent twice runs once.
+- Up to 4 commands wait and one more gets `busy`. Until the present link had a welcome that said `dev-1`, commands are ignored: not run and not answered.
+- `member.joined`, `member.left` and `group.ended` are sent when a stored roster changes, and again until the server acknowledges them.
+- The link sends the contract's ping with the code of OT-0646.
+- `tools/gateway_link_client.py` takes the server's place on a PC, shows the invite as a QR code and can pass positions and texts on to a real server.
+
+Memory, gateway image for the V4.3 (`esp_idf_size`, ESP-IDF 6.0.2): static internal RAM left 127,024 B, against 128,144 B for the last V4.3 gateway build without commands (1,120 B used). The queue, results and frames are in PSRAM. Image 1,685,184 B, no compiler warnings.
+
+Known limits:
+- The link has no sign-in (G-1): whoever controls the server end administers the gateway's groups. A development image only.
+- After `group.remove` a new invite is `busy` until the last one ends, at most 3 minutes.
+- Listing groups checks signatures, so a command can make one pass of the app task longer. The log gives the time of each command; it has not been measured on a board.
+- Signal, battery and device type by member are left out of the roster.
+- The heap after Wi-Fi is not known until the bench: the rule is `internal_minimum` of at least 16 KB.
+
+### OT-0644 Gateway link commands: the dev-1 contract
+
+Registers: OT-0644 — the contract for MeshTrail Server's commands to its gateway board (dev-1): create a group, invite, roster, remove, send, delivery, end, forget, their results and the roster events.
+
+Part of #100. Documentation only; nothing in the firmware changed.
+
+[Gateway link commands (dev-1)](firmware/GATEWAY_LINK_COMMANDS.md) adds server-to-board commands to the development link dev-0, so the server's admin screen can be built against it while the board side is written (OT-0645). A dev-0 server is not affected: it ignores the two new `hello` fields and never gets an event.
+
+What reading the existing code settled:
+- Create, invite, roster, send, delivery, end and forget exist for a phone administrator today and are reused.
+- Removing a member has no phone command. The board already does it when a member asks to leave (D-337), and `group.remove` uses that path.
+- Groups have no shared key, only pair keys between members. Removal is a new signed roster, after which the pairs with the removed member end. A member out of range may still send to the removed one until the new roster reaches it.
+- The invite is the text a phone shows as a QR code. There is no shorter code. It lives 180 s, one per group.
+- Signal by member, battery and device type are not known to the board by group member. The contract reserves the fields and the first version leaves them out.
+
+Open: the link is plain and has no sign-in, and with commands it can change groups. Server ownership (G-1) and link security come before it leaves development.
+
+### OT-0643 A reconnect no longer clears the group chat (I-504)
+
+Registers: OT-0643 — I-504: a saved device's reconnect keeps the group conversation, and the support log records each group text read (Part of #100).
+
+Bench 2026-12-23: the S24 showed only the last of three group texts, although board B had confirmed the earlier ones and had restarted in between. Later the same chat went empty while the app kept running.
+
+Cause: since OT-0463 (I-214) setting up a device anew clears the group conversation. A saved device that reconnects goes through the same authorization claim, so every reconnect cleared it too. The board drops a kept text once the phone has read past it, so the texts could not be read again.
+
+Change: only a new setup (Add device) clears the conversation; a saved device's reconnect keeps it.
+
+Also, each answer to Read Group Messages is logged in the support log as `Group text read: <step> serial=<n> number=<n>`, never the text or the sender. Steps: SHOWN, SHOWN_QUIETLY (kept before this app first reached the board), SAME_TEXT (the same group, sender and number is already shown), OLD_SERIAL (not past the last serial of this board start), NEW_BOOT (reading again from the start), NONE_LEFT (once until the next text or board start) and CLEARED_NEW_SETUP (the conversation was cleared for a new setup).
+
+The support log held only about 4 minutes, because the board's readings are read every few seconds and pushed everything else out. Events and readings now have their own files with fixed sizes (events 2 x 32 KiB, readings 2 x 16 KiB), and one set of readings is kept per 30 seconds. Readings can no longer push out an event.
+
+Still open: the conversation is kept in memory only, so an app restart loses it.
+
+Tests: BleCompanionRuntimeTest `aSavedBoardsReconnectKeepsTheGroupChatAndOnlyANewSetupClearsIt`, V1GroupChatTest `eachReadAnswerIsLoggedWithWhatBecameOfIt`, MeshTrailOperationLogTest `aDayOfBoardReadingsNeverPushesOutAnEvent` and `aFullLogStillFitsTheSupportReportsAttachment`; full Android matrix. Not checked on a phone.
+
+### OT-0642 A group shows under its signed name (I-505)
+
+Registers: OT-0642 — I-505: a group shows under the name its signed roster carries, before the name this phone kept (Part of #100).
+
+Bench 2026-12-23: a group made with the PC tool on board C (signed name "Bench_C") showed on the phones as "boardA" and "boardB". The phone keeps the invitation's label as the group's name at Join, and those invitations were labelled with the invitee's board. The app decoded the roster's name and dropped it.
+
+Change: `V1BoardGroupSummary.name` carries the roster's name; `V1GroupNameRules.shown` (and the group screens' `nameOf`) use it first, then the name this phone kept, then the default. That covers the group list, group, settings and member pages, the Messages list and group notifications. A roster without a name (format 1, or none given) keeps the phone's name as before.
+
+Not changed: which member is this phone's own board is not in the roster, so whether this phone administers a group still comes from the phone's record (I-501 needs the board to say so).
+
+Tests: BleGroupRosterSessionTest `theGroupsSignedNameIsKept`; full Android matrix. Not checked on a phone.
+
+### OT-0641 The gateway image leaves the radio its internal RAM
+
+Registers: OT-0641 — gateway build boot loop: the radio's SPI bus found no DMA memory at boot because Wi-Fi and lwIP had taken the internal RAM.
+
+Part of #100. Desk work; the bench retry is next.
+
+The first gateway image (`gateway-a6c81e9d`, Heltec V4.2) looped at boot. Each boot reached the companion runtime and the board check, then `spi_bus_initialize` returned `ESP_ERR_NO_MEM` in `HeltecV4RadioHal::spiBegin`, before Wi-Fi had started. Its boot log showed 57 KiB in the first internal heap region where the Link Test image has 87 KiB.
+
+The map files show where the difference came from:
+- Wi-Fi and lwIP speed code in IRAM: about 19 KB;
+- the link's outbox in `.data`: about 10 KB;
+- Wi-Fi and lwIP static data: about 15 KB.
+
+What changed, all in the gateway image only (`sdkconfig.gateway.defaults`):
+- Wi-Fi and lwIP code stays in flash.
+- Four static Wi-Fi receive buffers instead of six.
+- The outbox is allocated in PSRAM, and the link task's 6 KB stack is in PSRAM (`xTaskCreateWithCaps`, `CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM`). The link task uses only the network, never flash.
+- With `CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY`, the board-pair state objects `g_board_pairing` and `g_board_messaging` (about 83 KB, `EXT_RAM_BSS_ATTR` in `app_main.cpp`) and the Wi-Fi and lwIP static data the SDK allows there move to PSRAM. In every other image the attribute is empty. The Link Test and V1 production images keep their size and their internal RAM.
+- The boot log gains `gateway: heap before_wifi` and `heap after_wifi` lines (internal free, DMA free, largest DMA block, internal minimum, PSRAM free).
+
+The main task stack was already 24576 bytes in the gateway image (the radio runtime's I-051 floor).
+
+Static internal RAM left over (DIRAM, `esp_idf_size`, ESP-IDF 6.0.2, Heltec V4.2):
+
+| Image | DIRAM left |
+|---|---|
+| Link Test | 52,060 B |
+| First gateway image | 2,080 B |
+| Gateway image now | 128,160 B |
+
+Checks: gateway, Link Test and V1 production builds; target admission tests. Not yet on a board: the retry is a bench session.
+
+### OT-0640 ThinkNode G3 board layer for the gateway build
+
+Registers: OT-0640 — the ELECROW ThinkNode G3 as a board of the Heltec V4 bench target (`OPENTRAIL_BOARD=thinknode_g3`), gateway build only (D-396), US915.
+
+What I built (design, pin sources, flash layout, memory and bench plan in [THINKNODE_G3_TARGET.md](firmware/THINKNODE_G3_TARGET.md)):
+- `OPENTRAIL_BOARD=thinknode_g3`: refused without `OPENTRAIL_GATEWAY=ON`, with V1 production, the USB update path, Link Test, the evaluations or connection diagnostics, and with a release generation other than 0.
+- `main/board_kind.hpp`: which board, what it carries (no screen, GNSS or battery input on the G3), its radio pins (SPI 42/41/40, NSS 39, DIO1 15, reset 21, BUSY 47), the RF switch supply on GPIO45 and where `ot_state` is (0x700000 on the G3).
+- The LoRa driver takes its pins from the board kind. On the G3 the RF switch table switches GPIO45 and DIO2 selects transmit or receive; it transmits at 2 dBm on the US915 bench profile (I confirmed the unit is a 915 MHz one).
+- The G3 board check reads the flash and PSRAM sizes (8 MB each) and no pin; the Heltec probe never runs on a G3. Screen, GNSS and battery drivers touch no pin on a G3 (several Heltec pins are G3 radio or PSRAM pins).
+- `partitions.thinknode-g3.csv` (8 MB, no update slots) and `sdkconfig.thinknode-g3.defaults`: DIO 40 MHz flash, octal PSRAM at 40 MHz, console on UART0 (CH340), ordinary allocations above 4 KB in PSRAM, 64 KB internal RAM reserved for DMA and internal-only use, NimBLE pools in PSRAM.
+- `main/thinknode_g3_extram.lf` (G3 builds only): the application's statics (188,354 bytes of `.bss`) go to PSRAM.
+- Bluetooth pairing stays closed on a board without a screen: the pairing code has nowhere to show, and opening the window would have stopped a freshly erased G3 at boot.
+
+Found by reading the code: a freshly erased board cannot create a group from the server yet. It has no identity (only a pairing creates one) and no saved region (transmit stays held). The note proposes one step for each.
+
+Tests run:
+- LoRa driver host tests, now also built for the G3 in `tools/Test-Host.ps1`: Heltec V4.2, V4.3 and G3 (every shared group plus G3 pins and RF switch, memory check). All pass.
+- `tests/host/heltec_v4_bench_target_tests.py`: 42 groups pass, with the new files admitted and a check that a board without a screen never opens the pairing window.
+- Native host shard passes. In the Python shard one timing check (hook script overhead, limit 1 s) failed on a busy PC and stopped the shard; it passes on a rerun, and I ran the remaining scripts of the shard separately.
+- Firmware builds (ESP-IDF 6.0.2, Trail main `9d6bb703` plus this change, fake settings file outside the checkout, images deleted after): the G3 gateway image (1,644,368 bytes) and the Heltec V4.2 gateway image (1,684,928 bytes) both build. Static internal RAM from `esp_idf_size`: G3 gateway 108,410 of 341,760 bytes used (233,350 left), 202,772 bytes of statics in PSRAM; Heltec V4.2 gateway 214,848 used (126,912 left).
+
+Not done: never on the G3. Next gate: identity and region without a phone, then the first G3 session in the note's bench plan (fresh full read, restore rehearsal, a group created over the gateway link, the radio both ways, then texts and positions on TS-002).
+
+### OT-0639 The board logs where each received group text is
+
+Registers: OT-0639 — I-504 diagnosis: board log lines for a received group text kept for the phone and for each phone read, so a bench can tell whether the board or the phone lost a text.
+
+Part of #100. Desk work; no board touched.
+
+On the 2026-12-23 bench a group text that board B acknowledged never appeared on its phone. The board keeps a received text in storage until the phone reads past its serial (D-377 part 1), so a board restart cannot drop it. But the board logged neither the keeping nor the phone's reads, so the bench log could not say which side lost it. It now logs both:
+
+- `group_messages: text kept serial=n group=… sender=… number=n` when a received text is stored for the phone (the new `GroupMessengerPort::text_kept` hook).
+- `group_messages: phone read after=n gave serial=m group=… sender=… number=n` for each Read Group Messages that returns a text. A read that returns nothing is logged once per new `after`, so an idle phone's polling does not fill the log.
+
+The sender is the first four bytes of its key. The text itself is never logged.
+
+The OT-0633 record now carries the 2026-12-23 bench timing for the people-nearby question.
+
+Checks: firmware builds and host tests in the PR. `group_member_messages_tests` checks that a kept text is reported once with its sender, number and serial.
+
+### OT-0638 A Required group's member is told to leave instead of Stop sharing (I-500)
+
+Registers: OT-0638 — I-500: in a group whose location sharing is Required, Stop sharing becomes a note to leave the group (Part of #100).
+
+Requirement 6: in a Required group a member must share. Joining already enforced it, but afterwards the group's Location controls still offered Stop sharing, so a member could stop and stay. I decided to replace Stop sharing there with a note to leave.
+
+Change: `V1LocationShareRules.groupStopNote` gives the note for a Required group (rule 2) and, on the administrator's phone (D-395), "This group requires sharing. To stop, end the group."; `V1LocationShareControls` shows it in Stop sharing's place while sharing is on. The note is "This group requires sharing. To stop, leave the group." in all ten languages (translations UNREVIEWED). Off and Preferred groups and chats keep Stop sharing; Share my location still shows while sharing is off.
+
+Tests: V1LocationShareRulesTest `aRequiredGroupsMemberIsToldToLeaveInsteadOfStopping`; full Android matrix. Not checked on a phone.
+
+### OT-0637 Group delivery lines in ten languages
+
+Registers: OT-0637 — the group chat's delivery line under a sent text, in string resources with plurals in all ten app languages (Part of #100).
+
+The line under a sent group text (D-377: "Delivered to N of M", "still sending", "Sending to N", "not confirmed for the rest", "waiting", "Not delivered yet", "not connected yet" and the rest) was English text built in code. It now comes from `res/values*/strings_group_delivery.xml`: eight strings and seven plurals, with plural forms for each language (es/fr/it with `many`; ru/uk one/few/many/other; hr and both Serbian scripts one/few/other). The translations are first drafts marked UNREVIEWED. The " · " between parts stays in code. The "still coming" line was already a plural (OT-0636).
+
+`V1GroupChatRules.deliveryText` takes the words from a `V1GroupDeliveryWords`: the screen passes the app's resources; the tests read the English resource file, so the English the tests check is the English the app shows. The English reads as before.
+
+Tests: V1GroupChatTest (every line in English, the earlier cases unchanged), the app language tests; full Android matrix. Not looked at on a phone in each language.
+
+### OT-0636 Texts still coming from a member (D-377 part 3, app side)
+
+Registers: OT-0636 — App side of D-377 part 3, after firmware #639 (Part of #100).
+
+Firmware #639 (OT-0618) added companion operation Group Coming (18). Its result uses the Group Pairs layout, and each entry's last byte is how many of that member's texts the board still expects (missing and not answered "gone").
+
+App changes:
+- Protocol: `CompanionGroupOperation.GROUP_COMING`, `groupComing(groupId)`, and decoding into `CompanionGroupComing` (members and counts). Feature bit 16 `GROUP_COMING` is registered in docs/protocol/COMPATIBILITY.md and kept out of `BEFORE_VERSION_CHECK`.
+- The group message session asks one active group every 15 s (`GROUP_COMING_MS`), in turn, between its reads. It asks only when the device's version check reports bit 16, because a board without the operation sends no answer at all. Firmware OT-0632 adds the bit, so until that ships the line stays hidden.
+- The group chat shows "3 texts from <member> still coming" for each member with a count above 0 (plurals in all 10 app languages). A count of 0 or a non-OK answer shows nothing and never marks group chat unavailable. A new connection drops the last device's counts.
+
+Tests: CompanionGroupMessagesTest `groupComingUsesThePairsLayoutWithCounts`; V1GroupChatTest `theDeviceIsAskedWhatIsStillComingNowAndThen`; full Android matrix. Not checked on phones.
+
+### OT-0635 A command the board does not support turns its feature off and keeps the link
+
+Registers: OT-0635 — the app side of ATT 0x06, Request Not Supported (firmware #644, OT-0632; Part of #100).
+
+From firmware #644 (OT-0632) a board refuses a well-formed command of the current session whose kind or operation it lacks with ATT error 0x06 (Request Not Supported). Every other refusal stays 0x08. Boards from before it answer 0x08 in both cases, so for them the feature bits stay the only guide.
+
+Change:
+- `AndroidUnsupportedCommandPolicy`: a write refused with 0x06 on our characteristic, before its deadline and not the version check, is "not supported". The facade acknowledges that write (the queue goes on) and reports `BleGattEvent.CommandNotSupported`; 0x08 keeps its authorization meaning.
+- The runtime hands it to the configuration session, which turns off the feature behind the command now out for this connection (`V1DeviceCompatibility.without`), ends the command as unanswered at once and keeps the link. Its controls then say "Update your device to use this" (I-440). Feature per command: Group Coming; group texts; invites and joins; Leave; End and Forget; end progress; group locations; contacts-only and Block; start again; people nearby; region; public name. Basic commands (roster, names, time) turn nothing off.
+- The Group Coming KDoc now says an older board refuses the write (ATT 0x08), not that it never answers.
+
+Tests: `AndroidGattCommandQueueTest` (0x06 against 0x08, ownership, deadline, version check) and `BleCompanionRuntimeTest.aCommandTheBoardDoesNotSupportTurnsItsFeatureOffAndKeepsTheLink`; full Android matrix. Not checked on a board with #644.
+
+### OT-0634 Remove and Block from Contacts forget the remembered sharing (D-346, I-498)
+
+Registers: OT-0634 — I-498 (D-346): Remove from contacts and Block from Contacts forget whom this phone shares with (Part of #100).
+
+Scenario review of Trail main 9546da6b (E5, E8): D-346 makes the phone remember each person it shares its location with, so a later chat with that device shares by itself. Only Stop sharing (and Block in a chat, through Stop sharing) made it forget. Remove from contacts and Block from Contacts kept the memory, so a removed or blocked person's later chat shared the phone's location by itself.
+
+Change (V1DirectChat.kt): once the device confirms Forget (Remove from contacts) or Block Key (Block from Contacts), the phone also forgets that it shares with that person (`V1RememberedSharing.forget`). A refused answer changes nothing.
+
+Tests: V1EndRemoveBlockTest `removeAndBlockFromContactsForgetTheRememberedSharing`; full Android matrix. Not checked on phones.
+
+### OT-0633 A pairing nobody answers no longer silences the board's groups
+
+Registers: OT-0633 — I-463 remainder: an unanswered pairing attempt (a chat start or board pair nobody answers) held the board's radio for its whole five minutes, so group texts to and from that board were missed; and the cost of people-nearby probes on the answering board.
+
+Part of #100. Desk work; no board touched.
+
+- **Groups during an unanswered pairing.** Group frames waited for any pairing attempt to end. An attempt that has heard no other board only repeats its offer, so it now leaves room for one group frame at a time between its copies (`BoardPairingRuntime::unanswered()`; `group_may_send` in `app_main.cpp`). Once a frame from the other board arrives, the attempt has the radio to itself again, as before. Group frames still wait for a pairing frame already in the queue, for a QR join and for the 15 s after an attempt ends. On the 2026-12-22 bench this was the five minutes in which A missed gB2, gC2 and gC3.
+- **Not changed: direct chats.** Chats still pause for any pairing attempt, because a chat start is itself the pairing and shares its storage (D-232). Letting other chats send between the copies of an unanswered start needs its own look at the direct runtime. It is left in I-463.
+- **People-nearby probe cost: not in the D-295 check.** The check (`ConversationPeerPolicy::standing`) already works from RAM: the chat catalog and the trust list are read from storage once and then cached. A probe costs at most 56 SHA-256 token checks, well under a millisecond. No change was made. A bench on 2026-12-23 (main a6c81e9d, Heltec V4.2 board B, a phone on people nearby for 60 s) agrees: the longest loop pass was 468–474 ms with no 1 s pause, and the people-nearby section took 0 ms. The slow section is the phone link (327–421 ms per pass); whether that can be shortened is a separate look.
+- Checks: firmware builds and host shards in the PR.
+
+### OT-0632 Feature bit for Group Coming; "not supported" for commands a board does not have
+
+Registers: OT-0632 — feature bit 16 (`group_coming`) for Group Coming (group operation 18, #639), and ATT error 0x06 instead of 0x08 for a well-formed command a board does not understand.
+
+Part of #100. Desk work; no board touched.
+
+- **Bit 16 `group_coming`** marks boards that answer Group Coming (D-377 part 3). A board from before #639 cannot decode operation 18 and refuses it at the GATT write, so the app asks only boards that advertise the bit. Radio builds advertise it. The registry in [COMPATIBILITY.md](protocol/COMPATIBILITY.md) lists it.
+- **Not supported, not unauthorized.** A board refused every command it could not decode with ATT error 0x08 (insufficient authorization), which an app reads as losing its authorization. Now a well-formed command of the current session (envelope, version and session nonce right) whose kind or operation the board does not have gets ATT error 0x06 (request not supported). The board logs it as `selected command refused ... reason=6`. Everything else stays 0x08. The new `decode_configuration_envelope` checks the envelope without the payload, and `decode_configuration_frame` is built on it unchanged. This is the error reply for a future operation, so a newer app need not drop the link on an older board. It cannot change boards already flashed, which keep answering 0x08.
+- Checks: `compatibility_registry_tests.py` (17 feature bits); `companion_configuration_dispatcher_tests` with the new `unknown_operation_decodes_as_envelope_only`.
+- Also: [GATEWAY_BUILD_PROFILE.md](firmware/GATEWAY_BUILD_PROFILE.md) now has the rule that a gateway image, which holds the Wi-Fi password, stays in the local build folder and is deleted after the bench.
+
+### OT-0631 Gateway build, step 1: Wi-Fi and the dev-0 link to Trail-Server
+
+Registers: OT-0631 — the gateway build profile (D-374) of the Heltec V4 bench target, first step: Wi-Fi and Trail-Server's plain development link dev-0 (D-385), forwarding group texts and member positions.
+
+What I built (design and limits in [GATEWAY_BUILD_PROFILE.md](firmware/GATEWAY_BUILD_PROFILE.md), "Step 1: the dev-0 link"):
+- `OPENTRAIL_GATEWAY=ON`: radio runtime plus Wi-Fi station (`sdkconfig.gateway.defaults`). A development build only; it refuses Link Test, the evaluations, the USB update path, V1 production and a release generation other than 0. Wi-Fi network, server and gateway name come from a settings file outside the checkout (`-DOPENTRAIL_GATEWAY_SETTINGS`), written only to a generated header in the build folder.
+- `firmware/components/gateway`: dev-0 JSON (hello, ping, position, group_text), the server's answers, the WebSocket opening request and frames, and a 16-message outbox that resends anything not acknowledged. A group text's id is its group, sender and message number, so a resend after a restart is applied once.
+- `main/gateway_link_runtime.cpp`: the link task (connect, hello, send, read, reconnect after 5 s backing off to 60 s) and the app-task hand-over of new texts and positions (`GroupMemberMessenger::any_pin_at`, new). The board keeps a text until the server acknowledges it.
+- Bluetooth stays on in this step: the board is set up and joins its group from its phone.
+
+Tests run:
+- `tests/host/gateway_link_dev0_tests.cpp` (in `tools/Test-Host.ps1`): 4 groups pass, including the RFC 6455 masked-frame example.
+- A PC check on a local copy of Trail-Server's own link files (`GatewayLinkHub.cs`, `GatewayLinkEndpoints.cs` at Trail-Server `ea2db12`), hosted alone on localhost over a real socket: handshake 101, welcome, a position and a group text acknowledged, the resent text acknowledged and stored once, UTF-8 (é, an emoji) and escaped quotes kept, and both shown by `/api/live/v1/positions` and `/api/live/v1/texts`.
+- `tests/host/heltec_v4_bench_target_tests.py`: 41 groups pass, with the gateway sources and profile gates admitted.
+- Firmware builds and host shards: see the PR.
+
+Not done: not on a board yet. Next gate: a bench session with a Heltec V4 on the gateway image, in a group with a second board, showing on TS-002's map and passing a group text to the server. Then Bluetooth off, the server command queue and the RAM measurement plan.
+
+### OT-0630 Update your device to use this, where a feature is hidden (I-440)
+
+Registers: OT-0630 — I-440 (D-352): the line in place of a feature the connected device lacks (Part of #100).
+
+The version check (#581, OT-0565) keeps the features both the app and the device have, but no screen said so when the device lacked one.
+
+Change: `V1FeatureGate(feature)` shows its content when the connected device has the feature and "Update your device to use this." (10 app languages) when it does not. The home screen provides the version check to every page (`LocalV1DeviceCompatibility`). Nothing is hidden with no device, while checking, or when an update is needed (the banner says so then).
+
+Gated entry points:
+- Messages: Add person (PEOPLE_NEARBY); Start a chat and Enter code (DIRECT_MESSAGES_PAIRING).
+- Chat invites: share my location when they accept or in this chat (TIMED_LOCATION_SHARING); Block this device (CONTACTS_ONLY_BLOCKED).
+- Chat options: Start chat again (START_CHAT_AGAIN).
+- Location sharing: in a chat TIMED_LOCATION_SHARING, in a group GROUP_LOCATIONS; Request location (REQUEST_LOCATION).
+- Groups: Join group greyed with the line under the buttons (QR_INVITE_JOIN); Open group chat (GROUP_MESSAGES); Leave group (MEMBER_LEAVE) and End group (END_FORGET_GROUP).
+
+Already covered by the device's own answers, unchanged: the nearby name and region settings ("needs an update" lines), Erase device (the factory reset capability), and the group end progress read (I-158). BOARD_GNSS has no app control to hide.
+
+Tests: `V1FeatureGateTest` (which answers hide a feature; the line takes the button's place), TrailTextColourTest; full Android matrix. Today's devices report every feature, so nothing changes on the bench.
+
+### OT-0629 Group delivery: waiting members and evicted texts (D-377 part 2, app side)
+
+Registers: OT-0629 — App side of D-377 part 2, after firmware OT-0618 (Part of #100).
+
+Firmware #637 (OT-0618) keeps each sent group text and sends it again when a member that did not answer is heard, for up to 24 hours of board running time (docs/security/GROUP_DELIVERY_V1.md part 2).
+
+App changes (V1GroupChat.kt):
+- After the 90 s watch, a text with members not yet confirmed is now waiting, not final. Its line reads "Not delivered yet · 2 waiting" or "Delivered to 1 of 3 · 2 waiting", it is not shown as failed, and it is asked about again. One waiting text is asked about every 10 s (DELIVERY_RECHECK_MS), the one asked longest ago first, so reads of new texts keep nearly all the questions.
+- When the board answers failed for a member (24 h), the line shows it as not delivered, as before.
+- A "missing" delivery answer (the board evicted the text) now counts the members not yet confirmed as not delivered, instead of "not confirmed".
+- The D-276 send pause is unchanged: a text no member acknowledged within the watch still counts toward it.
+
+Counters: text_waits, texts_expired, texts_evicted and texts_restored are firmware messenger counters. The companion protocol does not carry the messenger counters and the app shows none of them, so there is nothing to add on the app side. Logging them on the board is firmware work.
+
+Tests: V1GroupChatTest `aDeliveryTheBoardNoLongerKeepsEndsAsNotDelivered`, `aTextPastTheWatchWaitsForItsMembersAndIsAskedAboutNowAndThen`, `waitingTextsAreAskedAboutInTurn`; full Android matrix. Not checked on phones.
+
+### OT-0618 Group gap check: ask for missing texts
+
+Part 3 of D-377 (OT-0618 registered with part 2): a receiver asks a sender for the group text numbers missing from its window; the sender sends them again or answers "gone"; the phone reads how many are still coming.
+
+- New pair kinds 8 "want" and 9 "gone" (the kind and a number). A receiver tracks the newest 8 missing numbers per member and asks for each at most once per 10 minutes, only from a member heard within 10 minutes.
+- The sender sends a text it still keeps for that member again (also to a recipient whose pair ended and is back with the same member). Otherwise it answers "gone", and the receiver stops asking and counting that number.
+- New companion operation Group Coming (18): per other member, the count of texts still coming.
+- Tests: F8 member messages 36 groups (new: want and gone, ask limits); companion group owner codec cases for Group Coming.
+- Design: `docs/security/GROUP_DELIVERY_V1.md` part 3; phone command in `GROUP_PAIRWISE_V1.md`.
+
+## 2026-12-22
+
+### OT-0628 Rule pointer and device-identity registry path after the workspace move
+
+Registers: OT-0628 — documentation only: point `AGENTS.md` at the workspace rules and correct one local path left from before the 2026-12-20 workspace move.
+
+- `AGENTS.md`: a short paragraph under the title says that on the maintainer's PC the workspace rules file comes first, including the device register, and wins where this file disagrees.
+- `docs/testing/HELTEC_DEVELOPMENT_DEVICE_IDENTITY.md`: the ignored local registry is `.private\development-device-identities.json` in the checkout, which is where `tools/heltec_development_identity.py` writes it by default. The page named an old checkout folder that no longer holds the file.
+- `python -I tools/check_repository_docs.py --base-ref origin/main` passes. No code changed; nothing was run on a device.
+
+### OT-0627 Quiet pairing screens in V1 production firmware
+
+Registers: OT-0627 — D-388: a V1 production board keeps the pairing process off its screen; bench builds keep every screen.
+
+- The display owner gets a quiet review mode, set at boot in V1 production (`kQuietPairingScreens`). A quiet review runs the same lease and revisions, so the enrollment session's review flow and its approval are unchanged; it draws no review page, and the normal view keeps updating underneath.
+- The "PAIRING... / PAIRED - THIS BOARD / PAIRING FAILED" status row is off in production.
+- The Bluetooth "PAIR" passkey page (the digits the person types into the phone) is unchanged.
+- No security check is lost: since D-271 nobody compares or approves the review pages on the board; the enrollment session checks the match and the route or the phone approves.
+- Tests: Heltec startup display host tests 20 groups (new: a quiet review draws nothing, keeps its revisions and refuses a skipped one, and the normal view keeps updating); enrollment input arbiter (new group: with a quiet display the approver still sees both pages' frames and its approval confirms the review); bench target admission 41 groups (new production check).
+
+### OT-0626 Group chat asks again after an unavailable answer
+
+Registers: OT-0626 — App group chat retry after a device's unavailable answer (Part of #100).
+
+2026-12-22 night bench: board C (PC tool) made group Bench_C; the Note20 (board A) and S24 (board B) joined by invite code. Board A received and acknowledged C's text (`group_messages: rx bytes=87 received=1`), but neither phone showed it, the group was missing from Messages and its page had no Open group chat button.
+
+Cause (read from the code; the phone log was not read): the app's group chat store is shared for the whole app run, and one UNAVAILABLE answer to a group message question set it to unavailable for good. That hides the group in Messages and the Open group chat button, and stops every later read, so texts the device received are never collected. The firmware answers UNAVAILABLE for a moment when its group records or key are not ready (for example right after a join, or while its stores retry).
+
+Change: after an UNAVAILABLE answer the app waits 30 s (GROUP_UNAVAILABLE_RETRY_MS) and asks again; a new connection asks again at once. The poll timer keeps running while group chat is unavailable. A device that really has no group messages is asked once every 30 s, which costs one short read.
+
+Tests: V1GroupChatTest `anUnavailableAnswerWaitsAndThenAsksAgain` and `aNewConnectionAsksAgainAtOnceAfterAnUnavailableAnswer`; full Android matrix. Not yet checked on phones: the bench step is to repeat the PC-made group join and confirm the group and C's text appear on both phones within about 30 s.
+
+### OT-0625 PC member tool: invite codes the app takes, and a cut-short code named as such
+
+Registers: OT-0625 — test-only PC member tool (D-370); bench finding 2026-12-22 (board C, Heltec V4.3, main 0e2c8cf plus #627): the app refused a tool-made invite code as "That isn't a MeshTrail invite code".
+
+- What was found: the code the app got decodes to 127 bytes, and the app needs 167 plus the label bytes (173 for `note20`). The tool's own log for that invite (`invite_made`, 2026-12-23 03:09 UTC) records 173 bytes, and the tool reads every 96-byte page up to the total and refuses anything its codec, which has the same rules as the app's, would refuse. So the tool printed the whole 250-character code, and it was cut short on the way to the app: the bench session confirmed it had piped the shell output through `cut -c1-200`, which kept the first 189 characters of the code line (127 bytes). The tool was right.
+- Changes: before showing a code, the tool decodes it again and refuses to show one that does not read back. The CLI prints the code on a line of its own with its length, and copies it to the Windows clipboard. `invite-check`, `join` and the test page now name a cut copy ("cut short: 127 of 173 bytes (189 of 250 characters); copy all of it"), a line break inside it, or a missing prefix. The log adds the character count, never the code.
+- README: the QR code on the test page (`segno`, already in the install line) is the dependable way to get an invitation from the PC to a phone, since the app's invite screen blocks screenshots.
+- `tests/host/pc_member_groups_tests.py`: 13 tests pass, 2 new. They check a tool-made invite for label `note20` (173 bytes, 250 characters) and the firmware-made 177-byte invite from `CompanionGroupInviteTest.kt`, read in 96-byte pages, against the app's rules written out separately from the Kotlin (size, `OTGQ` magic and version bytes, exact 167 + label length, label). They also check the cut-short wording. The connect (39), test page (19) and direct (8) tests pass.
+- Nothing was run on a device.
+
+### OT-0624 No board pair in V1 production firmware
+
+Registers: OT-0624 — D-383: leave "Pair two boards" (the retained board pair and its paired link) out of the V1 production build; bench builds keep it.
+
+- A V1 production image (`OPENTRAIL_V1_PRODUCTION=ON`) answers the phone's board-pair request (start enrollment) as an unsupported action before any admission, and never starts the retained-pair messaging runtime. Direct chats therefore never wait for it; D-232 and D-212 now apply to bench builds only.
+- Bench and Link Test builds are unchanged and keep the board pair for the F5, F6, F7 and F12 Part R tests until F12 Part R is done. Full removal is decided after V1.
+- Direct chats (code and people nearby) and group joins still use the board pairing runtime; only its phone "Pair two boards" path and the paired link are left out.
+- Tests: a new Heltec V4 bench target admission group checks the three production gates (40 groups pass).
+
+### OT-0623 No Accept for a new group member: the member's device pairs by itself (D-375)
+
+Registers: OT-0623 — D-375 (app follow-up to firmware #627): the New member row with Accept, its 3-second pair polling and the Accept Member command (OTGC 14) are removed
+
+Firmware #627 (D-375) makes a member's board accept a pair the administrator introduced by itself, so the person no longer taps Accept for a member who joined after them.
+
+- The member list no longer shows "New member · accept to connect your devices" or the Accept button, and the 3-second pair-state reads that followed a tap are gone. Refresh and the read after each roster read still show each member's pair state.
+- Group Pairs state 2 ("needs your OK") is no longer reported. One from an older device reads as 3, "Not connected yet · waiting for their device".
+- The app no longer sends Accept Member (OTGC 14); the codec has no encoder for it and treats it as an invalid command. Its number stays reserved.
+- No other protocol change; it builds and works without #627.
+
+Tests: CompanionGroupMessagesTest (Group Pairs layout; 14 is not a valid command; state 2 reads as waiting), BleGroupRosterSessionTest (pair states after the roster, an old state 2 as waiting, nothing sent for it). Bench, with firmware #627: B joins a group after C; C's phone shows B as Connected once both devices are in range, with no Accept button.
+
+### OT-0622 A group text offered again after a board restart is shown once (D-377 part 1)
+
+Registers: OT-0622 — D-377 part 1 (app): with firmware #626 the board keeps received group texts until the phone's read reaches them, so a text read just before a restart is offered again after it
+
+Firmware #626 (OT-0617) keeps each received group text in storage until the owner's phone has collected it (D-377). A text the phone read, but whose collection had not reached the board before it restarted, is handed out again after the restart (docs/security/GROUP_DELIVERY_V1.md, "What the app needs").
+
+- An incoming group text with the same group, sender and number as one already shown is dropped: not shown again and not notified. The read still moves past it, so the next text is read as usual.
+- A sender numbers its texts per group and the number never repeats (I-211), so another sender, or the same number in another group, is still a new text. A text without a number (0) is never dropped.
+- No protocol change.
+
+Tests: V1GroupChatTest (a text offered again after a board restart is shown once; texts from another sender or group still show). The two board-restart tests now give the text after the restart its own sender number, as a real sender does. Bench, with firmware #626: B sends a group text to C, C's phone reads it, C restarts at once; after the restart C's phone shows the text once.
+
+### OT-0621 A chat restarts by itself only after a new text, never on a timer (D-381, I-463)
+
+Registers: OT-0621 — I-463: a chat whose texts went unanswered was restarted by itself every 10 minutes, each start holding the device's radio for 5 minutes
+
+From the 2026-12-22 bench: at about 11:43:36 board A started a chat pairing attempt (`direct storage this attempt` at its end, uptime 14807714) that no one tapped. It held A's radio for 5 minutes and group texts to A were lost. The app's D-306 quiet restart sent it: while a chat's texts stayed unanswered and the other person was a contact, the app restarted the chat by itself every 10 minutes (`DIRECT_AUTO_RESTART_MILLIS`), with no tap and nothing shown.
+
+D-381 (owner, 2026-12-22, "Only when you send"): a chat restarts only when the person sends a new text.
+
+- Each new text the person sends (typed or a quick status, also one kept on the phone while the device is off) allows one quiet restart of that chat if it goes unanswered. The restart uses it up; nothing restarts again until the next text.
+- The 10-minute timer and its bookkeeping (I-419's shortened wait after a restart that worked) are removed.
+- A restart that a new connection cut short still goes again on the new connection (I-373), using the same text.
+
+Tests: V1EndRemoveBlockTest (a restart that got no answer is not repeated after an hour of polls or a reconnect; a new text allows one more; the I-419 test now expects the restart to be used up). Bench: end a chat on one phone, send one text from the other: one restart; leave it unanswered for 15 minutes: no further pairing attempt in the board log.
+
+### OT-0620 A status read that waited for the lane goes first once it frees, so a pairing result is shown (I-453)
+
+Registers: OT-0620 — I-453 (app part 2): after both phones approved, neither showed the pairing result; the board's status read was starved by the chat and location reads
+
+From the 2026-12-22 15:45 bench on main `6de4661`: pairing completed on both boards (`paired here`, `fresh session committed epoch=2`), but after Approve neither phone showed a result. The screen went back to "Keep the devices close" with the same window still counting down (4:12 left), and an approval after the window ended showed "Pairing result unavailable".
+
+Cause, from board A's log (`private/2026-12-22r/board-A.log`): the phone reads the pairing result through the status read (command kind 1). During and after the attempt the lane was taken by the approval-slot reads (kind 12, about once a second) and location reads (kind 10); the status read only retried on its own 1 s timer and almost never found the lane free. Board A saw no status read from about 29261 s (pairing ended) to 29649 s, more than 6 minutes, so the phone never saw the result.
+
+- A status read that found the lane held is now marked waiting and goes the moment the lane frees, before the next chat, group or location read. A location tap the person made, and the connection's first name and time reads, still go first; the version check still goes before anything.
+- Its 1 s retry timer is cancelled when it goes, so no second read follows.
+
+Tests: BleCompanionRuntimeTest (a pairing status read held by a configuration read goes at once when that read is answered, then shows "Both devices paired"; two order tests now expect the waiting read right after the clock reply). Bench: pair A and B again; after both Approve, each phone shows the pairing result within a few seconds.
+
+### OT-0619 Introduced pairs with no member tap (D-375, I-463)
+
+Registers: OT-0619 — D-375 and the firmware part of I-463: member-to-member (introduced) pairs start and complete from the admin-signed roster with no Accept tap on either board.
+
+- Owner decision D-375 (2026-12-22): "Inside a group, users should not have to accept another user in order to exchange messages within the chat. If admin device is lost, that is irrelevant." It replaces D-059 part 4 and D-260's "only the older member taps".
+- The older member's board now accepts a newer roster member by itself: it stores the acceptance the roster owner needs, then answers the newer member's start. Group Pairs no longer reports "needs your OK" (value 2 stays reserved); the Accept command is still taken and changes nothing. At the 2026-12-22 bench B sat at `refused=N` until its person tapped; now it answers at once.
+- GROUP_PAIRWISE_V1.md: choice 7, the enrollment exception row, Joining step 3, the stolen-admin-board paragraph, the board's acceptance rule, the Group Pairs states, the app paragraph and the host test list updated, citing D-375.
+- Host tests (`group_introduced_pairs_tests`): the tap test becomes "accepted with no tap, durably, paired once in range"; a later member pairs with both older members with no tap; the start back-off now uses two boards out of range. I-463's other findings (a board-pair attempt holding the group traffic, slow people-nearby answers) are recorded, not changed here.
+
+### OT-0618 Group texts kept by the sender until confirmed
+
+Registers: OT-0618 — D-377 part 2: the sender keeps each group text in storage and sends it again until every recipient confirmed it.
+
+- New `GroupKeptOutbox` (`ot_group_out`, 24 records of 176 bytes): each sent group text with its recipients' states (waiting, delivered, failed) and its running-time age.
+- The messenger keeps up to 24 sent texts (8 per group), stored before the first copy goes. An unanswered round no longer fails the text: it waits until the member is heard (any authentic frame or ACK) and then goes again. It is given up after 24 h of board running time. Kept texts survive a restart; Clear and Stop Trust drop them.
+- Storage budget: +217 entries (resident 13,598, planning 14,470 of 16,128).
+- Tests: new `group_kept_outbox_tests` (3 groups); F8 member messages 34 groups (two new: kept sent texts across a restart with the 24 h limit and Clear, and the per-group limit); the refused-roster test now expects waiting texts to arrive once the member holds the roster.
+- Design and app notes: `docs/security/GROUP_DELIVERY_V1.md` part 2.
+
+### OT-0617 Group texts kept until the phone collects them (D-377 part 1, I-465)
+
+Registers: OT-0617 — D-377 part 1: a receiving board keeps each group text in storage before it acknowledges it, until the owner's phone collects it; the design for parts 2 and 3 (sender keep and retry, gap check).
+
+- Cause (bench 2026-12-22, board C): received group texts lived in RAM only. The stored receive window already counted the number and the sender held the ACK, so a restart before the phone read the text lost it.
+- New `delivery::GroupKeptInbox`: 16 slots in `ot_state` (`ot_group_in`, 140-byte records, CRC-checked), serials that only grow across restarts, collection by the phone's read cursor, Clear per group. The messenger keeps a text at the Packet-v1 admission gate, before the ACK; with every slot uncollected it refuses (no ACK, `inbox_full`) and the sender tries again. Storage model +129 entries (13,381 resident of 16,128).
+- Design for all of D-377 with security notes: [GROUP_DELIVERY_V1.md](security/GROUP_DELIVERY_V1.md); GROUP_PAIRWISE_V1.md points to it.
+- Host tests: `group_kept_inbox_tests` (5 groups) and two new messenger groups (32): a text kept across a restart before the phone read it, collection, serials above a collected one, the full inbox refusing and recovering. Nothing ran on a device.
+
+### OT-0616 PC member tool: warn when the device register shows another holder
+
+Registers: OT-0616 — test-only PC member tool (D-370), workspace rule D-380 (claim a test device before touching it, with `Portfolio/tools/Device-Use.ps1`).
+
+- Before every connect (the `status`, `shell`, `run` and `pair` commands, and Connect on the test page) the tool runs `Device-Use.ps1 -Check <device>`. When the register shows a holder, it warns in one line (CLI: stderr; test page: a red notice) with who holds the board, for what and until when, and connects anyway; the log records `device_in_use`.
+- The device is the board label (`board-c` is `board-c` in the register); `--device NAME` names another. `--as WHO` suppresses the warning for your own claim. `LU_DEVICE_USE` points to another copy of the script; without it the check is skipped, so other clones are unaffected.
+- `tests/host/pc_member_tests.py`: 39 tests pass, 4 new (the register's line read, the warning with the holder, no register no check, and the real script on this PC staying quiet for a device it does not know). The test page (19), group (11) and direct (8) tests pass.
+- Nothing was run on a device.
+
+### OT-0615 PC member tool: clean link handling, clear connect errors, display time
+
+Registers: OT-0615 — test-only PC member tool (D-370), bench finding I-462: after a few `status`/`run` sessions every connect to board C (Heltec V4.3, `v43-lt-aab23343`) dropped 1–3 s after `link_open` with an empty `error:`, and board C showed no time.
+
+- From the logs: each failing run is `link_open` then `disconnected` 1–3 s later, before Protocol Info. Board C re-advertises each time, so the connection reached it and then ended. Board C's log has no connect, encryption or disconnect lines: its `OPENTRAIL_CONNECTION_DIAGNOSTICS` build records them. The last good sessions closed cleanly (`disconnected`, `closed`). The tool closed the link the moment the last reply arrived, and a link that failed while opening was never closed by the tool. 
+- Root cause, found at the bench by the coordinator: right after `connect()` Windows reports an ATT MTU of 23 until its MTU exchange finishes a moment later, so the tool closed a good link; building the error message then read the MTU from the closed client, where bleak's `assert self._session is not None` raised an `AssertionError` with no text: the empty `error:`. The tool now waits up to 5 s (every 0.1 s) for the MTU to reach 151, reading it only while connected, and connects to the device a scan finds rather than to a bare address (a bare-address connect dropped once at the bench).
+- Opening a link now closes it on any failure and raises an error naming the step (connect, service check, subscribe), whether the board dropped the link, and the error type, never an empty line. The CLI prints the error type when an error has no text.
+- The first connect is retried after 3 and 6 seconds (not after a refused claim). Each connect logs `windows_link` (paired, connected at the OS level) and, on failure, `connect_failed` with the reason.
+- Closing waits until the board has been quiet for a second (at most 4 s), so no reply is cut off mid-flight.
+- After the claim and version check the tool sets the board's display clock as the app does (`BleConfigurationSession.synchronizeTime`): ask (OTTC kind 1, configuration kind 5), then answer the challenge with this PC's local second of day on a 24-hour clock.
+- `tests/host/pc_member_tests.py`: 35 tests pass, 8 new (the MTU wait, time sent after ready, the OTTC frames of `companion_configuration_v03.tsv`, the quiet close, a failed open closes the link and logs why, error text never empty, the first connect retried but not after a refused claim, the CLI error line). The group (11), direct (8) and test page (19) tests pass.
+- Nothing was run on a device.
+
+### OT-0614 PC member tool: radio region and names for a new board
+
+Registers: OT-0614 — test-only PC member tool (D-370): `region`, `region us915`, `name TEXT` and `nearby-name TEXT`, so a board claimed by the PC can be set up as the phone app does. Board C (Heltec V4.3) held its transmitter with no saved region.
+
+- `region us915` reads the saved selection (OTRC kind 1, configuration kind 6, reply 0x88), then selects US915 (catalog id 1, `companion_region_catalog.hpp`) with the read revision (kind 2), as `BleConfigurationSession.writeRegion` does; refusals are shown in words. Only US915 is accepted (D-309).
+- `name TEXT` writes "Your name" (OTNC kind 2 with the read revision); `nearby-name TEXT` writes "Nearby name" (the public profile).
+- `tests/host/pc_member_tests.py`: 27 tests pass, 5 new (every OTRC row of `companion_configuration_v03.tsv` decodes and re-encodes; a new board saves US915 at revision 1; a change uses the saved revision; a refusal is reported; the command takes US915 only; both names are saved).
+- The test page (OT-0612) gets the same on its Device tab: a "Set up this board" card with the saved radio region, **Save US915**, **Your name** and **Nearby name**; the status table shows the region. `tests/host/pc_member_gui_tests.py`: 19 tests pass, 1 new (a new board shows no region, refuses anything but US915, then saves US915 and both names). Checked in the in-app browser against the fake board.
+- Nothing was run on a device.
+
+### OT-0613 Gateway build profile design note
+
+Registers: OT-0613 — design note for a Trail "gateway" build profile (D-374): the MeshTrail server owns a Heltec V4 running this firmware over Wi-Fi, through an internal queue at the companion-command boundary; a RAM measurement plan; later-work questions G-1 to G-5.
+
+- Added [the gateway build profile note](firmware/GATEWAY_BUILD_PROFILE.md) and linked it from the firmware guide. Bluetooth off, Wi-Fi and Trail-Server's link module on, the same radio, pairing, chat, group and location owners. The server sees decoded events and sends semantic commands, never raw frames.
+- RAM decides whether it fits; the note lists the three builds and the heartbeat figures that would show it, with a pass rule. Running them needs the owner's device go-ahead.
+- Later work recorded as Portfolio I-457 to I-461: owner proof without Bluetooth, member removal and key change, a reserved marked-position kind, group size, tracker-only role. Nothing built; V1 does not wait on this.
+
+### OT-0612 PC member tool: a test page in the browser
+
+Registers: OT-0612 — test-only PC member tool (D-370), fourth part under owner decision D-373 ("a test app can also have GUI. I should be able to do testing myself if i ever want to until we have the real app"): a page in the browser over the tool's session API, so the owner can test without a terminal. Never released.
+
+- `python tools/pc_member gui`, or a double-click on `tools/pc_member/MeshTrail PC member.cmd`, serves [the test page](../tools/pc_member/README.md#how-to-test-on-your-own) on 127.0.0.1 only and opens the browser. Each run makes a new random key; the page address carries it and every request must send it back, other host names are refused, and the page runs under a strict content policy (its own script only, no outside connections).
+- Three tabs like the phone app. **Messages**: direct chats and group chats with delivery states, start a chat by code or join with one, accept or decline after the Device ID check, answer chat requests, share location on or off, end, block. **Group**: list, create with the location rule and the Required agreement, invite as text and a QR image (needs the `segno` package), check and join a pasted invitation, share, leave, end, remove, clear. **Device**: saved boards, connect, pair with the 6-character setup code and the passkey, scan, status, reconnect state, public name, a fixed test position.
+- Errors show as words; the log keeps only the error type. Codes, invitations, passkeys and positions stay in memory, as in the commands.
+- `tests/host/pc_member_gui_tests.py`: 18 tests pass (localhost-only listening, the run key on the page and the API, other host names, JSON-only actions, large bodies, unknown actions; connect, status, groups and chats against a fake board; create with the agreement and invite, join checks, group and direct texts with delivery, a chat request answered, the test position, errors in words, one action at a time; codes and positions stay out of the log). Added to `tools/Test-Host.ps1`.
+- The page was also opened in the in-app browser against the fake board: chat send and receive, invite with QR, status. Nothing was run on a device.
+
+### OT-0611 Signed firmware update over USB serial (A11 step 3)
+
+Registers: OT-0611 — A11 step 3 (D-372): signed image to the other OTA slot over USB serial (protocol LUUP1), trial boot that confirms or falls back, refusal of older versions; host tests first.
+
+- New ESP-free session in `firmware/components/update` (`usb_update.hpp`): line protocol, image generation descriptor (board and release generation at image offset 288), the update session against an OTA slot port, and the trial boot. The protocol is in [USB_UPDATE_PROTOCOL_V1.md](update/USB_UPDATE_PROTOCOL_V1.md).
+- An image is refused unless it is newer than the running image and the stored floor, built for this board, sent in order with matching CRCs, complete, and the slot's SHA-256 matches; ESP-IDF checks its signature against the running image's key when the slot closes. Only then it becomes the next boot, on trial. The trial image confirms itself after the self-check, the runtime start and 60 s, then raises the floor; a failed self-check rolls back at once.
+- Board side `usb_update_runtime.cpp`: console reader task, `esp_ota_*` slot, SHA-256 read-back, confirm or rollback, floor in NVS (`ot_update`). On in every production build; for the bench, a standard build with `-DOPENTRAIL_USB_UPDATE=ON`; never Link Test. Configure checks both directions for the rollback and signed-app settings.
+- Host tests: `usb_update_tests` (9 groups; 13 mutations, the one survivor unreachable), a new bench target admission group (39 groups). Production images build unsigned and must be signed with espsecure; a throw-away key in a test run signed and verified the built image. Nothing ran on a device; no eFuse, no committed key.
+
+### OT-0610 Production self-check gap recorded
+
+- The production security plan now lists, as a known gap, that a V1 production image runs a shorter boot self-check (A11 step 2), with the reason (the OTRBC0 pin on `companion_authorization_storage.cpp`) and a check for the step 4 rehearsal and the step 5 dry run. Document only.
+
+### OT-0610 NVS encryption for V1 production builds (A11 step 2)
+
+Registers: OT-0610 — A11 step 2 (D-372): a V1 production image opens `nvs` and `ot_state` with NVS encryption (HMAC scheme, key in eFuse KEY5); every write path checked; every other build refuses NVS encryption.
+
+- `sdkconfig.v1-production.defaults` (production builds only) sets NVS encryption, the HMAC scheme and eFuse KEY5, the last key block, so the bootloader's own keys take the lower ones. Configure stops a production build without these settings, and any other build that has NVS encryption, because the first boot of such an image burns the HMAC key.
+- `ot_state` (our NVS partition of type 0x40) is now mounted through one function: `nvs_flash_secure_init_partition` with the default scheme's keys in production (keys wiped after use), `nvs_flash_init_partition_ptr` otherwise. The default `nvs` partition is encrypted by ESP-IDF's own `nvs_flash_init()`.
+- Write paths: every NVS mount in the target is one of four reviewed calls (checked by the admission test); all storage writes go through the NVS API; the only raw access is the factory reset's whole-partition erase of `ot_state` and its erased check; no raw partition writes. Neither NVS partition gets the `encrypted` table flag (NVS encryption covers them; NVS partitions are not flash-encrypted).
+- The companion runtime's storage admission now follows the build (`kOrdinaryStorageAdmission`): NVS encryption off in bench builds, the unimplemented OAP0 protected store's verification in production. The boot self-check goes through `run_ordinary_storage_self_check()`: the full check in bench builds; in production, the admission check only, because the full check's source file is pinned historical evidence (OTRBC0) and stays byte-identical.
+- Host tests: a new bench target admission group (38 groups) and a probe test for the admission per build. Nothing was run on a device; no eFuse was touched.
+
+### OT-0609 V1 production build of the Heltec V4 firmware (A11 step 1)
+
+Registers: OT-0609 — A11 step 1 (D-372): `OPENTRAIL_V1_PRODUCTION=ON` builds the radio, chats, groups and pairing without Link Test, for the Heltec V4.2 and V4.3, with the #301 guards still refusing every bench switch.
+
+- The radio and messaging runtime is now built when Link Test or V1 production is on (`OPENTRAIL_RADIO_RUNTIME`); before, only Link Test built it, and a production build was refused as a whole. Only Link Test sends or hears the unauthenticated bench beacons.
+- A production build refuses every bench switch (F7 phone test added to the list), needs a release generation of 1 or more, and keeps the 24576-byte main task stack. Stacked on the V4.3 board layer (#613), so both boards build.
+- New bench target admission group for these rules. Builds: production, Link Test and standard for both boards, 0 warnings. Nothing was run on a device; no eFuse, key or signing.
+
+### OT-0608 Full MeshTrail firmware for the Heltec V4.3 (board C)
+
+Registers: OT-0608 — Heltec V4.3 build of the full MeshTrail firmware (D-371): one bench target with a board selection, the V4.3 KCT8103L front end, a -5 dBm SX1262 cap, the board check and the boot identity.
+
+- The Heltec V4 bench target now builds for either board: `-DOPENTRAIL_BOARD=heltec_v4_2` (default) or `heltec_v4_3`. The application is the same; only the board layer differs ([target README](../firmware/targets/heltec_v4_bench/README.md#heltec-v42-and-v43)).
+- V4.3 radio: the KCT8103L sequence from the V4.3 radio check image (Vfem, 1 ms, CSD, 1 ms; CTX = 1 for 2 ms before each transmit; CTX = 0 only after the SX1262 reports standby; fault order CSD, reset, CTX, Vfem), around the same RadioLib transport as V4.2. GPIO46 is never driven. The bootloader hook and an `app_main` hold keep the front end off until the radio starts.
+- Transmit power: SX1262 -5 dBm on V4.3, a tested constant (`kV43TestedCapDbm`), the highest setting that passed board C's output check on 2026-12-09; -4 and up wait for the owner bench (I-243). Logged at radio start. V4.2 stays at 2 dBm; each board refuses the other's setting at compile time.
+- Boot identity: `lu_ident … board=heltec-v4.2|heltec-v4.3`. Board check before the radio starts (the V4.3 CSD probe): a V4.3 image keeps its radio off on a board the probe does not find to be a V4.3, and a V4.2 image on one it does.
+- Host tests: the LoRa driver tests build for both boards (15 groups on V4.2, 18 on V4.3), covering the board selection, the power table, the board check refusal and every V4.3 front-end rule. Builds: V4.2 and V4.3, standard and Link Test, 0 warnings.
+- Bench plan for the first run on board C: Portfolio `playbooks/V43-FULL-FIRMWARE-SESSION.md`. Nothing was run on a device.
+
+### OT-0607 Board pairing: Send above the keyboard, a request that waits for the device, named refusals, and a long-waiting text says the pair may be gone (I-453, app part)
+
+Registers: OT-0607 — I-453 app part: the S24's Send to my device was under the keyboard; the Note20's pairing requests were turned away before reaching board A; the Paired device chat kept a text Waiting with no word
+
+From the 2026-12-22 bench (main `bdba3d70`). The board side is the firmware session's.
+
+- **Send above the keyboard:** on Join pairing, the sixth digit closes the keyboard, and the keyboard's own Send key sends the code (S24: the button stayed under the keyboard and the code never went).
+- **Named refusals:** each check that turns a device action away before it is written now has a name (`V1ActionGuard`: ACTION_OUT, STATUS_READ, TEXT_SENDING, DEVICE_SETTINGS_BUSY, GROUP_BUSY, PAIRING_UNDER_WAY, PAIRING_UNAVAILABLE, PACKET_PROFILE, NOT_CONNECTED and others). It is logged as `Device action refused: <CHECK>` in the operation log, by name only. (Note20: "Couldn't send the pairing request" came at once and board A logged no pairing command, so the phone turned it away; the log will now say which check.)
+- **A pairing request waits its turn:** one that finds another request holding the device's lane (a text being sent, a status read, settings or a group change) is tried again every 0.5 s for up to 20 s, with "Waiting for your device to finish another request." If the lane is still held, it says what holds it (for a text: the device is still trying to send a message to the paired device). A request that can't go for another reason says so.
+- **A text that keeps waiting explains:** in the Paired device chat, a text still "Waiting" 2 minutes after it was written shows: "These messages are waiting for the other device. If they keep waiting, the two devices may no longer be paired: pair them again in Device > Pair two devices." New string `messages_pair_missing` in all ten languages (translations UNREVIEWED).
+
+Tests: V1BoardPairingUiTest (the keyboard's Send key; a held lane waits, then sends; held for the whole wait, it names the check), V1MessagesUiTest (the note after 2 minutes, gone once delivered). Bench: Join pairing on the S24 sends from the keyboard; on the Note20 with a stuck text, the pairing request waits and goes, or names what holds the device; the operation log shows any `Device action refused` by name.
+
+### OT-0606 A saved board that refused a request is tried again by itself every minute (I-455)
+
+Registers: OT-0606 — I-455: after board B restarted the S24 stayed on "Couldn't ask your device to approve this phone" until Scan again; the saved-board retry now covers a refused request
+
+From the 2026-12-22 bench: board B ran the F12 cut build, which refused a phone request (`selected command refused kind=0x04`), then was flashed back. The S24 showed "Couldn't ask your device to approve this phone." for about 5 minutes and never tried again (board B's log shows no phone connection in that time); Scan again connected at once.
+
+- A refused request on a connection the board had accepted (GATT authorization rejected, shown as "Couldn't ask your device to approve this phone") is no longer treated as needing the person. The saved board is tried again by itself every 60 s, through the same bonded scan and protected claim as opening the app, until it connects.
+- D-309 (3) is unchanged: a refused working connection still reconnects quietly once at once; a second refusal within 2 minutes shows the error. The minute-long retry comes after that.
+- The board refusing this phone itself (a Denied claim) still stops every retry and waits for the person, as do a removed bond, a security refusal and revoked permission. D-309 (4) holds: after Disconnect the minute-long retry never runs, also after reopening, until the person taps Connect.
+
+Tests: BleCompanionRuntimeTest (refused, then the board restarts and the phone reconnects without a tap; no retry after Disconnect or a Denied claim; the existing refusal tests now expect the one-minute retry). Bench: restart the paired board twice in a row while the app is open; the phone reconnects within about a minute with no tap.
+
+### OT-0605 A failed read of the groups is read again once before the error shows (I-454)
+
+Registers: OT-0605 — I-454: after End group the Group page said "Couldn't read groups from your device"; the read is now repeated once first
+
+From the 2026-12-22 bench (req6, Note20 as administrator): right after End group the page said "Couldn't read groups from your device. Try refreshing." Refresh cleared it and showed "Ended for everyone".
+
+- When the read of the groups that follows an action (or a Refresh) fails, the app now reads them again once, from the first slot, before showing any error. This covers a roster that changed while it was read (the device was still rewriting the ended group), a lost answer, bytes that did not check out, and a read that does not yet show the change.
+- A refusal from the device (UNAVAILABLE) and a failure of the action itself are not read again; the error shows as before.
+- A second failure shows the same error as before.
+
+Tests: BleGroupRosterSessionTest (the End group case, a lost read twice, and the four existing failure tests now read once more before the error).
+
+### OT-0604 PC member tool: direct chats and location
+
+Registers: OT-0604 — test-only PC member tool (D-370), third part: direct chats (start or join by code, accept a request from someone nearby, texts with delivery, end, block) and location (share in a chat, a fixed test position sent as the phone's fix, the other person's shared position).
+
+- Added direct chats and location to [the PC member tool](../tools/pc_member/README.md), following the app's direct chat driver (`BleDirectSession` in `V1DirectChat.kt`, `V1DirectConversations.kt`): Begin, Review each second, the Device ID check and Accept, Finish each second, then the slots read until the chat is Ready. Text ids are a counter from a random start below 0x80000000; received texts are dropped as repeats by the sender's id and reported Collected.
+- `position LAT LON` sends a fixed test position as the phone's fix (location operation 8) every 5 seconds while the shell listens. Positions are shown on screen only, never logged; neither are chat codes.
+- `tests/host/pc_member_direct_tests.py`: 8 tests pass (the OTDC vectors, 130 commands and 166 results; the location codec; start, join and accept-a-request flows, texts, delivery, Collected, end, share and position against a fake board, including that codes and positions stay out of the log). Added to `tools/Test-Host.ps1`.
+- Nothing was run on a device.
+
+### OT-0603 PC member tool: groups
+
+Registers: OT-0603 — test-only PC member tool (D-370), second part: list groups, create and invite, join by invite code with the Required/Preferred location agreement, group texts with delivery, leave, end, remove, clear, board pairs and the administrator's OK.
+
+- Added groups to [the PC member tool](../tools/pc_member/README.md), following the app's group flow (`BleGroupRosterSession.kt`, `V1GroupChat.kt`, `V1BoardGroupPanel.kt`): every action ends by reading the board's four slots again and checking each signed roster against the scope the board names. Invite codes are the app's `MESHTRAIL-INVITE-1:` text, which a QR code also carries.
+- Joining a Required group needs `share` (the member's agreement); a Preferred one shares only with it. After the board lists the group, the tool turns sharing on with the group's exact scope, as the app does (D-360). People still confirm a join on the boards; the tool shows each step.
+- The location codec moved to its own module so groups and direct chats share it.
+- `tests/host/pc_member_groups_tests.py`: 11 tests pass (the OTGC message vectors, invite code text, roster digest binding, and the group flows against a fake board, including that invite codes never reach the log). Added to `tools/Test-Host.ps1`.
+- Nothing was run on a device.
+
+### OT-0602 PC member tool: connect and status
+
+Registers: OT-0602 — test-only PC member tool (D-370), first part: Windows BLE pairing with passkey, the app's claim and connection sequence, automatic reconnect, board status, the command line and the log. Groups follow in OT-0603, direct chats and location in OT-0604.
+
+- Added [the PC member tool](../tools/pc_member/README.md). It lets this PC act as one more MeshTrail phone, for group checks with three members and the I-333 check. Transport is BLE from Windows (bleak, with WinRT custom pairing for passkey entry, since bleak alone offers only Just Works). It needs no firmware change: it follows the app's own connection order and speaks the existing companion protocol.
+- The codecs are a Python copy of the app's, checked against the shared fixtures in `tests/fixtures/` (protocol, claim, configuration profile 3 frames, device name, public profile, Device ID). The connection order, claim refusal, request timeout, the version check and reconnect after a board restart are checked against a fake board. `tests/host/pc_member_tests.py`: 21 tests pass; added to `tools/Test-Host.ps1`.
+- Logs go to `D:\LimitedUnderground\Build\pc-member\`. Keys, passkeys, claim correlations, codes and positions are never logged.
+- Nothing was run on a device; the first hardware try is the coordinator's, with the owner present. Board C is a Heltec V4.3: current firmware has only the V4.3 radio-off and radio-check targets, no full MeshTrail firmware, so until one exists the tool can only drive a V4.2 board.
+
+### OT-0601 A11 production security plan for the Heltec V4 boards
+
+Registers: OT-0601 — A11 plan (document only): secure boot, flash encryption, NVS encryption, JTAG and download mode for production Heltec V4 boards; permanent eFuse steps, Loader and restore effects, key custody, order and owner decisions.
+
+- Added [the production security plan](firmware/PRODUCTION_SECURITY_PLAN.md) and linked it from the firmware guide. Facts checked against ESP-IDF 6.0.2 sources: the S3 has RSA-3072 secure boot v2 only, 3 key hashes with revocation, XTS-AES-256, an HMAC scheme for NVS encryption, and virtual eFuses that allow flash encryption only in development mode.
+- Found while writing: a production build cannot be made today. The #301 guards refuse the bench target without Link Test, and the firmware has no signed update path, so a board in release mode could take no new firmware. Both are steps 1 and 3 of the plan.
+- Nothing was run on a device. No key was made, and no eFuse or secret was touched.
+
+### OT-0600 A group with no one else, and a left or removed group, read as such (I-446)
+
+Registers: OT-0600 — I-446: a group text with no other member says so; the Group list marks ended, removed and leaving groups and reads again while a Leave waits
+
+From the 2026-12-21 bench (req5 and G5 on the S24).
+
+- **No one else in the group:** a group text whose send result has no member at all (total 0, no_pair 0) now says "Not sent: there's no one else in this group", not "no member is connected with your device yet". With members still to pair, the old text stays.
+- **The list says what a group is:** each row on the Group list shows, under the name, "Ended", "Removed from this device" or "Leaving" for a group that is not live here. A removed group's page already offers only Clear.
+- **A Leave lands without Refresh:** while a Leave waits for the administrator's device, the Group tab reads the groups again every 10 s (not while a live invitation is shown or the device is busy). The group then shows as removed, with Clear, as soon as that device has taken this one off. The reads stop once no Leave is waiting.
+- Strings `group_row_ended`, `group_row_removed`, `group_row_leaving` in `values*/strings_groups.xml`, all ten languages (translations UNREVIEWED).
+- Not changed: the waiting Leave is known only on the connection it was sent on. After a reconnect the tab reads the groups at once, which shows the group as removed if the administrator's device has already taken it.
+
+Tests: V1GroupChatTest (the no-one-else text), V1BoardGroupPanelUiTest (the three row labels, reads while a Leave waits, none after). Bench: S24 leaves a group with the Group list open; within about 10 s of the administrator's device taking it, the row reads "Removed from this device" with no Refresh.
+
+### OT-0599 Lesson L-45: no old storage copies back onto boards that still have groups
+
+Registers: OT-0599 — Firmwright lesson L-45 (I-316, D-366)
+
+Part of #100. Records only; no board touched.
+
+- Adds L-45 to [LESSONS.md](firmwright/LESSONS.md): writing an older `ot_state` back reuses QR group send counters under the same keys (I-316). Bench restores keep state or clear groups first; the restore marker is after V1 (D-366).
+
+### OT-0586 A quiet direct chat stays sendable; its texts wait (I-333)
+
+Registers: OT-0586 — I-333 (D-365): a direct chat without the radio, or whose other board does not answer, keeps taking the phone's texts and sends them once that board is heard.
+
+- The owner reports an accepted chat that has had keys as Ready under its last generation, also while another chat has the radio (`held_generation`). Before, it read Accepted and refused sends.
+- The board holds up to 4 waiting texts in all (kHeld) for a chat that is not live (another chat has the radio) or not ready on it yet. They go in order, one DATA at a time, once the other board has answered on the live chat. The live chat whose other board stops answering keeps the I-320 behaviour: each text gets its attempt, ends failed, and the phone resends it (D-264). A held text reads `queued`; it does not turn `failed` while it waits. End, Block or a changed binding drops held texts as failed. A board restart loses them (RAM only).
+- Host tests: `I-333 a quiet chat keeps its generation` (two chats, owner), `read reports ready only with a live traffic grant` (now Ready with the same generation when the session is gone), `I-333 (D-365): a chat without keys yet holds the phone's texts, in order` (radio, two boards; all ten `direct_protected_text_tests` cases pass).
+- Not host-tested: two live chats rotating on one board's radio (the radio fixture has two boards); the owner test covers the second chat's state. The three-board rotation is the coordinator's bench check.
+
+### OT-0584 Feature bit 15 for group end progress; the contact-cap note corrected
+
+Part of #100. Desk work; no board touched. Follow-ups to #603 (OT-0584) and #601 (OT-0582).
+
+- Feature bit 15 (`group_end_progress`) marks boards that answer Group Delivery with number 0 (an ended group's end progress). A board without that change refuses the number-0 command at the GATT write (ATT error 0x08, `selected command refused`), so the app asks only boards that advertise the bit. Link Test builds advertise it. The registry in [COMPATIBILITY.md](protocol/COMPATIBILITY.md) lists it.
+- Corrected: the `DirectTrust` comment and the OT-0582 record said a contact list already above 20 shrinks. It stays at its size, because each new contact takes the place of the oldest one without a chat, and that list already fits its NVS.
+- Checks: `compatibility_registry_tests.py` (16 feature bits), `companion_configuration_dispatcher_tests`.
+
+## 2026-12-21
+
+### OT-0585 An ended group says how far its end went (I-158, app side of firmware OT-0584)
+
+Registers: OT-0585 — I-158 / D-231 "reached n of m": the administrator's phone reads an ended group's end progress (Group Delivery with number 0) and shows it on the group's page
+
+The last open part of I-158 (D-231): how far an ended group's end went. The administrator's device counts the members whose boards took the "group ended" roster since it started (firmware OT-0584).
+
+- **Protocol:** Group Delivery (op 12) with number 0 asks for the count (`groupEndProgress`). The answer is the usual delivery result with number 0: total (members with a pair), delivered, and no_pair; failed must be 0. A send result with number 0 is still refused.
+- **App:** on the administrator's phone, an ended group's page asks every 5 s while it is open, until everyone has it (`V1BoardGroupAction.EndProgress`, a background read like Join progress). It shows "Ended for <delivered> of <total + no_pair> members", then "Ended for everyone". A missing answer (a member's device, or a group not ended) shows nothing; a lost read changes nothing.
+- The count is a plurals resource keyed on the members, in `values*/strings_group_end.xml`, in all ten app languages (translations UNREVIEWED).
+- **Only boards that can answer are asked:** firmware without OT-0584 refuses number 0 at the write, which drops the link. The app asks only when the device's version-check answer names feature bit 15 (`CompanionFeature.GROUP_END_PROGRESS`, firmware #604); a device from before the version check, a check still running or an update needed means no count is asked and none is shown. The app now says bit 15 in its own features too.
+- The count restarts when the administrator's device restarts, and the device sends the ended roster again at once.
+
+Tests: CompanionGroupMessagesTest (the command bytes and the result rules), BleGroupInviteJoinSessionTest (the count, missing, another group's answer and a lost read), CompanionCompatibilityTest (bit 15 in the request), V1EndProgressSupportTest (who is asked), V1BoardGroupPanelUiTest (no read without the feature, a read with it). Bench: end a group with one member away, check the count on the administrator's phone, then bring the member back.
+
+### OT-0584 The admin board reports how far an ended group's roster went (I-158, "reached n of m")
+
+Registers: OT-0584 — I-158 per-member end progress: Group Delivery with number 0 answers how many members took an ended group's roster
+
+Part of #100. Desk work; no board touched. The last board part of I-158 (D-231); the app shows it.
+
+- Group Delivery (OTGC 12) with message number 0, sent to the admin board of an ended group, now answers that group's end progress in the usual delivery fields: `total` members with a pair, `delivered` those whose boards took the "group ended" roster on this boot, `no_pair` the other members (`failed` is 0).
+- It answers `missing` on a member board, or for a group that has not ended. A Send Group Text result still always carries a number.
+- After a restart, the admin sends the ended roster again, and each member board answers it, so the count builds up again on that boot.
+- The OTGC message vectors (`tools/companion_group_message_vectors.py`, `tests/fixtures/companion_group_messages_v1.tsv`) now accept the number-0 command and carry an end-progress result. The Windows simulator's codec reads the same vectors, and it accepts them too.
+- Checks: `companion_group_messages_vectors_tests` (40 vectors), `tools/Test-WindowsSimulator.ps1` (core 59 groups), `companion_group_owner_tests` (38: the number-0 command and the end-progress answer encode and decode; group 0 is refused; a send result without a number is refused); `group_member_messages_tests` (the end-group case: reached 0 of 1 before the member took the roster, 1 of 1 after, nothing on the member board); the Native and SecurityNative shards; the Heltec V4 bench and Link Test builds.
+
+### OT-0583 A member board wipes an ended group's pair keys once the admin is quiet (I-314)
+
+Registers: OT-0583 — I-314: a member board wipes an ended group's QR pair keys after the admin has its ACK, not only at Clear
+
+Part of #100. Desk work; no board touched.
+
+- A member board that took the admin's "group ended" roster (D-231, I-158) kept that group's pair keys until the person cleared the group. Texts were already refused for an ended group, but the keys stayed longer than needed.
+- Now the member's messenger notes when it first sees the group ended. Once nothing has come from the admin on that pair for `kEndedQuietMs` (2 minutes) after that, it asks the board to wipe the group's pair keys (`wipe_ended_group_keys`), the same wipe as Stop Trust and Clear, D-340 included. An admin missing the member's ACK sends the roster again within 15 s, so the member still has the keys to answer it. A failed wipe is tried again 2 minutes later. The admin's keys stay until Stop Trust, as before.
+- The board logs `ended group pair keys wiped=<0|1>`.
+- Checks: `group_member_messages_tests` (30; new: no wipe while the admin may still need the ACK, exactly one wipe after the quiet time, the member's pair with the admin gone, the admin's kept; the existing end-group cases unchanged); the Native and SecurityNative shards; the Heltec V4 bench and Link Test builds.
+
+### OT-0582 The contact list is capped at 20 entries to fit default NVS (I-376 part 2)
+
+Registers: OT-0582 — I-376 part 2: the trust (contact) list holds at most 20 used entries, measured against default NVS on the board
+
+Part of #100. Desk work from the 2026-12-16 bench measurements; no board touched.
+
+- The 2026-12-16 bench logs showed about 120 free default-NVS entries. Each used trust entry is its own 76-byte key (I-373), about five NVS entries, so 32 contacts need about 163.
+- `DirectTrust::kContacts = 20`: the record holds at most 20 used entries. Removed entries count, because they keep their key. With the header and the copy NVS writes before it drops the old one, that is about 108 entries, inside the measured room.
+- The layout keeps its 32 places, so records of earlier builds read as they are. A list already above 20 stays at its size: each new contact takes the place of the oldest one without a chat, so it never grows further (it already fits its NVS). (Corrected on 2026-12-22, see [the follow-up](PROGRESS_LOG.md): an earlier wording said it shrinks.)
+- When the list is full, a new contact takes the place of the oldest one whose device has no chat here (unchanged rule). A board has at most 8 chats, so there is always such a place and nothing needs refusing.
+- Fixed on the way: the eviction search now skips empty places. Before, it could only run when none was empty.
+- Checks: `direct_conversation_owner_tests` (28; the list stays at 20 and keeps a contact with a chat; new: an earlier record with 24 entries reads, and a new contact replaces the oldest one so the list stays at 24); the Native and SecurityNative shards; the Heltec V4 bench and Link Test builds.
+
+### OT-0580 Settings in every app language, and the unread count as plurals (I-120, fifth screen)
+
+Registers: OT-0580 — I-120 for the device settings (Settings, This device, and setup steps 3 to 5), with the direct chat unread count moved to a plurals resource
+
+The fifth I-120 screen. The device settings' own text (`BleConfigurationPanel.kt`) now comes from `values*/strings_device_settings.xml` in all ten app languages (translations UNREVIEWED, D-192). That covers:
+
+- the Your name, Name people nearby see, Radio region and Device clock cards;
+- setup steps 3 to 5;
+- the region-without-profile warning, the no-name notice, Discoverable and Only my contacts;
+- "Your device didn't answer yet" with Try again.
+
+**Unread count (review of #594):** the direct chat card's unread count is now a plurals resource (`R.plurals.direct_unread`) instead of a string with lint's plural check off. Russian and Ukrainian have one, few, many and other forms; Serbian and Croatian one, few and other; Spanish, French and Italian include many. English still reads "2 unread".
+
+`tools/Get-AppHardcodedText.ps1` now finds only comment lines in BleConfigurationPanel.kt (48 before). Three UI tests read the texts from resources.
+
+Tests: the settings, discoverable, device tab, setup, direct chat, Messages, language, screen-size, rotation and erase tests and lint on this branch; then the full matrix.
+
+**Build label (coordinator):** the strip's build label (D-080) is now spoken from `strip_build_label` ("App build …") in all ten languages instead of hard-coded English. Tests: AppBuildLabelLayoutTest, the strip and language tests, and lint.
+
+### OT-0579 QR join version check: review follow-ups (#595)
+
+Registers: OT-0579 — D-353 version check: the #595 security review follow-ups for the QR join step exchange (stricter step checks, tests, documented edge cases)
+
+Part of #100. Desk work; no board touched. Follow-ups from the security review of #595 (OT-0575).
+
+- A board whose own oldest step is above its step (a misconfigured build) now signs no admission, so it can never give a misleading "update" reason. A peer admission with step 0, oldest step 0 or an oldest step above its step is refused without setting a reason.
+- `docs/protocol/COMPATIBILITY.md` records three edge cases:
+  - a board on pre-V1 firmware (a 137-byte `Admission v2` frame) is not understood, and the join ends at the deadline as `failed`;
+  - a cancel during the 15 s in which a board keeps offering its admission is still reported with the update reason;
+  - no behaviour depends on the other board's claimed step apart from the window check.
+- The same page records the two binding rules for F5 pairing and introduced pairs (`OTGP`), which carry no step exchange in V1: a later release keeps speaking their v1 to a v1-only board (new versions additive, app-first, new frame kinds), and a release that raises the oldest board step must first add the exchange to both, with partner steps persisted.
+- Checks:
+  - `group_qr_invite_tests` (12; new: a local oldest step above step signs nothing; validly re-signed peer admissions with step 0, oldest 0 or oldest above step are refused without a reason; a 137-byte frame is refused; the test's re-signing reproduces the board's own signature exactly);
+  - `group_qr_join_conversation_tests` (23; the out-of-window join now also shows no receipt written and no pair keys staged on either board);
+  - `compatibility_registry_tests.py`; the Native and SecurityNative shards.
+
+### OT-0578 Starting a chat and the chat screen in every app language (I-120, fourth screen)
+
+Registers: OT-0578 — I-120 for the direct chat screens: starting a chat, the code pages, the result and the chat itself move into string resources in all ten app languages
+
+The fourth I-120 screen. The direct chat screens' own text (`V1DirectChatScreens.kt`) now comes from `values*/strings_direct_chat.xml` in all ten app languages (translations UNREVIEWED, D-192). That covers:
+
+- Start a chat and Enter code, with their buttons;
+- the chat card's preview and unread count;
+- the start, code, connecting, device check and result pages;
+- the share choices and the empty chat.
+
+- The unread count is still spoken "2 unread", as on the group chat card; lint's plural check is off for that one English string.
+- Texts from `V1DirectChat.kt` (chat states, outcomes, notices) move with that file.
+
+`tools/Get-AppHardcodedText.ps1` now finds one comment line in V1DirectChatScreens.kt (35 before).
+
+Tests: the direct chat, add person, enter code, chat request, end/remove/block, Messages, language and screen-size tests and lint on this branch; then the full matrix.
+
+### OT-0577 Group join ends outside the version window (app side of firmware OT-0575)
+
+Registers: OT-0577 — the app reads group join steps 9 and 10 (the two boards are outside each other's version window) as final results and says which device to update
+
+With the firmware's version check B2a (OT-0575), a QR group join ends with a new step when the two boards are outside each other's version window: 9 means this board is too old for the other one, and 10 means the other board is too old. Both are final, like failed, and the firmware sends them only when the windows really differ, so V1 boards never send them to each other.
+
+- `CompanionGroupJoinStep` gains UPDATE_THIS_DEVICE (9) and UPDATE_OTHER_DEVICE (10); the decoder used to refuse any step above 8.
+- Both count as finished, so the join card stops showing the join as under way.
+- The card says "Update your device to join this group." or "The other person's device needs an update." These are English like the rest of the group panel; they move with that panel's I-120 PR.
+
+Tests: CompanionGroupJoinProgressTest (9 and 10 decode; 11 is still refused), BleGroupInviteJoinSessionTest (both are final, with their words; an unknown step changes nothing).
+
+### OT-0576 Messages in every app language (I-120, third screen)
+
+Registers: OT-0576 — I-120 for the Messages screen: its text moves into string resources in all ten app languages
+
+The third I-120 screen. The Messages screen's own text now comes from `values*/strings_messages.xml` in all ten app languages (translations UNREVIEWED, D-192). That covers:
+
+- the empty states and the list previews ("You: …", "Quick status: …");
+- the send and status notices;
+- the status lines;
+- the quick-messages editor and its counter.
+
+Words that come from other files (quick status names and evidence, the composers' notices) move with those files, so a line can still hold an English word until then.
+
+`tools/Get-AppHardcodedText.ps1` now finds only two comment lines in V1MessagesScreen.kt (26 before). V1MessagesUiTest reads the empty-list text from resources.
+
+Tests: the Messages, quick message, conversation, language and screen-size tests and lint on this branch; then the full matrix.
+
+### OT-0575 Board to board: QR join admissions carry steps and features; an out-of-window join ends with a reason
+
+Registers: OT-0575 — D-353 version check part B2a: the QR join admissions carry each board's step, oldest partner step and features, and a join between boards outside each other's window ends with a reason naming the board to update
+
+Part of #100. Desk work; no board touched. The owner's coordinator approved option A (RAM only for V1) on 2026-12-21.
+
+- Each QR join admission frame now carries, after the public name and inside the signature (domain `OpenTrail QR Admission v3`), its board's protocol step (u16), the oldest partner step it serves (u16) and its feature bits (u64). The frame grows from 137 to 149 bytes, under the 236-byte radio limit. Both admissions are already hashed into the transcript the people confirm.
+- A board refuses an admission from a board outside its window, or when it is itself outside the other's. It keeps offering its own admission for 15 s so the other board learns the same, then ends the join with nothing kept. `Session::window()` and `GroupQrJoinConversation::window()` say which board is too old.
+- The phone's join progress gets two new steps: 9 `update_this_device` and 10 `update_other_device`. The app needs to accept and show them; until it does, older apps refuse those values as before.
+- The board supplies its values through `local_compatibility()`: step 1, oldest partner step 1 (`kBoardOldestPartnerStep`) and its build's feature bits. The other board's values are kept in RAM for that join only (option A); persistence comes with the first board-to-board feature.
+- F5 board pairing and introduced pairs follow in part B2b.
+- Rules text: `docs/security/GROUP_PAIRWISE_V1.md` (Versions) and `docs/protocol/COMPATIBILITY.md`.
+- Checks:
+  - `group_qr_invite_tests` (12; new: the steps and features signed and read; a changed step breaks the signature; a step-3 admin with oldest 2 and a V1 joiner refuse each other with partner_too_old and self_too_old; a step-2 admin serving step 1 admits; a zero step is never signed);
+  - `group_qr_join_conversation_tests` (23; new: out of window, both boards end within a minute with nothing kept and the right reasons; in window, the join commits and each board knows the other's features);
+  - `companion_group_owner_tests` (join progress steps 9 and 10 encode and decode; 11 is refused);
+  - `heltec_v4_bench_target_tests.py`, the Native and SecurityNative shards, and the Heltec V4 bench and Link Test builds.
+
+### OT-0574 Device setup in every app language (I-120, second screen)
+
+Registers: OT-0574 — I-120 for device setup: the setup screen's text moves into string resources in all ten app languages
+
+The second I-120 screen. Every text on the device setup screen (`V1OnboardingScreen`) now comes from `values*/strings_setup.xml` in all ten app languages (translations UNREVIEWED, D-192). That covers:
+
+- the heading and "Step N of 5";
+- each step's title and explanation;
+- the match, name, region and profile cards with their buttons and labels;
+- Open Messages and Set up later.
+
+The Serbian Cyrillic file is the Latin text converted letter by letter, keeping MeshTrail in Latin letters.
+
+`tools/Get-AppHardcodedText.ps1` now finds nothing in V1OnboardingScreen.kt (26 before).
+
+Tests: the onboarding, setup, language and screen-size tests and lint on this branch; then the full matrix.
+
+### OT-0573 Help & support in every app language (I-120, first screen)
+
+Registers: OT-0573 — I-120 for Help & support: the screen's text moves into string resources in all ten app languages
+
+The first I-120 screen. Every text on Help & support now comes from `values*/strings_support.xml` in all ten app languages (translations UNREVIEWED, D-192). That covers the headings, the card titles, the versions and last connection code, the report text, the buttons, and the status messages for sending, saving and sharing.
+
+- **The strip help** described the strip before D-358 ("Bluetooth symbol", "Crosshair"). It now describes the strip as it is: the north needle, phone and device with the Bluetooth signal in dBm, then the satellite, battery and arrows.
+- **Kept in English:** the saved problem-report file and the report itself are for support. The pairing and lost-phone texts come from their own files and move with their screens.
+- **Serbian:** the Cyrillic file is the Latin text converted letter by letter, keeping MeshTrail, Bluetooth and GPS in Latin letters.
+
+`tools/Get-AppHardcodedText.ps1` now finds 1 line in V1SupportScreen.kt (35 before): the saved file's English note.
+
+Tests: the support, language, home and screen-size tests, and lint, on this branch; then the full matrix.
+
+### OT-0572 A QR join opened in the same pass as the phone's Join no longer fails to open (I-444)
+
+Registers: OT-0572 — I-444: the joiner's QR join failed to open when the board's loop clock read a few ms before the tap time; a start a little before the issue now counts as starting at the issue
+
+Part of #100. Desk work from the bench logs of 2026-12-21 (`2026-12-21d`, main b6839bc8); no board touched.
+
+- Bench: the S24 scanned the req6 invite and tapped Join. Board B logged the Join (`group_cmd op=7` at 1320182) and then `group_join: joiner open=0` at 1320202, and never sent a frame. Board A stayed "admin listening" until the invite expired.
+- Cause: when the Join is handled, the board takes the join's timing from the group owner's fresh clock. The join runtime opens the conversation in the same loop pass, but with that pass's clock reading, taken at the start of the loop and a few ms earlier. #579 (OT-0563) sets `handshake_started` to that reading and refuses a start before `invitation_issued`, so `open()` failed. Nothing retried it, because the runtime had already noted that invite as opened. Before #579, `open()` had no time check, which is why req5 joined that morning.
+- Fix: a start a little before the issue counts as starting at the issue: `handshake_started = max(now, invitation_issued)`, on both the joiner and the admin. A start after the invite's end is still refused.
+- Checks: `group_qr_join_conversation_tests` (21; new: the board's clock 20 ms before the tap time, and the join opens and commits). Without the fix the new case fails at `open()`. Also the SecurityNative shard and the Heltec V4 bench and Link Test builds.
+
+### OT-0571 First connect after a flash: one command at a time, Scan again finds the saved board (I-443)
+
+Registers: OT-0571 — I-443: the version check never overlaps another command, and Scan again after a refused approval looks for the saved board
+
+On the 2026-12-21 bench (app main b6839bc, board B on d271-lt-b6839bc8), the S24's first connect after the flash showed "Couldn't ask your device to approve this phone" and disconnected. Board B logged `selected command refused kind=0x01 reason=1` just before it answered the version check (kind 13). "Scan again" then found nothing.
+
+- **Cause:** the device takes one command at a time. A #581 review follow-up had let status reads and actions skip waiting for the version check, so a status read was written while the check was out. The board refused it, and a refused write ends the link.
+- **The version check holds the lane again,** like any command. It now goes from the start-up queue (`pumpAutomaticConfiguration`) once no status read, action or group confirmation is out, so nothing overlaps it in either direction. Today's boards refuse it at once and new boards answer at once, so nothing waits behind it.
+- **The approval step** already retries once on a new connection when a Ready link is refused (I-270). On the bench both tries hit the same overlap; with the overlap gone no second retry is added.
+- **Scan again** after "Couldn't ask your device to approve this phone" on a saved board now looks for the saved board again. Before, it ran Add Device, which skips a paired board.
+
+Tests (BleCompanionRuntimeTest): `nothingElseIsWrittenWhileTheVersionCheckIsOut` (no status read and no action while the check is out; both go after its answer), `scanAgainAfterTheSavedBoardRefusedApprovalLooksForTheSavedBoard`. Bench: a first connect after a flash on both phones.
+
+### OT-0570 Version check gate: a too-old app can still collect held texts; one oldest step; a new link resets (I-441)
+
+Registers: OT-0570 — I-441: the compatibility gate exempts the held-text reads, the Protocol Info advertises the gate's oldest app step, and a test shows a new link resets the gate
+
+Part of #100. Desk work; no board touched. From the review of #580. This is needed before any release raises the oldest app step.
+
+- The gate used to refuse whole command kinds, so an app below the board's oldest app step could not pull texts the board held for it. It now lets through group `read_group_messages` (operation 11), the chat `received` poll and the chat `collected` receipt. Other group, chat, location and profile commands still get app_update_needed.
+- The Protocol Info advertised the constant `kOldestAppStep`, while the gate used the dispatcher's setting. Now both come from one board setting, `kBoardOldestAppStep` (`board_device_features.hpp`), through the GATT authorization policy and `set_compatibility`.
+- A new link (another transport generation) forgets the previous app's step, so it is served until the new app sends its own; a host test shows it.
+- `docs/protocol/COMPATIBILITY.md` describes the exemptions and the per-link scope. The OT-0005i host recipe pins are updated for the GATT authorization sources.
+- Checks:
+  - `companion_configuration_dispatcher_tests`: a too-old app's `read_group_messages` and chat `received` poll reach the backends while a chat `read` gets app_update_needed; after a new link the group command is served again.
+  - `heltec_v4_bench_target_tests.py` (one oldest step in both places), `compatibility_registry_tests.py`, `tools/companion_packet_service_ci.py`;
+  - the Native shard, and the Heltec V4 bench and Link Test builds.
+
+### OT-0569 Direct chat: Send while this phone's device is off (I-442)
+
+Registers: OT-0569 — I-442 (A10 R7): in a Ready direct chat, a text written while this phone's own device is off is kept and sent by itself once the device is back (D-264)
+
+On the 2026-12-21 bench (A10 R7, F9 direct chat playbook), board A was switched off and phone A could not write `r3`: the chat's Send button was off while the device was not connected. D-264 says the phone keeps unsent texts and sends them again.
+
+- **Send** stays on in a chat that was Ready, also while this phone's device is off. The chat says "Your device isn't connected. Messages you send now go when it's back."
+- **The text is kept** (`V1DirectConversations.sendLater`) with "Not delivered yet. Trying again.", like a text that never left the phone (`notSent`): it says nothing about the other device and doesn't count toward the send pause. While the chat is paused only quick statuses are kept, since Try again needs the device.
+- **On reconnect** it goes by itself, once, with its own message id (so the other phone shows it once), through the usual resend (`resendDue`).
+- The controller publishes the chat after a kept text, since the runtime state does not change while the device is off.
+
+Tests: V1DirectSendWhileOffTest (kept, then sent once with its id on return; a chat that isn't Ready keeps nothing); BleCompanionRuntimeTest `aTextWrittenWhileThisPhonesDeviceIsOffGoesOnceWhenItIsBack` (disconnect, send, reconnect: sent once and delivered); V1DirectSendWhileOffUiTest (Send on while off). Bench: rerun A10 R7.
+
+### OT-0568 Board to board: frames from a newer partner are ignored and counted; two decoder fixes
+
+Registers: OT-0568 — D-353 version check part B1: the air frame family and version classifier, the newer-partner counter, and the OTF5 and OTGN decoder fixes
+
+Part of #100. Desk work; no board touched. Follows the approved version-check design (revision 2); the step exchange at first meeting is part B2.
+
+- `protocol/air_frame_version.hpp` names each frame family boards send each other over the radio and where its version is:
+  - `OTLT`, `OTGJ`, `OTGN`, `OTGP` and `OTF5`: byte 4;
+  - people nearby `O D`: the high nibble of byte 2 (its type is in the low nibble);
+  - F5 pairing `O P`: the high nibble of byte 2;
+  - the Packet-v1 pair packet `O T`: binary byte 2, with its 44-byte header at byte 5.
+
+  It also gives the highest version of each family this firmware speaks.
+- The Link Test receive path now checks every frame first. A known family with a version above the one this firmware speaks is ignored, counted (`air newer family= version= total=`, logged at most every 10 s) and never answered. Unknown families go on as before.
+- OTF5: an offer of another version used to start a conversation switch before the rekey session's header check refused it. Now only the version this firmware speaks is treated as a rekey frame.
+- OTGN: a Noise frame this board cannot read (another version or shape) is now dropped, instead of being handed on to the QR frame parser.
+- The inner payloads are already versioned:
+  - the group plaintext kind byte selects the family; text and position carry their own version; roster pieces carry the signed roster's format version; a changed layout takes a new kind;
+  - direct Packet-v1 frames carry the packet version, and `OTXT` and `OTCR` carry their own.
+- Checks:
+  - `air_frame_version_tests` (new, in Test-Host's Native list): every family at, above and below its version; all four people-nearby frames and the three pairing versions from their real encoders; unknown families not counted;
+  - #584 review: every real frame the QR join, introduced-pairs and direct-text suites put on the air (OTGJ, OTGN, OTGP, OTF5 and pair packets, from their own builders) is checked to be a known family at the current version;
+  - `group_qr_join_conversation_tests` (22): an unreadable Noise frame is dropped and the join still commits;
+  - `direct_protected_text_tests`: a start offer of a newer OTF5 version is ignored and does not switch the conversation;
+  - the Native and SecurityNative shards, and the Heltec V4 bench and Link Test builds.
+
+### OT-0567 No new Invite for a group while its started QR join runs
+
+Registers: OT-0567 — #579 review follow-up: a new Invite cannot end a started QR join that outlived its invite; Timing::deadline unit cases
+
+Part of #100. Desk work; no board touched. From the security review of #579 (OT-0563).
+
+- #579 lets a started join outlive its 3-minute invite. If the admin's phone then tapped Invite again for the same group, the new invite took the expired invite's place (`IssuedInvites::issue` treats an expired place as free). The running join lost its descriptor, its session's current-invite check failed and the admin ended the join: the bench symptom, caused by a natural action.
+- Now the board's join runtime publishes the group of its started, unfinished admin join (`group_qr_join_running`). `ConfigurationGroupOwner::invite` refuses a new invite for that group while the join runs (status refused) through the platform hook `qr_join_running`. Once the join has finished, invites work again; other groups are not affected.
+- Checks:
+  - `companion_group_owner_tests` (38): an expired invite whose join is still running refuses a new invite for that group, another group's join does not, and the invite works after.
+  - `group_qr_invite_tests` (11): `Timing::deadline` with `handshake_started` at the invite's issue, just before its end and at the request limit; before the issue, at the end, after the request limit and near the overflow limit (refused).
+  - `heltec_v4_bench_target_tests.py`, the Native and SecurityNative shards, and the Heltec V4 bench and Link Test builds.
+
+### OT-0566 Remove the unused group and people screens (I-430)
+
+Registers: OT-0566 — I-430: remove the never-shown V1GroupScreen and V1PeopleScreen with the state and tests only they used
+
+`V1GroupScreen` and `V1PeopleScreen` ("Nearby people") were never called: the Group tab uses `V1BoardGroupPanel`, and people nearby, contacts and chats have their own screens. Removed:
+
+- `V1PeopleScreens.kt` (the screen, its state, actions and draft rules) and `V1PeopleScreenStateTest`.
+- From `V1GroupScreens.kt`: the screen, its state (`V1GroupScreenState`, members, requests, join offer) and helpers; `V1LiveGroupPresentation.kt`, which only built that state; and their tests (`V1GroupScreenStateTest`, `V1LiveGroupPresentationTest`).
+- `V1GroupUiAction` keeps only the three device-confirmation actions the Group tab uses.
+
+Kept: `V1DeviceGroupConfirmation` (the Group tab's confirmation card) and `V1DialogText`. The historical OT-176 checklist now links the removed file at the last commit that had it. About 830 lines removed; nothing on screen changes.
+
+Tests: the full app unit tests, lint and the V1-Test compile. Desk work only.
+
+### OT-0565 Version check, app side (D-352, D-353, D-354)
+
+Registers: OT-0565 — the app side of the V1 version check: Protocol Info 1.0, the compatibility exchange (kinds 0x0d and 0x91), the update-needed rules and the Help steps, matching the firmware's OT-0564
+
+The app now takes part in the V1 version check agreed with the firmware session (docs/protocol/COMPATIBILITY.md on the firmware branch).
+
+- **Protocol Info 1.0:** the authorization record may be 32 bytes or more with major 1 (minor informational, tail ignored): the device's step, the oldest app step it serves and its features. The GATT read admits it. The 20-byte 0.1 record still reads, as "step unknown".
+- **The exchange:** on every Ready link at configuration profile 5 the app's first command is kind 0x0d ('OTCV' 1, app step 1, oldest device step 1, all 15 feature bits). The other commands wait for the 0x91 answer: status, device step, oldest app step and device features, all little-endian, tail ignored.
+- **The rules:** app step below the device's oldest app step means "Update the MeshTrail app"; device step below the app's oldest device step means "Update your device". Either way only the name and time reads still go, every other command is refused, and a banner says so across the top while messages stay readable. A 0x91 answer to any other command means "Update the MeshTrail app". Otherwise the features both sides have are kept (`V1DeviceCompatibility.has`).
+- **Transition (remove before the V1 release, D-353):** a device that never answers is served as before, with every feature, after the usual 6 s configuration wait; the link stays up.
+- Help & support shows the app's and the device's protocol steps. Strings are in `values*/strings_version.xml` in all ten languages; translations UNREVIEWED.
+
+Not in this change: hiding each feature the device lacks screen by screen ("Update your device to use this"); today's Link Test builds report all 15 bits.
+
+Tests: CompanionCompatibilityTest and CompanionAuthorizationProtocolInfoTest (protocol); BleCompanionRuntimeTest (the check goes first, no answer, app too old, device too old, a 0x91 to another command, profile 3 has none). Desk work only; no device touched.
+
+**Bench and review fixes (same PR).**
+- On the 2026-12-21 bench, both boards were on firmware 6e44e85f. Today's firmware refuses the unknown kind 0x0d with an ATT error on the write ("selected command refused kind=0x0d reason=3"), and the app dropped the link, so neither phone connected. The refused version-check write is now acknowledged on its own (`AndroidVersionCheckRefusalPolicy`, `BleGattEvent.VersionCheckRefused`). The device is served as before, at once, with no 6 s wait.
+- The version check holds only the configuration lane. Status actions, factory reset and the paired conversation go on while it waits.
+- A version-check answer the app can't read (a later version byte or an unknown status) means "Update the MeshTrail app"; the link stays up.
+- What was tapped while the check was out is dropped once an update is needed, and each place says why. Texts are marked not sent with "Not sent: the app or your device needs an update first"; a waiting group or chat action shows "Not done: …". New sends get the same message.
+
+Tests: AndroidGattCommandQueueTest (the refused write with ATT Insufficient Authorization), and BleCompanionRuntimeTest (refusal, a status action while the check waits, a group action dropped with a reason, an unreadable answer).
+
+### OT-0564 V1 version check, phone and board: steps, oldest partner step, feature bits
+
+Registers: OT-0564 — D-353 version check, firmware phone side: Protocol Info major 1 with steps and feature bits, the 0x0d/0x91 compatibility exchange, the feature registry and COMPATIBILITY.md
+
+Part of #100. Desk work; no board touched. Lands together with the app's side, because the pre-V1 20-byte Protocol Info was exact-match on both sides.
+
+- The Authorization Protocol Info (`OTB0`) is now major 1 and 32 bytes. After byte 19 come `device_step` (1), `oldest_app_step` (1, D-354) and the board's feature bits. A reader takes at least 32 bytes, ignores the tail and treats the minor as informational. A zero step, or an oldest app step above the board's own, is refused.
+- New configuration kind `0x0d` (answered by `0x91`, header `OTCV` v1): the app says its step, the oldest device step it serves and its feature bits. The board answers with a status (ok, app_update_needed, device_update_needed) and its own values. The board keeps the app's values for the session.
+- When the app is too old for this board, group, chat, location and public profile commands get a `0x91` app_update_needed answer. Status, name, time, region, parameters and factory reset keep working. An app that never sends the frame (a pre-V1 build) is served as before.
+- Feature bits come from the build: a Link Test build (with the radio runtime) advertises all 15 bits; one without it advertises region, factory reset and GNSS (`board_device_features.hpp`).
+- The rule for future changes and the feature registry are in [docs/protocol/COMPATIBILITY.md](protocol/COMPATIBILITY.md); `tests/host/compatibility_registry_tests.py` (in Test-Host's Python shard) keeps the page and the code in step.
+- Checks: `companion_gatt_authorization_tests` (32-byte vector; a longer value read; 20 bytes, another major, a zero step or a high oldest step refused); `companion_configuration_dispatcher_tests` (the exchange before and after the first snapshot, a longer request, the device-too-old answer, a board whose oldest app step is 2 refusing groups with app_update_needed while name still works, malformed requests not read, the lane admitting 0x0d); `compatibility_registry_tests.py`; Native and Python shards; Heltec V4 bench and Link Test builds.
+
+### OT-0563 A started QR join is no longer cut off by the 3-minute invitation
+
+Registers: OT-0563 — the QR invite's 3 minutes bound only the start of a join; a started join runs to its own limit (kJoinMs)
+
+Part of #100. Desk work from the bench logs of 2026-12-21 (`2026-12-21c`); no board touched.
+
+- Bench: both boards reached confirmation. About 3 minutes after the invite was issued, the admin went `confirmation -> failed` (A 336785 ms) and the joiner followed. The person had scanned late, and the whole join was bound to the invite's deadline: the session, its frame copies, its receipts and the admin's check that the invite is still current.
+- Owner rule: the invite's time limit applies only to starting the handshake. Once a join has started, it runs to its own time limits.
+- Now `qr::Timing` carries `handshake_started`, set when the joiner opens the join and when the admin accepts its Start (which still needs a live invite). The join's deadline is then the later of the invite's end and `handshake_started + kJoinMs` (3 minutes). The session, the frame copies, the receipt deadline and the board review all use that deadline. The admin's `current()` accepts the invite of a started join for at most `kJoinMs` past the invite's end, and the session's own deadline bounds it.
+- A Start that arrives after the invite's end is still refused. A join whose peer goes silent still fails, at its own limit.
+- Rules text: `docs/security/GROUP_PAIRWISE_V1.md` (Endings).
+- Checks: `group_qr_join_conversation_tests` (21 groups). New: the person scans with 10 s left and each review takes 20 s; the join passes the invite's end in confirmation and both boards commit and keep committed receipts. A joiner silent after the Start makes the admin fail at its own limit, after the invite's end, with nothing kept. The authority's current-invite check holds for a started join and ends `kJoinMs` past the invite. Also `group_qr_invite_tests`, the Native and SecurityNative shards, and the Heltec V4 bench and Link Test builds.
+
+### OT-0562 The back arrow on every remaining page (visual Batch 2 item 2.10, D-349)
+
+Registers: OT-0562 — visual Batch 2 item 2.10: the back arrow on every remaining page
+
+Part of #100. Desk work; no board or phone touched. Owner decision D-349 (Q2): the back arrow everywhere. Settings' own arrow and tabs are in the Settings pull request; the group pages already use the shared header (OT-0552).
+
+- Every remaining page with a text Back button now has the back arrow on its heading line (`V1PageHeader`), and the text button is gone:
+  - Contacts, Add a person, Start a chat / Enter code / Check the other device / No chat started: spoken "Back to Messages".
+  - The Contact page: "Back".
+  - Diagnostics: "Back to settings".
+  - Help & support: "Back to device".
+- In the direct chat, group chat and Paired device conversation title bars, the arrow alone (`V1BackArrowButton`) replaces the Back text button, spoken "Back to Messages".
+- The Erase screen keeps its Cancel: it is a confirmation, not a page with a back step.
+- Four spoken labels in all ten languages, in their own `strings_navigation.xml` (marked UNREVIEWED).
+- Checks: the tests that pressed the text Back buttons now press the arrow by what it says (`V1AddPersonUiTest`, `V1ChatOptionsUiTest`, `V1ChatOptionsLayoutTest`, `V1DiagnosticsScreenTest`, `V1GroupChatUiTest`, `V1MessagesUiTest`, `V1ScreenSizeMatrixTest`, which scrolls to the arrow on a page that scrolls); the full app test run and lint pass.
+
+### OT-0561 Status strip: north needle and Bluetooth signal (D-358)
+
+Registers: OT-0561 — the new top status strip on the left side: a north needle from the phone's heading and phone —— device with the Bluetooth signal in dBm, as on canvas board 8.1 (D-358)
+
+The left of the strip now shows a small north needle (red north half, muted south half, centre dot) turned by the phone's heading in true north (`rememberV1Heading`, read only while the app is in front; true north from Android's last known position, never turning location on). Then phone —— device, phone first, with the Bluetooth signal in dBm above the link in muted text; it is hidden when not connected, and the red ✕ stays.
+
+- The spoken label adds the signal: strong at -67 dBm or better, fair down to -80, weak below. The needle says where north is (ahead, right, behind, left).
+- With Remove animations on, the needle jumps to each new heading instead of turning.
+- Narrow screens: the number drops in the short landscape strip and at very large text; the needle drops below 216 dp.
+- The link's signal is now read every 5 s while an app screen is in front (2 s with Diagnostics open), never in the background; before, it was read only while Diagnostics was open.
+- Strings are in `values*/strings_strip.xml` in all ten languages; translations are UNREVIEWED.
+
+Tests: BleCompanionRuntimeTest (read pace in front, faster in Diagnostics, none in the background), V1StatusStripUiTest (signal words, needle words, narrow and landscape screens), V1DeviceStatusStripStateTest (thresholds), V1DiagnosticsScreenTest. Desk work only; no device touched.
+
+### OT-0560 Board screen: no Group/Loc row, firmware version on the last line (D-356)
+
+Registers: OT-0560 — D-356 Heltec board screen: remove the Group/Loc row, move the rows below it up, firmware version on the last line, pairing status still on row 2
+
+Part of #100. Desk work; no board touched.
+
+- The normal screen no longer has the "GROUP ? LOC ?" row; nothing ever fed it, so it always showed "?".
+- The rows are now: device name, phone, region and TX, battery and satellites, GPS fix, radio, time, and the firmware version on the last row.
+- The version line is the one the startup logo already shows (D-081: `FW <version>`, or `FW R<generation> <version>` for a Firmware Loader release), the same version as `lu_ident`. A longer line is cut with `~` to fit 21 characters, and `FW ?` shows when it is not known.
+- A board pairing status ("PAIRING...", "PAIRED - THIS BOARD", "PAIRING FAILED") still takes row 2 for its usual time, as before. The rows below it move down one and the firmware row gives way.
+- The unused group and location fields and the `GroupState` enum are removed from the presentation snapshot.
+- Checks: `oled_presentation_tests` (9 groups: the new layout, the firmware row as given, cut and unknown, and each pairing status with the rows moved down), `heltec_oled_presentation_tests` (8), `heltec_oled_port_tests` (17: the panel frames, with each pairing status shown and gone), Native shard, Heltec V4 bench and Link Test builds.
+
+### OT-0559 CI runs the QR join conversation suite (I-397)
+
+Registers: OT-0559 — I-397: the QR group join conversation suite runs in CI through security_current_source_ci.py
+
+Part of #100. Test tooling only; no firmware or board touched.
+
+- `tests/host/group_qr_join_conversation_tests.cpp` covers the QR group join over the radio: Noise XK, the admission, the confirmation, the receipts and the staged pair keys. Until now only `tests/host/f5_rekey_status_ci.py --suite qr-join` could build it, nothing called that, and CI never ran it.
+- `tests/host/security_current_source_ci.py` now builds and runs it in the native part. That part runs in the CI shard `SecurityNative` and in `tools/Test-Host.ps1 -Shard SecurityNative`. It uses the pinned libsodium 1.0.22 with its Ed25519 points (`core_ed25519.c`) and `OPENTRAIL_QR_REAL_CRYPTO=1`, as the qr-join recipe does, with the companion headers added for the join review.
+- Checks: `tools/Test-Host.ps1 -Shard SecurityNative` (`PASS 20 QR join conversation groups (pinned libsodium)`, all other suites as before).
+
+### OT-0558 Where people are and a member's page point toward each person with the compass (D-350)
+
+Part of #100. Desk work; no board or phone touched. Owner decision D-350 (2026-12-21); the second half of OT-0558 after the chat's Location tab (#570). App only: no firmware or protocol change.
+
+- A group's Location tab (`Where people are`) now shows the compass arrow at the end of each person's row, and `Facing NE 45°` (with the figure-eight hint when the compass is poorly calibrated) once, under the heading. A member's page shows the arrow beside its `Location` line, and the readout under it.
+- As on the chat: an arrow only for a person whose position is shared, 20 m or more away, while this phone has a GPS fix and a compass. Spoken: `Luka is ahead and to the left, 790 m`. The sensors run only while one of these screens is shown and a direction can be shown.
+- Reuses `V1PersonCompass`, `V1HeadingReadout` and `rememberV1Heading` from `V1Compass.kt`; no new words.
+- Checks: `V1GroupCompassUiTest` (an arrow per member far enough away, none within 20 m or unshared, one readout; nothing without a compass); full Android matrix (see PR). Renders: `D:\LimitedUnderground\Build\app-visual-design\renders\batch2\group-compass\`. Not checked on a phone: the sensor reading itself.
+
+### OT-0558 The chat's Location tab points toward the other person with a compass arrow (D-350)
+
+Registers: OT-0558 — D-350 compass: an arrow toward a person whose position is shown, a heading readout and a calibration hint, on the phone only
+
+Part of #100. Desk work; no board or phone touched. Owner decision D-350 (2026-12-21). App only: no firmware or protocol change, and nothing is sent anywhere.
+
+- On Chat options › Location, beside `Their location: 350 m northeast · 2 min ago` (unchanged), a small arrow in a ring points toward the other person. It turns with the phone. Under it, `Facing NE 45°`. When the phone says its compass is poorly calibrated: `Compass may be off. Move your phone in a figure-eight.`
+- The arrow shows only when there is something to point at: the other person's position is shared and not gone, this phone has a GPS fix, they are 20 m or more away, and the phone has a compass.
+- Direction: the bearing the app already works out from the phone's GPS (`V1GroupLocationRules.bearingDegrees`), against the phone's heading from its rotation-vector sensor, or the accelerometer with the magnetometer on phones without one. The heading is corrected from magnetic to true north for where the phone is (`GeomagneticField`), and allows for the screen's rotation and a phone held upright.
+- Smooth but not laggy: each reading moves about a third of the way to the new one, the short way through north. The screen updates only when the heading moves a degree or more, and the arrow never spins a full turn at north.
+- The sensors are read only while the Location tab is on screen and the app is in front (stopped on `ON_STOP`), and only when there is a direction to show.
+- Spoken: the arrow says `Ana is ahead and to the right, 350 m` (or `They are …` without a name), in eight directions.
+- Reuse: `V1Compass.kt` holds `V1CompassArrow` (the arrow), `V1PersonCompass` (arrow and spoken label from a phone position and a coordinate), `V1HeadingReadout` and `rememberV1Heading`, for Where people are in the group screens.
+- New words in `strings_chat_options.xml`, in all ten languages (the nine translations are UNREVIEWED). `ChatOptionsStringsTest` now also checks the string arrays.
+- Checks: `V1CompassRulesTest` (relative bearing, eight directions, smoothing and the arrow across north, nothing within 20 m), `V1CompassUiTest` (spoken label, readout, calibration hint, no arrow without a heading, a phone position or within 20 m), `V1ChatOptionsUiTest`, `V1ChatOptionsLayoutTest`, `ChatOptionsStringsTest`; full Android matrix (see PR). Renders: `D:\LimitedUnderground\Build\app-visual-design\renders\batch2\compass\`. Not checked on a phone: the sensor reading itself needs a real compass.
+
+### OT-0557 Remembered sharing turns on again for a chat started again, also by the other side (D-346 bench fix)
+
+Registers: OT-0557 — D-346 bench fix: remembered sharing goes once per chat generation, and a chat the device shares in remembers the person
+
+Part of #100. Desk work; no board or phone touched.
+
+- 2026-12-21 bench (main 3d44c541): the Note20 shared its location with camp b, then ended the chat (sharing stays on, D-335). The S24 sent a text, and the Note20's chat started again by itself (D-306); the text arrived. After the restart the Note20 no longer shared its location and the S24 no longer showed it.
+- Cause: the service sent the remembered Share on once per chat, counted by the chat's location key. A chat started again keeps that key with a new generation, so the share was never sent for it. It also skipped a chat whose sharing the phone last saw on, which stays on for that key after the chat ends.
+- Now the share goes once per chat generation (a new chat, one set up by a code, one started again from Contacts, or one the other side started again), and is sent even when the phone last saw sharing on for that key (a Share on where the device already shares changes nothing). A chat the device reports sharing in also remembers the person, so sharing turned on before D-346 counts. A Stop the person tapped still wins.
+- Checks: `BleCompanionRuntimeTest.aNewReadyChatWithAPersonThisPhoneSharesWithSharesAgainByItself` now also restarts the chat (same key, new generation, device not sharing) and expects Share on again, once; it failed before this change. Also `V1RememberedSharingTest`, the Stop tests and `V1ChatOptionsUiTest`; full Android matrix (see PR).
+
+### OT-0556 A QR join no longer aborts when old pair keys fill the places (I-424)
+
+Registers: OT-0556 — I-424: a QR join into a new group frees pair-key places of groups the board no longer holds before staging its keys
+
+Part of #100. Desk work from the bench logs of 2026-12-21 (main 3d44c541); no board touched.
+
+- Bench: the join into the new Required group req5 failed again. Board B did not stop it. The admin, board A, refused the join: its log shows `pair keys: staged=0 (status=2)` (refused) and then `confirmation -> aborted`. A then sent its abort (168 B) several times, so B's `prepared -> aborted` and the abort frames A kept sending after that are the abort, not a second exchange.
+- Cause: a board keeps pair keys for at most four groups. A's state dump (`A-before.bin`, `A-state.bin`) shows all four places taken: three by its own groups (f3d3…, 3b0c…, 1666…) and one by group 2a74…e071c611, which A no longer held. The keys of that group were never wiped when it left the board, so the place stayed taken and the 4th group (req5) had none. B's dump showed the same kind of leftover before its Clear.
+- Fix: a join that finds no room (`can_take` false) first frees the places of groups this board neither holds nor is about to hold (`persistence::free_pair_key_room`, which calls `GroupQrPairKeys::reclaim_unheld`), then stages.
+  - Held: every roster slot, in any state (`ConfigurationGroupOwner::messaging_held_groups`).
+  - Also kept: the group being joined, a group whose leave still waits (D-340), and a group whose join this board committed since it started. That last one has keys before its roster arrives, so it is kept until the next start.
+  - The staged join is a record of its own and is never freed.
+  - Nothing is freed when the held groups or the kept leave cannot be read.
+  - The board logs `pair keys: places of groups no longer held freed=<n>`.
+  - It runs only from `stage_pair_keys`, which the join conversation calls after the Noise handshake, both signed admissions and both confirmations, and after the descriptor's signature is checked. It runs on the app task, in one call with no yield.
+- How the leftover happened (the dumps' QR receipts): A joined B's group 2a74… and both boards kept a committed receipt. B holds the roster (A listed) but no keys for it: B's four places were full when it committed. On the firmware of that time the admin committed first and only then tried to keep the keys (`kept=0`), so B could never send A the roster and A's keys were left without a group. #546 closed that path: the keys are staged before the prepared receipt, and no room aborts the join. What is left is the commit window (one board commits, the other does not; the known I-427 limit), where the joiner keeps keys whose roster never comes. Those places are now freed after the next start, whenever a join needs room.
+- Checks: `group_qr_pair_keys_tests` (8 groups). New: the exact bench state (three held groups plus one orphan; the join is refused; only the orphan is freed; the join then stages and promotes); each protection (waiting leave, a group joined since start, the group being joined, a staged join of a group with no roster slot); unreadable held groups and unreadable leave free nothing; bad inputs free nothing; a failed write stops. Also `companion_group_owner_tests` (38; the held groups of an admin and of a member, none known before a group index exists), `heltec_v4_bench_target_tests.py`; Native and SecurityNative shards; Heltec V4 bench and Link Test builds.
+
+### OT-0555 A chat started with a person nearby adds its contact as from people nearby (I-342)
+
+Registers: OT-0555 — I-342: the contact memory records the source NEARBY for a chat started from people nearby
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-342 (2026-12-11, found with OT-0432): every chat was added to Contacts as "Added by code" (`MeshTrailContactSource.CODE` on each Ready read), also one started from Add a person, so Contacts could show the wrong source.
+- Now the chat session marks a start with a person nearby: when this phone's request to them is answered, or when it accepts someone's request from a card. The next new contact made within 10 minutes is added as from people nearby ("Added from people nearby"); otherwise by code, as before. A contact already known keeps the source it was added with.
+- The other part of I-342 (whether the name rules should allow joiners some scripts need) is the owner's question, after V1.
+- Checks: `V1DirectChatNameTest.aChatStartedWithAPersonNearbyAddsTheContactAsFromPeopleNearby` and `aNearbyStartLongAgoDoesNotMarkALaterCodeChat`, with `BleDirectSessionTest`, the people-nearby and chat request tests and `V1ContactsRulesTest`; full Android matrix (see PR).
+
+### OT-0554 A shared page header with a back arrow, and underlined page tabs (visual Batch 2, D-349)
+
+Registers: OT-0554 — the shared V1PageHeader (title with a back arrow) and V1PageTabs (underlined tabs) for visual Batch 2
+
+Part of #100. Desk work; no board or phone touched. Visual Batch 2 (owner decision D-349; Portfolio/requirements/APP-VISUAL-CHANGES.md): the shared pieces the Settings, Chat options and Group screens build on.
+
+- `V1PageHeader(title, backLabel, onBack)`: the page heading (headlineMedium) with a 48 dp back-arrow button on its line, pulled 12 dp left so the 24 dp arrow lines up with the page edge. It replaces the text "Back" buttons (item 2.10). `backLabel` is what TalkBack says ("Back to device", "Back to groups" and so on, per screen). The arrow is drawn for MeshTrail (no icon library) and mirrors in right-to-left layouts.
+- `V1PageTabs(selected, labels, onSelect)`: equal-width underlined tabs (Material 3 PrimaryTabRow), labelLarge, primary label and indicator when selected, onSurfaceVariant otherwise.
+- No screen uses them yet; each area's PR switches its screens over.
+- Checks: `V1PageHeaderTest` (the arrow's spoken label and back, the heading, one tab selected at a time); lint.
+
+### OT-0553 Chat options has a back arrow, the name with its state, and four tabs (visual Batch 2, items 2.4-2.5, D-349)
+
+Registers: OT-0553 — Chat options laid out as visual Batch 2 items 2.4-2.5: back arrow, name and state, tabs Details, Location, Contact and Chat (D-349)
+
+Part of #100. Desk work; no board or phone touched. Owner decisions D-339 and D-349 (2026-12-21); Portfolio/requirements/APP-VISUAL-CHANGES.md, Batch 2. Layout only: every action, dialog and spoken label behaves as before.
+
+- 2.4: the `Back` text button is now a back arrow on the `Chat options` heading line (the shared page header from the Settings work), spoken `Back`. Under it, the person's mark, name and the chat's state (`Connected`, `Your device isn't connected.` and so on) in bodyMedium.
+- 2.5: underlined tabs `Details` | `Location` | `Contact` | `Chat`, Details first, kept through a rotation. One tab shows at a time and the section headings are gone. Details: a card with the device ID (monospace) and `Known · Added by code`. Location: the location card as before (or the not-ready note and Stop sharing). Contact: Nickname and Mute notifications. Chat: Export conversation (Later). `Start the chat again`, the divider, End chat, Block and any notice stay under every tab.
+- The shared page tabs (`V1PageTabs`, from the Settings work, #560) cut four labels off: Material's 16 dp side padding left about 50 dp per label at 360 dp, and no label fits a quarter of 320 dp at 200 % text. As on the canvas, a tab now keeps no side padding of its own (4 dp around the label). When the widest label still does not fit, the tabs wrap into equal rows (four become two rows of two, or one per row) instead of being cut; nothing scrolls sideways. A sideways-scrolling row was tried first and dropped: in the host tests its tabs lost their size after the first selection, so they could not be pressed. Settings gets the same behaviour. `V1PageHeaderTest` covers both cases.
+- The location sharing state belongs to the chat, not the tab, so switching tabs changes nothing about sharing. The phone's GPS for the distance line runs only while the Location tab is shown.
+- The new words (the back arrow's spoken label and the four tab names) are in their own file, `strings_chat_options.xml`, in all ten languages; the nine translations are marked UNREVIEWED. `ChatOptionsStringsTest` keeps the file in step across the languages.
+- The contact page (`V1ContactScreen`) is not changed in this batch.
+- Checks: `V1ChatOptionsUiTest` (tabs: one at a time, End chat and Block under each, the arrow's spoken label), `V1ChatOptionsLayoutTest` (every tab whole at 360 and 320 dp, 100 % and 200 % text, Dark and Light), `V1PageHeaderTest` (equal tabs at 360 dp; two rows of two at 320 dp, 200 % text, every label whole), `ChatOptionsStringsTest`, `AppLanguageResourcesTest`; full Android matrix (see PR). Renders of each tab in Dark and Light: `D:\LimitedUnderground\Build\app-visual-design\renders\batch2\chat-options\`.
+
+### OT-0552 Group screens bench fixes: invite QR first, administrator's name, Required creator shares (D-360)
+
+Part of #100. Desk work; no board or phone touched. Three findings from the 2026-12-21 bench on main `f722329`, and owner decision D-360. Group commands and what they do are unchanged; no board change is needed.
+
+- **Invite showed no QR.** On a group's page, Invite someone jumped back to the Groups list, which said "Invitation ready" and showed "Adding a member", but no QR. The QR showed only after opening the group again and scrolling down, and with a 3-minute code that cost an attempt. Cause: every group action (Invite, Accept, Leave, Refresh) empties the group list until the device answers, and the group's page took that as the group having left the device. Now a group's page (and its Group settings and member pages) keeps showing its group while the device answers, with every action off, and closes only after the device has answered. A live invitation's card (QR, "Works once", countdown) is first on the group's page, above the rule and on either tab, and first on Group settings. The page scrolls up to it when it arrives, and the "Adding a member" card follows it. The Groups list also shows the live invitation's card.
+- **"Where people are" said "Administrator", not the administrator's name** (a member's phone). It now shows the administrator by name, as it does every member, with a smaller "Administrator" line under it. Without a usable name it still says "Administrator".
+- **D-360: whoever creates a Required group agrees to share when they create it.** Create group with the Required rule opens the same agreement members see when they join ("This group requires location sharing…"), with the creator's own last line ("To create the group, agree and let your phone find its GPS position.", new string `group_create_rule_required` in `strings_groups.xml`, all ten languages), then the same phone GPS check, then Create group. Cancel sends nothing. Once the device lists the new group, the app turns sharing on in the device by itself, once, the same start a member's "Share and join" uses (the device's existing share command). Before this, the administrator's "Your location" stayed "not shared" until they tapped Share. Off and Preferred groups are created as before.
+- Checks: `V1BoardGroupPanelUiTest` (new `inviteStaysOnTheGroupPageWithTheQrFirst`, `inviteFromGroupSettingsStaysThereWithTheQrFirst`, `creatingARequiredGroupAgreesAndSharesFromTheStart`; `wherePeopleAreShowsDistanceAndDirectionWithoutCoordinates` and `tabReadsGroupsByItselfAndCreatesANamedGroup` updated), `V1GroupLocationReaderTest` (updated), `V1GroupSettingsAndMemberUiTest`, `V1ScreenSizeMatrixTest`, `V1GroupChatUiTest`, `V1UnavailableGroupUiTest`, `V1BoardGroupJoinRefreshTest`, `:app:lintDebug`, the full `:app:testDebugUnitTest`. Renders (Dark and Light): `D:\LimitedUnderground\Build\app-visual-design\renders\batch2\groups\fix-invite-*.png` and `fix-d360-create-required-agree-*.png`.
+
+### OT-0552 Group files back to LF line endings
+
+Part of #100. Desk work; no board or phone touched. Line endings only: no line's content changes.
+
+- The first OT-0552 pull request (#561) landed six files with Windows (CRLF) line endings that were LF before: `V1BoardGroupPanel.kt`, `V1GroupLocations.kt`, `V1GroupPages.kt`, `V1BoardGroupPanelUiTest.kt`, `V1GroupChatUiTest.kt` and `V1ScreenSizeMatrixTest.kt`. The scripted edits wrote CRLF on Windows. They are LF again.
+- Checks: `git diff --ignore-cr-at-eol` against main is empty; `:app:compileDebugUnitTestKotlin`.
+
+### OT-0552 Group tab as a list of groups, each with its own page (visual Batch 2 items 2.6-2.9, D-349)
+
+Registers: OT-0552 — app visual Batch 2 items 2.6-2.9: the Group tab's list of groups, the Join and Create pages, each group's page, Group settings and the member page (D-349)
+
+Part of #100. Desk work; no board or phone touched. Layout and navigation only: the group commands, their dialogs and what they send are unchanged.
+
+- 2.6: the Group tab shows `Groups`, one row of `Refresh | Join group | Create group`, then one row per group on the device (its name and a chevron). Join group and Create group open their own pages (back arrow + `Join a group` / `Create a group`) with the same fields as before. A sent join returns to the list, where its progress shows; Create waits on its page for the device's answer, then returns to the list. Android Back and the back arrows step up a page. The page is kept across rotation.
+- 2.7: each group opens its own page: back arrow (`Back to groups`) + the group's name, the group's rule, `Open group chat`, then pill tabs `Members | Location | Map (soon)`. Map is disabled and read as `Map, coming soon`. Members: the member lines, Accept, Invite someone (administrator), and the live invitation under the card. Location: this phone's sharing controls (Preferred or Required groups) and `Where people are` for this group only. `End group` / `Leave group` (with Leaving and `Stop using this group on this phone now`, D-340) stay at the bottom. Removed and ended groups show their text and Clear, as before.
+- The shared back-arrow heading is `V1PageHeader` (#560). New strings are in `values*/strings_groups.xml` in all ten languages (UNREVIEWED drafts); `AppLanguageSplitStringFilesTest` keeps every `strings_*.xml` in step like `strings.xml`, Serbian Cyrillic included.
+- Checks: `V1BoardGroupPanelUiTest` (each action through the new pages), `V1ScreenSizeMatrixTest.groupScreensKeepEveryActionReachable` (list, both groups' pages, Location tab, Create, Join at four sizes and two font scales), `V1UnavailableGroupUiTest`, `V1BoardGroupJoinRefreshTest`, `V1RotationRetentionTest`, `AppLanguage*`.
+- 2.8 (second PR): `Group settings` on the group's page, on the administrator's phone only, opens a page (back arrow `Back to <group>`): `Only you see this, as <group>'s administrator.`, a card with the group's name and its location rule as text, a Members card with Invite someone (and the live invitation), and End group with its usual dialog. No Rename, Change rule, Make administrator or Remove member: those are after V1 (D-349 Q1).
+- 2.9 (second PR): each row on the Members tab opens that member's page. This phone's own entry (the administrator, on the administrator's phone): Role, Your location (this phone's sharing for the group) and `Change sharing on <group>'s Location tab.`, then Group settings. Another member: Status, Role and Location (the same line as `Where people are`, or `Location not shared`), then `Message <name>` when this phone has a chat with them (opens it in Messages), `View contact` when they are a contact (opens their Contact page), otherwise no button (D-349 Q4). A member phone can't tell which roster entry is its own, so it shows its own entry like any other member's.
+- Checks (second PR): `V1GroupSettingsAndMemberUiTest` (Group settings text and actions, no Group settings on a member's phone, Message / View contact / no button, your own page, Back, page keys); Dark and Light renders of every new page under `D:\LimitedUnderground\Build\app-visual-design\renders\batch2\groups\`.
+
+### OT-0551 Settings: a back arrow, tabs This device | This phone, and one device card at a time (visual Batch 2 items 2.1-2.3, D-349)
+
+Registers: OT-0551 — visual Batch 2 items 2.1-2.3 (Settings: back arrow, This device | This phone tabs with or without a device, chips for one device card at a time) and 2.10 (the back arrow on the remaining pages)
+
+Part of #100. Desk work; no board or phone touched. Owner decisions D-349 (2026-12-21); Portfolio/requirements/APP-VISUAL-CHANGES.md, Batch 2.
+
+- 2.1: the `Back to device` text button is now a back arrow on the `Settings` heading line (`V1PageHeader`, OT-0554), spoken "Back to device".
+- 2.2: tabs `This device` | `This phone` under the heading, with or without a device (D-349). This device holds `Connected to …` and the device settings; This phone holds the app settings (build in the top bar, Look, Language) and Diagnostics. The headings `This device` and `This app` go.
+- 2.3: under This device, chips `Your name` | `Nearby name` | `Radio region` | `Device clock` | `Erase device` (a row that scrolls sideways); only the chosen card shows, each card unchanged. Setup (onboarding) is unchanged.
+- Settings opens on This device and its first card. The tab and chip are kept while Settings is open, also through Diagnostics and a rotation, and reset when Settings closes.
+- Eight new strings in all ten languages, in their own `strings_settings.xml`.
+- Checks: the Settings tests updated for tabs and chips (`V1DeviceTabAndSettingsUiTest`, `V1BoardEraseUiTest`, `Api36BehaviourTest`, `V1DiagnosticsScreenTest`, `V1DiscoverableSwitchUiTest`, `V1DeviceSettingsScrollTest`, `V1MessagesUiTest`, `V1RotationKeepsBoardLinkTest`, `V1RotationRetentionTest` with the chip kept through a rotation, `V1ScreenSizeMatrixTest`); lint. The screen-size check at 320 dp with 200 % text needs the shared tabs to scroll when their labels don't fit (the Chat options session's change to `V1PageTabs`).
+
+### OT-0550 A member's own rejoin ends its waiting leave; relisting keeps the pair keys (I-425 follow-ups)
+
+Registers: OT-0550 — I-425 follow-ups from the #549 security review: a completed QR join ends a kept leave of that group, and a leave ended by relisting keeps pair keys
+
+Part of #100. Desk work; no board touched.
+
+- A rejoin by re-admission (D-338) keeps the member's `added_in`, so the roster could not end a leave still kept on the member's board: it was sent again after the rejoin, and the admin took the member off right away. Now the member's board ends a kept leave of a group when it completes a QR join of that group (`group_join_completed`): the kept record goes, a leave still in flight on that group's link is dropped with the link, and the messenger forgets the leave (`GroupMemberMessenger::join_completed`).
+- A leave ended because the member is listed again (relisting, or its own rejoin) now only erases the kept record (`leave_dropped`). Before, it went through `leave_done`, which also wipes pair keys a Stop Trust had left for the leave (D-340); after a forget, removal and rejoin those could already be the new join's keys. An acknowledged leave still wipes them, as before.
+- Checks: `group_member_messages_tests` (29 groups; new: a re-admitted member's own rejoin ends its waiting leave, record erased with keys kept, and the admin never removes it for the old leave; the relisting cases now keep keys), `heltec_v4_bench_target_tests.py` (the join runtime ends a kept leave on its completed join); Native and SecurityNative shards; Heltec V4 bench and Link Test builds.
+
+### OT-0549 One file per task record, so pull requests stop conflicting over the shared logs
+
+Registers: OT-0549 — one progress file per task in docs/progress/, a checker that reads them and a fold tool
+
+Part of #100. Documentation tooling only; no board, phone, firmware or app code touched.
+
+- Every pull request edited the same three files (`docs/PROGRESS_LOG.md`, `docs/PROJECT_STATUS.md`, `tasks/BACKLOG.md`), so each merge left every other open pull request with conflicts.
+- Now a task adds its record as a new file in [docs/progress/](progress/README.md), named `<YYYY-MM-DD>-OT-<nnnn>.md`, and registers a new OT ID in it with a `Registers:` line. PROGRESS_LOG.md becomes the archive; `tools/fold_progress.py` moves older records into it, under the right date headings, in a pull request of its own.
+- `tools/check_repository_docs.py` reads the record files wherever it read the log: task headings, links, registration (an ID registered twice fails), the handoff's latest record (it may link a record file) and the diagnostic entry. The closeout comparison now asks for a progress record (a new file in `docs/progress/` or a log change) instead of changes to both PROJECT_STATUS.md and PROGRESS_LOG.md.
+- Rules text updated in AGENTS.md, CONTRIBUTING.md, the backlog header, the pull request template and the orientation skill.
+- Checks: `python tests/host/repository_docs_tests.py` (new: a record-only pull request passes, an unregistered or twice-registered task fails, bad names, headings and links fail, the handoff may link a record file, the fold tool round-trips), `python tools/check_repository_docs.py --base-ref origin/main`.
+
 ## 2026-12-20
+
+### OT-0537 Stop Trust drops a staged join of that group; the staged-key repair backs off (I-427 follow-ups)
+
+Registers: OT-0537 — I-427 follow-ups from the #546 security review: Stop Trust drops a matching staged join, the staged-key repair backs off, and the commit-window limit is recorded
+
+Part of #100. Desk work; no board touched. From the security review of #546.
+
+- `GroupQrPairKeys::wipe_group` (Stop Trust) now also drops a staged join of the same group, so a stopped group keeps no key bytes and nothing can promote them later.
+- The start-up repair of staged keys (`reconcile_staged_keys`) waits after a failed write: 30 s, doubling to 10 minutes, instead of writing again every pass.
+- Known limit, not covered by the start-up repair: the commit window. If one board holds the committed receipt and the other only its prepared one (a power cut or radio loss in that window), the first puts the keys in place and the second keeps them staged. The manual repair is a rejoin (D-338), which replaces both boards' keys.
+- Checks: `group_qr_pair_keys_tests` (new: Stop Trust drops the matching stage, another group's stays, the dropped stage cannot be promoted); Native and SecurityNative shards; Heltec V4 bench and Link Test builds.
+
+### OT-0534 The strip shows a satellite, a device-phone link with real Bluetooth traffic, and LoRa arrows from the radio counters (visual Batch 1, items 1.3-1.5, D-339)
+
+Registers: OT-0534 — the status strip's satellite and GPS signal arcs, device-phone link icon with real traffic, battery fill and lit LoRa arrows (visual Batch 1 items 1.3-1.5, D-339)
+
+Part of #100. Desk work; no board or phone touched. Owner decisions D-339 (2026-12-20); Portfolio/requirements/APP-VISUAL-CHANGES.md, Batch 1.
+
+- 1.3: the GPS crosshair is now an 18 dp satellite. It is muted while searching (or unknown), primary with two waves once the device has a fix, muted with one wave when the fix is old, and hidden when the device has no GPS (as before). The waves do not move. The count beside it uses the muted text colour. Spoken: "Device GPS has a fix; satellites 9" and so on.
+- 1.4: the Bluetooth rune is now the device (the Device tab's drawing), a line and a phone. Not connected: muted with a broken line. Connecting or reconnecting: a dotted line. Connected: primary with a solid line. For about 1 s after a Bluetooth message, three dots move along the line, toward the device when the phone sends and toward the phone when it receives. Under Remove animations the line brightens instead. The Bluetooth layer reports each write and each message heard (`V1LinkActivity`, at most one update per direction every 250 ms). Spoken: "Device not connected", "Connecting to device" or "Device connected".
+- 1.5: the LoRa arrows now light. `↑` lights when the device's completed LoRa sends went up since the previous reading on the same link, and `↓` when its received frames did. Any change counts, because the 32-bit counters may wrap; the first reading of a link has no baseline. Each arrow stays lit 1.5 s, like the device's own screen. With no radio counters it shows `↑↓—` as before.
+- Reads: while an app screen is in front and the device reports radio counters, the readings come every 3 s, through the same status lane as Diagnostics. That lane waits while a text, chat, group or configuration request is out (`textLaneBusy`), and a text waits at most for one reading in flight. A device that reports no counters keeps the 30 s pace, so release firmware without the counters gets no extra reads. Today only Link Test firmware fills the counters; release firmware needs the firmware change the coordinator gave the firmware session.
+- The owner's review of the renders: the battery now fills in proportion to its percentage (the warning colour at 20 % or less; unknown keeps the empty outline), and not connected is a solid line with a red ✕ in the middle (the theme's error colour) instead of a broken line. Spoken labels unchanged.
+- The owner's GPS icon pick (replacing the first satellite): a satellite on the diagonal (a long panel bar, a square body, a dish facing lower left) with up to three signal arcs. With a fix: 3 arcs for 7 or more satellites, 2 for 4 to 6, 1 for fewer; an old fix 1 arc; primary with a fix, muted otherwise. Searching cycles the arcs 0-1-2-3 every 400 ms while the strip is shown (Remove animations: two faded arcs, still); no GPS data shows no arcs, faded. Spoken: "GPS: strong signal, satellites: 9" and so on, in all ten languages (`V1DeviceStatusStripStateTest.gpsArcsFollowTheFixAndItsSatellites`).
+- Ten new spoken labels in all ten languages.
+- Checks: `V1StatusStripUiTest` (link labels, the satellite's label and count colour, each arrow lit 1.5 s after a reading that saw its counter go up, the dash without counters), `V1DeviceStatusStripStateTest` (connecting, arrows from completed sends and received frames, wrap, no baseline, no counters), `BleCompanionRuntimeTest.theStripReadsTheRadioEveryFewSecondsOnlyWhenTheDeviceReportsIt`, `AppBuildLabelLayoutTest`; full Android matrix (see PR).
+
+### OT-0532 A member's Leave group sends Leave to the administrator's device (I-425 app side, D-337)
+
+Registers: OT-0532 — a member's Leave group sends Leave (OTGC 17) to the administrator's device, with Leaving and Stop here (I-425 app side, D-337, D-340)
+
+Part of #100. Desk work; no board or phone touched. Needs the firmware's Leave (OTGC 17, OT-0530, branch feat/i425-member-leave); merge after that.
+
+- I-425 (2026-12-19 bench): the S24's Leave of group greq removed it on neither board. The app's Leave group sent Stop Trust, which only marks the group distrusted on the member's own board; nothing reached the administrator.
+- D-337: the member's board sends a signed leave to the administrator, whose roster N+1 drops the member and reaches the leaver, whose board then shows the group as removed.
+- The app now sends Leave (operation 17, the same scope bytes as Stop Trust) from the member's Leave group confirmation. Stop Trust stays in the protocol and session for other uses; no screen sends it now.
+- After the device takes the Leave, the group stays live until the administrator's roster arrives. Its card says "Leaving. The group shows as removed once the administrator's device takes you off it." and offers no second Leave; a read that shows the group removed (or gone) drops the mark. The removed group shows as before (Removed from this device, Clear).
+- D-340: while the card says Leaving, a secondary button "Stop using this group on this phone now" sends Stop Trust, which stops messages and sharing at once on this device; the device keeps sending the leave, so the administrator still removes this one when next in range. The Leaving line and the button are in all ten languages (`BleGroupRosterSessionTest.aLeavingGroupCanStillBeStoppedHereAtOnce`, `V1BoardGroupPanelUiTest`).
+- A device that can't send the leave now (no pair with the administrator yet, or a leave already waiting) says so. The leave confirmation text now says the administrator's device is told.
+- Checks: `CompanionGroupConfigurationTest.leaveIsOperationSeventeenWithStopTrustsScopeBytes`, `BleGroupRosterSessionTest.leaveSendsOperationSeventeenAndTheGroupStaysLeavingUntilTheDeviceReadsItRemoved` and `aLeaveTheDeviceCannotSendNowSaysWhy`, `V1BoardGroupPanelUiTest`; full Android matrix (see PR).
 
 ### OT-0530 A member can leave its group: the admin takes it off the roster (I-425 board side, D-337)
 
