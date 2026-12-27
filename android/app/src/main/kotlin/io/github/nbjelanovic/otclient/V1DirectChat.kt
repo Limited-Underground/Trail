@@ -331,6 +331,10 @@ data class V1DirectChatState(
     val people: V1PeopleNearbyState = V1PeopleNearbyState(),
     /** D-295: "Only my contacts can ask to chat" as the device holds it; null: not read (or an older device). */
     val contactsOnly: Boolean? = null,
+    /** I-558: the value being saved on the device; null: none. */
+    val contactsOnlySaving: Boolean? = null,
+    /** I-558: the device did not confirm the last change. */
+    val contactsOnlyFailed: Boolean = false,
     /** D-295: a device was just blocked: offer to hide from people nearby and to take only contacts' requests. */
     val afterBlock: Boolean = false,
     /** I-419: chats the device is starting again with the same device, not listed meanwhile ([openChat]). */
@@ -500,6 +504,8 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
     internal var sendRefused: (V1DirectSendGuard) -> Unit = {}
     /** D-295: the board's contacts-only setting, and the offer after a Block. */
     internal var contactsOnly: Boolean? = null
+    internal var contactsOnlySaving: Boolean? = null
+    internal var contactsOnlyFailed = false
     internal var afterBlock = false
     /** D-295: the device forgot a contact (Remove): the nickname and mutes go too (the service sets this). */
     internal var contactRemoved: (ByteArray) -> Unit = {}
@@ -564,6 +570,8 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
         boardPairCancel = boardPairCancel,
         people = people.state(contacts.all()),
         contactsOnly = contactsOnly,
+        contactsOnlySaving = contactsOnlySaving,
+        contactsOnlyFailed = contactsOnlyFailed,
         afterBlock = afterBlock,
         restarting = model.restartingChats.map { binding ->
             V1DirectChatEntry(V1DirectConversation(-1, CompanionDirectState.EMPTY, 0uL, binding),
@@ -661,6 +669,8 @@ internal class BleDirectSession(
     private var userNext: CompanionDirectCommand? = null
     /** I-332: the approval card a waiting Approve or Reject answers; it goes only while that card is still open. */
     private var userNextSlot: CompanionDirectResult.ApprovalSlot? = null
+    /** I-558: a contacts-only change waits beside another tapped action instead of being turned away for it. */
+    private var settingNext: CompanionDirectCommand.ContactsOnly? = null
     /** I-322: quick statuses tapped while an earlier request of the person's is still out; they go first. */
     private val statusNext = ArrayDeque<CompanionDirectCommand.Send>()
     /**
@@ -765,7 +775,7 @@ internal class BleDirectSession(
     val pendingExchange get() = pending?.exchange
     /** Follow-up questions are waiting; the runtime asks again at once. */
     val waiting get() = !closed && store.available != false &&
-        (userNext != null || statusNext.isNotEmpty() || textNext.isNotEmpty() || queue.isNotEmpty() ||
+        (userNext != null || settingNext != null || statusNext.isNotEmpty() || textNext.isNotEmpty() || queue.isNotEmpty() ||
             turnNext.isNotEmpty())
 
     fun state() = store.state(busy = pending?.user == true || userNext != null || statusNext.isNotEmpty() ||
@@ -808,6 +818,8 @@ internal class BleDirectSession(
         store.shareChoice = false
         store.available = null
         store.blockedKnown = false
+        store.contactsOnlySaving = null
+        store.contactsOnlyFailed = false
         locationFailures = 0
         queue.clear()
         turnNext.clear()
@@ -841,6 +853,16 @@ internal class BleDirectSession(
             // (the pairing request itself is still out when the screen asks) or an earlier request.
             store.approvalWatch = action.on
             if (!action.on) store.approval = null
+            changed()
+            return true
+        }
+        if (action is V1DirectAction.SetContactsOnly) {
+            val change = CompanionDirectCommand.ContactsOnly(if (action.on) CompanionContactsOnlyAction.ON else CompanionContactsOnlyAction.OFF)
+            store.contactsOnlySaving = action.on
+            store.contactsOnlyFailed = false
+            if (store.available == false) { contactsOnlySaved(false); changed(); return false }
+            if (!busy && laneFree && userNext == null && textNext.isEmpty()) return request(change, user = true)
+            settingNext = change
             changed()
             return true
         }
@@ -930,8 +952,7 @@ internal class BleDirectSession(
             }
             V1DirectAction.DismissStartAgain -> { store.people.dismissAgain(); changed(); return true }
             is V1DirectAction.RemoveContact -> CompanionDirectCommand.Forget(action.peer)
-            is V1DirectAction.SetContactsOnly ->
-                CompanionDirectCommand.ContactsOnly(if (action.on) CompanionContactsOnlyAction.ON else CompanionContactsOnlyAction.OFF)
+            is V1DirectAction.SetContactsOnly -> null  // Above.
             V1DirectAction.ReadContactsOnly -> CompanionDirectCommand.ContactsOnly(CompanionContactsOnlyAction.READ)
             V1DirectAction.DismissAfterBlock -> { store.afterBlock = false; changed(); return true }
         }
@@ -965,6 +986,7 @@ internal class BleDirectSession(
                 hold(listOf(waiting))
             }
         }
+        settingNext?.let { settingNext = null; return request(it, user = true) }
         nextTypedText()?.let { return request(it, user = true) }
         if (!textsBeforeBlocked()) nextOfTurn()?.let { return request(it, user = false) }
         // I-267: a cancelled attempt's open request is answered Reject, again after each read that still shows it.
@@ -1167,6 +1189,7 @@ internal class BleDirectSession(
         ) {
             // The device's software has no chats outside a group (not a Link Test build): stop asking.
             store.available = false
+            if (settingNext != null) { settingNext = null; contactsOnlySaved(false) }
             queue.clear()
             turnNext.clear()
             changed()
@@ -1201,10 +1224,16 @@ internal class BleDirectSession(
                     runStart(result)
                 }
             }
-            result is CompanionDirectResult.ContactsOnly -> store.contactsOnly = result.on
+            result is CompanionDirectResult.ContactsOnly -> {
+                store.contactsOnly = result.on
+                if (command is CompanionDirectCommand.ContactsOnly && command.action != CompanionContactsOnlyAction.READ)
+                    contactsOnlySaved(result.on == store.contactsOnlySaving)
+            }
             result is CompanionDirectResult.Plain && command is CompanionDirectCommand.ContactsOnly -> {
-                if (command.action != CompanionContactsOnlyAction.READ) notify("Your device didn't save that. Try again.")
-                else store.contactsOnly = null
+                if (command.action != CompanionContactsOnlyAction.READ) {
+                    contactsOnlySaved(false)
+                    notify("Your device didn't save that. Try again.")
+                } else store.contactsOnly = null
             }
             result is CompanionDirectResult.Plain && command is CompanionDirectCommand.Forget -> when (result.status) {
                 CompanionDirectStatus.OK -> {
@@ -1512,6 +1541,7 @@ internal class BleDirectSession(
      */
     fun dropWaiting(notice: String) {
         if (closed) return
+        if (settingNext != null) { settingNext = null; contactsOnlySaved(false); changed() }
         val waiting = userNext
         val sends = statusNext + textNext
         if (waiting == null && sends.isEmpty()) return
@@ -1535,6 +1565,8 @@ internal class BleDirectSession(
 
     fun close() {
         closed = true
+        settingNext = null
+        store.contactsOnlySaving = null
         val waitingSend = userNext ?: statusNext.firstOrNull() ?: textNext.firstOrNull() ?: pending?.command?.takeIf(::ends)
         pending?.let { abandon(it.command) }
         // I-330: a text waiting for the lane never left this phone either: it goes once the chat is back and says
@@ -1584,10 +1616,16 @@ internal class BleDirectSession(
         notify(notice, binding.takeIf { store.model.conversation(it) != null })
     }
 
+    private fun contactsOnlySaved(saved: Boolean) {
+        store.contactsOnlyFailed = !saved && store.contactsOnlySaving != null
+        store.contactsOnlySaving = null
+    }
+
     private fun finish(request: Pending) {
         val command = request.command
         if (command == CompanionDirectCommand.ReadStart) startWatchUntil = 0L
         store.people.lost(command)
+        if (command is CompanionDirectCommand.ContactsOnly && command.action != CompanionContactsOnlyAction.READ) contactsOnlySaved(false)
         if (command is CompanionDirectCommand.Begin) {
             store.model.inviteNotSent()
             if (store.people.askRunning) store.people.askEnded(false) else store.shareChoice = false
@@ -1632,6 +1670,7 @@ internal class BleDirectSession(
             asked.copy(keepLocation = true) else asked
         val exchange = CompanionDirectConfigurationCodec.encode(command)?.let { payload -> allocate()?.let { it to payload } }
         if (exchange == null) {
+            if (command is CompanionDirectCommand.ContactsOnly && user) contactsOnlySaved(false)
             if (user) { abandon(command); notify("Your device didn't take this. Try again.", chatOf(command)); changed() }
             return false
         }
