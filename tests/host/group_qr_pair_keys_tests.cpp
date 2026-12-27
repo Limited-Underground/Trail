@@ -386,6 +386,66 @@ void join_room_bench_state_and_protections() {
     CHECK(keys.promote(entry(4).transaction) == Error::none && keys.count(11) == 1);
 }
 
+// I-562: a removed member's pair keeps its place, because the removal itself
+// goes to that member over it. After five people had joined one group, a sixth
+// was refused although the roster had room.
+void sixth_person_takes_a_removed_members_place() {
+    MemoryKv kv;
+    Keys keys{kv, kLocal};
+    CHECK(keys.reopen() == Error::missing);
+    for (std::uint8_t peer = 2; peer <= 6; ++peer) CHECK(keys.store(7, entry(peer)) == Error::none);
+    CHECK(keys.store(8, entry(2)) == Error::none);
+    // 3 and 5 were removed since; the group is held, so I-424 frees nothing.
+    std::size_t dropped = 9;
+    const std::uint64_t held[] = {7, 8};
+    p::GroupQrPairKeyRoom groups{};
+    groups.held_known = true;
+    groups.held = held;
+    groups.held_count = 2;
+    groups.joining = 7;
+    CHECK(!keys.can_take(7, key(9)));
+    CHECK(p::free_pair_key_room(keys, groups, dropped) == Error::none && dropped == 0);
+    CHECK(keys.stage(7, entry(9)) == Error::refused);  // the defect
+
+    const r::PublicKey keep[] = {kLocal, key(2), key(4), key(6)};
+    const r::PublicKey told[] = {key(5)};
+    p::GroupQrPairPlaceRoom room{};
+    room.group = 7;
+    // Without the roster nothing is freed.
+    CHECK(p::free_pair_place(keys, room, dropped) == Error::refused && dropped == 0 && keys.count(7) == 5);
+    room.keep = keep;
+    room.keep_count = 4;
+    room.told = told;
+    room.told_count = 1;
+    // A failed write frees nothing.
+    kv.cut = MemoryKv::Cut::before_commit;
+    CHECK(p::free_pair_place(keys, room, dropped) == Error::storage_failure && dropped == 0);
+    CHECK(keys.reopen() == Error::none && keys.count(7) == 5);
+    // The one that has taken its removal goes first, and only one goes.
+    Keys::Entry found{};
+    CHECK(p::free_pair_place(keys, room, dropped) == Error::none && dropped == 1 && keys.count(7) == 4);
+    CHECK(!keys.find(7, key(5), found) && keys.find(7, key(3), found) && keys.find(8, key(2), found));
+    // There is a free place now: nothing more goes.
+    CHECK(p::free_pair_place(keys, room, dropped) == Error::none && dropped == 0 && keys.count(7) == 4);
+    CHECK(keys.stage(7, entry(9)) == Error::none && keys.promote(entry(9).transaction) == Error::none);
+    CHECK(keys.find(7, key(9), found) && !found.lanes_started && keys.count(7) == 5);
+    // The next one takes 3's place, although 3 has not heard of its removal.
+    const r::PublicKey keep2[] = {kLocal, key(2), key(4), key(6), key(9)};
+    room.keep = keep2;
+    room.keep_count = 5;
+    CHECK(p::free_pair_place(keys, room, dropped) == Error::none && dropped == 1 && !keys.find(7, key(3), found));
+    CHECK(keys.store(7, entry(10)) == Error::none);
+    // Everyone is kept: nothing to free, also when named as told.
+    const r::PublicKey keep3[] = {kLocal, key(2), key(4), key(6), key(9), key(10)};
+    const r::PublicKey wrong[] = {key(4)};
+    room.keep = keep3;
+    room.keep_count = 6;
+    room.told = wrong;
+    CHECK(p::free_pair_place(keys, room, dropped) == Error::none && dropped == 0 && keys.count(7) == 5);
+    Keys reopened{kv, kLocal};
+    CHECK(reopened.reopen() == Error::none && reopened.count(7) == 5 && reopened.find(7, key(10), found));
+}
+
 }  // namespace
 
 int main() {
@@ -397,6 +457,7 @@ int main() {
     stage_and_promote();
     reclaim_places_of_groups_not_held();
     join_room_bench_state_and_protections();
-    std::cout << "PASS: 8 QR pair key groups\n";
+    sixth_person_takes_a_removed_members_place();
+    std::cout << "PASS: 9 QR pair key groups\n";
     return EXIT_SUCCESS;
 }

@@ -109,6 +109,12 @@ public:
     // `dropped` counts the records freed; stops at the first failed write.
     [[nodiscard]] GroupQrPairKeyError reclaim_unheld(const std::uint64_t* held, std::size_t count,
                                                      std::size_t& dropped);
+    // I-562: when every place of that group is taken, overwrites one whose peer
+    // is not in `keep`: one in `first` if there is one, otherwise the first
+    // place. `dropped` is 1 when a place was freed.
+    [[nodiscard]] GroupQrPairKeyError free_place(std::uint64_t group, const identity::roster::PublicKey* keep,
+                                                 std::size_t keep_count, const identity::roster::PublicKey* first,
+                                                 std::size_t first_count, std::size_t& dropped);
 
     // Whether the records are held in memory (a failed read or write drops
     // them; reopen() reads them again).

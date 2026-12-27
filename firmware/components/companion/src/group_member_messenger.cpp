@@ -967,6 +967,8 @@ bool GroupMemberMessenger::send_roster_piece(std::size_t pair, Live& live, std::
     }
     if (state.roster_offset >= size) {
         state.roster_done = state.roster_version;
+        state.removal_taken = std::none_of(decoded.members.begin(), decoded.members.begin() + decoded.member_count,
+                                           [&](const roster::Member& m) { return m.key == state.peer; });
         ++counters_.rosters_sent;
         // I-499 (D-231): the end progress survives this board's restart.
         if (auto* kept = ended_progress(); kept && (decoded.flags & roster::kFlagEnded) != 0)
