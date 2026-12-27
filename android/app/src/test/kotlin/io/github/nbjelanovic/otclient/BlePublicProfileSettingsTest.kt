@@ -47,6 +47,76 @@ class BlePublicProfileSettingsTest {
         assertTrue(V1OnboardingProjection.publicVerified(f.session.state));assertFalse(V1OnboardingProjection.radioTransmissionAllowed)
     }
 
+    private fun Fixture.nameReply(kind: CompanionNameKind, revision: ULong, name: String = "") =
+        CompanionConfigurationFrame(0x86,7u,sent.last().exchangeId,
+            checkNotNull(CompanionNamePayloadCodec.encode(CompanionNamePayload(kind,revision,name))),minor)
+    private fun Fixture.profile(revision: ULong, name: String, visible: Boolean) =
+        reply(CompanionPublicProfilePayload(0x82,revision=revision,name=name,visible=visible))
+    private fun Fixture.request() = assertNotNull(CompanionPublicProfileCodec.decode(sent.last().payload))
+
+    @Test fun OneSaveWritesBothNamesAndKeepsDiscoverable() {
+        // D-423 (I-555): one name; Discoverable is not part of it.
+        for(visible in listOf(true,false)) {
+            val f=Fixture();f.prepared();f.read(4u,"Board A",visible)
+            assertTrue(f.session.savePersonName("Megan"))
+            assertEquals("Megan",f.request().name);assertEquals(visible,f.request().visible)
+            assertEquals(V1NameSave.SAVING,f.session.state.nameSave)
+            assertTrue(f.session.receive(f.profile(5u,"Megan",visible)))
+            // Half is done: still saving, nothing says it is saved.
+            assertEquals(V1NameSave.SAVING,f.session.state.nameSave);assertTrue(f.session.busy)
+            assertFalse("saved" in f.session.state.notice)
+            assertEquals(4,f.sent.last().kind)
+            assertTrue(f.session.receive(f.nameReply(CompanionNameKind.APPLIED,2u,"Megan")))
+            assertEquals(V1NameSave.SAVED,f.session.state.nameSave);assertEquals("Megan",f.session.state.deviceName)
+            assertTrue(f.session.readPublicProfile())
+        }
+    }
+
+    @Test fun AFailedPublicNameLeavesTheDeviceNameAlone() {
+        val f=Fixture();f.prepared();f.read(4u,"Board A",true)
+        assertTrue(f.session.savePersonName("Megan"));val count=f.sent.size
+        f.session.lost(f.sent.last().exchangeId)
+        assertEquals(V1NameSave.FAILED,f.session.state.nameSave);assertEquals(count,f.sent.size)
+        assertEquals("Camp",f.session.state.deviceName)
+        // The reads that follow do not hide the failure.
+        f.read(4u,"Board A",true)
+        assertEquals(V1NameSave.FAILED,f.session.state.nameSave)
+        assertTrue(f.session.savePersonName("Megan"));assertEquals(V1NameSave.SAVING,f.session.state.nameSave)
+    }
+
+    @Test fun AFailedDeviceNameIsSaidAsHalfAndSavingAgainDoesOnlyWhatIsMissing() {
+        val f=Fixture();f.prepared();f.read(4u,"Board A",true)
+        assertTrue(f.session.savePersonName("Megan"));assertTrue(f.session.receive(f.profile(5u,"Megan",true)))
+        f.session.lost(f.sent.last().exchangeId)
+        assertEquals(V1NameSave.HALF,f.session.state.nameSave)
+        f.name();f.read(5u,"Megan",true)
+        assertEquals(V1NameSave.HALF,f.session.state.nameSave)
+        assertEquals("Camp",V1PersonName.differing(f.session.state));assertEquals("Megan",V1PersonName.shown(f.session.state))
+        assertTrue(f.session.savePersonName("Megan"));assertEquals(4,f.sent.last().kind,"the public name is there already")
+        assertTrue(f.session.receive(f.nameReply(CompanionNameKind.APPLIED,2u,"Megan")))
+        assertEquals(V1NameSave.SAVED,f.session.state.nameSave)
+    }
+
+    @Test fun ALostAnswerWhoseNameTheDeviceKeptEndsAsSaved() {
+        val f=Fixture();f.prepared();f.read(4u,"Board A",true)
+        assertTrue(f.session.savePersonName("Megan"));assertTrue(f.session.receive(f.profile(5u,"Megan",true)))
+        f.session.lost(f.sent.last().exchangeId)
+        assertTrue(f.session.readName());assertTrue(f.session.receive(f.nameReply(CompanionNameKind.SNAPSHOT,2u,"Megan")))
+        assertEquals(V1NameSave.HALF,f.session.state.nameSave)
+        f.read(5u,"Megan",true)
+        assertEquals(V1NameSave.SAVED,f.session.state.nameSave)
+    }
+
+    @Test fun DifferentStoredNamesShowThePublicOneAndChangeNothing() {
+        val f=Fixture();f.prepared();f.read(4u,"Board A",true)
+        assertEquals("Board A",V1PersonName.shown(f.session.state));assertEquals("Camp",V1PersonName.differing(f.session.state))
+        assertTrue(f.sent.none { it.kind==4 && CompanionNamePayloadCodec.decode(it.payload)?.kind==CompanionNameKind.WRITE })
+        // A name only one of the two places takes is refused before anything is sent.
+        val count=f.sent.size
+        assertFalse(V1PersonName.valid("Megan!"));assertFalse(V1PersonName.valid("M".repeat(33)))
+        assertFalse(f.session.savePersonName("M".repeat(33)));assertEquals(count,f.sent.size);assertNull(f.session.state.nameSave)
+    }
+
     @Test fun DiscoverableIsWhatTheDeviceDoesNotItsBareSwitch() {
         // I-407 (2026-12-16 bench): after its state was erased the device answered visible with no name, the app
         // showed Discoverable on, and the device was not discoverable (it needs a name too). Discoverable now says

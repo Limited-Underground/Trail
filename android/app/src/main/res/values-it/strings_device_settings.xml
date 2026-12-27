@@ -16,14 +16,17 @@
     <string name="ds_save_region">Salva regione</string>
     <string name="ds_profile_needs_update">Il dispositivo ha bisogno di un aggiornamento per completare questo passo.</string>
     <string name="ds_profile_body_setup">Le persone vicine possono trovarti con il tuo nome e chiedere una chat. Non vedono la tua posizione né il tuo gruppo.</string>
-    <string name="ds_public_label_setup">Il tuo nome per le persone vicine</string>
     <string name="ds_public_invalid">Usa un nome più corto con lettere, numeri e la normale punteggiatura dei nomi.</string>
     <string name="ds_finish">Completa la configurazione</string>
-    <string name="ds_name_body">Compare sullo schermo del dispositivo.</string>
+    <string name="ds_name_body">Gli altri lo vedono nelle chat e nelle vicinanze; compare anche sullo schermo del dispositivo.</string>
+    <string name="ds_name_groups">I gruppi in cui sei già continuano a mostrare il nome con cui sei entrato.</string>
+    <string name="ds_name_differs">Lo schermo del dispositivo mostra ancora %1$s. Salva per usare un solo nome ovunque.</string>
+    <string name="ds_name_not_saved">Il salvataggio del nome non è stato confermato. Salvalo di nuovo.</string>
+    <string name="ds_name_half_saved">Salvato solo a metà: gli altri vedono il nuovo nome, ma forse non lo schermo del dispositivo. Salvalo di nuovo.</string>
     <string name="ds_saved">Salvato: %1$s</string>
     <string name="ds_save_name">Salva nome</string>
-    <string name="ds_nearby_title">Nome visto dalle persone vicine</string>
-    <string name="ds_nearby_body">Le persone vicine possono trovarti con questo nome e chiedere una chat. Non vedono la tua posizione né il tuo gruppo.</string>
+    <string name="ds_nearby_title">Persone vicine</string>
+    <string name="ds_nearby_body">Le persone vicine possono trovarti con il tuo nome e chiedere una chat. Non vedono la tua posizione né il tuo gruppo.</string>
     <string name="ds_save">Salva</string>
     <string name="ds_change_needs_update">Il dispositivo ha bisogno di un aggiornamento per cambiarlo.</string>
     <string name="ds_region_title">Regione radio</string>
@@ -39,5 +42,5 @@
     <string name="ds_contacts_only_help">Le richieste dai dispositivi con cui non hai chattato vengono ignorate. Non vengono avvisati.</string>
     <string name="ds_discoverable">Visibile</string>
     <string name="ds_discoverable_body">Consenti alle persone vicine di trovare questo dispositivo con il suo nome.</string>
-    <string name="ds_not_discoverable_no_name">Non visibile: nessun nome impostato sul dispositivo. Inserisci il nome visto dalle persone vicine e salvalo.</string>
+    <string name="ds_not_discoverable_no_name">Non visibile: nessun nome impostato sul dispositivo. Salva prima il tuo nome.</string>
 </resources>

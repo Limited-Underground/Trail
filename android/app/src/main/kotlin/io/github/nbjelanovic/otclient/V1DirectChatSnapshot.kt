@@ -13,6 +13,9 @@ internal const val DIRECT_SAVED_MESSAGES = 200
 /** I-236: chats kept: the device's eight places and as many again that wait for the device to list them. */
 internal const val DIRECT_SAVED_CHATS = 2 * CompanionDirectConfigurationCodec.CONVERSATIONS
 
+/** D-423: name changes kept per chat (the newest ones). */
+internal const val DIRECT_NAME_LINES = 20
+
 /**
  * I-236: one chat outside a group as it is kept on the phone: its messages (sent ones with their delivery and
  * resend state, D-264), the other phone's ids already shown, the receipts its device has not taken yet, and the
@@ -28,6 +31,8 @@ internal data class V1DirectSavedChat(
     val cursor: UInt = 0u,
     /** D-295: this phone asked its device to end or block the chat; its messages go when the device drops it. */
     val ended: Boolean = false,
+    /** D-423: the other device's name changes. */
+    val names: List<V1DirectNameLine> = emptyList(),
 ) {
     override fun toString() = "V1DirectSavedChat(messages=${messages.size}, redacted)"
 }
@@ -59,12 +64,16 @@ internal interface V1DirectChatStorage {
 
 internal object V1DirectChatSnapshotCodec {
     private const val VERSION = 1
+    /** D-423: with each chat's name changes; written only when there are any, so other files stay as they were. */
+    private const val VERSION_NAMES = 2
+    private const val NAME = V1ContactMemory.MAX_NAME_BYTES
     /** A binding's peer key and scope: 32 bytes each. */
     private const val ID = 32
     private const val TEXT = CompanionDirectConfigurationCodec.MAX_TEXT_BYTES
     private const val MESSAGE_BYTES = 4 + 1 + 1 + 8 + 8 + 4 + 2 + 8 + 1 + TEXT
     private const val CHAT_BYTES = 2 * ID + 1 + 8 + 4 + 2 + DIRECT_SAVED_MESSAGES * MESSAGE_BYTES +
-        2 + DIRECT_SEEN_IDS * 4 + 1 + DIRECT_COLLECTED_WAITING * 4
+        2 + DIRECT_SEEN_IDS * 4 + 1 + DIRECT_COLLECTED_WAITING * 4 +
+        1 + DIRECT_NAME_LINES * (8 + 3 * (1 + NAME))
     const val MAX_BYTES = 1 + 4 + 1 + DIRECT_SAVED_CHATS * CHAT_BYTES
     private const val MAX_ATTEMPTS = 0xffff
     private const val OUTGOING = 1
@@ -74,9 +83,10 @@ internal object V1DirectChatSnapshotCodec {
 
     fun encode(snapshot: V1DirectChatSnapshot): ByteArray? {
         if (!valid(snapshot)) return null
+        val named = snapshot.chats.any { it.names.isNotEmpty() }
         val buffer = ByteArrayOutputStream()
         DataOutputStream(buffer).use { out ->
-            out.writeByte(VERSION)
+            out.writeByte(if (named) VERSION_NAMES else VERSION)
             out.writeInt(snapshot.nextMessageId.toInt())
             out.writeByte(snapshot.chats.size)
             for (chat in snapshot.chats) {
@@ -104,6 +114,17 @@ internal object V1DirectChatSnapshotCodec {
                 for (id in chat.seen) out.writeInt(id.toInt())
                 out.writeByte(chat.collected.size)
                 for (id in chat.collected) out.writeInt(id.toInt())
+                if (named) {
+                    out.writeByte(chat.names.size)
+                    for (line in chat.names) {
+                        out.writeLong(line.atMillis)
+                        for (name in listOf(line.old, line.new, line.lookalike.orEmpty())) {
+                            val text = name.toByteArray(Charsets.UTF_8)
+                            out.writeByte(text.size)
+                            out.write(text)
+                        }
+                    }
+                }
             }
         }
         return buffer.toByteArray()
@@ -113,7 +134,8 @@ internal object V1DirectChatSnapshotCodec {
         if (bytes.size !in 6..MAX_BYTES) return null
         return try {
             DataInputStream(ByteArrayInputStream(bytes)).use { input ->
-                if (input.readUnsignedByte() != VERSION) return null
+                val version = input.readUnsignedByte()
+                if (version != VERSION && version != VERSION_NAMES) return null
                 val next = input.readInt().toUInt()
                 val count = input.readUnsignedByte()
                 if (count > DIRECT_SAVED_CHATS) return null
@@ -150,7 +172,15 @@ internal object V1DirectChatSnapshotCodec {
                     val collectedCount = input.readUnsignedByte()
                     if (collectedCount > DIRECT_COLLECTED_WAITING) return null
                     val collected = List(collectedCount) { input.readInt().toUInt() }
-                    V1DirectSavedChat(peer, scope, messages, seen, collected, cursorGeneration, cursor, ended)
+                    val nameCount = if (version == VERSION) 0 else input.readUnsignedByte()
+                    if (nameCount > DIRECT_NAME_LINES) return null
+                    val names = List(nameCount) {
+                        val at = input.readLong()
+                        fun name() = Charsets.UTF_8.newDecoder()
+                            .decode(ByteBuffer.wrap(ByteArray(input.readUnsignedByte()).also(input::readFully))).toString()
+                        V1DirectNameLine(name(), name(), at, name().ifEmpty { null })
+                    }
+                    V1DirectSavedChat(peer, scope, messages, seen, collected, cursorGeneration, cursor, ended, names)
                 }
                 V1DirectChatSnapshot(next, chats).takeIf { input.read() == -1 && valid(it) }
             }
@@ -168,6 +198,9 @@ internal object V1DirectChatSnapshotCodec {
             if (chat.messages.size > DIRECT_SAVED_MESSAGES || chat.seen.size > DIRECT_SEEN_IDS ||
                 chat.collected.size > DIRECT_COLLECTED_WAITING) return false
             if (chat.seen.distinct().size != chat.seen.size || chat.collected.distinct().size != chat.collected.size) return false
+            if (chat.names.size > DIRECT_NAME_LINES || chat.names.any { line ->
+                    line.atMillis < 0 || line.old.isEmpty() || line.new.isEmpty() || line.lookalike?.isEmpty() == true ||
+                        !listOfNotNull(line.old, line.new, line.lookalike).all(V1ContactMemory::nameFits) }) return false
             for (m in chat.messages) {
                 // The text as the device gave it: 1 to 90 bytes that read back the same (no broken characters).
                 val text = m.text.toByteArray(Charsets.UTF_8)

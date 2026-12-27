@@ -30,6 +30,7 @@ class V1OnboardingBindingTest {
             is V1OnboardingCommand.WriteRegion -> configuration.writeRegion(command.selectionId)
             V1OnboardingCommand.ReadPublicProfile -> configuration.readPublicProfile()
             is V1OnboardingCommand.WritePublicProfile -> configuration.writePublicProfile(command.name,command.visible)
+            is V1OnboardingCommand.SaveName -> configuration.savePersonName(command.name,command.visible)
         } }
         val scope get() = V1OnboardingScope.from(session())
         val stage get() = V1OnboardingProjection.stage(runtime())

@@ -49,6 +49,8 @@ internal class V1ContactRow(
     val blocked: V1DirectBlockedPeer?,
     /** I-538: the ended chat with them whose location sharing goes on. */
     val ended: V1DirectChatEntry? = null,
+    /** D-423: the contact this one looks like since its device changed its name; null: none. */
+    val lookalike: String? = null,
 ) {
     private val key = peer.copyOf()
     val peer: ByteArray get() = key.copyOf()
@@ -68,8 +70,8 @@ internal class V1ContactRow(
 internal object V1ContactsRules {
     /**
      * Every contact the phone remembers ([V1ContactMemory.all]), by name; then the blocked devices at the bottom,
-     * contacts or not (D-285 item 4). The lookalike warning is not shown here: everyone listed has had a chat with
-     * this phone (D-290).
+     * contacts or not (D-285 item 4). Everyone listed has had a chat with this phone, so two may share a name without
+     * a warning (D-290); one that changed its name to look like another gets it (D-423).
      */
     fun rows(
         contacts: List<MeshTrailContact>,
@@ -85,7 +87,8 @@ internal object V1ContactsRules {
             // The same name the chat shows (nickname, contact memory, the reported name), else the Device ID.
             val name = chat?.let { V1ContactNames.chatName(it, contacts, prefs) } ?: V1ContactNames.personName(peer, contacts, prefs)
             return V1ContactRow(peer, name, MeshTrailDeviceId.of(peer).orEmpty(), contact, chat, blockOf(peer),
-                endedSharing.firstOrNull { it.binding.peer.contentEquals(peer) })
+                endedSharing.firstOrNull { it.binding.peer.contentEquals(peer) },
+                V1ContactNames.lookalike(peer, contacts, prefs))
         }
         val people = contacts.map { row(it.key, it) }
         val byName = compareBy<V1ContactRow>({ it.personName == null }, { it.title.lowercase() }, { it.deviceId })
@@ -158,6 +161,7 @@ private fun ContactRow(row: V1ContactRow, onClick: () -> Unit) {
                 Text(row.deviceId, style = MaterialTheme.typography.titleMedium, fontFamily = look.monoFamily,
                     fontWeight = look.monoWeight)
             }
+            row.lookalike?.let { V1LookalikeWarning(it) }
             Text(row.line, style = MaterialTheme.typography.bodySmall,
                 color = if (blocked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 fontWeight = if (blocked) FontWeight.SemiBold else null)

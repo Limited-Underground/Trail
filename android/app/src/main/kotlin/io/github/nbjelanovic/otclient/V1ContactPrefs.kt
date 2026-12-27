@@ -7,6 +7,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalContext
 import io.github.nbjelanovic.otprotocol.CompanionDirectBinding
 import io.github.nbjelanovic.otprotocol.MeshTrailContact
+import io.github.nbjelanovic.otprotocol.MeshTrailContactNames
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.nio.ByteBuffer
 import java.security.MessageDigest
@@ -232,25 +233,39 @@ internal fun rememberV1ContactBook(): V1ContactBook {
  * ([V1DirectChatRules.peerName]), then "Chat with" the Device ID ([V1DirectChatRules.name]) or the Device ID.
  */
 internal object V1ContactNames {
-    /** The device's own name, as the contact memory holds it; null when none has arrived yet. */
-    fun deviceName(peer: ByteArray, contacts: List<MeshTrailContact>): String? =
-        contacts.firstOrNull { it.sameKey(peer) }?.name?.takeIf { it.isNotBlank() }
+    /**
+     * The device's own name, as the contact memory holds it; null when none has arrived yet. One changed to look like
+     * another contact is "Board A (now Ana)" (D-423, [MeshTrailContactNames.shown]).
+     */
+    fun deviceName(peer: ByteArray, contacts: List<MeshTrailContact>, prefs: V1ContactPrefs? = null): String? =
+        contacts.firstOrNull { it.sameKey(peer) }?.takeIf { it.name.isNotBlank() }
+            ?.let { MeshTrailContactNames.shown(it, contacts, nicknames(prefs)) }
+
+    private fun nicknames(prefs: V1ContactPrefs?): (ByteArray) -> String? = { prefs?.nickname(it) }
+
+    /**
+     * D-423: the contact this one looks like since its device changed its name, for the warning; null: none, or the
+     * person gave it a nickname, which is what is shown.
+     */
+    fun lookalike(peer: ByteArray, contacts: List<MeshTrailContact>, prefs: V1ContactPrefs?): String? =
+        if (prefs?.nickname(peer) != null) null
+        else contacts.firstOrNull { it.sameKey(peer) }?.let { MeshTrailContactNames.lookalike(it, contacts, nicknames(prefs)) }
 
     /** The person's nickname, else the device's own name; null when neither is known. */
     fun personName(peer: ByteArray, contacts: List<MeshTrailContact>, prefs: V1ContactPrefs?): String? =
-        prefs?.nickname(peer) ?: deviceName(peer, contacts)
+        prefs?.nickname(peer) ?: deviceName(peer, contacts, prefs)
 
     /** A chat's: the nickname, else [V1DirectChatRules.peerName] (contact memory, then the reported name); null: none. */
     fun chatName(chat: V1DirectChatEntry, contacts: List<MeshTrailContact>, prefs: V1ContactPrefs?): String? =
-        prefs?.nickname(chat.binding.peer) ?: V1DirectChatRules.peerName(chat.binding, chat.deviceName, contacts)
+        prefs?.nickname(chat.binding.peer) ?: deviceNameOf(chat, contacts, prefs)
 
     /** What a chat is called on screen: [chatName], else "Chat with" its Device ID. */
     fun chatTitle(chat: V1DirectChatEntry, contacts: List<MeshTrailContact>, prefs: V1ContactPrefs?): String =
         chatName(chat, contacts, prefs) ?: V1DirectChatRules.name(chat.binding)
 
     /** The device's own name for Chat options' "Their device's name": the remembered one, else the reported one. */
-    fun deviceNameOf(chat: V1DirectChatEntry, contacts: List<MeshTrailContact>): String? =
-        V1DirectChatRules.peerName(chat.binding, chat.deviceName, contacts)
+    fun deviceNameOf(chat: V1DirectChatEntry, contacts: List<MeshTrailContact>, prefs: V1ContactPrefs? = null): String? =
+        V1DirectChatRules.peerName(chat.binding, chat.deviceName, contacts, nicknames(prefs))
 
     /** The letter in the round mark beside a name. */
     fun initial(name: String): String =

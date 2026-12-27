@@ -58,6 +58,8 @@ interface TrailUiController {
     fun groupLocationAuthority(group: V1BoardGroupSummary): V1GroupLocationAuthority? = null
     fun directLocationAuthority(chat: io.github.nbjelanovic.otprotocol.CompanionDirectBinding): V1GroupLocationAuthority? = null
     fun writePublicProfile(name: String, visible: Boolean): Boolean = false
+    /** D-423: the person's one name, saved as the public name and the device's own; [visible] null keeps Discoverable. */
+    fun savePersonName(name: String, visible: Boolean?): Boolean = false
     fun readDeviceName(): Boolean = false
     fun writeDeviceName(name: String): Boolean = false
     fun synchronizeDisplayTime(): Boolean = false

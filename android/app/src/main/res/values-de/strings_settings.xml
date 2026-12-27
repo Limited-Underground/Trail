@@ -6,7 +6,7 @@
     <string name="settings_tab_device">Dieses Gerät</string>
     <string name="settings_tab_phone">Dieses Telefon</string>
     <string name="settings_chip_name">Dein Name</string>
-    <string name="settings_chip_nearby">Name in der Nähe</string>
+    <string name="settings_chip_nearby">Personen in der Nähe</string>
     <string name="settings_chip_region">Funkregion</string>
     <string name="settings_chip_clock">Geräteuhr</string>
     <string name="settings_chip_erase">Gerät löschen</string>

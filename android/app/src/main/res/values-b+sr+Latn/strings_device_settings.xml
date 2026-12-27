@@ -16,14 +16,17 @@
     <string name="ds_save_region">Sačuvaj region</string>
     <string name="ds_profile_needs_update">Uređaju je potrebno ažuriranje da završi ovaj korak.</string>
     <string name="ds_profile_body_setup">Ljudi u blizini mogu da vas pronađu po imenu i zatraže razgovor. Ne vide vašu lokaciju ni grupu.</string>
-    <string name="ds_public_label_setup">Vaše ime za ljude u blizini</string>
     <string name="ds_public_invalid">Upotrebite kraće ime sa slovima, ciframa i uobičajenim interpunkcijskim znakovima u imenima.</string>
     <string name="ds_finish">Završi podešavanje</string>
-    <string name="ds_name_body">Prikazuje se na ekranu uređaja.</string>
+    <string name="ds_name_body">Vide ga drugi u razgovorima i u blizini, a prikazuje se i na ekranu uređaja.</string>
+    <string name="ds_name_groups">Grupe u kojima ste već i dalje prikazuju ime sa kojim ste se pridružili.</string>
+    <string name="ds_name_differs">Na ekranu uređaja je i dalje %1$s. Sačuvajte da biste svuda koristili jedno ime.</string>
+    <string name="ds_name_not_saved">Nije potvrđeno da je ime sačuvano. Sačuvajte ga ponovo.</string>
+    <string name="ds_name_half_saved">Sačuvano samo upola: drugi vide novo ime, ali ekran uređaja možda ne. Sačuvajte ga ponovo.</string>
     <string name="ds_saved">Sačuvano: %1$s</string>
     <string name="ds_save_name">Sačuvaj ime</string>
-    <string name="ds_nearby_title">Ime koje vide ljudi u blizini</string>
-    <string name="ds_nearby_body">Ljudi u blizini mogu da vas pronađu po ovom imenu i zatraže razgovor. Ne vide vašu lokaciju ni grupu.</string>
+    <string name="ds_nearby_title">Ljudi u blizini</string>
+    <string name="ds_nearby_body">Ljudi u blizini mogu da vas pronađu po imenu i zatraže razgovor. Ne vide vašu lokaciju ni grupu.</string>
     <string name="ds_save">Sačuvaj</string>
     <string name="ds_change_needs_update">Uređaju je potrebno ažuriranje da biste ovo promenili.</string>
     <string name="ds_region_title">Radio region</string>
@@ -39,5 +42,5 @@
     <string name="ds_contacts_only_help">Zahtevi sa uređaja sa kojima niste razgovarali se zanemaruju. Oni o tome ne dobijaju obaveštenje.</string>
     <string name="ds_discoverable">Vidljivo</string>
     <string name="ds_discoverable_body">Dozvoli ljudima u blizini da pronađu ovaj uređaj po imenu.</string>
-    <string name="ds_not_discoverable_no_name">Nije vidljivo: na uređaju nije podešeno ime. Unesite ime koje vide ljudi u blizini i sačuvajte ga.</string>
+    <string name="ds_not_discoverable_no_name">Nije vidljivo: na uređaju nije podešeno ime. Najpre sačuvajte svoje ime.</string>
 </resources>

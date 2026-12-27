@@ -277,6 +277,7 @@ internal fun V1MessagesScreen(
             },
             personName = name,
             sharingMine = sharing.sharing,
+            lookalike = V1ContactNames.lookalike(selectedDirect.binding.peer, contacts, contactPrefs),
             onOptions = { optionsBack = V1MessagesPage.CONVERSATION; page = V1MessagesPage.CHAT_OPTIONS },
         ) else V1ChatOptionsScreen(
             chat = selectedDirect,
@@ -285,7 +286,7 @@ internal fun V1MessagesScreen(
             connected = connected,
             contact = contacts.firstOrNull { it.sameKey(selectedDirect.binding.peer) },
             personName = name,
-            deviceName = V1ContactNames.deviceNameOf(selectedDirect, contacts),
+            deviceName = V1ContactNames.deviceNameOf(selectedDirect, contacts, contactPrefs),
             prefs = contactPrefs,
             onAction = onDirectAction,
             onBack = { page = optionsBack },
@@ -434,6 +435,7 @@ internal fun V1MessagesScreen(
             directChat = directChat,
             directSeen = directSeen,
             directName = { chat -> V1ContactNames.chatTitle(chat, contacts, contactPrefs) },
+            directLookalike = { chat -> V1ContactNames.lookalike(chat.binding.peer, contacts, contactPrefs) },
             onOpenDirect = { chat -> selected = chat.key.key; page = V1MessagesPage.CONVERSATION },
             onAddPerson = { page = V1MessagesPage.ADD_PERSON },
             onStartChat = { page = V1MessagesPage.START_CHAT },
@@ -522,6 +524,7 @@ private fun V1ConversationList(
     directChat: V1DirectChatState = V1DirectChatState(),
     directSeen: Map<String, Long> = emptyMap(),
     directName: (V1DirectChatEntry) -> String = { it.name },
+    directLookalike: (V1DirectChatEntry) -> String? = { null },
     onOpenDirect: (V1DirectChatEntry) -> Unit = {},
     onAddPerson: () -> Unit = {},
     onStartChat: () -> Unit = {},
@@ -586,7 +589,8 @@ private fun V1ConversationList(
             V1GroupConversationCard(entry, groupChat.conversation(entry.groupId), groupSeen, nowMillis) { onOpenGroup(entry) }
         }
         directChat.chats.forEach { chat ->
-            V1DirectChatCard(chat, directSeen, nowMillis, name = directName(chat), invite = directChat.invite) { onOpenDirect(chat) }
+            V1DirectChatCard(chat, directSeen, nowMillis, name = directName(chat), invite = directChat.invite,
+                lookalike = directLookalike(chat)) { onOpenDirect(chat) }
         }
         // D-271: Add a person (people nearby); the code route (task 6, D-230) stays beside it until chats start
         // from people nearby (D-272 item 7: then Debug builds only).
