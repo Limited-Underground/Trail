@@ -33,6 +33,8 @@ class BleDirectSessionTest {
         val received = mutableListOf<V1DirectMessage>()
         var current = true
         var writes = true
+        /** I-563: the device said it can send an urgent text before the ones it holds. */
+        var sendFirst = false
         /** Times the session told the screen its state changed. */
         var changes = 0
         /** I-330: the checks that turned a Send away, by name. */
@@ -41,7 +43,7 @@ class BleDirectSessionTest {
         val session = BleDirectSession(store, { current }, { next++ }, { id, bytes ->
             check(sent.size < 20_000) { "never ends, last ${sent.takeLast(5)}" }  // a loop in a test fails instead of hanging
             sent += id to checkNotNull(CompanionDirectConfigurationCodec.decodeCommand(bytes)); writes
-        }, { changes++ }, { _, m -> received += m }, { code }, { proof && it == CompanionFeature.CODE_PROOF })
+        }, { changes++ }, { _, m -> received += m }, { code }, { (proof && it == CompanionFeature.CODE_PROOF) || (sendFirst && it == CompanionFeature.SEND_FIRST) })
 
         val last get() = sent.last()
         fun answer(payload: ByteArray) = assertTrue(session.receive(last.first, payload))
@@ -759,6 +761,82 @@ class BleDirectSessionTest {
         assertTrue(sends.size > 20, "they do go again: ${sends.size}")
         assertTrue(sends.zipWithNext().all { (a, b) -> b - a >= DIRECT_REPEAT_GAP_MILLIS }, "$sends")
         assertTrue(quiet > 0 && busy * 4 >= quiet * 3, "positions $busy, without waiting chats $quiet")
+    }
+
+    private val help = V1DirectChatRules.assistanceLabel
+
+    @Test
+    fun needAssistanceIsSentFirstOnADeviceThatCan() {
+        val h = Harness().apply { sendFirst = true }
+        h.session.connected()
+        h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.READY, 3uL)))
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "one")))
+        assertIs<CompanionDirectCommand.Send>(h.last.second)
+        assertNull(h.session.pendingFeature)
+        h.answer(plain(CompanionDirectOperation.SEND))
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, help)))
+        val urgent = assertIs<CompanionDirectCommand.SendFirst>(h.last.second).text
+        assertEquals(help, urgent.text)
+        assertEquals(CompanionFeature.SEND_FIRST, h.session.pendingFeature)
+        h.answer(plain(CompanionDirectOperation.SEND_FIRST))
+        fun sent() = h.store.model.messages(binding).single { it.messageId == urgent.messageId }
+        assertEquals(CompanionDirectDelivery.QUEUED, sent().delivery, "its answer counts as any send's")
+        // Not answered for a minute: the same id again, still first.
+        h.now += DIRECT_RESEND_FIRST_MILLIS
+        val before = h.sent.size
+        repeat(20) { if (h.session.poll()) when (val c = h.last.second) {
+            is CompanionDirectCommand.SendFirst -> h.answer(plain(CompanionDirectOperation.SEND_FIRST))
+            is CompanionDirectCommand.PollDelivery -> h.answer(delivery(0, 3uL, c.messageId, CompanionDirectDelivery.QUEUED))
+            else -> h.session.lost(h.last.first)
+        } }
+        val again = h.sent.drop(before).map { it.second }
+        assertEquals(listOf(urgent.messageId), again.filterIsInstance<CompanionDirectCommand.SendFirst>().map { it.text.messageId })
+        assertTrue(again.none { it is CompanionDirectCommand.Send }, "no regular one until it arrived")
+    }
+
+    @Test
+    fun needAssistanceUsesTheOrdinarySendOnADeviceThatCannot() {
+        val h = Harness()
+        h.session.connected()
+        h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.READY, 3uL)))
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, help)))
+        assertEquals(help, assertIs<CompanionDirectCommand.Send>(h.last.second).text.text)
+        assertNull(h.session.pendingFeature)
+        h.answer(plain(CompanionDirectOperation.SEND))
+        assertEquals(CompanionDirectDelivery.QUEUED, h.store.model.messages(binding).single().delivery)
+    }
+
+    @Test
+    fun anotherDeviceInBetweenGetsTheSendItKnowsWithTheSameId() {
+        val h = Harness().apply { sendFirst = true }
+        val reads = mapOf(0 to readResult(0, CompanionDirectState.READY, 3uL))
+        h.session.connected()
+        h.drainReads(reads)
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, help)))
+        val id = assertIs<CompanionDirectCommand.SendFirst>(h.last.second).text.messageId
+        fun next(): CompanionDirectCommand {
+            h.now += DIRECT_RESEND_FIRST_MILLIS
+            repeat(60) {
+                if (h.session.poll()) when (val c = h.last.second) {
+                    is CompanionDirectCommand.Send, is CompanionDirectCommand.SendFirst -> return c
+                    is CompanionDirectCommand.Read -> h.answer(reads[c.slot] ?: readEmpty(c.slot))
+                    is CompanionDirectCommand.ReadBlocked -> h.answer(blocked(c.slot, null))
+                    else -> h.session.lost(h.last.first)
+                }
+            }
+            error("not sent again")
+        }
+        // No answer, and the next device (or the same one before its version answer) can't do it.
+        h.session.lost(h.last.first)
+        h.sendFirst = false
+        h.session.connected()
+        assertEquals(id, assertIs<CompanionDirectCommand.Send>(next()).text.messageId)
+        h.session.lost(h.last.first)
+        h.sendFirst = true
+        h.session.connected()
+        assertEquals(id, assertIs<CompanionDirectCommand.SendFirst>(next()).text.messageId)
+        h.answer(plain(CompanionDirectOperation.SEND_FIRST))
+        assertEquals(1, h.store.model.messages(binding).size)
     }
 
     @Test

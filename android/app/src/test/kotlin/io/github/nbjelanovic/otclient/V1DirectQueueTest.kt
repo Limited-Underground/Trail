@@ -166,6 +166,39 @@ class V1DirectQueueTest {
 
     // ---- Need assistance ----
 
+    @Test
+    fun aMessageOnTheirDeviceCanBeDeletedAfterAMinuteWithoutTheirPhone() {
+        val one = write("one")
+        write("two")
+        goes()
+        pass(300_000)  // out of reach at first: the minute counts from when it reached their device
+        phase(one, CompanionDirectDelivery.DELIVERED)
+        assertFalse(m.delete(alice, one))
+        pass(DIRECT_NO_ANSWER_MILLIS - 1)
+        phase(one, CompanionDirectDelivery.DELIVERED)  // the same answer again starts nothing over
+        assertFalse(m.delete(alice, one))
+        assertEquals("Sending…", shown().first().second)
+        pass(1)
+        assertEquals("Sending…", shown().first().second, "the status stays")
+        assertTrue(m.delete(alice, one))
+        assertEquals("two", goes(), "the next one goes")
+        arrives(m.messages(alice).single().messageId)
+        assertFalse(m.queue(alice).waits, "Send is back")
+    }
+
+    @Test
+    fun afterAnAppRestartTheMinuteWithoutTheirPhoneStartsAgain() {
+        val one = write("one")
+        goes()
+        phase(one, CompanionDirectDelivery.DELIVERED)
+        pass(DIRECT_NO_ANSWER_MILLIS)
+        m = app(500u)
+        ready()
+        assertFalse(m.delete(alice, one))
+        pass(DIRECT_NO_ANSWER_MILLIS)
+        assertTrue(m.delete(alice, one))
+    }
+
     /** Eight chats, each with a message that failed at the same moment. */
     private fun eightFailing(): List<CompanionDirectBinding> {
         val all = (0 until 8).map { binding(1 + 8 * it) }

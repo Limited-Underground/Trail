@@ -46,11 +46,12 @@ class V1DirectQueueUiTest {
     private var draft by mutableStateOf("Hello")
     private val actions = mutableListOf<V1DirectAction>()
     private var accept = true
+    private var now = 10_000L
     private fun show() = compose.setContent {
         MaterialTheme {
             val chat = entry(messages)
             V1DirectConversationScreen(chat, V1DirectChatState(available = true, chats = listOf(chat)),
-                onAction = { actions += it; accept }, onBack = {}, nowMillis = { 10_000L },
+                onAction = { actions += it; accept }, onBack = {}, nowMillis = { now },
                 choices = listOf("On my way", help), draft = draft, onDraftChange = { draft = it })
         }
     }
@@ -99,6 +100,21 @@ class V1DirectQueueUiTest {
         messages = listOf(sent(1u, "Leaving now", CompanionDirectDelivery.COLLECTED))
         compose.onNodeWithText("Delete this message?").assertDoesNotExist()
         assertEquals(2, actions.size)
+    }
+
+    @Test fun aMessageTheirPhoneDoesNotCollectOffersDeleteAfterAMinute() {
+        val at = now
+        messages = listOf(sent(1u, "Leaving now", CompanionDirectDelivery.DELIVERED).copy(reachedAtMillis = at))
+        show()
+        compose.onNodeWithContentDescription("Delete: Leaving now").assertDoesNotExist()
+        now = at + DIRECT_NO_ANSWER_MILLIS
+        compose.mainClock.advanceTimeBy(DIRECT_NO_ANSWER_MILLIS + 1_000)
+        compose.onNodeWithText("Sending…", substring = true).assertExists()
+        compose.onNodeWithContentDescription("Delete: Leaving now").performClick()
+        compose.onNodeWithText("It may already have arrived. Deleting it only stops sending it again.").assertExists()
+        assertTrue(actions.isEmpty())
+        compose.onNode(hasText("Delete") and hasAnyAncestor(isDialog())).performClick()
+        assertEquals(listOf(V1DirectAction.DeleteQueued(binding, 1u)), actions)
     }
 
     @Test fun editingChangesTheQueuedMessageAndKeepsTheDraft() {

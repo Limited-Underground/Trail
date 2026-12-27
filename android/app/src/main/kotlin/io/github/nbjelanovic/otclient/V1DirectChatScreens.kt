@@ -398,10 +398,12 @@ internal fun V1DirectConversationScreen(
     var editMissed by remember(key) { mutableStateOf(false) }
     val edited = editing?.let { id -> chat.messages.firstOrNull { it.outgoing && it.messageId.toLong() == id } }
     val editable = edited != null && edited.onPhone && queue.queued(edited)
+    val receiptLate = rememberV1ReceiptLate(chat.messages.firstOrNull {
+        it.retrying && it.delivery == CompanionDirectDelivery.DELIVERED && !queue.queued(it) }, nowMillis)
     // D-428: one that already went out may have arrived, so Delete says so first.
     var deleting by rememberSaveable(key) { mutableStateOf<Long?>(null) }
     val asked = deleting?.let { id -> chat.messages.firstOrNull { it.outgoing && it.messageId.toLong() == id } }
-        ?.takeIf { it.retrying && V1DirectChatRules.mayDelete(it, V1DirectChatRules.delivery(it, chat.awaitingAccept, queue, deviceOff = !connected)) }
+        ?.takeIf { it.retrying && V1DirectChatRules.mayDelete(it, V1DirectChatRules.delivery(it, chat.awaitingAccept, queue, deviceOff = !connected), receiptLate) }
     LaunchedEffect(deleting, asked == null) { if (asked == null) deleting = null }
     if (asked != null) AlertDialog(onDismissRequest = { deleting = null },
         title = { Text(stringResource(R.string.direct_delete_title)) },
@@ -466,7 +468,7 @@ internal fun V1DirectConversationScreen(
                                 else deleting = message.messageId.toLong()
                                 Unit
                             }
-                                .takeIf { changeable && V1DirectChatRules.mayDelete(message, shown) })
+                                .takeIf { changeable && V1DirectChatRules.mayDelete(message, shown, receiptLate) })
                     }
                     is V1DirectHistoryItem.Name -> DirectNameLine(row.line)
                 }
@@ -605,4 +607,18 @@ internal fun rememberV1NotAnsweringSince(chat: V1DirectChatEntry, nowMillis: () 
         }
     }
     return since
+}
+
+/** D-428: whether the other phone's receipt for [message] is late; turns true by itself, with no other change on screen. */
+@Composable
+private fun rememberV1ReceiptLate(message: V1DirectMessage?, nowMillis: () -> Long): Boolean {
+    val late by produceState(message != null && V1DirectQueue.receiptLate(message, nowMillis()), message?.messageId,
+        message?.reachedAtMillis) {
+        value = message != null && V1DirectQueue.receiptLate(message, nowMillis())
+        if (message != null && !value) {
+            delay((message.reachedAtMillis + DIRECT_NO_ANSWER_MILLIS - nowMillis()).coerceIn(0L, DIRECT_NO_ANSWER_MILLIS))
+            value = true
+        }
+    }
+    return late
 }
