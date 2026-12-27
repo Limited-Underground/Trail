@@ -15,6 +15,7 @@ import io.github.nbjelanovic.otprotocol.CompanionDirectStatus
 import io.github.nbjelanovic.otprotocol.CompanionQuickStatus
 import io.github.nbjelanovic.otprotocol.CompanionRequestAnswer
 import io.github.nbjelanovic.otprotocol.MeshTrailContact
+import io.github.nbjelanovic.otprotocol.MeshTrailContactNames
 import io.github.nbjelanovic.otprotocol.MeshTrailContactSource
 import java.security.SecureRandom
 
@@ -88,15 +89,34 @@ internal object V1DirectChatRules {
 
     /**
      * D-287 (DESIGN.md 3.4, 5.1): the other device's own name for a chat, or null for its Device ID. The contact
-     * memory's name comes first: the first name the device sent inside the chat's authenticated session, which a
-     * later, different one never replaces on its own ([V1ContactMemory.remember]), so a device cannot rename itself
-     * into another contact. Else (nothing remembered yet) the name its board reports now, [deviceName]; the device's
-     * current name stays in [V1DirectConversation.deviceName] for the Chat options page. A nickname (D-290) is the
-     * screens' and goes before both.
+     * memory's name comes first: the one the device sent inside the chat's authenticated session, and its later ones
+     * (D-423, [V1ContactMemory.takeName]); one that looks like another contact's is shown beside the name the person
+     * knows ([MeshTrailContactNames.shown]), so a device cannot rename itself into another contact. Else (nothing
+     * remembered yet) the name its board reports now, [deviceName]. A nickname (D-290) is the screens' and goes
+     * before both; [nickname]: the other contacts' ones, which a changed name is compared with too.
      */
-    fun peerName(binding: CompanionDirectBinding, deviceName: String?, contacts: List<MeshTrailContact>): String? =
-        contacts.firstOrNull { it.sameKey(binding.peer) }?.name?.takeIf { it.isNotEmpty() }
+    fun peerName(binding: CompanionDirectBinding, deviceName: String?, contacts: List<MeshTrailContact>,
+        nickname: (ByteArray) -> String? = { null }): String? =
+        contacts.firstOrNull { it.sameKey(binding.peer) }?.takeIf { it.name.isNotEmpty() }
+            ?.let { MeshTrailContactNames.shown(it, contacts, nickname) }
             ?: deviceName?.takeIf { it.isNotEmpty() }
+
+    /**
+     * D-423: the chat's texts with its name changes between them, by time. A change older than the texts still shown
+     * of a long chat is left out with them.
+     */
+    fun history(messages: List<V1DirectMessage>, names: List<V1DirectNameLine>): List<V1DirectHistoryItem> {
+        val from = if (messages.size < HISTORY_LIMIT) Long.MIN_VALUE else messages.first().atMillis
+        val shown = ArrayList<V1DirectHistoryItem>(messages.map(V1DirectHistoryItem::Text))
+        for (line in names) if (line.atMillis >= from) {
+            val before = shown.indexOfLast { it.atMillis <= line.atMillis }
+            shown.add(before + 1, V1DirectHistoryItem.Name(line))
+        }
+        return shown
+    }
+
+    /** D-423: always with the old name, so a change can be seen. */
+    fun nameChanged(line: V1DirectNameLine): String = "${line.old} is now ${line.new}"
 
     fun tag(peer: ByteArray) = peer.copyOfRange(0, 6).joinToString("") { "%02x".format(it) }
 
@@ -235,6 +255,13 @@ class V1DirectPeerLocation internal constructor(
     override fun toString() = "V1DirectPeerLocation(redacted)"
 }
 
+/** D-423: one row of a chat: a text, or the line that says the other device changed its name. */
+sealed interface V1DirectHistoryItem {
+    val atMillis: Long
+    data class Text(val message: V1DirectMessage) : V1DirectHistoryItem { override val atMillis get() = message.atMillis }
+    data class Name(val line: V1DirectNameLine) : V1DirectHistoryItem { override val atMillis get() = line.atMillis }
+}
+
 /** One chat outside a group, for the screens. */
 class V1DirectChatEntry internal constructor(
     val conversation: V1DirectConversation,
@@ -259,6 +286,8 @@ class V1DirectChatEntry internal constructor(
     val restarting: Boolean = false,
     /** D-328 (I-415): this phone asked the other device to start the chat again; it has not accepted yet. */
     val awaitingAccept: Boolean = false,
+    /** D-423: the other device's name changes in this chat, oldest first. */
+    val names: List<V1DirectNameLine> = emptyList(),
 ) {
     val binding: CompanionDirectBinding get() = conversation.binding
     val name: String get() = V1DirectChatRules.name(conversation.binding, peerName)
@@ -474,6 +503,8 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
     internal var afterBlock = false
     /** D-295: the device forgot a contact (Remove): the nickname and mutes go too (the service sets this). */
     internal var contactRemoved: (ByteArray) -> Unit = {}
+    /** D-423: the person's nickname for a contact; a changed name is compared with them too (the service sets this). */
+    internal var nickname: (ByteArray) -> String? = { null }
     /**
      * D-295: ask the device now and then for a chat to start again (the other person's request, answered by the
      * device). The service turns this on for its process store; a store made for one screen or test leaves it off.
@@ -507,7 +538,7 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
 
     /** D-287: the name [conversation] shows, from the contact memory and the device's own name. */
     internal fun peerName(conversation: V1DirectConversation): String? =
-        V1DirectChatRules.peerName(conversation.binding, conversation.deviceName, contacts.all())
+        V1DirectChatRules.peerName(conversation.binding, conversation.deviceName, contacts.all(), nickname)
 
     fun state(busy: Boolean = false) = V1DirectChatState(
         available = available,
@@ -519,7 +550,8 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
                 model.pause(it.binding),
                 peerName(it),
                 model.waitingSince(it.binding),
-                awaitingAccept = people.askingKey?.contentEquals(it.binding.peer) == true)
+                awaitingAccept = people.askingKey?.contentEquals(it.binding.peer) == true,
+                names = model.names(it.binding))
         },
         shareChoice = shareChoice,
         blocked = blocked.withIndex().mapNotNull { (slot, peer) -> peer?.let { V1DirectBlockedPeer(slot, it) } },
@@ -536,7 +568,8 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
         restarting = model.restartingChats.map { binding ->
             V1DirectChatEntry(V1DirectConversation(-1, CompanionDirectState.EMPTY, 0uL, binding),
                 model.messages(binding).takeLast(V1DirectChatRules.HISTORY_LIMIT),
-                peerName = V1DirectChatRules.peerName(binding, null, contacts.all()), restarting = true)
+                peerName = V1DirectChatRules.peerName(binding, null, contacts.all(), nickname), restarting = true,
+                names = model.names(binding))
         },
         requests = requests.cards(),
         // I-538: a held back one is shown as it was, ended, until its first text says otherwise.
@@ -1301,8 +1334,8 @@ internal class BleDirectSession(
                     notify(null)
                 // D-271 (DESIGN.md 5.1): a board this phone has a chat with is remembered, even after the chat ends.
                 // D-287: with the name the device sent inside the chat's session, once it came (a device on older
-                // firmware sends none: remembered by key only). The contact memory fills an empty name and never
-                // replaces one (V1ContactMemory.remember).
+                // firmware sends none: remembered by key only). D-423: a later, different name is taken too, and the
+                // chat says so (V1ContactMemory.takeName).
                 if (result is CompanionDirectResult.Conversation && result.state == CompanionDirectState.READY) {
                     result.binding?.let { chat ->
                         val name = model.conversation(chat)?.deviceName.orEmpty()
@@ -1312,6 +1345,7 @@ internal class BleDirectSession(
                         val nearby = isNew && store.nearbyStartUntil != 0L && store.elapsedMillis() < store.nearbyStartUntil
                         val source = if (nearby) MeshTrailContactSource.NEARBY else MeshTrailContactSource.CODE
                         if (store.contacts.remember(chat.peer, name, source = source) && nearby) store.nearbyStartUntil = 0L
+                        store.contacts.takeName(chat.peer, name, store.nickname) { line -> model.nameChanged(chat, line) }
                     }
                 }
                 if (result is CompanionDirectResult.Plain) afterPlain(command, result.status, request.user)

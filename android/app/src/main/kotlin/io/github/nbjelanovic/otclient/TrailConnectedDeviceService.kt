@@ -207,6 +207,8 @@ class TrailConnectedDeviceService : Service() {
                 }
                 // D-295: once the device forgot a contact (Remove), its nickname and mutes go too.
                 V1DirectChatStore.process.contactRemoved = { peer -> V1ContactPrefsStore.process(applicationContext).forget(peer) }
+                // D-423: a changed name is compared with the person's nicknames too.
+                V1DirectChatStore.process.nickname = { peer -> V1ContactPrefsStore.process(applicationContext).nickname(peer) }
                 // D-295: a chat started again from the other side is set up without asking.
                 V1DirectChatStore.process.startReads = true
             }
@@ -487,6 +489,10 @@ class TrailConnectedDeviceService : Service() {
         override fun writePublicProfile(name: String, visible: Boolean): Boolean {
             assertMainThread()
             return attached?.writePublicProfile(name,visible) == true
+        }
+        override fun savePersonName(name: String, visible: Boolean?): Boolean {
+            assertMainThread()
+            return attached?.savePersonName(name,visible) == true
         }
         override fun readDeviceName(): Boolean {
             assertMainThread()

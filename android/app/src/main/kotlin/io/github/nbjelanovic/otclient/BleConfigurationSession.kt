@@ -19,9 +19,18 @@ data class BleConfigurationState(
     val notice: String = "Device settings are unavailable.",
     /** D-352: what the version check found; null before it is asked (or on a profile that has none). */
     val compatibility: V1DeviceCompatibility? = null,
+    /** D-423: how saving the person's one name went; null: not saved on this connection. */
+    val nameSave: V1NameSave? = null,
 ) {
     override fun toString() = "BleConfigurationState(available=$available, busy=$busy, name=redacted)"
 }
+
+/**
+ * D-423: the person's one name is kept twice on the device: in the public profile (what others see) and as the
+ * device's own name (its screen). [SAVED] only once the device confirmed both. [HALF]: others see the new name, the
+ * device's own name was not confirmed.
+ */
+enum class V1NameSave { SAVING, SAVED, FAILED, HALF }
 
 /** One authenticated runtime session supplies this owner; it never establishes authority itself. */
 internal class BleConfigurationSession(
@@ -501,8 +510,50 @@ internal class BleConfigurationSession(
         update(clearPublic(state).copy(busy=true,notice="Waiting for your device to confirm your profile."))
         return transmit(CompanionPublicProfileCodec.REQUEST,exchange,payload)
     }
-    private fun uncertainPublic() = update(clearPublic(state).copy(busy=false,
+    private fun uncertainPublic() = update(clearPublic(state).copy(busy=false,nameSave=nameSaveLost(),
         notice="Couldn't confirm your profile.\nTry again."))
+    /** D-423: the name being saved to both places; kept after a failure, so a later read can show it was saved. */
+    private var savingName: V1DeviceName? = null
+    /**
+     * D-423: saves the person's one name as the public name first, then as the device's own name. [visible] null keeps
+     * Discoverable as the device has it. A half that already holds the name is not written again, so saving once more
+     * after a failure does only what is missing.
+     */
+    fun savePersonName(value: String, visible: Boolean? = null): Boolean {
+        val name=V1DeviceName.create(value) ?: return false
+        if(state.nameRevision==null || state.nameRevision==ULong.MAX_VALUE) return false
+        val keep=visible ?: state.publiclyDiscoverable ?: false
+        // A device without a public profile has only its own name.
+        val publicDone=!state.publicProfileAvailable ||
+            state.publicRevision!=null && state.publicName==value && state.publiclyDiscoverable==keep
+        val before=savingName to state.nameSave
+        savingName=name
+        state=state.copy(nameSave=V1NameSave.SAVING)
+        val started=if(publicDone) writeName(name) else writePublicProfile(value,keep)
+        if(!started) {
+            // Turned away without a request, or the link did not take it (then a failure is already said).
+            if(state.nameSave==V1NameSave.SAVING) { savingName=before.first;update(state.copy(nameSave=before.second)) }
+            return false
+        }
+        return true
+    }
+    /** The public name is confirmed: the device's own name follows in the same step. */
+    private fun continueNameSave(): Boolean {
+        val name=savingName?.takeIf { state.nameSave==V1NameSave.SAVING } ?: return false
+        if(state.deviceName==name.value) { savingName=null;state=state.copy(nameSave=V1NameSave.SAVED);return false }
+        if(!writeName(name) && state.nameSave==V1NameSave.SAVING) state=state.copy(nameSave=V1NameSave.HALF)
+        return true
+    }
+    private fun nameSaveLost(half: Boolean=false): V1NameSave? =
+        if(state.nameSave==V1NameSave.SAVING) if(half) V1NameSave.HALF else V1NameSave.FAILED else state.nameSave
+    /** A failure is over once the device itself reports the name in both places (its answer was only lost). */
+    private fun settledNameSave(value: BleConfigurationState): BleConfigurationState {
+        val name=savingName?.value ?: return value
+        if(value.nameSave!=V1NameSave.FAILED && value.nameSave!=V1NameSave.HALF) return value
+        if(value.deviceName!=name || value.nameRevision==null || value.publicName!=name) return value
+        savingName=null
+        return value.copy(nameSave=V1NameSave.SAVED)
+    }
     fun readName(): Boolean = startName { names.beginRead() }
     fun writeName(name: V1DeviceName): Boolean {
         val revision=state.nameRevision ?: return false
@@ -589,9 +640,14 @@ internal class BleConfigurationSession(
                 // I-407 (2026-12-16 bench): a device answers with no saved profile (after its state was erased or a
                 // factory reset) as visible with no name, and is not discoverable: it needs a name too
                 // (BoardDiscovery::discoverable). Discoverable says what the device does.
-                update(state.copy(busy=false,publicName=result!!.name.ifEmpty { null },
+                val next=settledNameSave(state.copy(busy=false,publicName=result!!.name.ifEmpty { null },
                     publiclyDiscoverable=result.visible && named,publicRevision=result.revision,
                     notice=if(applied) "Your device confirmed your profile was saved.\nSaving it doesn't make you visible yet." else "Your device confirmed your saved profile."))
+                if(applied && next.nameSave==V1NameSave.SAVING) {
+                    // Half is saved: nothing says "saved" before the other half is confirmed too.
+                    state=next.copy(notice="")
+                    if(!continueNameSave() || !busy) update(state)
+                } else update(next)
             } else uncertainPublic()
             return true
         }
@@ -617,15 +673,18 @@ internal class BleConfigurationSession(
             when(result.code) {
                 V1NameResultCode.SNAPSHOT -> {
                     val snapshot=checkNotNull(result.snapshot)
-                    update(state.copy(busy=false,deviceName=snapshot.name.ifEmpty { null },nameRevision=snapshot.revision,
+                    update(settledNameSave(state.copy(busy=false,deviceName=snapshot.name.ifEmpty { null },nameRevision=snapshot.revision,
                         suggestedDeviceName=if(snapshot.name.isEmpty()) context.setupLabel?.value else null,
-                        notice="Your device confirmed its saved name."))
+                        notice="Your device confirmed its saved name.")))
                 }
                 V1NameResultCode.APPLIED -> {
                     val name=V1DeviceName.create(request.payload.name)
                     val receipt=result.receipt
                     if(name!=null && receipt!=null && names.consume(receipt,context.setupLabel,context.sessionToken,name)) {
+                        val both=state.nameSave==V1NameSave.SAVING && savingName==name
+                        if(both) savingName=null
                         update(state.copy(busy=false,deviceName=name.value,suggestedDeviceName=null,nameRevision=request.payload.revision+1u,
+                            nameSave=if(both) V1NameSave.SAVED else state.nameSave,
                             notice="Your device confirmed the new name was saved."))
                     } else uncertain()
                 }
@@ -705,6 +764,7 @@ internal class BleConfigurationSession(
         names.lifecycle(context,V1NameLifecycle.DISCONNECTED)
     }
     private fun uncertain() = update(state.copy(busy=false,nameRevision=null,suggestedDeviceName=null,
+        nameSave=nameSaveLost(half=state.publicProfileAvailable),
         notice="Couldn't confirm the new name.\nTry again."))
     private fun update(next: BleConfigurationState) { state=next;changed(next) }
 }

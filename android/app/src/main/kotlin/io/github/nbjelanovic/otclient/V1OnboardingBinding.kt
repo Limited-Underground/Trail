@@ -54,6 +54,24 @@ internal object V1OnboardingProjection {
     fun canComplete(runtime: BleRuntimeState?): Boolean = stage(runtime)==V1SetupStage.COMPLETE
 }
 
+/** D-423: the one name a person has: it must fit both places the device keeps it in. */
+internal object V1PersonName {
+    fun valid(value: String): Boolean = V1DeviceName.create(value) != null && V1PublicName.create(value) != null &&
+        io.github.nbjelanovic.otprotocol.CompanionPublicProfileCodec.validName(value)
+
+    /** What Settings shows: the name others see; the device's own while there is no other. Null: not read yet. */
+    fun shown(state: BleConfigurationState): String? = when {
+        !state.publicProfileAvailable -> state.deviceName
+        state.publicRevision == null -> null
+        else -> state.publicName ?: state.deviceName
+    }
+
+    /** The device's own name when it differs from the name others see (saved before D-423, or only half saved). */
+    fun differing(state: BleConfigurationState): String? = state.deviceName?.takeIf {
+        state.nameRevision != null && state.publicRevision != null && state.publicName != null && it != state.publicName
+    }
+}
+
 internal sealed interface V1OnboardingCommand {
     data object ReadName : V1OnboardingCommand
     data class WriteName(val value: String) : V1OnboardingCommand
@@ -61,6 +79,8 @@ internal sealed interface V1OnboardingCommand {
     data class WriteRegion(val selectionId: Int) : V1OnboardingCommand
     data object ReadPublicProfile : V1OnboardingCommand
     data class WritePublicProfile(val name: String, val visible: Boolean) : V1OnboardingCommand
+    /** D-423: the person's one name, in both places; [visible] null keeps Discoverable as it is. */
+    data class SaveName(val name: String, val visible: Boolean? = null) : V1OnboardingCommand
 }
 
 /** Validate at click time; a stale composable cannot mutate a replacement session. */
@@ -89,6 +109,9 @@ internal class V1OnboardingBinding(
                 state.publicRevision!=null && state.publicRevision!=ULong.MAX_VALUE &&
                 V1PublicName.create(command.name)!=null &&
                 io.github.nbjelanovic.otprotocol.CompanionPublicProfileCodec.validName(command.name)
+            is V1OnboardingCommand.SaveName -> (!onboarding || stage == V1SetupStage.PUBLIC_PROFILE) &&
+                V1PersonName.valid(command.name) && state.nameRevision != null && state.nameRevision != ULong.MAX_VALUE &&
+                (!state.publicProfileAvailable || state.publicRevision != null && state.publicRevision != ULong.MAX_VALUE)
         }
         return permitted && send(command)
     }

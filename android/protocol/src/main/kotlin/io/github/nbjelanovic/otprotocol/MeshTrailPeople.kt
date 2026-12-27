@@ -173,17 +173,92 @@ class MeshTrailContact(
     val name: String,
     val firstSeenMillis: Long,
     val source: MeshTrailContactSource,
+    /** D-423: the names this contact had before, once its device changed its name; null: never changed. */
+    val change: MeshTrailNameChange? = null,
 ) {
     private val k = key.copyOf()
     val key: ByteArray get() = k.copyOf()
     val deviceId: String? get() = MeshTrailDeviceId.of(k)
     fun sameKey(other: ByteArray) = MessageDigest.isEqual(k, other)
     fun recognises(probe: ByteArray, salt: ByteArray, token: ByteArray) = MeshTrailReplyToken.matches(k, probe, salt, token)
-    fun copy(name: String = this.name) = MeshTrailContact(k, name, firstSeenMillis, source)
+    fun copy(name: String = this.name, change: MeshTrailNameChange? = this.change) =
+        MeshTrailContact(k, name, firstSeenMillis, source, change)
     override fun equals(other: Any?) = other is MeshTrailContact && k.contentEquals(other.k) && name == other.name &&
-        firstSeenMillis == other.firstSeenMillis && source == other.source
-    override fun hashCode() = listOf(k.contentHashCode(), name, firstSeenMillis, source).hashCode()
+        firstSeenMillis == other.firstSeenMillis && source == other.source && change == other.change
+    override fun hashCode() = listOf(k.contentHashCode(), name, firstSeenMillis, source, change).hashCode()
     override fun toString() = "MeshTrailContact(source=$source, redacted)"
+}
+
+/**
+ * D-423: what is kept about a contact whose device changed its name. [formers]: names the person knew it by before,
+ * oldest first, each taken only while it looked like no other contact's; [times]: when the last changes were taken,
+ * oldest first (the newest is when it got its present name).
+ */
+data class MeshTrailNameChange(val formers: List<String>, val times: List<Long>) {
+    init { require(formers.size in 1..MeshTrailContactNames.MAX_FORMERS && times.size in 1..MeshTrailContactNames.PER_DAY) }
+    override fun toString() = "MeshTrailNameChange(formers=${formers.size}, times=${times.size})"
+}
+
+/**
+ * D-423: a contact takes the new name its device sent inside the chat's authenticated session. The key stays the
+ * identity; these rules keep a new name from making one contact look like another.
+ */
+object MeshTrailContactNames {
+    /** The first name the person knew it by, and the last ones. */
+    const val MAX_FORMERS = 3
+    /** Name changes taken from one device in [DAY_MILLIS]; a later one waits. */
+    const val PER_DAY = 5
+    const val DAY_MILLIS = 24L * 60 * 60 * 1_000
+
+    /** False while this device has used up its changes. A time ahead of the clock (it was set back) does not count. */
+    fun mayChange(contact: MeshTrailContact, nowMillis: Long): Boolean =
+        contact.change?.times.orEmpty().count { nowMillis - it in 0 until DAY_MILLIS } < PER_DAY
+
+    /** [contact] with its device's new [name]. */
+    fun changed(contact: MeshTrailContact, name: String, contacts: List<MeshTrailContact>, nowMillis: Long,
+        nickname: (ByteArray) -> String? = { null }): MeshTrailContact {
+        val before = contact.change?.formers.orEmpty()
+        // A name that looked like another contact's is never one the person knew this device by.
+        val formers = if (before.isNotEmpty() && lookalike(contact, contacts, nickname) != null) before
+            else before - contact.name + contact.name
+        return contact.copy(name, MeshTrailNameChange(
+            if (formers.size <= MAX_FORMERS) formers else listOf(formers.first()) + formers.takeLast(MAX_FORMERS - 1),
+            (contact.change?.times.orEmpty() + nowMillis).takeLast(PER_DAY)))
+    }
+
+    /**
+     * The other contact [contact] looks like since it changed its name, as the person knows that one; null: none. Only
+     * a changed name is judged: two people may both be called David from the start (D-290). It is compared with the
+     * other contacts' names (when they had them first), the names they had before, and the person's own nicknames.
+     */
+    fun lookalike(contact: MeshTrailContact, contacts: List<MeshTrailContact>, nickname: (ByteArray) -> String? = { null }): String? {
+        val change = contact.change ?: return null
+        // Back to a name the person knew this device by.
+        if (change.formers.any { MeshTrailNameSkeleton.same(it, contact.name) }) return null
+        for (other in contacts) {
+            if (other.sameKey(contact.key)) continue
+            nickname(other.key)?.takeIf { like(it, contact.name) }?.let { return it }
+            val since = other.change?.times?.last() ?: other.firstSeenMillis
+            if (other.name.isNotEmpty() && since <= change.times.last() && like(other.name, contact.name)) return other.name
+            other.change?.formers?.firstOrNull { like(it, contact.name) }?.let { return it }
+        }
+        return null
+    }
+
+    /**
+     * What a contact is called: its name; one that now looks like another contact keeps the name the person knows
+     * first, "Board A (now Ana)", so it is never shown as the other one anywhere, a notification included.
+     */
+    fun shown(contact: MeshTrailContact, contacts: List<MeshTrailContact>, nickname: (ByteArray) -> String? = { null }): String =
+        if (lookalike(contact, contacts, nickname) == null) contact.name
+        else "${checkNotNull(contact.change).formers.last()} (now ${contact.name})"
+
+    /** [name] can be taken for [known], also with something in brackets after it (the form [shown] uses). */
+    private fun like(known: String, name: String): Boolean {
+        if (MeshTrailNameSkeleton.same(known, name)) return true
+        val bracket = name.indexOfFirst { it == '(' || it == '\uFF08' }
+        return bracket > 0 && MeshTrailNameSkeleton.same(known, name.substring(0, bracket))
+    }
 }
 
 /** What the Add a person list shows next to a name (DESIGN.md 4.1, 5.1). */
@@ -214,19 +289,29 @@ object MeshTrailPeopleNearby {
      * just that, even if another contact has the same name. Otherwise a name that compares the same as another
      * contact's gets the lookalike warning: a known device that takes another contact's name is shown as "Not the
      * device you know as …", never as Known. Contacts without a name are matched by key only. No Verified (D-289).
+     * D-423: the same for a contact that changed its name to one that looks like another contact's, and for a device
+     * using a name another contact had before.
      */
     fun mark(heard: CompanionDirectResult.Heard, contacts: List<MeshTrailContact>): MeshTrailPersonMark {
         val owner = contacts.firstOrNull { it.recognises(heard.probe, heard.salt, heard.token) }
         if (owner != null && owner.name.isNotEmpty() && MeshTrailNameSkeleton.same(owner.name, heard.name)) {
-            return MeshTrailPersonMark.Known(owner.name)
+            return MeshTrailContactNames.lookalike(owner, contacts)?.let { MeshTrailPersonMark.Lookalike(it) }
+                ?: MeshTrailPersonMark.Known(owner.name)
         }
         contacts.firstOrNull { other ->
             other.name.isNotEmpty() && (owner == null || !other.sameKey(owner.key)) &&
                 MeshTrailNameSkeleton.same(other.name, heard.name)
         }?.let { return MeshTrailPersonMark.Lookalike(it.name) }
+        val ownFormer = owner?.change?.formers.orEmpty().any { MeshTrailNameSkeleton.same(it, heard.name) }
+        if (!ownFormer) contacts.forEach { other ->
+            if (owner == null || !other.sameKey(owner.key)) {
+                other.change?.formers?.firstOrNull { MeshTrailNameSkeleton.same(it, heard.name) }
+                    ?.let { return MeshTrailPersonMark.Lookalike(it) }
+            }
+        }
         if (owner == null) return MeshTrailPersonMark.Unknown
         val renamed = owner.name.isNotEmpty() && !MeshTrailNameSkeleton.same(owner.name, heard.name)
-        return MeshTrailPersonMark.Known(owner.name, renamed)
+        return MeshTrailPersonMark.Known(MeshTrailContactNames.shown(owner, contacts), renamed)
     }
 
     /** The list in the order heard, each with its mark; unknown entries sharing a name are flagged. */

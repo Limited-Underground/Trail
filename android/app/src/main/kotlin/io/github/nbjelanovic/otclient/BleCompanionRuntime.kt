@@ -3078,6 +3078,7 @@ class BleCompanionRuntime(
         else V1BoardGroupState()
     }
     fun writePublicProfile(name: String, visible: Boolean): Boolean { requireOwnerThread(); return configurationOperation { it.writePublicProfile(name,visible) } }
+    fun savePersonName(name: String, visible: Boolean?): Boolean { requireOwnerThread(); return configurationOperation { it.savePersonName(name,visible) } }
     fun readRadioRegion(): Boolean { requireOwnerThread(); return configurationOperation { it.readRegion() } }
     fun writeRadioRegion(selectionId: Int): Boolean { requireOwnerThread(); return configurationOperation { it.writeRegion(selectionId) } }
     fun readDeviceName(): Boolean { requireOwnerThread(); return configurationOperation { it.readName() } }

@@ -186,6 +186,14 @@ data class V1DirectMessage(
 }
 
 /**
+ * D-423: the other device changed its name in this chat, from [old] to [new]. [lookalike]: the contact the new name
+ * looks like, if any, for the warning beside it. Not a text: it never counts as unread and makes no notification.
+ */
+data class V1DirectNameLine(val old: String, val new: String, val atMillis: Long, val lookalike: String? = null) {
+    override fun toString() = "V1DirectNameLine(lookalike=${lookalike != null}, redacted)"
+}
+
+/**
  * The phone side of conversations outside a group. Pure state: every method returns the next
  * command to send to the protected board connection, or null. The board's answers come back
  * through [onResult]. Drafts stay on the phone and are only offered once the exact same
@@ -210,6 +218,8 @@ class V1DirectConversations(
     private val slots = arrayOfNulls<V1DirectConversation>(CompanionDirectConfigurationCodec.CONVERSATIONS)
     private val drafts = HashMap<CompanionDirectBinding, String>()
     private val messages = HashMap<CompanionDirectBinding, MutableList<V1DirectMessage>>()
+    /** D-423: the other device's name changes, kept and dropped with the chat's texts. */
+    private val names = HashMap<CompanionDirectBinding, List<V1DirectNameLine>>()
     // The board's receive serial the phone has, per conversation and traffic generation.
     private val cursors = HashMap<CompanionDirectBinding, Pair<ULong, UInt>>()
     private var lastSend: Pair<CompanionDirectBinding, UInt>? = null
@@ -339,6 +349,19 @@ class V1DirectConversations(
         return messages[binding].orEmpty().toList()
     }
 
+    fun names(binding: CompanionDirectBinding): List<V1DirectNameLine> = names[binding].orEmpty()
+
+    /**
+     * D-423: one line per change. The same change again is not said twice (the app stopped, or could not save, before
+     * the contact had the new name). The newest [DIRECT_NAME_LINES] stay; they take no place from the texts.
+     */
+    internal fun nameChanged(binding: CompanionDirectBinding, line: V1DirectNameLine) {
+        val now = names(binding)
+        if (now.lastOrNull()?.let { it.old == line.old && it.new == line.new } == true) return
+        names[binding] = (now + line).takeLast(DIRECT_NAME_LINES)
+        save()
+    }
+
     /**
      * D-264: a sent text the other phone has not collected [DIRECT_RESEND_WINDOW_MILLIS] after it was first sent
      * is given up: it no longer goes again and counts as unanswered (D-276). One still on its way to this
@@ -421,6 +444,7 @@ class V1DirectConversations(
                 val have = current.map(::same).toSet()
                 current.addAll(0, fromFile.filter { same(it) !in have })
             }
+            if (chat.names.isNotEmpty()) names[binding] = (chat.names + names(binding)).distinct().takeLast(DIRECT_NAME_LINES)
             if (chat.seen.isNotEmpty()) seen.getOrPut(binding) { LinkedHashSet() }.addAll(chat.seen)
             if (chat.collected.isNotEmpty()) collected.getOrPut(binding) { LinkedHashSet() }.addAll(chat.collected)
             if (chat.cursor != 0u && binding !in cursors) cursors[binding] = chat.cursorGeneration to chat.cursor
@@ -434,7 +458,7 @@ class V1DirectConversations(
     private fun snapshot(): V1DirectChatSnapshot {
         val listed = slots.mapNotNull { it?.binding }
         val known = LinkedHashSet<CompanionDirectBinding>().apply {
-            addAll(listed); addAll(messages.keys); addAll(seen.keys); addAll(collected.keys); addAll(cursors.keys)
+            addAll(listed); addAll(messages.keys); addAll(names.keys); addAll(seen.keys); addAll(collected.keys); addAll(cursors.keys)
         }
         val chats = known.mapNotNull { binding ->
             val kept = messages[binding].orEmpty().takeLast(DIRECT_SAVED_MESSAGES)
@@ -444,9 +468,9 @@ class V1DirectConversations(
             val shown = seen[binding].orEmpty().toList()
             val receipts = collected[binding].orEmpty().toList()
             val cursor = cursors[binding]
-            if (kept.isEmpty() && shown.isEmpty() && receipts.isEmpty() && cursor == null) null
+            if (kept.isEmpty() && shown.isEmpty() && receipts.isEmpty() && cursor == null && names(binding).isEmpty()) null
             else V1DirectSavedChat(hex(binding.peer), hex(binding.scope), kept, shown, receipts,
-                cursor?.first ?: 0uL, cursor?.second ?: 0u, binding in endedHere)
+                cursor?.first ?: 0uL, cursor?.second ?: 0u, binding in endedHere, names(binding))
         }
         // More chats than there is room for: the ones the device lists stay (they come first). With no chat kept
         // the next id says nothing either, so a phone without chats writes nothing at each start.
@@ -1218,6 +1242,7 @@ class V1DirectConversations(
     private fun adopt(old: CompanionDirectBinding, new: CompanionDirectBinding) {
         // Texts still waiting go again under the new keys as after any key change (D-264, onConversation).
         messages.remove(old)?.let { list -> messages.getOrPut(new) { mutableListOf() }.addAll(0, list) }
+        names.remove(old)?.let { lines -> names[new] = (lines + names(new)).distinct().takeLast(DIRECT_NAME_LINES) }
         drafts.remove(old)?.let { draft -> if (new !in drafts) drafts[new] = draft }
         seen.remove(old)?.let { ids -> seen.getOrPut(new) { LinkedHashSet() }.addAll(ids) }
         cursors.remove(old)
@@ -1237,6 +1262,7 @@ class V1DirectConversations(
         requestedAt.remove(binding)
         drafts.remove(binding)
         messages.remove(binding)
+        names.remove(binding)
         collectedPause.remove(binding)
         deliveryTurns.remove(binding)
         lateAsk.keys.removeAll { it.first == binding }
@@ -1252,6 +1278,7 @@ class V1DirectConversations(
         held.remove(binding)
         drafts.remove(binding)
         messages.remove(binding)
+        names.remove(binding)
         cursors.remove(binding)
         seen.remove(binding)
         collected.remove(binding)

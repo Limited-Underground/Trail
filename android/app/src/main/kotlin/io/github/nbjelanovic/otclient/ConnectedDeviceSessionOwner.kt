@@ -102,6 +102,7 @@ class ConnectedDeviceSessionOwner(
         if (closed) null else controller.groupLocationAuthority(group)
     override fun readPublicProfile(): Boolean = !closed && controller.readPublicProfile()
     override fun writePublicProfile(name: String, visible: Boolean): Boolean = !closed && controller.writePublicProfile(name,visible)
+    override fun savePersonName(name: String, visible: Boolean?): Boolean = !closed && controller.savePersonName(name,visible)
     override fun readDeviceName(): Boolean = !closed && controller.readDeviceName()
     override fun writeDeviceName(name: String): Boolean = !closed && controller.writeDeviceName(name)
     override fun synchronizeDisplayTime(): Boolean = !closed && controller.synchronizeDisplayTime()

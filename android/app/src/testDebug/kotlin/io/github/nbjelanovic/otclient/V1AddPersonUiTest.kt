@@ -120,7 +120,7 @@ class V1AddPersonUiTest {
         // "can't find you until you set the name" although the device had a name and Discoverable on.
         assertEquals(null, V1PeopleNearbyText.footer(null, null))
         assertEquals(null, V1PeopleNearbyText.footer("camp a", null))
-        assertEquals("People nearby can't find you until you set the name people nearby see, in Settings.",
+        assertEquals("People nearby can't find you until you save your name in Settings.",
             V1PeopleNearbyText.footer(null, true))
         assertEquals("People nearby can find you as camp a. You can turn this off in Settings.",
             V1PeopleNearbyText.footer("camp a", true))

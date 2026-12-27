@@ -4,7 +4,9 @@ import android.content.Context
 import android.util.AtomicFile
 import io.github.nbjelanovic.otprotocol.CompanionPublicProfileCodec
 import io.github.nbjelanovic.otprotocol.MeshTrailContact
+import io.github.nbjelanovic.otprotocol.MeshTrailContactNames
 import io.github.nbjelanovic.otprotocol.MeshTrailContactSource
+import io.github.nbjelanovic.otprotocol.MeshTrailNameChange
 import io.github.nbjelanovic.otprotocol.MeshTrailReplyToken
 import java.io.FileNotFoundException
 import java.util.Base64
@@ -60,12 +62,9 @@ internal class V1ContactMemory(private val nowMillis: () -> Long = System::curre
      * Remembers a board this phone completed a chat with. An existing contact keeps its first-seen date and its name;
      * [name] is set only where none is stored yet. Past [MAX_CONTACTS] the oldest contact gives way (D-289).
      *
-     * D-287: [name] is the device's own name, sent inside the chat's authenticated session; the first one is kept.
-     * A later, different name from the same device never replaces it: otherwise a device could rename itself to
-     * another contact's name and then be shown, and marked Known in Add a person, under that name, where the lookalike
-     * warning (DESIGN.md 5.1) now catches it. Names are not unique (D-290): two contacts may both be called David, and
-     * the person tells them apart with a nickname kept beside this memory. Taking a changed name needs the person
-     * (the post-handshake card, DESIGN.md 3.4, not built yet).
+     * D-287: [name] is the device's own name, sent inside the chat's authenticated session. A later, different one is
+     * taken by [takeName] (D-423), never here. Names are not unique (D-290): two contacts may both be called David,
+     * and the person tells them apart with a nickname kept beside this memory.
      */
     @Synchronized
     fun remember(key: ByteArray, name: String = "", source: MeshTrailContactSource): Boolean {
@@ -79,6 +78,26 @@ internal class V1ContactMemory(private val nowMillis: () -> Long = System::curre
             if (contacts.size >= MAX_CONTACTS && !evictOne()) return false
             contacts += MeshTrailContact(key, name, nowMillis(), source)
         }
+        save()
+        return true
+    }
+
+    /**
+     * D-423: the contact's device sent another [name] inside the chat's authenticated session: the contact takes it.
+     * [says] gets the change for the chat before it is saved here, so an app stopped in between says it once more
+     * rather than never. False: nothing changed (the same name, no name yet, or this device's changes for today are
+     * used up, [MeshTrailContactNames.PER_DAY]; the device reports the name again, and it is taken once one is free).
+     */
+    @Synchronized
+    fun takeName(key: ByteArray, name: String, nickname: (ByteArray) -> String? = { null }, says: (V1DirectNameLine) -> Unit): Boolean {
+        if (name.isEmpty() || !nameFits(name)) return false
+        val index = contacts.indexOfFirst { it.sameKey(key) }
+        val old = contacts.getOrNull(index) ?: return false
+        val now = nowMillis()
+        if (old.name.isEmpty() || old.name == name || !MeshTrailContactNames.mayChange(old, now)) return false
+        val next = MeshTrailContactNames.changed(old, name, contacts, now, nickname)
+        says(V1DirectNameLine(old.name, name, now, MeshTrailContactNames.lookalike(next, contacts, nickname)))
+        contacts[index] = next
         save()
         return true
     }
@@ -158,10 +177,13 @@ internal interface V1ContactStorage {
  * name (Base64 of UTF-8). A line that cannot be read is skipped on its own; another first line is another version.
  * The 0/1 column held Verified, dropped by D-289: it is always written 0 (so earlier app builds still read the file)
  * and read and ignored, so a file that still says 1 loads as before.
+ * D-423: a contact whose device changed its name has two more columns: the names it had before (Base64, separated by
+ * commas) and when the last changes were taken (ms). An earlier app build skips such a line (it keeps the file aside).
  */
 internal object V1ContactCodec {
     private const val HEADER = "MTC1"
-    const val MAX_BYTES = 64 * 1024
+    /** Room for 200 contacts that all changed their names (D-423). */
+    const val MAX_BYTES = 128 * 1024
 
     fun encode(contacts: List<MeshTrailContact>): ByteArray = buildString {
         append(HEADER).append('\n')
@@ -170,9 +192,18 @@ internal object V1ContactCodec {
             append(c.firstSeenMillis).append('\t')
             append('0').append('\t')  // the former Verified column (D-289)
             append(c.source.name).append('\t')
-            append(Base64.getEncoder().encodeToString(c.name.toByteArray(Charsets.UTF_8))).append('\n')
+            append(base64(c.name))
+            c.change?.let { change ->
+                append('\t').append(change.formers.joinToString(",", transform = ::base64))
+                append('\t').append(change.times.joinToString(","))
+            }
+            append('\n')
         }
     }.toByteArray(Charsets.US_ASCII)
+
+    private fun base64(name: String) = Base64.getEncoder().encodeToString(name.toByteArray(Charsets.UTF_8))
+    private fun name(base64: String): String =
+        Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(Base64.getDecoder().decode(base64))).toString()
 
     fun decode(bytes: ByteArray): V1ContactLoad {
         if (bytes.size > MAX_BYTES) return V1ContactLoad.Unreadable
@@ -189,16 +220,19 @@ internal object V1ContactCodec {
 
     private fun line(line: String): MeshTrailContact? {
         val f = line.split('\t')
-        if (f.size != 5 || f[0].length != MeshTrailReplyToken.KEY_BYTES * 2) return null
+        if ((f.size != 5 && f.size != 7) || f[0].length != MeshTrailReplyToken.KEY_BYTES * 2) return null
         val key = f[0].chunked(2).map { it.toIntOrNull(16)?.toByte() ?: return null }.toByteArray()
         if (key.all { it == 0.toByte() }) return null
         val seen = f[1].toLongOrNull() ?: return null
         if (f[2] != "0" && f[2] != "1") return null  // the former Verified column (D-289): read, ignored
         val source = MeshTrailContactSource.entries.firstOrNull { it.name == f[3] } ?: return null
-        val name = try {
-            Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(Base64.getDecoder().decode(f[4]))).toString()
-        } catch (_: Exception) { return null }
-        return MeshTrailContact(key, name, seen, source)
+        return try {
+            // Checked by MeshTrailNameChange too: a line with too many names or times is not one this app wrote.
+            val change = if (f.size == 5) null else MeshTrailNameChange(f[5].split(',').map(::name).also { names ->
+                require(names.none(String::isEmpty))
+            }, f[6].split(',').map(String::toLong))
+            MeshTrailContact(key, name(f[4]), seen, source, change)
+        } catch (_: Exception) { null }
     }
 }
 

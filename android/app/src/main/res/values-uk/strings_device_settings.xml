@@ -16,14 +16,17 @@
     <string name="ds_save_region">Зберегти регіон</string>
     <string name="ds_profile_needs_update">Пристрою потрібне оновлення, щоб завершити цей крок.</string>
     <string name="ds_profile_body_setup">Люди поруч можуть знайти вас за ім’ям і запросити чат. Ваше місцезнаходження й групу вони не бачать.</string>
-    <string name="ds_public_label_setup">Ваше ім’я для людей поруч</string>
     <string name="ds_public_invalid">Виберіть коротше ім’я — з літер, цифр і звичайних розділових знаків в іменах.</string>
     <string name="ds_finish">Завершити налаштування</string>
-    <string name="ds_name_body">Видно на екрані пристрою.</string>
+    <string name="ds_name_body">Його бачать інші в чатах і поруч; воно є й на екрані пристрою.</string>
+    <string name="ds_name_groups">У групах, де ви вже є, залишається ім’я, з яким ви приєдналися.</string>
+    <string name="ds_name_differs">На екрані пристрою досі %1$s. Збережіть, щоб усюди було одне ім’я.</string>
+    <string name="ds_name_not_saved">Збереження імені не підтверджено. Збережіть його ще раз.</string>
+    <string name="ds_name_half_saved">Збережено наполовину: інші бачать нове ім’я, а екран пристрою — можливо, ні. Збережіть його ще раз.</string>
     <string name="ds_saved">Збережено: %1$s</string>
     <string name="ds_save_name">Зберегти ім’я</string>
-    <string name="ds_nearby_title">Ім’я, яке бачать люди поруч</string>
-    <string name="ds_nearby_body">Люди поруч можуть знайти вас за цим ім’ям і запросити чат. Ваше місцезнаходження й групу вони не бачать.</string>
+    <string name="ds_nearby_title">Люди поруч</string>
+    <string name="ds_nearby_body">Люди поруч можуть знайти вас за ім’ям і запросити чат. Ваше місцезнаходження й групу вони не бачать.</string>
     <string name="ds_save">Зберегти</string>
     <string name="ds_change_needs_update">Пристрою потрібне оновлення, щоб змінити це.</string>
     <string name="ds_region_title">Радіорегіон</string>
@@ -39,5 +42,5 @@
     <string name="ds_contacts_only_help">Запити від пристроїв, з якими ви не листувалися, ігноруються. Їм про це не повідомляють.</string>
     <string name="ds_discoverable">Видимість</string>
     <string name="ds_discoverable_body">Люди поруч можуть знайти цей пристрій за ім’ям.</string>
-    <string name="ds_not_discoverable_no_name">Не видно: на пристрої не задано ім’я. Введіть ім’я, яке бачать люди поруч, і збережіть його.</string>
+    <string name="ds_not_discoverable_no_name">Не видно: на пристрої не задано ім’я. Спершу збережіть ім’я.</string>
 </resources>

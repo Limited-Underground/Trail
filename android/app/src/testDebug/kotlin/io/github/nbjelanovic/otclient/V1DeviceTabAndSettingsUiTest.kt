@@ -36,6 +36,7 @@ class V1DeviceTabAndSettingsUiTest {
         override fun writePublicProfile(name: String, visible: Boolean): Boolean {
             sent += "writeProfile:$name:$visible"; return true
         }
+        override fun savePersonName(name: String, visible: Boolean?): Boolean { sent += "saveName:$name:$visible"; return true }
     }
 
     private fun open(state: TrailAppUiState): Recording {
@@ -84,7 +85,7 @@ class V1DeviceTabAndSettingsUiTest {
         ui.onNodeWithText("Settings").performScrollTo().performClick()
         // Visual Batch 2 items 2.2 and 2.3: tabs This device | This phone; under This device, one card per chip.
         ui.onNodeWithText("This device").assertIsSelected()
-        listOf("Your name" to "Your name", "Nearby name" to "Name people nearby see", "Radio region" to "Radio region",
+        listOf("Your name" to "Your name", "People nearby" to "People nearby", "Radio region" to "Radio region",
             "Device clock" to "Device clock", "Erase device" to "Erase this device").forEach { (chip, card) ->
             ui.onAllNodesWithText(chip)[0].performScrollTo().performClick()
             ui.onAllNodesWithText(card).fetchSemanticsNodes().isNotEmpty().let { assertTrue(card, it) }
@@ -160,7 +161,7 @@ class V1DeviceTabAndSettingsUiTest {
         ui.onNodeWithText("Step 5 of 5 · Who can find you").assertExists()
         absent("Your name for people nearby")
         ui.onNodeWithText("Finish setup").performScrollTo().performClick()
-        ui.runOnIdle { assertTrue(controller.sent.toString(), "writeProfile:Camp:true" in controller.sent) }
+        ui.runOnIdle { assertTrue(controller.sent.toString(), "saveName:Camp:true" in controller.sent) }
     }
 
     @Test fun problemReportGoesToTheSupportAddress() {

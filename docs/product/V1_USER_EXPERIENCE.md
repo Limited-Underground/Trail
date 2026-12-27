@@ -18,7 +18,7 @@ older exploratory mockups.
 ## Device onboarding
 
 The fixed order is device match, secure pair/authorize, device name, radio
-region verification, public display name/visibility, then Messages. The Heltec
+region verification, visibility to people nearby, then Messages. The Heltec
 and phone show the same non-secret setup label during selection. The label is
 not a protocol identity or authorization token. Group membership is managed
 later from Group.
@@ -26,6 +26,13 @@ later from Group.
 Radio transmission is fail-closed until a compatible selected region is
 durably applied and read back. Phone locale is not a silent region default.
 Interrupted onboarding resumes the earliest incomplete verified step.
+
+A person has one name. Setup asks for it once and Settings > Your name changes
+it. The app saves it as the name others see and as the device's own name on its
+screen; Discoverable and "Only my contacts can ask" do not change with it. If
+the two names saved on a device differ, Settings shows the one others see and
+changes neither until the person saves. If only one of the two saves is
+confirmed, the app says so and the person can save again.
 
 ## Messages and discovery
 
@@ -40,6 +47,11 @@ system-generated request; user content is admitted only after acceptance.
 Decline rejects that request. Block persists locally and prevents new requests
 until explicitly removed. Direct location sharing is independently OFF by
 default for every conversation.
+
+When a person changes their name, their direct chats take the new name and show
+one line, "Board A is now Megan". A nickname given on this phone stays. A new
+name that looks like another contact's is shown with the old name and a
+warning. Groups a person is already in keep showing the name they joined with.
 
 Public presence expires after a bounded freshness interval unless a new
 authenticated advertisement is accepted. Disabling visibility stops new

@@ -6,7 +6,7 @@
     <string name="settings_tab_device">Овај уређај</string>
     <string name="settings_tab_phone">Овај телефон</string>
     <string name="settings_chip_name">Твоје име</string>
-    <string name="settings_chip_nearby">Име у близини</string>
+    <string name="settings_chip_nearby">Људи у близини</string>
     <string name="settings_chip_region">Радио регион</string>
     <string name="settings_chip_clock">Сат уређаја</string>
     <string name="settings_chip_erase">Обриши уређај</string>

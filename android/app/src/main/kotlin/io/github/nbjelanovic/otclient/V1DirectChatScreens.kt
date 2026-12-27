@@ -57,6 +57,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -117,6 +118,8 @@ internal fun V1DirectChatCard(
     nowMillis: () -> Long,
     name: String = chat.name,
     invite: V1DirectInvite = V1DirectInvite.None,
+    /** D-423: the contact this one looks like since it changed its name; null: none. */
+    lookalike: String? = null,
     onOpen: () -> Unit,
 ) {
     val last = chat.messages.lastOrNull()
@@ -139,6 +142,7 @@ internal fun V1DirectChatCard(
                     Badge(Modifier.semantics { contentDescription = unreadLabel }) { Text("${unread.size}") }
                 }
             }
+            lookalike?.let { V1LookalikeWarning(it) }
             val time = last?.let { V1ConversationRules.timeLabel(it.atMillis, nowMillis()) }.orEmpty()
             Text(listOf(preview, time).filter { it.isNotEmpty() }.joinToString(" · "),
                 style = MaterialTheme.typography.bodyMedium,
@@ -341,6 +345,8 @@ internal fun V1DirectConversationScreen(
     personName: String? = null,
     /** This phone shares its location in this chat (the scope over the chat and its options, I-337). */
     sharingMine: Boolean = false,
+    /** D-423: the contact this one looks like since it changed its name; null: none. */
+    lookalike: String? = null,
     onOptions: () -> Unit = {},
 ) {
     val key = chat.key.key
@@ -373,8 +379,9 @@ internal fun V1DirectConversationScreen(
             if (max in 1 until Int.MAX_VALUE) followNewest = value >= max - 4
         }
     }
-    LaunchedEffect(chat.messages.size) { followNewest = true }
-    LaunchedEffect(chat.messages.size, historyScroll.maxValue, followNewest) {
+    val rows = chat.messages.size + chat.names.size
+    LaunchedEffect(rows) { followNewest = true }
+    LaunchedEffect(rows, historyScroll.maxValue, followNewest) {
         val max = historyScroll.maxValue
         if (followNewest && max < Int.MAX_VALUE && historyScroll.value != max) historyScroll.scrollTo(max)
     }
@@ -397,6 +404,7 @@ internal fun V1DirectConversationScreen(
                 .clickable(onClickLabel = V1ChatOptionsText.OPTIONS, role = Role.Button, onClick = onOptions),
                 verticalArrangement = Arrangement.Center) {
                 Text(personName ?: chat.name, style = MaterialTheme.typography.titleLarge)
+                lookalike?.let { V1LookalikeWarning(it) }
                 // D-324 (I-394): the chat stays usable; it says the other device has not answered.
                 rememberV1NotAnsweringSince(chat, nowMillis)?.takeIf { connected }?.let {
                     Text(V1DirectChatRules.notAnswering(it, nowMillis()), style = MaterialTheme.typography.bodySmall,
@@ -418,7 +426,12 @@ internal fun V1DirectConversationScreen(
             }
             if (chat.messages.isEmpty()) Text(stringResource(if (canSend) R.string.direct_empty_chat
                 else R.string.direct_empty), style = MaterialTheme.typography.bodyMedium)
-            chat.messages.forEach { DirectBubble(it, nowMillis(), chat.awaitingAccept) }
+            V1DirectChatRules.history(chat.messages, chat.names).forEach { row ->
+                when (row) {
+                    is V1DirectHistoryItem.Text -> DirectBubble(row.message, nowMillis(), chat.awaitingAccept)
+                    is V1DirectHistoryItem.Name -> DirectNameLine(row.line)
+                }
+            }
             V1DirectChatRules.notice(state, chat.binding, sendRefused)?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
@@ -451,6 +464,21 @@ internal fun V1DirectConversationScreen(
         }
     }
 }
+
+/** D-423: "Board A is now Megan", in the middle of the chat; with the warning when the new name looks like a contact's. */
+@Composable
+private fun DirectNameLine(line: V1DirectNameLine) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(V1DirectChatRules.nameChanged(line), style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+        line.lookalike?.let { V1LookalikeWarning(it) }
+    }
+}
+
+/** The lookalike warning of Add a person (DESIGN.md 5.1), for a contact that changed its name (D-423). */
+@Composable
+internal fun V1LookalikeWarning(contact: String) = Text(V1PeopleNearbyText.lookalike(contact),
+    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
 
 @Composable
 private fun DirectBubble(message: V1DirectMessage, nowMillis: Long, awaitingAccept: Boolean = false) {

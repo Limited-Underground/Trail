@@ -26,7 +26,8 @@ private val nameEditorProcessEpoch=java.util.UUID.randomUUID().toString()
  * The device's own settings. In setup ([onboarding]) it shows one step at a time (steps 3 to 5 of
  * 5) with one main button; it reads the device's saved values by itself instead of offering
  * "Check saved" buttons. Outside setup it is the "This device" part of Settings.
- * One person name (D-221 Q-5): setup asks for it once and uses it on the device and for people nearby.
+ * One person name (D-221 Q-5, D-423): setup and Settings ask for it once; it is saved on the device and as the name
+ * others see. Discoverable is saved on its own.
  */
 @Composable
 internal fun BleConfigurationPanel(session: BleActiveSession, controller: TrailUiController, onboarding: Boolean = false,
@@ -50,6 +51,7 @@ internal fun BleConfigurationPanel(session: BleActiveSession, controller: TrailU
             is V1OnboardingCommand.WriteRegion -> controller.writeRadioRegion(command.selectionId)
             V1OnboardingCommand.ReadPublicProfile -> controller.readPublicProfile()
             is V1OnboardingCommand.WritePublicProfile -> controller.writePublicProfile(command.name,command.visible)
+            is V1OnboardingCommand.SaveName -> controller.savePersonName(command.name,command.visible)
         } },
     ) }
     val stage=V1OnboardingProjection.stage(BleRuntimeState.Ready(session))
@@ -103,10 +105,10 @@ internal fun BleConfigurationPanel(session: BleActiveSession, controller: TrailU
     var editor by rememberSaveable(state.editorSessionId,stateSaver=editorSaver) {
         mutableStateOf(BleDeviceNameEditor(""))
     }
-    LaunchedEffect(state.editorSessionId, state.suggestedDeviceName, state.deviceName) {
+    LaunchedEffect(state.editorSessionId, state.suggestedDeviceName, state.deviceName, state.publicRevision, state.publicName) {
         editor=editor.suggest(state.suggestedDeviceName, state.deviceName)
-        // In Settings the field starts with the saved name, ready to change.
-        if(!onboarding && !editor.edited && editor.text.isEmpty()) state.deviceName?.let { editor=editor.copy(text=it) }
+        // In Settings the field starts with the name others see (D-423), ready to change.
+        if(!onboarding && !editor.edited) V1PersonName.shown(state)?.let { editor=editor.copy(text=it) }
     }
     val name=editor.text
     var regionChoice by rememberSaveable(session.sessionNonce) { mutableStateOf<Int?>(null) }
@@ -131,14 +133,16 @@ internal fun BleConfigurationPanel(session: BleActiveSession, controller: TrailU
         publicVisible=if(onboarding && revision==0uL) true else discoverable
     }
     val nameWritable = !state.busy && state.nameRevision!=null && state.nameRevision!=ULong.MAX_VALUE &&
-        V1DeviceName.create(name.trim())!=null
+        V1PersonName.valid(name.trim())
     val regionWritable = !state.busy && state.regionRevision!=null && state.regionRevision!=ULong.MAX_VALUE
     val publicWritable = !state.busy && state.publicRevision!=null && state.publicRevision!=ULong.MAX_VALUE
     fun validPublic(value: String) = V1PublicName.create(value)!=null && CompanionPublicProfileCodec.validName(value)
     val busyNotice: @Composable () -> Unit = {
         if(state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         // The session's default text describes a session without settings; this panel only runs with them.
-        if(state.notice.isNotBlank() && state.notice!=BleConfigurationState().notice)
+        // D-423: a read after a failed save says "confirmed"; the failure is what counts and is said at the name.
+        if(state.notice.isNotBlank() && state.notice!=BleConfigurationState().notice &&
+            state.nameSave!=V1NameSave.FAILED && state.nameSave!=V1NameSave.HALF)
             Text(state.notice, style=MaterialTheme.typography.bodySmall)
     }
 
@@ -154,6 +158,7 @@ internal fun BleConfigurationPanel(session: BleActiveSession, controller: TrailU
                     Text(stringResource(R.string.ds_name_body_setup))
                     OutlinedTextField(value=name,onValueChange={ editor=editor.edit(it) },label={ Text(stringResource(R.string.ds_name_label)) },
                         enabled=!state.busy,singleLine=true,modifier=Modifier.fillMaxWidth())
+                    if(name.isNotEmpty() && !V1PersonName.valid(name.trim())) Text(stringResource(R.string.ds_public_invalid))
                     Button(onClick={ submit(V1OnboardingCommand.WriteName(name.trim())) },enabled=nameWritable,
                         modifier=Modifier.fillMaxWidth()) { Text(stringResource(R.string.ds_save_continue)) }
                     RetryRead(state.nameRevision==null && nameRead.gaveUp && !state.busy) { nameRead=V1SettingsRead() }
@@ -175,19 +180,21 @@ internal fun BleConfigurationPanel(session: BleActiveSession, controller: TrailU
                     } else {
                         // One name per person: reuse the name from step 3 when it is valid here too.
                         val deviceName = state.deviceName?.trim().orEmpty()
-                        val useDeviceName = validPublic(deviceName)
+                        val useDeviceName = V1PersonName.valid(deviceName)
                         val publicName = if(useDeviceName) deviceName else publicText.trim()
                         Text(stringResource(R.string.ds_profile_body_setup))
                         if(!useDeviceName) {
                             OutlinedTextField(value=publicText,onValueChange={ publicText=it;publicEdited=true },
-                                label={ Text(stringResource(R.string.ds_public_label_setup)) },enabled=!state.busy,singleLine=true,
+                                label={ Text(stringResource(R.string.ds_name_label)) },enabled=!state.busy,singleLine=true,
                                 modifier=Modifier.fillMaxWidth())
-                            if(publicText.isNotEmpty() && !validPublic(publicText.trim()))
+                            if(publicText.isNotEmpty() && !V1PersonName.valid(publicText.trim()))
                                 Text(stringResource(R.string.ds_public_invalid))
                         }
+                        NameSaveProblem(state.nameSave)
                         VisibilitySwitch(publicVisible,!state.busy && state.publicRevision!=null) { publicVisible=it;publicEdited=true }
-                        Button(onClick={ submit(V1OnboardingCommand.WritePublicProfile(publicName,publicVisible)) },
-                            enabled=publicWritable && validPublic(publicName),modifier=Modifier.fillMaxWidth()) { Text(stringResource(R.string.ds_finish)) }
+                        // D-423: a name from step 3 is on the device already; another one is saved in both places.
+                        Button(onClick={ submit(V1OnboardingCommand.SaveName(publicName,publicVisible)) },
+                            enabled=publicWritable && V1PersonName.valid(publicName),modifier=Modifier.fillMaxWidth()) { Text(stringResource(R.string.ds_finish)) }
                         RetryRead(state.publicRevision==null && publicRead.gaveUp && !state.busy) { publicRead=V1SettingsRead() }
                     }
                 }
@@ -202,11 +209,22 @@ internal fun BleConfigurationPanel(session: BleActiveSession, controller: TrailU
         fun shown(chip: V1SettingsChip) = settingsCard == null || settingsCard == chip
         if (shown(V1SettingsChip.NAME)) V1SettingsCard(stringResource(R.string.ds_name_label)) {
             Text(stringResource(R.string.ds_name_body))
-            state.deviceName?.let { Text(stringResource(R.string.ds_saved, it)) }
+            Text(stringResource(R.string.ds_name_groups))
+            V1PersonName.shown(state)?.let { Text(stringResource(R.string.ds_saved, it)) }
+            // D-423: the two names were different before, or only half was saved. Nothing changes until Save.
+            if(state.nameSave!=V1NameSave.FAILED && state.nameSave!=V1NameSave.HALF) V1PersonName.differing(state)?.let { Text(stringResource(R.string.ds_name_differs, it)) }
             OutlinedTextField(value=name,onValueChange={ editor=editor.edit(it) },label={ Text(stringResource(R.string.ds_name_label)) },
                 enabled=!state.busy,singleLine=true,modifier=Modifier.fillMaxWidth())
-            Button(onClick={ submit(V1OnboardingCommand.WriteName(name.trim())) },enabled=nameWritable) { Text(stringResource(R.string.ds_save_name)) }
-            RetryRead(state.nameRevision==null && nameRead.gaveUp && !state.busy) { nameRead=V1SettingsRead() }
+            if(name.isNotEmpty() && !V1PersonName.valid(name.trim())) Text(stringResource(R.string.ds_public_invalid))
+            NameSaveProblem(state.nameSave)
+            Button(onClick={ submit(V1OnboardingCommand.SaveName(name.trim())) },
+                enabled=nameWritable && (publicWritable || !state.publicProfileAvailable)) { Text(stringResource(R.string.ds_save_name)) }
+            val nameGaveUp=state.nameRevision==null && nameRead.gaveUp
+            val publicGaveUp=state.publicProfileAvailable && state.publicRevision==null && publicRead.gaveUp
+            RetryRead((nameGaveUp || publicGaveUp) && !state.busy) {
+                if(nameGaveUp) nameRead=V1SettingsRead()
+                if(publicGaveUp) publicRead=V1SettingsRead()
+            }
         }
         if (shown(V1SettingsChip.NEARBY)) V1SettingsCard(stringResource(R.string.ds_nearby_title)) {
             if(state.publicProfileAvailable) {
@@ -215,13 +233,9 @@ internal fun BleConfigurationPanel(session: BleActiveSession, controller: TrailU
                 // one is saved. Said here, not left to the switch.
                 if(state.publicRevision!=null && state.publicName==null)
                     Text(stringResource(R.string.ds_not_discoverable_no_name),color=MaterialTheme.colorScheme.error)
-                OutlinedTextField(value=publicText,onValueChange={ publicText=it;publicEdited=true },
-                    label={ Text(stringResource(R.string.ds_nearby_title)) },enabled=!state.busy,singleLine=true,modifier=Modifier.fillMaxWidth())
-                if(publicText.isNotEmpty() && !validPublic(publicText.trim()))
-                    Text(stringResource(R.string.ds_public_invalid))
                 VisibilitySwitch(publicVisible,!state.busy && state.publicRevision!=null) { publicVisible=it;publicEdited=true }
-                Button(onClick={ submit(V1OnboardingCommand.WritePublicProfile(publicText.trim(),publicVisible)) },
-                    enabled=publicWritable && validPublic(publicText.trim())) { Text(stringResource(R.string.ds_save)) }
+                Button(onClick={ state.publicName?.let { submit(V1OnboardingCommand.WritePublicProfile(it,publicVisible)) } },
+                    enabled=publicWritable && state.publicName?.let(::validPublic)==true) { Text(stringResource(R.string.ds_save)) }
                 RetryRead(state.publicRevision==null && publicRead.gaveUp && !state.busy) { publicRead=V1SettingsRead() }
             } else Text(stringResource(R.string.ds_change_needs_update))
             // D-295: kept by the device (a device on older firmware has no such setting: not shown).
@@ -312,6 +326,17 @@ private fun RetryRead(visible: Boolean, retry: () -> Unit) {
     if(!visible) return
     Text(stringResource(R.string.ds_no_answer),style=MaterialTheme.typography.bodySmall)
     OutlinedButton(onClick=retry) { Text(stringResource(R.string.ds_try_again)) }
+}
+
+/** D-423: the device did not confirm the name in both places; it stays until a save (or a later read) shows it did. */
+@Composable
+private fun NameSaveProblem(save: V1NameSave?) {
+    val text=when(save) {
+        V1NameSave.FAILED -> R.string.ds_name_not_saved
+        V1NameSave.HALF -> R.string.ds_name_half_saved
+        else -> return
+    }
+    Text(stringResource(text),color=MaterialTheme.colorScheme.error)
 }
 
 @Composable

@@ -125,17 +125,26 @@ class V1DirectChatNameTest {
     }
 
     @Test
-    fun aLaterDifferentNameNeverReplacesTheOneThePersonKnows() {
+    fun aLaterDifferentNameIsTakenAndTheChatSaysSo() {
         val h = Harness()
         h.session.connected()
         h.reads(read(CompanionDirectState.READY, 5uL, "Ana"))
         assertEquals("Ana", h.chat.name)
-        // The device now calls itself something else: the chat and the contact keep "Ana"; the new name is there
-        // for the Chat options page to show.
+        assertTrue(h.chat.names.isEmpty())  // the first name is no change
+        // D-423: the device now calls itself something else: the chat and the contact follow, and the chat says so
+        // once, however often the board reports it.
         h.reread(read(CompanionDirectState.READY, 5uL, "Bob"))
-        assertEquals("Ana", h.chat.name)
-        assertEquals("Bob", h.chat.deviceName)
-        assertEquals("Ana", h.store.contacts.find(peer)?.name)
+        h.reread(read(CompanionDirectState.READY, 5uL, "Bob"))
+        assertEquals("Bob", h.chat.name)
+        assertEquals("Bob", h.store.contacts.find(peer)?.name)
+        assertEquals(listOf("Ana is now Bob"), h.chat.names.map(V1DirectChatRules::nameChanged))
+        // It is no message: nothing unread, no notification.
+        assertTrue(h.chat.messages.isEmpty())
+        assertTrue(h.announced.isEmpty())
+        // A board that restarted, or one on older firmware, reports no name: nothing changes.
+        h.reread(read(CompanionDirectState.READY, 6uL))
+        assertEquals("Bob", h.chat.name)
+        assertEquals(1, h.chat.names.size)
     }
 
     @Test
@@ -174,11 +183,15 @@ class V1DirectChatNameTest {
         h.session.connected()
         h.reads(read(CompanionDirectState.READY, 5uL, "Mallory"))
         assertEquals("Mallory", h.chat.name)
-        // The device now calls itself Ana: its chat and its contact keep Mallory.
+        // The device now calls itself Ana (D-423): it is never shown as plain "Ana", and the chat says what happened.
         h.reread(read(CompanionDirectState.READY, 5uL, "Ana"))
-        assertEquals("Mallory", h.chat.name)
-        assertEquals("Ana", h.chat.deviceName)
-        assertEquals("Mallory", h.store.contacts.find(peer)?.name)
+        assertEquals("Mallory (now Ana)", h.chat.name)
+        assertEquals("Ana", h.store.contacts.find(peer)?.name)
+        val line = h.chat.names.single()
+        assertEquals("Mallory is now Ana", V1DirectChatRules.nameChanged(line))
+        assertEquals("Ana", line.lookalike)
+        assertEquals("Ana", V1ContactNames.lookalike(peer, h.store.contacts.all(), null))
+        assertNull(V1ContactNames.lookalike(ana, h.store.contacts.all(), null), "the one who had the name first")
         // In Add a person it is not the device known as Ana.
         assertEquals(MeshTrailPersonMark.Lookalike("Ana"), MeshTrailPeopleNearby.mark(heard(peer, "Ana"), h.store.contacts.all()))
     }
@@ -219,14 +232,14 @@ class V1DirectChatNameTest {
     }
 
     @Test
-    fun theContactMemoryFillsAnEmptyNameOnceAndNeverReplacesIt() {
+    fun rememberFillsAnEmptyNameOnceAndNeverReplacesIt() {
         val memory = V1ContactMemory { 10L }
         val ana = ByteArray(32) { (it + 0x70).toByte() }
         val bob = ByteArray(32) { (it + 0x30).toByte() }
         assertTrue(memory.remember(ana, "", MeshTrailContactSource.CODE))
         assertTrue(memory.remember(ana, "Ana", MeshTrailContactSource.CODE))        // fills the empty name
         assertFalse(memory.remember(ana, "Ana", MeshTrailContactSource.CODE))       // nothing changes
-        assertFalse(memory.remember(ana, "Anna", MeshTrailContactSource.CODE))      // a later name never replaces it
+        assertFalse(memory.remember(ana, "Anna", MeshTrailContactSource.CODE))      // a later name is takeName's
         assertEquals("Ana", memory.find(ana)?.name)
         // Another device with the same name keeps it too (D-290).
         assertTrue(memory.remember(bob, "Ana", MeshTrailContactSource.CODE))

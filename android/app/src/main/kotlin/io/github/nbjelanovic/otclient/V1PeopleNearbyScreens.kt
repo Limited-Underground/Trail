@@ -69,7 +69,7 @@ internal object V1PeopleNearbyText {
      */
     fun footer(name: String?, discoverable: Boolean?): String? = when {
         discoverable == null -> null
-        name.isNullOrEmpty() -> "People nearby can't find you until you set the name people nearby see, in Settings."
+        name.isNullOrEmpty() -> "People nearby can't find you until you save your name in Settings."
         discoverable == false -> "People nearby can't find you. You can turn this on in Settings."
         else -> "People nearby can find you as $name. You can turn this off in Settings."
     }
