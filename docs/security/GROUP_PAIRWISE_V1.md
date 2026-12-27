@@ -899,6 +899,13 @@ One join is one ordered exchange between the joiner board and the admin board
   a peer repeats a frame from an earlier step, the board offers its own frame
   of that step again; a joiner that hears the Reply again before it has Noise
   message 2 sends Noise message 1 again (the admin lost it under its Reply).
+  OT-0702: while the other board is heard, repeats come sooner, at most 8 of
+  them per frame. A confirmation, prepared or committed frame that comes one
+  step early is kept in RAM (the newest of each kind) and used only in its
+  step, through the same checks; meanwhile the board repeats its own frame to
+  ask for the missing one. The admin's first copy of a two-way frame waits up
+  to 1.2 s for the joiner's, and two finished boards do not answer each
+  other's repeats.
 - **Endings:** a tampered Noise message for the live scope ends the join on
   that board, with nothing durable; a new invite starts again. The 3-minute
   invite deadline bounds only the start of a join: the admin accepts a Start
