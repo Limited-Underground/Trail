@@ -27,6 +27,8 @@ public sealed partial class MainWindow : Window
         {
             if (e.Source is Button { Tag: string action } button) main.Do(action, button.DataContext);
         });
+        Activated += (_, _) => main.SetInFront(true);
+        Deactivated += (_, _) => main.SetInFront(false);
         AddHandler(GotFocusEvent, (_, _) => CheckTyping(), handledEventsToo: true);
         AddHandler(LostFocusEvent, (_, _) => Dispatcher.UIThread.Post(CheckTyping), handledEventsToo: true);
     }
@@ -47,6 +49,8 @@ public sealed partial class MainWindow : Window
         {
             var inside = this.FindControl<ContentControl>(model.HasDialog ? "DialogPlace" : "PagePlace")!
                 .GetVisualDescendants().OfType<Control>().Where(c => c.IsEffectivelyVisible && c.IsEffectivelyEnabled).ToList();
+            // The Messages page waits for "m": its letters are shortcuts until then.
+            if (model is { HasDialog: false, Page: MessagesPage { Editing: false } }) inside.Clear();
             var first = inside.OfType<TextBox>().FirstOrDefault() ?? (Control?)inside.OfType<Button>().FirstOrDefault(b => b.Classes.Contains("first"));
             if (first is null) FocusManager?.Focus(null);
             else first.Focus();
@@ -62,10 +66,15 @@ public sealed partial class MainWindow : Window
         if (!control && (e.KeyModifiers & ~KeyModifiers.Shift) != 0) return;
         var action = e.Key switch
         {
+            Avalonia.Input.Key.Escape when Writing => StopWriting(),
             Avalonia.Input.Key.Escape => "cancel",
             Avalonia.Input.Key.F1 => "help",
             Avalonia.Input.Key.Enter when Typing => EnterAction(main.Shell),
+            Avalonia.Input.Key.Enter when main.Shell is { HasDialog: false, Page: ContactsPage } => "open-chat",
             Avalonia.Input.Key.Up or Avalonia.Input.Key.Down when !Typing && MoveChoice(e.Key == Avalonia.Input.Key.Down) => "",
+            Avalonia.Input.Key.Up when !Typing => "up",
+            Avalonia.Input.Key.Down when !Typing => "down",
+            Avalonia.Input.Key.PageUp or Avalonia.Input.Key.PageDown when Chat is { } chat => Scroll(chat, e.Key == Avalonia.Input.Key.PageDown),
             Avalonia.Input.Key.D1 or Avalonia.Input.Key.D2 or Avalonia.Input.Key.D3 when control => $"page{e.Key - Avalonia.Input.Key.D0}",
             // The letter itself, so it works on every keyboard layout, and only while nothing is being typed.
             _ when !control && !Typing && !main.Shell.HasDialog => LetterAction(e.KeySymbol),
@@ -73,12 +82,33 @@ public sealed partial class MainWindow : Window
         };
         if (action is null) return;
         e.Handled = true;
-        if (action.Length > 0) main.Do(action);
+        if (action == "write") Chat?.FindControl<TextBox>("Write")!.Focus();
+        else if (action.Length > 0) main.Do(action);
+    }
+
+    private MessagesView? Chat => main!.Shell is { HasDialog: false, Page: MessagesPage { HasChat: true } }
+        ? this.GetVisualDescendants().OfType<MessagesView>().FirstOrDefault() : null;
+
+    private bool Writing => Typing && main!.Shell is { HasDialog: false, Page: MessagesPage { Editing: false } };
+
+    private string StopWriting()
+    {
+        FocusManager?.Focus(null);
+        return "";
+    }
+
+    private static string Scroll(MessagesView chat, bool down)
+    {
+        chat.ScrollPage(down);
+        return "";
     }
 
     private static string? EnterAction(ShellModel shell) => (shell.Dialog, shell.Page) switch
     {
         (NameDialog, _) => "save-name",
+        (EnterCodeDialog, _) => "connect",
+        (NicknameDialog, _) => "save-nickname",
+        (null, MessagesPage) => "send",
         (null, SetupPage { Step: SetupStep.Pair }) => "pair",
         (null, SetupPage { Step: SetupStep.Name }) => "save-name",
         _ => null,
@@ -88,6 +118,7 @@ public sealed partial class MainWindow : Window
     {
         "1" => "page1", "2" => "page2", "3" => "page3",
         "r" => "refresh", "c" => "change-name", "t" => "theme", "?" => "help",
+        "m" => "write", "n" => "start-chat", "e" => "enter-code", "o" => "options", "k" => "nickname",
         _ => null,
     };
 

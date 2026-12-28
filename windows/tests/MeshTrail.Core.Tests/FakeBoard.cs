@@ -20,6 +20,8 @@ internal sealed class FakeBoard
     public PublicProfile Others = new(SettingKind.Current, 4, "Ana", true);
     public ushort Region;
     public ulong RegionRevision;
+    public ulong Features = 0xffff | 1UL << 20;
+    public readonly FakeChats Chats = new();
     public readonly List<Fragment> Requests = [];
     public readonly List<FakeLink> Links = [];
     public readonly HashSet<byte> Silent = [];
@@ -102,6 +104,8 @@ internal sealed class FakeBoard
                     return [Reply(FrameKind.RegionResponse, new RadioRegion(SettingKind.Current, RegionRevision, Region).Encode()!)];
                 (Region, RegionRevision) = (region.Selection, RegionRevision + 1);
                 return [Reply(FrameKind.RegionResponse, new RadioRegion(SettingKind.Applied, RegionRevision, Region).Encode()!)];
+            case FrameKind.DirectRequest:
+                return [Reply(FrameKind.DirectResponse, Chats.Answer(p))];
             case FrameKind.ParametersRequest:
                 var record = Measured();
                 return [Reply(FrameKind.ParametersResponse, p[5] == 0
@@ -116,7 +120,7 @@ internal sealed class FakeBoard
 
     public byte[] Check(CompatibilityStatus status) =>
         [.. "OTCV"u8, 1, 0, 0, 0, (byte)status, (byte)DeviceStep, 0, (byte)(status == CompatibilityStatus.AppUpdateNeeded ? 2 : 1), 0,
-            0xff, 0xff, 0, 0, 0, 0, 0, 0];
+            .. BitConverter.GetBytes(Features)];
 
     /// <summary>What the board measures, changed by tests and pictures.</summary>
     public Func<byte[]> Measured = () => Parameters();

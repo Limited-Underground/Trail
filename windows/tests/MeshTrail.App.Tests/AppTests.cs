@@ -5,6 +5,7 @@ using Avalonia.Input;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using MeshTrail.App.Views;
+using MeshTrail.Core.Chats;
 using MeshTrail.Core.Connection;
 using MeshTrail.Core.Protocol;
 using MeshTrail.Core.Tests;
@@ -20,7 +21,7 @@ public sealed class HeadlessApp
 }
 
 /// <summary>The real window and the real app, with a made-up board. Everything goes through keys and buttons, as for a person.</summary>
-public sealed class AppTests
+public sealed partial class AppTests
 {
     private static readonly TimeSpan Tick = TimeSpan.FromMilliseconds(10);
     private static readonly MainTimings Quick = new()
@@ -31,6 +32,7 @@ public sealed class AppTests
             BusyWait = Tick, Request = TimeSpan.FromMilliseconds(400), FirstConnectWaits = [], ReconnectWaits = [Tick], ReconnectPeriod = Tick,
             QuietBeforeClose = TimeSpan.Zero,
         },
+        Chats = new() { Poll = Tick, List = Tick, ListUnready = Tick },
     };
 
     private sealed class Bench(FakeComputer computer, MemoryLog log, Main main, MainWindow window)
@@ -55,8 +57,15 @@ public sealed class AppTests
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
         }
 
-        public string Text => string.Join(" | ", window.GetVisualDescendants().OfType<TextBlock>()
-            .Where(t => t.IsEffectivelyVisible).Select(t => t.Inlines is { Count: > 0 } i ? i.Text : t.Text));
+        public string Text
+        {
+            get
+            {
+                window.UpdateLayout(); // as before each drawing: new rows have no controls until then
+                return string.Join(" | ", window.GetVisualDescendants().OfType<TextBlock>()
+                    .Where(t => t.IsEffectivelyVisible).Select(t => t.Inlines is { Count: > 0 } i ? i.Text : t.Text));
+            }
+        }
 
         public void Press(PhysicalKey key, RawInputModifiers with = RawInputModifiers.None)
         {
@@ -68,7 +77,12 @@ public sealed class AppTests
 
         public void Click(string label)
         {
-            var button = window.GetVisualDescendants().OfType<Button>().First(b => b.IsEffectivelyVisible && b.Content as string == label);
+            window.UpdateLayout();
+            Click(window.GetVisualDescendants().OfType<Button>().First(b => b.IsEffectivelyVisible && b.Content as string == label));
+        }
+
+        public void Click(Button button)
+        {
             var at = button.TranslatePoint(new Point(button.Bounds.Width / 2, button.Bounds.Height / 2), window)!.Value;
             window.MouseMove(at);
             window.MouseDown(at, MouseButton.Left);
@@ -186,9 +200,9 @@ public sealed class AppTests
             "906.875 MHz", "5,120 bytes", "Firmware 1.0.0-dev", "[Connected]", "Yes" })
             Assert.Contains(words, b.Text);
         Assert.DoesNotContain("Recent messages", b.Text);
+        await b.Until(() => b.Text.Contains("0 of 8"), "the chats are listed");
         b.Board.Measured = () => FakeBoard.Parameters();
-        await b.Until(() => b.Text.Contains("Not available"), "parts the board does not send");
-        Assert.Contains("no packet yet", b.Text);
+        await b.Until(() => b.Text.Contains("Not available") && b.Text.Contains("no packet yet"), "parts the board does not send");
     }, SetUp);
 
     [Fact]
@@ -331,7 +345,7 @@ public sealed class AppTests
     public void History_has_one_bar_for_half_a_minute_and_counts_what_was_added()
     {
         DeviceParameters Sent(uint n) => DeviceParameters.Decode(FakeBoard.AllParameters(sent: n))!;
-        IReadOnlyList<double> Bars(Readings r, int seconds) => r.Cards(TimeSpan.FromSeconds(seconds), default)[4].Values!;
+        IReadOnlyList<double> Bars(Readings r, int seconds) => r.Cards(TimeSpan.FromSeconds(seconds), default, new Card("", "", ""))[4].Values!;
         var readings = new Readings();
         Assert.All(Bars(readings, 0), b => Assert.Equal(0, b)); // starts empty
         readings.Add(Sent(100), TimeSpan.FromSeconds(1));

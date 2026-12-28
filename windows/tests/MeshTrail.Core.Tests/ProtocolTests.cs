@@ -172,7 +172,7 @@ public class ProtocolTests
     public void Version_check_names_only_what_this_app_has()
     {
         var request = Compatibility.EncodeRequest();
-        Assert.Equal("4F544356010000000100010080010000000000" + "00", Convert.ToHexString(request));
+        Assert.Equal("4F5443560100000001000100A021100000000000", Convert.ToHexString(request));
         byte[] answer = [.. "OTCV"u8, 1, 9, 9, 9, 0, 2, 0, 1, 0, 0xff, 0, 0, 0, 0, 0, 0, 0, 0x55];
         var c = Compatibility.Decode(answer)!; // bytes 5 to 7 and the last one are from a later board
         Assert.Equal((CompatibilityStatus.Ok, (ushort)2), (c.Status, c.DeviceStep));
