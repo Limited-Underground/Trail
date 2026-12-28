@@ -175,6 +175,7 @@ class TrailConnectedDeviceService : Service() {
                 attachGroupChat { message -> notifications.showGroup(message, boardGroupState(), groupNames) }
                 // Task 6: one notification per text received in a chat outside a group.
                 attachDirectChat { chat, message -> notifications.showDirect(chat, message) }
+                attachServerChat { groupId, message -> notifications.showServer(groupId, message, boardGroupState(), groupNames) }
                 // I-415: a chat request the device holds also comes as a notification ("chat popup").
                 V1DirectChatStore.process.requests.shown = notifications::showRequest
                 V1DirectChatStore.process.requests.gone = notifications::clearRequest
@@ -476,6 +477,10 @@ class TrailConnectedDeviceService : Service() {
         override fun submitDirectAction(action: V1DirectAction): Boolean {
             assertMainThread()
             return attached?.submitDirectAction(action) == true
+        }
+        override fun submitServerChat(action: V1ServerChatAction): Boolean {
+            assertMainThread()
+            return attached?.submitServerChat(action) == true
         }
         override fun directLocationAuthority(chat: io.github.nbjelanovic.otprotocol.CompanionDirectBinding): V1GroupLocationAuthority? {
             assertMainThread()

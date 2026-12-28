@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-28 (D-192, D-426 server chat). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="server_chat_title">%1$s · Сервер</string>
+    <string name="server_chat_mark">Приватний чат із сервером групи</string>
+    <string name="server_chat_who_reads">Група цього не бачить. Кожен, хто може увійти на цей сервер, може прочитати й відповісти.</string>
+    <string name="server_chat_new">Почато новий чат</string>
+    <string name="server_chat_again">Надіслати ще раз</string>
+    <string name="server_chat_again_spoken">Надіслати ще раз: %1$s</string>
+    <string name="server_chat_again_title">Надіслати це повідомлення ще раз?</string>
+    <string name="server_chat_again_body">Його не підтверджено, тож воно, можливо, вже дійшло.</string>
+    <string name="server_chat_full">Очікують 4 повідомлення. Ви зможете написати знову, коли одне з них буде доставлено.</string>
+    <string name="server_chat_off_note">Приватні повідомлення від цього сервера вимкнено. Їх можна ввімкнути в параметрах чату.</string>
+    <string name="server_chat_not_taking">Цей сервер зараз не приймає приватних повідомлень.</string>
+    <string name="server_chat_connect">Підключіть пристрій, щоб написати цьому серверу.</string>
+    <string name="server_chat_ended">Цей чат завершено. Його все ще можна читати.</string>
+    <string name="server_chat_options">Параметри чату</string>
+    <string name="server_chat_switch">Приватні повідомлення від цього сервера</string>
+    <string name="server_chat_switch_help">Коли це вимкнено, сервер не може писати вам тут, а ви не можете писати йому. Повідомлення групи й далі надходять.</string>
+    <string name="server_chat_switch_due">Ще не на вашому пристрої.</string>
+    <string name="server_chat_delete">Видалити чат</string>
+    <string name="server_chat_delete_title">Видалити цей чат?</string>
+    <string name="server_chat_delete_body">Його повідомлення видаляються з цього телефону.</string>
+    <plurals name="server_chat_skipped">
+        <item quantity="one">%d попереднє повідомлення не дійшло.</item>
+        <item quantity="few">%d попередні повідомлення не дійшли.</item>
+        <item quantity="many">%d попередніх повідомлень не дійшли.</item>
+        <item quantity="other">%d попереднього повідомлення не дійшло.</item>
+    </plurals>
+</resources>

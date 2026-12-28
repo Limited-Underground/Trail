@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-28 (D-192, D-426 server chat). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="server_chat_title">%1$s · Server</string>
+    <string name="server_chat_mark">Privatni razgovor sa serverom grupe</string>
+    <string name="server_chat_who_reads">Grupa ovo ne vidi. Svako ko može da se prijavi na ovaj server može da čita i odgovori.</string>
+    <string name="server_chat_new">Započet je novi razgovor</string>
+    <string name="server_chat_again">Pošalji ponovo</string>
+    <string name="server_chat_again_spoken">Pošalji ponovo: %1$s</string>
+    <string name="server_chat_again_title">Poslati ovu poruku ponovo?</string>
+    <string name="server_chat_again_body">Nije potvrđena, pa je možda već stigla.</string>
+    <string name="server_chat_full">4 poruke čekaju. Možete ponovo da pišete kad jedna bude isporučena.</string>
+    <string name="server_chat_off_note">Privatne poruke sa ovog servera su isključene. Možete da ih uključite u opcijama razgovora.</string>
+    <string name="server_chat_not_taking">Ovaj server sada ne prima privatne poruke.</string>
+    <string name="server_chat_connect">Povežite uređaj da biste pisali ovom serveru.</string>
+    <string name="server_chat_ended">Ovaj razgovor je završen. I dalje možete da ga čitate.</string>
+    <string name="server_chat_options">Opcije razgovora</string>
+    <string name="server_chat_switch">Privatne poruke sa ovog servera</string>
+    <string name="server_chat_switch_help">Kad je ovo isključeno, server ne može da vam piše ovde, a ni vi njemu. Poruke grupe i dalje stižu.</string>
+    <string name="server_chat_switch_due">Još nije na vašem uređaju.</string>
+    <string name="server_chat_delete">Izbriši razgovor</string>
+    <string name="server_chat_delete_title">Izbrisati ovaj razgovor?</string>
+    <string name="server_chat_delete_body">Njegove poruke se brišu sa ovog telefona.</string>
+    <plurals name="server_chat_skipped">
+        <item quantity="one">%d ranija poruka nije stigla.</item>
+        <item quantity="few">%d ranije poruke nisu stigle.</item>
+        <item quantity="other">%d ranijih poruka nije stiglo.</item>
+    </plurals>
+</resources>

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-28 (D-192, D-426 server chat). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="server_chat_title">%1$s · Serveur</string>
+    <string name="server_chat_mark">Discussion privée avec le serveur du groupe</string>
+    <string name="server_chat_who_reads">Le groupe ne voit pas ces messages. Toute personne pouvant se connecter à ce serveur peut les lire et y répondre.</string>
+    <string name="server_chat_new">Nouvelle discussion commencée</string>
+    <string name="server_chat_again">Renvoyer</string>
+    <string name="server_chat_again_spoken">Renvoyer : %1$s</string>
+    <string name="server_chat_again_title">Renvoyer ce message ?</string>
+    <string name="server_chat_again_body">Il n’a pas été confirmé ; il est peut-être déjà arrivé.</string>
+    <string name="server_chat_full">4 messages sont en attente. Vous pourrez écrire à nouveau quand l’un d’eux sera remis.</string>
+    <string name="server_chat_off_note">Les messages privés de ce serveur sont désactivés. Vous pouvez les activer dans les options de la discussion.</string>
+    <string name="server_chat_not_taking">Ce serveur n’accepte pas de messages privés pour le moment.</string>
+    <string name="server_chat_connect">Connectez votre appareil pour écrire à ce serveur.</string>
+    <string name="server_chat_ended">Cette discussion est terminée. Vous pouvez toujours la lire.</string>
+    <string name="server_chat_options">Options de la discussion</string>
+    <string name="server_chat_switch">Messages privés de ce serveur</string>
+    <string name="server_chat_switch_help">Si cette option est désactivée, le serveur ne peut pas vous écrire ici et vous ne pouvez pas lui écrire. Les messages du groupe arrivent toujours.</string>
+    <string name="server_chat_switch_due">Pas encore sur votre appareil.</string>
+    <string name="server_chat_delete">Supprimer la discussion</string>
+    <string name="server_chat_delete_title">Supprimer cette discussion ?</string>
+    <string name="server_chat_delete_body">Ses messages sont supprimés de ce téléphone.</string>
+    <plurals name="server_chat_skipped">
+        <item quantity="one">%d message précédent n’est pas arrivé.</item>
+        <item quantity="many">%d de messages précédents ne sont pas arrivés.</item>
+        <item quantity="other">%d messages précédents ne sont pas arrivés.</item>
+    </plurals>
+</resources>

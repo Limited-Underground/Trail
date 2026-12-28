@@ -7,7 +7,7 @@ MeshTrail Server runs a group through its gateway board, which is the group's ad
 ## What people see
 
 - **On the server:** someone signed in to the admin page opens a member and writes. The page shows whether the text is waiting, delivered or failed.
-- **On the phone:** a private chat marked as a chat with a server, with the group's name. The person can write back. Nobody accepts anything.
+- **On the phone:** a private chat marked as a chat with a server, called "<group name> · Server". The person can write back. Nobody accepts anything.
 - **Who can read it:** the other members cannot. Everyone who can sign in to that server's admin page can. The app says so in the chat, always, not only the first time:
 
   > Private from the group. Anyone who can sign in to this server can read it and answer.

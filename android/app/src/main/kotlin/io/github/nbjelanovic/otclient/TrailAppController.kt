@@ -43,6 +43,8 @@ sealed interface TrailAppUiState {
         val groupChat: V1GroupChatState = V1GroupChatState(),
         /** Task 6: chats outside a group, kept by the service while the app runs. */
         val directChat: V1DirectChatState = V1DirectChatState(),
+        /** D-426: the chats with group servers; empty in a build without them. */
+        val serverChat: V1ServerChatState = V1ServerChatState(),
         /** The saved board will be tried again by itself; presentation only, grants nothing. */
         val savedBoardRetryPending: Boolean = false,
     ) : TrailAppUiState
@@ -345,6 +347,13 @@ class TrailAppController(
         // I-442: a text kept while the device is off changes the chat with no runtime state change to carry it.
         if (accepted && (action is V1DirectAction.Send || action is V1DirectAction.EditQueued ||
                 action is V1DirectAction.DeleteQueued) && bluetoothRuntime.state !is BleRuntimeState.Ready) publishBluetooth()
+        return accepted
+    }
+    override fun submitServerChat(action: V1ServerChatAction): Boolean {
+        requireOwnerThread()
+        val accepted = mode == TrailConnectionMode.BLUETOOTH_DEVICE && canMutate() && bluetoothRuntime.submitServerChat(action)
+        // A choice kept on the phone changes the chat with no runtime state change to carry it.
+        if (accepted) publishBluetooth()
         return accepted
     }
     override fun directLocationAuthority(chat: io.github.nbjelanovic.otprotocol.CompanionDirectBinding): V1GroupLocationAuthority? {
@@ -683,6 +692,7 @@ class TrailAppController(
                 groupRoster = bluetoothRuntime.boardGroupState(),
                 groupChat = bluetoothRuntime.groupChatState(),
                 directChat = bluetoothRuntime.directChatState(),
+                serverChat = bluetoothRuntime.serverChatState(),
                 savedBoardRetryPending = bluetoothRuntime.savedBoardRetryPending,
             ),
         )

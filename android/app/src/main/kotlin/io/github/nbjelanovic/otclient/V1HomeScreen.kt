@@ -32,6 +32,7 @@ internal fun V1HomeScreen(
     onBoardGroupAction: (V1BoardGroupAction) -> Boolean = { false },
     onSubmitGroupText: (ULong, String) -> Boolean = { _, _ -> false },
     onDirectAction: (V1DirectAction) -> Boolean = { false },
+    onServerChatAction: (V1ServerChatAction) -> Boolean = { false },
     boardGroupLocationAuthority: ((V1BoardGroupSummary) -> V1GroupLocationAuthority?)? = null,
     directLocationAuthority: ((io.github.nbjelanovic.otprotocol.CompanionDirectBinding) -> V1GroupLocationAuthority?)? = null,
     /** I-250: reads the device name or radio region for the problem report ([V1OnboardingCommand.ReadName], ReadRegion). */
@@ -87,10 +88,12 @@ internal fun V1HomeScreen(
     val groupChat = bluetooth?.groupChat ?: V1GroupChatState()
     val groupSeen by V1GroupChatReadMarks.seen.collectAsState()
     val directChat = bluetooth?.directChat ?: V1DirectChatState()
+    val serverChat = bluetooth?.serverChat ?: V1ServerChatState()
     val directSeen by V1DirectChatReadMarks.seen.collectAsState()
     val unreadMessages = V1ConversationRules.unread(history, seenThrough).isNotEmpty() ||
         V1GroupChatUnread.unread(groupChat.messages, groupSeen).isNotEmpty() ||
-        directChat.chats.any { V1DirectChatReadMarks.unread(it, directSeen).isNotEmpty() }
+        directChat.chats.any { V1DirectChatReadMarks.unread(it, directSeen).isNotEmpty() } ||
+        serverChat.shown.any { it.unread.isNotEmpty() }
     val assistance = V1ConversationRules.pendingAssistance(history, seenThrough)
     val groupAssistance = V1GroupChatUnread.pendingAssistance(groupChat.messages, groupSeen)
     var openConversationRequest by rememberSaveable { mutableIntStateOf(0) }
@@ -130,6 +133,7 @@ internal fun V1HomeScreen(
                 openTarget = openConversationTarget, groupChat = groupChat,
                 groups = bluetooth?.groupRoster ?: V1BoardGroupState(), onSubmitGroupText = onSubmitGroupText,
                 directChat = directChat, onDirectAction = onDirectAction, connected = connected,
+                serverChat = serverChat, onServerChatAction = onServerChatAction,
                 directLocationAuthority = directLocationAuthority,
                 publicName = readySession?.configuration?.publicName,
                 discoverable = readySession?.configuration?.publiclyDiscoverable,
