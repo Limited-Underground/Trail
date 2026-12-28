@@ -569,6 +569,7 @@ class BleCompanionRuntime(
     private val serverChatStore: V1ServerChatStore? = null,
     private val appSide: io.github.nbjelanovic.otprotocol.CompanionCompatibilitySide = V1ServerDirect.appSide,
 ) : AutoCloseable {
+    private var onServerChatReceived: (ULong, V1ServerMessage) -> Unit = { _, _ -> }
     private val benchTextPins = F7BenchPins.decode(benchTextRecord)
     private val benchQuickStatus = benchTextPins?.quickStatus == true
     private val packetV1Enabled = packetV1Enabled || benchTextPins != null
@@ -699,6 +700,50 @@ class BleCompanionRuntime(
         val laneHeld = pendingAction != null || pendingStatusRefresh != null || groupConfirmationSession?.busy == true
         if (!laneHeld) return configurationOperation { it.sendGroupText(groupId, text) }
         return session.sendGroupText(groupId, text, laneFree = false).also { scheduleGroupChat() }
+    }
+
+    /** D-426: a notification for each new text from a group's server. */
+    internal fun attachServerChat(onReceived: (ULong, V1ServerMessage) -> Unit) {
+        requireOwnerThread()
+        check(state == BleRuntimeState.Inactive)
+        onServerChatReceived = onReceived
+    }
+
+    /** D-426: false when nothing was done; the draft then stays. */
+    fun submitServerChat(action: V1ServerChatAction): Boolean {
+        requireOwnerThread()
+        val store = serverChatStore ?: return false
+        val session = configurationSession?.takeIf { state is BleRuntimeState.Ready && !deliveringObserver }
+        return when (action) {
+            is V1ServerChatAction.Seen -> { store.seen(action.groupId, action.id); true }
+            is V1ServerChatAction.Delete -> store.delete(action.groupId)
+            is V1ServerChatAction.Opened -> {
+                session ?: return false
+                session.refreshServerChat(action.groupId)
+                pumpAutomaticConfiguration()
+                true
+            }
+            is V1ServerChatAction.Turn -> {
+                if (session?.turnServerChat(action.groupId, action.on) == true) pumpAutomaticConfiguration()
+                else store.want(action.groupId, action.on)
+                true
+            }
+            is V1ServerChatAction.Send -> {
+                if (session == null || session.updateNeeded) return false
+                val laneHeld = pendingAction != null || pendingStatusRefresh != null || groupConfirmationSession?.busy == true
+                val accepted = if (!laneHeld) configurationOperation { it.sendServerText(action.groupId, action.text, true) }
+                    else session.sendServerText(action.groupId, action.text, false)
+                if (accepted) action.replaces?.let { store.remove(action.groupId, it) }
+                accepted
+            }
+        }
+    }
+
+    internal fun serverChatState(): V1ServerChatState {
+        requireOwnerThread()
+        val store = serverChatStore ?: return V1ServerChatState()
+        val session = configurationSession?.takeIf { state is BleRuntimeState.Ready }
+        return V1ServerChatState(store.chats, session?.serverChatsDescribed().orEmpty(), store.notKept)
     }
 
     internal fun groupChatState(): V1GroupChatState {
@@ -3327,6 +3372,7 @@ class BleCompanionRuntime(
             groupAdministratorKnown = groupAdministratorKnown,
             groupMembersRead = groupMembersRead,
             serverChat = serverChatStore.takeIf { groupChatEnabled },
+            onServerReceived = { groupId, message -> onServerChatReceived(groupId, message) },
             appSide = appSide,
             sendImmediateLocation = { bytes ->
                 info.minorVersion == CompanionPublicProfileCodec.PROFILE &&

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-28 (D-192, D-426 server chat). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="server_chat_mark">Приватни разговор са сервером групе</string>
+    <string name="server_chat_who_reads">Група ово не види. Свако ко може да се пријави на овај сервер може да чита и одговори.</string>
+    <string name="server_chat_new">Започет је нови разговор</string>
+    <string name="server_chat_again">Пошаљи поново</string>
+    <string name="server_chat_again_spoken">Пошаљи поново: %1$s</string>
+    <string name="server_chat_again_title">Послати ову поруку поново?</string>
+    <string name="server_chat_again_body">Није потврђена, па је можда већ стигла.</string>
+    <string name="server_chat_full">4 поруке чекају. Можете поново да пишете кад једна буде испоручена.</string>
+    <string name="server_chat_off_note">Приватне поруке са овог сервера су искључене. Можете да их укључите у опцијама разговора.</string>
+    <string name="server_chat_not_taking">Овај сервер сада не прима приватне поруке.</string>
+    <string name="server_chat_connect">Повежите уређај да бисте писали овом серверу.</string>
+    <string name="server_chat_ended">Овај разговор је завршен. И даље можете да га читате.</string>
+    <string name="server_chat_options">Опције разговора</string>
+    <string name="server_chat_switch">Приватне поруке са овог сервера</string>
+    <string name="server_chat_switch_help">Кад је ово искључено, сервер не може да вам пише овде, а ни ви њему. Поруке групе и даље стижу.</string>
+    <string name="server_chat_switch_due">Још није на вашем уређају.</string>
+    <string name="server_chat_delete">Избриши разговор</string>
+    <string name="server_chat_delete_title">Избрисати овај разговор?</string>
+    <string name="server_chat_delete_body">Његове поруке се бришу са овог телефона.</string>
+    <string name="server_chat_notification">Сервер: %1$s</string>
+    <plurals name="server_chat_skipped">
+        <item quantity="one">%d ранија порука није стигла.</item>
+        <item quantity="few">%d раније поруке нису стигле.</item>
+        <item quantity="other">%d ранијих порука није стигло.</item>
+    </plurals>
+</resources>

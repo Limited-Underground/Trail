@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- D-426: the private chat with a group's server. -->
+<resources>
+    <string name="server_chat_mark">Private chat with the group\'s server</string>
+    <string name="server_chat_who_reads">Private from the group. Anyone who can sign in to this server can read it and answer.</string>
+    <string name="server_chat_new">New chat started</string>
+    <string name="server_chat_again">Send again</string>
+    <string name="server_chat_again_spoken">Send again: %1$s</string>
+    <string name="server_chat_again_title">Send this message again?</string>
+    <string name="server_chat_again_body">It wasn\'t confirmed, so it may already have arrived.</string>
+    <string name="server_chat_full">4 messages are waiting. You can write again when one is delivered.</string>
+    <string name="server_chat_off_note">Private messages from this server are off. You can turn them on in Chat options.</string>
+    <string name="server_chat_not_taking">This server doesn\'t take private messages now.</string>
+    <string name="server_chat_connect">Connect your device to write to this server.</string>
+    <string name="server_chat_ended">This chat has ended. You can still read it.</string>
+    <string name="server_chat_options">Chat options</string>
+    <string name="server_chat_switch">Private messages from this server</string>
+    <string name="server_chat_switch_help">When this is off, the server can\'t write to you here and you can\'t write to it. Group messages still arrive.</string>
+    <string name="server_chat_switch_due">Not on your device yet.</string>
+    <string name="server_chat_delete">Delete chat</string>
+    <string name="server_chat_delete_title">Delete this chat?</string>
+    <string name="server_chat_delete_body">Its messages are deleted from this phone.</string>
+    <string name="server_chat_notification">Server: %1$s</string>
+    <!-- That many messages just before this one never arrived. -->
+    <plurals name="server_chat_skipped">
+        <item quantity="one">%d earlier message didn\'t arrive.</item>
+        <item quantity="other">%d earlier messages didn\'t arrive.</item>
+    </plurals>
+</resources>

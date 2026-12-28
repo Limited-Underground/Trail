@@ -4343,8 +4343,20 @@ class BleCompanionRuntimeTest {
         val words = "Welcome".encodeToByteArray()
         val group = wire.groupIdBytes()
         var answered = f.gatt.commands.size - 1 // the group list is asked for already
-        repeat(60) {
+        repeat(60) { turn ->
             f.scheduler.advanceBy(GROUP_CHAT_POLL_MILLIS / 4)
+            // What the chat screen asks for goes through the same lane.
+            val state = f.runtime.serverChatState()
+            if (turn == 40) {
+                val id = state.chats.singleOrNull()?.messages?.singleOrNull()?.id
+                val ready = state.known == setOf(wire.GROUP_ID)
+                assertEquals(ready, f.runtime.submitServerChat(V1ServerChatAction.Send(wire.GROUP_ID, "On my way")))
+                if (ready) {
+                    assertTrue(f.runtime.submitServerChat(V1ServerChatAction.Seen(wire.GROUP_ID, checkNotNull(id))))
+                    assertFalse(f.runtime.submitServerChat(V1ServerChatAction.Delete(wire.GROUP_ID)))
+                }
+            }
+            if (turn == 50) f.runtime.submitServerChat(V1ServerChatAction.Turn(wire.GROUP_ID, false))
             while (f.gatt.commands.size > answered) {
                 answered = f.gatt.commands.size
                 val payload = f.last().payload
@@ -4354,6 +4366,8 @@ class BleCompanionRuntimeTest {
                     wire.READ_ROSTER -> f.respond(0x8f, wire.rosterAnswer(payload))
                     29 -> if (unsupported) f.gatt.emit(BleGattEvent.CommandNotSupported)
                         else f.respond(0x8f, wire.message(29) + group + byteArrayOf(9, 0, 0, 0, 11, 0, 0, 0, 0, 0))
+                    30 -> f.respond(0x8f, wire.message(30) + group + 0)
+                    31 -> f.respond(0x8f, wire.message(31) + group + byteArrayOf(9, 0, 0, 0, 1, 0, 0, 0))
                     32 -> f.respond(0x8f, if (payload[12].toInt() != 0) wire.message(32, 5)
                         else wire.message(32) + byteArrayOf(7, 0, 0, 0, 1, 0, 0, 0) + group +
                             byteArrayOf(9, 0, 0, 0, 1, 0, 0, 0, 0, words.size.toByte()) + words)
@@ -4374,9 +4388,12 @@ class BleCompanionRuntimeTest {
         val asked = serverChatRun(app = true, device = true, store = store)
         assertTrue(29 in asked && 32 in asked, "$asked")
         val chat = assertNotNull(store.chat(GroupRosterResponseFixture.GROUP_ID))
-        assertTrue(chat.sendable)
-        assertEquals(listOf("Welcome"), chat.messages.map { it.text })
+        assertTrue(chat.live && chat.off && chat.turnedOff)
+        assertEquals(listOf("Welcome", "On my way"), chat.messages.map { it.text })
+        assertEquals(chat.messages.first().id, chat.seenId)
         assertEquals(V1ServerReadPosition(7u, 1u), store.position)
+        assertEquals(listOf(30, 31), asked.filter { it == 30 || it == 31 }.distinct().sorted())
+        assertEquals(V1ServerTextState.UNKNOWN, chat.messages.last { !it.incoming }.state)
         for ((app, device) in listOf(true to false, false to true, false to false))
             assertEquals(emptyList(), serverChatRun(app, device, V1ServerChatStore { 0L }).filter { it in 29..33 })
         // A build without them has no store, and a normal app does not say it has them.

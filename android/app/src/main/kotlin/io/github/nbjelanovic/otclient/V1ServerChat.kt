@@ -2,6 +2,7 @@ package io.github.nbjelanovic.otclient
 
 import io.github.nbjelanovic.otprotocol.CompanionCompatibilityCodec
 import io.github.nbjelanovic.otprotocol.CompanionCompatibilitySide
+import io.github.nbjelanovic.otprotocol.CompanionFeature
 import io.github.nbjelanovic.otprotocol.CompanionServerDirectBody
 import io.github.nbjelanovic.otprotocol.CompanionServerDirectCodec
 import io.github.nbjelanovic.otprotocol.CompanionServerDirectDelivery
@@ -13,9 +14,38 @@ import java.security.MessageDigest
 internal object V1ServerDirect {
     /**
      * What this app says about itself in the version check. A device takes the feature bit as "this app can show private
-     * texts" and tells the server, so it stays out until there is a chat screen, also with [BuildConfig.SERVER_DIRECT].
+     * texts" and tells the server, so only a build with [BuildConfig.SERVER_DIRECT] says it.
      */
-    val appSide: CompanionCompatibilitySide = CompanionCompatibilityCodec.APP
+    val appSide: CompanionCompatibilitySide = side(BuildConfig.SERVER_DIRECT)
+
+    fun side(serverDirect: Boolean): CompanionCompatibilitySide = CompanionCompatibilityCodec.APP.let {
+        if (serverDirect) it.copy(features = it.features or CompanionFeature.SERVER_DIRECT.mask) else it
+    }
+}
+
+/** What the person does in a chat with a group's server. */
+sealed interface V1ServerChatAction {
+    val groupId: ULong
+
+    /** [replaces] is the text that did not arrive, when this one is sent instead of it. */
+    data class Send(override val groupId: ULong, val text: String, val replaces: Long? = null) : V1ServerChatAction {
+        override fun toString() = "Send(text=redacted)"
+    }
+    data class Turn(override val groupId: ULong, val on: Boolean) : V1ServerChatAction
+    data class Opened(override val groupId: ULong) : V1ServerChatAction
+    data class Seen(override val groupId: ULong, val id: Long) : V1ServerChatAction
+    data class Delete(override val groupId: ULong) : V1ServerChatAction
+}
+
+/** The chats with group servers, for the screens. */
+data class V1ServerChatState(
+    val chats: List<V1ServerChat> = emptyList(),
+    /** The groups whose chat the device has described on this connection. */
+    val known: Set<ULong> = emptySet(),
+    val notKept: Boolean = false,
+) {
+    /** A server that takes no private texts has no chat in the list, unless there is something to read or turn on. */
+    val shown: List<V1ServerChat> get() = chats.filter { it.messages.isNotEmpty() || it.live && (it.on || it.off) }
 }
 
 enum class V1ServerTextState(val wire: Int) {
@@ -68,6 +98,7 @@ data class V1ServerChat(
     val messages: List<V1ServerMessage> = emptyList(),
 ) {
     val sending: Boolean get() = messages.any { it.state == V1ServerTextState.SENDING }
+    val unread: List<V1ServerMessage> get() = messages.filter { it.incoming && it.id > seenId }
     /** What the switch shows. */
     val off: Boolean get() = wanted?.not() ?: turnedOff
     /** The device does not have the person's choice yet. */
@@ -276,6 +307,27 @@ class V1ServerChatStore internal constructor(private val nowMillis: () -> Long =
         val chat = chat(groupId) ?: return
         put(chat.copy(turnedOff = !on, canSend = chat.canSend && on, wanted = chat.wanted.takeUnless { it == true && on }))
         save()
+    }
+
+    fun seen(groupId: ULong, id: Long) {
+        val chat = chat(groupId)?.takeIf { it.seenId < id } ?: return
+        put(chat.copy(seenId = id))
+        save()
+    }
+
+    /** A text that did not arrive, once the person has sent it again. */
+    fun remove(groupId: ULong, id: Long) {
+        val chat = chat(groupId) ?: return
+        put(chat.copy(messages = chat.messages.filter { it.id != id }))
+        save()
+    }
+
+    /** Only an ended chat: a live one would come back with the next answer. */
+    fun delete(groupId: ULong): Boolean {
+        val chat = chat(groupId)?.takeIf { !it.live } ?: return false
+        chats = chats - chat
+        save()
+        return true
     }
 
     /** Every text whose fate the device may still know. */

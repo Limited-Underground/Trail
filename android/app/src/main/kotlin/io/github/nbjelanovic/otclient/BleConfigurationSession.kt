@@ -81,6 +81,7 @@ internal class BleConfigurationSession(
     private val groupMembersRead: (ULong, List<V1BoardGroupMember>) -> Unit = { _, _ -> },
     /** D-426: the chats with group servers, kept by the runtime across reconnects; null in a build without them. */
     private val serverChat: V1ServerChatStore? = null,
+    private val onServerReceived: (ULong, V1ServerMessage) -> Unit = { _, _ -> },
     /** What this app says about itself in the version check. */
     private val appSide: CompanionCompatibilitySide = V1ServerDirect.appSide,
 ) {
@@ -195,12 +196,23 @@ internal class BleConfigurationSession(
         groups = {
             boardGroupState().takeIf { it.available && !it.busy }?.groups?.filter { it.active }?.map { it.groupId }
         },
+        onReceived = onServerReceived,
     ) else null
 
     /** D-426: the device can be asked about chats with group servers. */
     val serverChatsPollable: Boolean get() = !closed && serverChats?.pollable == true
     val serverChatsWaiting: Boolean get() = !closed && serverChats?.waiting == true
     fun serverChatsTick() { if (!closed) serverChats?.tick() }
+    fun serverChatsDescribed(): Set<ULong> = if (closed) emptySet() else serverChats?.described.orEmpty()
+    fun sendServerText(groupId: ULong, text: String, laneFree: Boolean): Boolean =
+        !closed && serverChats?.sendText(groupId, text, laneFree && !busy) == true
+    /** False without the chats on this connection; the store then keeps the choice for the next one. */
+    fun turnServerChat(groupId: ULong, on: Boolean): Boolean {
+        if (closed) return false
+        serverChats?.turn(groupId, on) ?: return false
+        return true
+    }
+    fun refreshServerChat(groupId: ULong) { if (!closed) serverChats?.refresh(groupId) }
     fun pollServerChats(): Boolean = !closed && !busy && serverChats?.next() == true
 
     // I-212: the members' positions the board received, read while a group shares location.

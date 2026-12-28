@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-28 (D-192, D-426 server chat). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="server_chat_mark">Личный чат с сервером группы</string>
+    <string name="server_chat_who_reads">Группа этого не видит. Любой, кто может войти на этот сервер, может прочитать и ответить.</string>
+    <string name="server_chat_new">Начат новый чат</string>
+    <string name="server_chat_again">Отправить ещё раз</string>
+    <string name="server_chat_again_spoken">Отправить ещё раз: %1$s</string>
+    <string name="server_chat_again_title">Отправить это сообщение ещё раз?</string>
+    <string name="server_chat_again_body">Оно не подтверждено и, возможно, уже дошло.</string>
+    <string name="server_chat_full">Ожидают 4 сообщения. Вы сможете написать снова, когда одно из них будет доставлено.</string>
+    <string name="server_chat_off_note">Личные сообщения от этого сервера выключены. Их можно включить в параметрах чата.</string>
+    <string name="server_chat_not_taking">Этот сервер сейчас не принимает личные сообщения.</string>
+    <string name="server_chat_connect">Подключите устройство, чтобы написать этому серверу.</string>
+    <string name="server_chat_ended">Этот чат завершён. Его всё ещё можно читать.</string>
+    <string name="server_chat_options">Параметры чата</string>
+    <string name="server_chat_switch">Личные сообщения от этого сервера</string>
+    <string name="server_chat_switch_help">Когда это выключено, сервер не может писать вам здесь, а вы не можете писать ему. Сообщения группы по-прежнему приходят.</string>
+    <string name="server_chat_switch_due">Ещё не на вашем устройстве.</string>
+    <string name="server_chat_delete">Удалить чат</string>
+    <string name="server_chat_delete_title">Удалить этот чат?</string>
+    <string name="server_chat_delete_body">Его сообщения удаляются с этого телефона.</string>
+    <string name="server_chat_notification">Сервер: %1$s</string>
+    <plurals name="server_chat_skipped">
+        <item quantity="one">%d предыдущее сообщение не дошло.</item>
+        <item quantity="few">%d предыдущих сообщения не дошли.</item>
+        <item quantity="many">%d предыдущих сообщений не дошли.</item>
+        <item quantity="other">%d предыдущего сообщения не дошло.</item>
+    </plurals>
+</resources>

@@ -60,7 +60,9 @@ internal class BleServerChatSession(
     val waiting: Boolean get() = active && (held != null || groups() != null &&
         (readDue || deliveryDue || stateDue.isNotEmpty() || turnDue() != null))
 
-    /** This connection's device has described that chat, so a text can go under its tag. */
+    /** The chats this connection's device has described, so a text can go under their tags. */
+    val described: Set<ULong> get() = if (active) known.toSet() else emptySet()
+
     fun ready(groupId: ULong): Boolean = active && groupId in known && store.chat(groupId)?.sendable == true
 
     /** False: it cannot go now, and nothing was kept of it. */

@@ -109,12 +109,19 @@ internal sealed interface V1ConversationKey {
         override val key get() = "direct:$peerTag"
     }
 
+    /** D-426: the chat with a group's server. */
+    data class Server(val groupId: ULong) : V1ConversationKey {
+        override val key get() = "server:" + groupId.toString(16)
+    }
+
     companion object {
         fun parse(key: String?): V1ConversationKey? = when {
             key == Paired.key -> Paired
             key == Requests.key -> Requests
             key != null && key.startsWith("group:") ->
                 key.removePrefix("group:").toULongOrNull(16)?.takeIf { it != 0uL }?.let(::Group)
+            key != null && key.startsWith("server:") ->
+                key.removePrefix("server:").toULongOrNull(16)?.takeIf { it != 0uL }?.let(::Server)
             key != null && key.startsWith("direct:") -> key.removePrefix("direct:")
                 .takeIf { tag -> tag.length == 12 && tag.all { it in '0'..'9' || it in 'a'..'f' } }?.let(::Direct)
             else -> null
@@ -239,6 +246,15 @@ internal class AndroidV1MessageNotifications(
         val content = V1MessageNotificationContent.of(message, V1GroupNameRules.shown(group, message.groupId, names),
             V1GroupChatRules.senderName(message.senderTag, group, administers, names.members(message.groupId)))
         post(content, key, GROUP_NOTIFICATION_TAG, message.id, message.atMillis)
+    }
+
+    /** D-426: a text from a group's server, titled with the group's name. */
+    fun showServer(groupId: ULong, message: V1ServerMessage, groups: V1BoardGroupState, names: V1GroupNameStore) {
+        val key = V1ConversationKey.Server(groupId)
+        if (V1ConversationOnScreen.openKey == key.key) return
+        val name = V1GroupNameRules.shown(groups.groups.firstOrNull { it.groupId == groupId }, groupId, names)
+        post(V1MessageNotificationContent(title = name, text = app.getString(R.string.server_chat_notification, message.text),
+            lockScreenText = "New message", urgent = false), key, SERVER_NOTIFICATION_TAG, message.id, message.atMillis)
     }
 
     /**
@@ -428,6 +444,7 @@ internal class AndroidV1MessageNotifications(
         const val NOTIFICATION_TAG = "meshtrail-message"
         const val GROUP_NOTIFICATION_TAG = "meshtrail-group-message"
         const val DIRECT_NOTIFICATION_TAG = "meshtrail-direct-message"
+        const val SERVER_NOTIFICATION_TAG = "meshtrail-server-message"
         const val REQUEST_NOTIFICATION_TAG = "meshtrail-chat-request"
         private const val OPEN_CONVERSATION_REQUEST = 1
     }

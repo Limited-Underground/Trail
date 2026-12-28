@@ -108,6 +108,9 @@ internal fun V1MessagesScreen(
     directChat: V1DirectChatState = V1DirectChatState(),
     onDirectAction: (V1DirectAction) -> Boolean = { false },
     connected: Boolean = false,
+    /** D-426: the chats with the servers of this person's groups. */
+    serverChat: V1ServerChatState = V1ServerChatState(),
+    onServerChatAction: (V1ServerChatAction) -> Boolean = { false },
     /** Requirement 7: sharing this phone's position in a Ready chat. */
     directLocationAuthority: ((io.github.nbjelanovic.otprotocol.CompanionDirectBinding) -> V1GroupLocationAuthority?)? = null,
     /** D-271: the name people nearby see, and Discoverable, as the device last reported them (null: not read). */
@@ -164,6 +167,11 @@ internal fun V1MessagesScreen(
     val selectedGroup = (V1ConversationKey.parse(selected) as? V1ConversationKey.Group)?.let { key ->
         groupEntries.firstOrNull { it.groupId == key.groupId }
     }
+    fun serverChatName(chat: V1ServerChat) =
+        V1GroupNameRules.shown(groups.groups.firstOrNull { it.groupId == chat.groupId }, chat.groupId, names)
+    val selectedServerKey = V1ConversationKey.parse(selected) as? V1ConversationKey.Server
+    val selectedServer = selectedServerKey?.let { key -> serverChat.shown.firstOrNull { it.groupId == key.groupId } }
+    var serverDrafts by rememberAcrossRotation { emptyMap<ULong, String>() }
     // D-219: a group draft survives a rotation in memory; group IDs stay out of the saved state.
     var groupDrafts by rememberAcrossRotation { emptyMap<ULong, String>() }
     val selectedDirectKey = V1ConversationKey.parse(selected) as? V1ConversationKey.Direct
@@ -382,6 +390,23 @@ internal fun V1MessagesScreen(
         V1MessagesPage.CONVERSATION -> if (selectedDirectKey != null) {
             // The chat ended or this device no longer has it.
             LaunchedEffect(selectedDirectKey) { page = V1MessagesPage.LIST }
+        } else if (selectedServer != null) V1ServerChatScreen(
+            chat = selectedServer,
+            name = serverChatName(selectedServer),
+            known = selectedServer.groupId in serverChat.known,
+            connected = connected,
+            notKept = serverChat.notKept,
+            onAction = onServerChatAction,
+            onBack = { page = V1MessagesPage.LIST },
+            nowMillis = nowMillis,
+            draft = serverDrafts[selectedServer.groupId].orEmpty(),
+            onDraftChange = { value ->
+                serverDrafts = if (value.isEmpty()) serverDrafts - selectedServer.groupId
+                    else serverDrafts + (selectedServer.groupId to value)
+            },
+        ) else if (selectedServerKey != null) {
+            // The chat was deleted.
+            LaunchedEffect(selectedServerKey) { page = V1MessagesPage.LIST }
         } else if (selectedGroup != null) V1GroupConversationScreen(
             entry = selectedGroup,
             chat = groupChat,
@@ -432,6 +457,12 @@ internal fun V1MessagesScreen(
             groupChat = groupChat,
             groupSeen = groupSeen,
             onOpenGroup = { entry -> selected = entry.key.key; page = V1MessagesPage.CONVERSATION },
+            serverChats = serverChat.shown,
+            serverChatName = ::serverChatName,
+            onOpenServer = { chat ->
+                selected = V1ConversationKey.Server(chat.groupId).key
+                page = V1MessagesPage.CONVERSATION
+            },
             directChat = directChat,
             directSeen = directSeen,
             directName = { chat -> V1ContactNames.chatTitle(chat, contacts, contactPrefs) },
@@ -521,6 +552,9 @@ private fun V1ConversationList(
     groupChat: V1GroupChatState = V1GroupChatState(),
     groupSeen: Map<ULong, Long> = emptyMap(),
     onOpenGroup: (V1GroupConversationEntry) -> Unit = {},
+    serverChats: List<V1ServerChat> = emptyList(),
+    serverChatName: (V1ServerChat) -> String = { "" },
+    onOpenServer: (V1ServerChat) -> Unit = {},
     directChat: V1DirectChatState = V1DirectChatState(),
     directSeen: Map<String, Long> = emptyMap(),
     directName: (V1DirectChatEntry) -> String = { it.name },
@@ -577,7 +611,7 @@ private fun V1ConversationList(
                         color = if (urgent) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-        } else if (groupEntries.isEmpty() && directChat.chats.isEmpty()) {
+        } else if (groupEntries.isEmpty() && directChat.chats.isEmpty() && serverChats.isEmpty()) {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(stringResource(R.string.messages_no_conversations_title), style = MaterialTheme.typography.titleLarge)
@@ -588,6 +622,7 @@ private fun V1ConversationList(
         groupEntries.forEach { entry ->
             V1GroupConversationCard(entry, groupChat.conversation(entry.groupId), groupSeen, nowMillis) { onOpenGroup(entry) }
         }
+        serverChats.forEach { chat -> V1ServerChatCard(chat, serverChatName(chat), nowMillis) { onOpenServer(chat) } }
         directChat.chats.forEach { chat ->
             V1DirectChatCard(chat, directSeen, nowMillis, name = directName(chat), invite = directChat.invite,
                 lookalike = directLookalike(chat)) { onOpenDirect(chat) }
