@@ -4323,6 +4323,71 @@ class BleCompanionRuntimeTest {
         }
     }
 
+    /** D-426: a run with a group, the device answering every group question; returns the operations it was asked. */
+    private fun serverChatRun(app: Boolean, device: Boolean, store: V1ServerChatStore?, unsupported: Boolean = false): List<Int> {
+        val wire = GroupRosterResponseFixture
+        val feature = io.github.nbjelanovic.otprotocol.CompanionFeature.SERVER_DIRECT
+        val normal = io.github.nbjelanovic.otprotocol.CompanionCompatibilityCodec.APP
+        var clock: ConfigurationFixture? = null
+        val f = ConfigurationFixture(profile = 5, withSessionOwner = true, groupChat = {},
+            groupStore = V1GroupChatStore { clock?.scheduler?.nowMillis ?: 0L }, answerCompatibility = false,
+            serverStore = store, appSide = if (app) normal.copy(features = normal.features or feature.mask) else normal)
+        clock = f
+        val said = checkNotNull(io.github.nbjelanovic.otprotocol.CompanionCompatibilityCodec.decodeRequest(f.last().payload))
+        assertEquals(app, said.features and feature.mask != 0uL)
+        f.compatible(io.github.nbjelanovic.otprotocol.CompanionCompatibilityReply(
+            io.github.nbjelanovic.otprotocol.CompanionCompatibilityStatus.OK, 1, 1,
+            normal.features or if (device) feature.mask else 0uL))
+        f.name(); f.clock()
+        fun op(command: ByteArray) = groupFrameCodec.decodeFrame(command, 5)?.takeIf { it.kind == 0x0b }?.payload?.get(5)?.toInt()
+        val words = "Welcome".encodeToByteArray()
+        val group = wire.groupIdBytes()
+        var answered = f.gatt.commands.size - 1 // the group list is asked for already
+        repeat(60) {
+            f.scheduler.advanceBy(GROUP_CHAT_POLL_MILLIS / 4)
+            while (f.gatt.commands.size > answered) {
+                answered = f.gatt.commands.size
+                val payload = f.last().payload
+                when (val asked = op(f.gatt.commands.last())) {
+                    null -> Unit
+                    wire.DISCOVER -> f.respond(0x8f, wire.message(asked))
+                    wire.READ_ROSTER -> f.respond(0x8f, wire.rosterAnswer(payload))
+                    29 -> if (unsupported) f.gatt.emit(BleGattEvent.CommandNotSupported)
+                        else f.respond(0x8f, wire.message(29) + group + byteArrayOf(9, 0, 0, 0, 11, 0, 0, 0, 0, 0))
+                    32 -> f.respond(0x8f, if (payload[12].toInt() != 0) wire.message(32, 5)
+                        else wire.message(32) + byteArrayOf(7, 0, 0, 0, 1, 0, 0, 0) + group +
+                            byteArrayOf(9, 0, 0, 0, 1, 0, 0, 0, 0, words.size.toByte()) + words)
+                    else -> f.respond(0x8f, wire.message(asked, 5))
+                }
+            }
+        }
+        assertIs<BleRuntimeState.Ready>(f.runtime.state)
+        val asked = f.gatt.commands.mapNotNull(::op)
+        assertTrue(asked.count { it == 11 } > 5, "group texts are still read: $asked")
+        f.owner?.close()
+        return asked
+    }
+
+    @Test
+    fun textsWithAServerAreReadOnlyWhenBothSidesHaveThem() {
+        val store = V1ServerChatStore { 0L }
+        val asked = serverChatRun(app = true, device = true, store = store)
+        assertTrue(29 in asked && 32 in asked, "$asked")
+        val chat = assertNotNull(store.chat(GroupRosterResponseFixture.GROUP_ID))
+        assertTrue(chat.sendable)
+        assertEquals(listOf("Welcome"), chat.messages.map { it.text })
+        assertEquals(V1ServerReadPosition(7u, 1u), store.position)
+        for ((app, device) in listOf(true to false, false to true, false to false))
+            assertEquals(emptyList(), serverChatRun(app, device, V1ServerChatStore { 0L }).filter { it in 29..33 })
+        // A build without them has no store, and a normal app does not say it has them.
+        assertEquals(emptyList(), serverChatRun(app = true, device = true, store = null).filter { it in 29..33 })
+        assertFalse(BuildConfig.SERVER_DIRECT)
+        assertEquals(0uL, V1ServerDirect.appSide.features and io.github.nbjelanovic.otprotocol.CompanionFeature.SERVER_DIRECT.mask)
+        // A device that refuses the command after all is not asked again on this connection.
+        assertEquals(1, serverChatRun(app = true, device = true, store = V1ServerChatStore { 0L }, unsupported = true)
+            .count { it in 29..33 })
+    }
+
     @Test
     fun aCommandTheBoardDoesNotSupportTurnsItsFeatureOffAndKeepsTheLink() {
         // OT-0632 (firmware #644): a board refuses a well-formed command it lacks with ATT 0x06. The app marks that
@@ -5807,7 +5872,9 @@ class BleCompanionRuntimeTest {
         groupStore: V1GroupChatStore = V1GroupChatStore(),
         phoneSource: V1PhoneFixSource? = null, onPhoneGpsWanted: (Boolean) -> Unit = {},
         private val answerCompatibility: Boolean = true,
-        groupAdministratorKnown: (ULong) -> Boolean = { true }) {
+        groupAdministratorKnown: (ULong) -> Boolean = { true },
+        serverStore: V1ServerChatStore? = null,
+        appSide: io.github.nbjelanovic.otprotocol.CompanionCompatibilitySide = V1ServerDirect.appSide) {
         val facade=TestBluetoothFacade(returningOwnerScanSupported=true,enforceOperationGate=true)
         val scheduler=TestRuntimeScheduler()
         var now=100L
@@ -5826,7 +5893,7 @@ class BleCompanionRuntimeTest {
                 if(!packetAdmission) null else proofTransform(BlePacketAuthority(query.lease,query.callbackGeneration,
                     query.nonce,query.peer,21u,22u,99u,100000L))
             }, benchTextRecord=benchTextRecord, directChatStore=directStore, groupChatStore=groupStore,
-            groupAdministratorKnown=groupAdministratorKnown).also { runtime -> outboxStorage?.let { runtime.attachTextOutbox(it, onReceived) }
+            groupAdministratorKnown=groupAdministratorKnown, serverChatStore=serverStore, appSide=appSide).also { runtime -> outboxStorage?.let { runtime.attachTextOutbox(it, onReceived) }
                 groupChat?.let { runtime.attachGroupChat(it) }
                 directChat?.let { runtime.attachDirectChat(it) }
                 phoneSource?.let { runtime.attachPhoneLocation(it, onPhoneGpsWanted) } }

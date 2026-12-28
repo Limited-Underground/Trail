@@ -31,15 +31,20 @@ enum class CompanionFeature(val bit: Int) {
     LOCATION_AFTER_END(19),
     /** I-539: the two devices prove to each other that they know a chat's code. Bit 18 is groups nearby. */
     CODE_PROOF(20),
-    /** I-563 (D-428): an urgent chat text goes before the texts the device holds (OTDC 32). Bit 21 is kept for servers. */
+    /**
+     * D-426: private texts between a member and their group's server (group operations 29 to 33). Not in [ALL]: an app
+     * says it only when it can show them, and the device then tells the server.
+     */
+    SERVER_DIRECT(21),
+    /** I-563 (D-428): an urgent chat text goes before the texts the device holds (OTDC 32). */
     SEND_FIRST(22),
     ;
 
     val mask: ULong get() = 1uL shl bit
 
     companion object {
-        /** Every feature this app knows. */
-        val ALL: ULong = entries.fold(0uL) { bits, feature -> bits or feature.mask }
+        /** Every feature a normal build of this app uses. */
+        val ALL: ULong = entries.fold(0uL) { bits, feature -> bits or feature.mask } and SERVER_DIRECT.mask.inv()
 
         /**
          * What a device from before the version check serves: every feature up to bit 14. Later features need the
@@ -81,7 +86,7 @@ object CompanionCompatibilityCodec {
     private val magic = byteArrayOf(0x4f, 0x54, 0x43, 0x56) // 'OTCV'
     private const val VERSION = 1
 
-    /** This app (V1): step 1, serves devices from step 1, every feature it knows. */
+    /** This app (V1): step 1, serves devices from step 1, every feature a normal build uses. */
     const val APP_STEP = 1
     const val OLDEST_DEVICE_STEP = 1
     val APP = CompanionCompatibilitySide(APP_STEP, OLDEST_DEVICE_STEP, CompanionFeature.ALL)

@@ -165,6 +165,8 @@ class TrailConnectedDeviceService : Service() {
                 groupAdministratorKnown = { groupNames.administrator(it) != null },
                 // I-542: the group chat names senders while the device is not connected too.
                 groupMembersRead = groupNames::keepMembers,
+                // D-426: chats with a group's server, in a build that has them.
+                serverChatStore = V1ServerChatStore.process.takeIf { BuildConfig.SERVER_DIRECT },
             ).apply {
                 // Task 3 (D-221 Q-8): one notification per newly received message or status.
                 val notifications = AndroidV1MessageNotifications(applicationContext)
@@ -188,6 +190,7 @@ class TrailConnectedDeviceService : Service() {
                 V1DirectChatStore.process.model.attach(AndroidV1DirectChatStorage(applicationContext))
                 // I-504: group conversations are kept across an app restart too.
                 V1PhoneStores.openGroups(V1GroupChatStore.process, applicationContext)
+                if (BuildConfig.SERVER_DIRECT) V1ServerChatStore.process.attach(AndroidV1ServerChatStorage(applicationContext))
                 // I-331: a group message turned away is logged by the check's name (never its text).
                 V1GroupChatStore.process.sendRefused = operationLog::recordGroupSendRefused
                 // I-504: what became of each group text the board offered (step, serial, number; never the text).

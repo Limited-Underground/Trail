@@ -67,6 +67,10 @@ android {
             name,
         )
         buildConfigField("String", "APP_BUILD_LABEL", "\"$label\"")
+        // D-426: private texts with a group's server. Off unless a bench build asks with -PserverDirect=true; a release
+        // never has them.
+        val serverDirect = name != "release" && providers.gradleProperty("serverDirect").orNull == "true"
+        buildConfigField("boolean", "SERVER_DIRECT", "$serverDirect")
     }
 
     // Exercise the exact formatter used above, rather than a second implementation.

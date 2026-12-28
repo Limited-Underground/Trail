@@ -1,8 +1,8 @@
 package io.github.nbjelanovic.otclient
 
-import io.github.nbjelanovic.otprotocol.CompanionCompatibilityCodec
 import io.github.nbjelanovic.otprotocol.CompanionCompatibilityReply
 import io.github.nbjelanovic.otprotocol.CompanionCompatibilityRules
+import io.github.nbjelanovic.otprotocol.CompanionCompatibilitySide
 import io.github.nbjelanovic.otprotocol.CompanionCompatibilityStatus
 import io.github.nbjelanovic.otprotocol.CompanionCompatibilityVerdict
 import io.github.nbjelanovic.otprotocol.CompanionFeature
@@ -42,9 +42,9 @@ data class V1DeviceCompatibility(
         val OLDER_DEVICE = V1DeviceCompatibility(V1CompatibilityVerdict.OLDER_DEVICE,
             features = CompanionFeature.BEFORE_VERSION_CHECK)
 
-        fun from(reply: CompanionCompatibilityReply?): V1DeviceCompatibility {
+        fun from(reply: CompanionCompatibilityReply?,
+                 app: CompanionCompatibilitySide = V1ServerDirect.appSide): V1DeviceCompatibility {
             reply ?: return OLDER_DEVICE
-            val app = CompanionCompatibilityCodec.APP
             // The app decides by the steps; the device's own status only adds what it found.
             val verdict = when {
                 reply.status == CompanionCompatibilityStatus.APP_UPDATE_NEEDED -> V1CompatibilityVerdict.APP_UPDATE_NEEDED
