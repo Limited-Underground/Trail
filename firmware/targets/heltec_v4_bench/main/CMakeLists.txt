@@ -108,6 +108,12 @@ if(OPENTRAIL_RADIO_RUNTIME AND OPENTRAIL_GROUPS_NEARBY)
         "${OPENTRAIL_COMPONENT_ROOT}/companion/src/group_nearby_removed.cpp"
         "${OPENTRAIL_COMPONENT_ROOT}/companion/src/companion_group_nearby_configuration.cpp")
 endif()
+# Direct messages with a group's server: only with their own switch.
+if(OPENTRAIL_RADIO_RUNTIME AND OPENTRAIL_SERVER_DIRECT)
+    list(APPEND OPENTRAIL_LORA_SOURCES
+        "${OPENTRAIL_COMPONENT_ROOT}/delivery/src/server_direct_wire.cpp"
+        "${OPENTRAIL_COMPONENT_ROOT}/delivery/src/server_direct_store.cpp")
+endif()
 # F12 B12 power-cut hold: a Link Test bench image only (the top-level CMakeLists
 # refuses it without Link Test and in a V1 production build).
 if(OPENTRAIL_LORA_LINK_TEST AND OPENTRAIL_F12_CUT_TEST)
@@ -270,6 +276,7 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE
     OPENTRAIL_USB_UPDATE=$<BOOL:${OPENTRAIL_USB_UPDATE}>
     OPENTRAIL_GATEWAY=$<BOOL:${OPENTRAIL_GATEWAY}>
     OPENTRAIL_GROUPS_NEARBY=$<BOOL:${OPENTRAIL_GROUPS_NEARBY}>
+    OPENTRAIL_SERVER_DIRECT=$<BOOL:${OPENTRAIL_SERVER_DIRECT}>
     OPENTRAIL_LORA_F7_TEXT_TEST=$<BOOL:${OPENTRAIL_LORA_F7_TEXT_TEST}>
     OPENTRAIL_LORA_F7_PHONE_TEST=$<BOOL:${OPENTRAIL_LORA_F7_PHONE_TEST}>
     OPENTRAIL_LORA_F6_PHONE_TEST=$<BOOL:${OPENTRAIL_LORA_F6_PHONE_TEST}>

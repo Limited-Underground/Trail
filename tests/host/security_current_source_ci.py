@@ -402,6 +402,13 @@ def run(output, cached_component=None, part="all"):
                    ROOT / "tests/host/group_introduced_pairs_tests.cpp"],
                   [*base, *f5_includes, f5_components / "identity/include", f5_components / "location/include"],
                   (), " I-159 introduced pair groups")
+            # OT-0713: direct messages with a group's server: their kinds and
+            # kept records, with power gone at each save.
+            direct_sources = [f5_components / "delivery/src" / name for name in
+                              ("server_direct_areas.cpp", "server_direct_wire.cpp", "server_direct_store.cpp",
+                               "group_frame.cpp")]
+            suite("server_direct_store_tests", [*direct_sources, ROOT / "tests/host/server_direct_store_tests.cpp"],
+                  [*base, f5_components / "delivery/include", f5_components / "identity/include"], (), " direct message kind and record groups")
             # F12 B12: the Link Test power-cut hook at every counter and receive
             # floor write, and a cut copy of the store reopened at each point.
             suite("f12_cut_point_tests",
