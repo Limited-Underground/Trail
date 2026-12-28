@@ -11,6 +11,7 @@ internal sealed class FakeBoard
     public const uint Nonce = 0x0a0b0c0d;
     public static readonly byte[] Correlation = [.. Enumerable.Range(0xa0, 16).Select(i => (byte)i)];
 
+    public byte[] ResultCorrelation = Correlation;
     public ClaimOutcome ClaimAnswer = ClaimOutcome.Accepted;
     public CompatibilityStatus CompatibilityAnswer = CompatibilityStatus.Ok;
     public ushort DeviceStep = 2;
@@ -65,7 +66,7 @@ internal sealed class FakeBoard
         {
             link.Claimed = ClaimAnswer == ClaimOutcome.Accepted;
             return [Reply(FrameKind.ClaimStatus, [.. "OTP0"u8, 0, 0, 1, 1, .. Correlation], 0),
-                Reply(FrameKind.ClaimResult, [.. "OTF0"u8, 0, 0, 1, (byte)ClaimAnswer, (byte)(link.Claimed ? 0 : 5), 0, 0, 0, .. Correlation], 0)];
+                Reply(FrameKind.ClaimResult, [.. "OTF0"u8, 0, 0, 1, (byte)ClaimAnswer, (byte)(link.Claimed ? 0 : 5), 0, 0, 0, .. ResultCorrelation], 0)];
         }
         if (Override?.Invoke(request) is { } own) return [Reply(FrameKind.ReplyTo(request.Kind), own)];
         var p = request.Payload;

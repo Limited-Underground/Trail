@@ -107,6 +107,15 @@ public class SessionTests
     }
 
     [Fact]
+    public async Task A_claim_result_that_belongs_to_another_request_is_refused()
+    {
+        board.ResultCorrelation = [.. FakeBoard.Correlation.Reverse()];
+        await using var session = Session();
+        Assert.Equal(BoardProblem.BadAnswer, await Problem(session.ConnectAsync()));
+        Assert.NotEqual(ConnectionState.Connected, session.State);
+    }
+
+    [Fact]
     public async Task A_lost_pairing_is_not_tried_again()
     {
         board.OpenFailures.Enqueue(new BoardException(BoardProblem.PairingLost, "gone"));
