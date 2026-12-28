@@ -4186,6 +4186,30 @@ class BleCompanionRuntimeTest {
         assertTrue(received.isEmpty())
         assertEquals(listOf("Hi"), owner.state.groupChat.messages.map { it.text })
         assertEquals(true, owner.state.groupChat.available)
+        // I-590: while a sent text waits for a member, each turn asks about it and then reads new texts at once.
+        fun counts(operation: Int, number: Int, vararg tail: Byte) = java.nio.ByteBuffer.allocate(20 + tail.size)
+            .order(java.nio.ByteOrder.LITTLE_ENDIAN).put(byteArrayOf(0x4f, 0x54, 0x47, 0x43, 1, operation.toByte(), 0, 0))
+            .putLong(wire.GROUP_ID.toLong()).putInt(number).put(tail).array()
+        assertTrue(owner.submitGroupText(wire.GROUP_ID, "On my way"))
+        f.respond(0x8f, counts(10, 21, 2, 0))
+        f.scheduler.advanceBy(GROUP_CHAT_POLL_MILLIS)
+        assertEquals(12, f.last().payload[5].toInt())
+        f.respond(0x8f, counts(12, 21, 2, 0, 1, 0))
+        assertEquals(11, f.last().payload[5].toInt())
+        f.respond(0x8f, byteArrayOf(0x4f, 0x54, 0x47, 0x43, 1, 11, 5, 0))
+        f.scheduler.advanceBy(GROUP_CHAT_POLL_MILLIS)
+        assertEquals(12, f.last().payload[5].toInt())
+        f.respond(0x8f, counts(12, 21, 2, 0, 2, 0))
+        assertEquals(11, f.last().payload[5].toInt())
+        f.respond(0x8f, byteArrayOf(0x4f, 0x54, 0x47, 0x43, 1, 11, 5, 0))
+        // The members' positions and the group check may follow in the same turn.
+        repeat(4) {
+            when (f.last().payload[5].toInt()) {
+                13 -> f.respond(0x8f, byteArrayOf(0x4f, 0x54, 0x47, 0x43, 1, 13, 5, 0))
+                wire.READ_ROSTER -> f.respond(0x8f, wire.rosterAnswer(f.last().payload))
+                else -> Unit
+            }
+        }
         // Sending goes out once; an unanswered send is never repeated by itself.
         assertTrue(owner.submitGroupText(wire.GROUP_ID, "Camp at 6"))
         assertEquals(10, f.last().payload[5].toInt())
@@ -4193,7 +4217,7 @@ class BleCompanionRuntimeTest {
         f.scheduler.advanceBy(6_000)
         assertEquals(sends, f.gatt.commands.count { groupFrameCodec.decodeFrame(it, 5)?.payload?.getOrNull(5) == 10.toByte() })
         assertTrue(owner.state.groupChat.notice.orEmpty().contains("didn't confirm"))
-        assertTrue(owner.state.groupChat.messages.none { !it.incoming })
+        assertEquals(listOf("On my way"), owner.state.groupChat.messages.filter { !it.incoming }.map { it.text })
         owner.close()
     }
 

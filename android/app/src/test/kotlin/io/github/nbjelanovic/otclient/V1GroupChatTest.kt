@@ -32,6 +32,17 @@ class V1GroupChatTest {
         fun reply(payload: ByteArray) = session.receive(sent.last().first,
             CompanionGroupConfigurationCodec.decodeResult(payload)) { more = it }
         fun lastOperation() = sent.last().second[5].toInt()
+        /** The sent text a delivery question names. */
+        fun asked() = java.nio.ByteBuffer.wrap(sent.last().second, 16, 4).order(java.nio.ByteOrder.LITTLE_ENDIAN).int.toUInt()
+        /** I-590: after a question about a sent text or a count, the device is asked for new texts at once. */
+        fun readNothingNew() {
+            assertTrue(more)
+            assertTrue(session.poll())
+            assertEquals(11, lastOperation())
+            more = false
+            reply(byteArrayOf(0x4f, 0x54, 0x47, 0x43, 1, 11, 5, 0))
+            assertFalse(more)
+        }
     }
 
     @Test fun readsReceivedTextsInOrderAndStartsAgainAfterABoardRestart() {
@@ -260,6 +271,7 @@ class V1GroupChatTest {
         assertEquals(12, h.lastOperation())
         h.reply(deliveryResult(5uL, 11u, total = 2, noPair = 0, delivered = 1, failed = 0))
         assertEquals("Delivered to 1 of 2 · 1 waiting", V1GroupChatRules.deliveryText(h.store.messages.single()))
+        h.readNothingNew()
         h.now += V1GroupChatRules.DELIVERY_RECHECK_MS
         h.session.poll()
         // 24 h of the device's running time later it says failed.
@@ -270,6 +282,66 @@ class V1GroupChatTest {
         h.now += V1GroupChatRules.DELIVERY_RECHECK_MS
         h.session.poll()
         assertEquals(11, h.lastOperation())
+    }
+
+    /**
+     * I-590 (walk 2026-12-28): one member was out of reach, several texts were sent, and the others' texts waited up to
+     * 7.5 minutes, because every turn asked about a sent text the far member had not confirmed.
+     */
+    @Test fun aMemberOutOfReachDoesNotHoldUpTheOthersTexts() {
+        val h = Harness(comingGroups = mutableListOf(5uL))
+        h.session.poll()
+        h.reply(message(boot = 7u, serial = 1u, text = "Hi", number = 30u))
+        h.session.poll()
+        h.reply(message(boot = 7u, serial = 1u, text = "Hi", number = 30u))
+        h.readNothingNew()
+        var serial = 1u
+        repeat(6) { n ->
+            h.session.sendText(5uL, "Mine $n")
+            h.reply(sendResult(5uL, 11u + n.toUInt(), total = 2, noPair = 0))
+            // A minute until the next text, so one is always still being watched.
+            repeat(12) { tick ->
+                h.now += GROUP_CHAT_POLL_MILLIS
+                if (tick == 3) serial++
+                var asked = 0
+                do {
+                    assertTrue(h.session.poll())
+                    assertTrue(++asked <= 4)
+                    h.more = false
+                    when (h.lastOperation()) {
+                        12 -> h.reply(deliveryResult(5uL, h.asked(), total = 2, noPair = 0, delivered = 1, failed = 0))
+                        18 -> h.reply(coming(5uL, listOf(byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8) to 0)))
+                        else -> if (after(h.sent.last().second) < serial.toInt()) {
+                            h.reply(message(boot = 7u, serial = serial, text = "Theirs $serial", number = 30u + serial))
+                        } else h.reply(header(11, 5))
+                    }
+                } while (h.more)
+                // Read in the same turn it reached the device.
+                assertEquals(serial.toInt() - 1, h.received.size)
+            }
+        }
+        assertEquals((2..7).map { "Theirs $it" }, h.received.map { it.text })
+        // The sent texts are still followed.
+        assertTrue(h.sent.count { it.second[5].toInt() == 12 } > 60)
+    }
+
+    @Test fun aLostAnswerAboutASentTextStillLetsTheTextsBeReadNextAndTheOwnTextGoesFirst() {
+        val h = Harness()
+        h.session.sendText(5uL, "One")
+        h.reply(sendResult(5uL, 1u, total = 1, noPair = 0))
+        h.session.poll()
+        assertEquals(12, h.lastOperation())
+        // A text typed meanwhile goes before the read that is due.
+        assertTrue(h.session.sendText(5uL, "Two", laneFree = false))
+        h.session.lost(h.sent.last().first)
+        h.session.poll()
+        assertEquals(10, h.lastOperation())
+        h.reply(sendResult(5uL, 2u, total = 1, noPair = 0))
+        h.session.poll()
+        assertEquals(11, h.lastOperation())
+        h.reply(header(11, 5))
+        h.session.poll()
+        assertEquals(12, h.lastOperation())
     }
 
     @Test fun waitingTextsAreAskedAboutInTurn() {
@@ -690,12 +762,14 @@ class V1GroupChatTest {
         assertEquals(18, h.lastOperation())
         h.reply(coming(5uL, listOf(byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8) to 0)))
         assertTrue(h.session.state().coming.isEmpty())
+        h.readNothingNew()
         // An answer other than OK changes nothing else: group chat stays available.
         h.now += GROUP_COMING_MS
         h.session.poll()
         h.reply(header(18, 1))
         assertTrue(h.session.state().coming.isEmpty())
         assertTrue(h.store.askable())
+        h.readNothingNew()
         // A new connection drops the last device's counts.
         h.now += GROUP_COMING_MS
         h.session.poll()
