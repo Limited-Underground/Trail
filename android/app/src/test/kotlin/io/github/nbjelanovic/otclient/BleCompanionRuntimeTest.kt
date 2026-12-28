@@ -4782,6 +4782,11 @@ class BleCompanionRuntimeTest {
                 if (peerAway) waitingForPeer += c.text.messageId else delivered += c.text.messageId
                 result(8, CompanionDirectOperation.SEND)
             }
+            is CompanionDirectCommand.SendFirst -> {  // I-563: this board has it
+                taken += c.text.text
+                if (peerAway) waitingForPeer += c.text.messageId else delivered += c.text.messageId
+                result(8, CompanionDirectOperation.SEND_FIRST)
+            }
             is CompanionDirectCommand.PollDelivery -> result(24, CompanionDirectOperation.DELIVERY).also {
                 // Board B has it and its phone collected it, or board A still waits for board B.
                 it[9] = (if (c.messageId in delivered) CompanionDirectDelivery.COLLECTED else CompanionDirectDelivery.QUEUED)

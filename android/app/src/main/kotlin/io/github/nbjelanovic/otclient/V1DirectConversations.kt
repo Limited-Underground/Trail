@@ -1129,7 +1129,7 @@ class V1DirectConversations(
                     else -> refusedEnd(status, it.binding)
                 }
             }
-            CompanionDirectOperation.SEND -> lastSend?.let { (binding, id) -> sendAnswered(binding, id, status) }
+            CompanionDirectOperation.SEND, CompanionDirectOperation.SEND_FIRST -> lastSend?.let { (binding, id) -> sendAnswered(binding, id, status) }
             else -> Unit
         }
         return null

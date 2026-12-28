@@ -689,10 +689,12 @@ internal class BleDirectSession(
     /** Whether the device said it has a feature; false until its version answer came. */
     private val deviceHas: (CompanionFeature) -> Boolean = { false },
 ) {
-    private class Pending(val exchange: UInt, val command: CompanionDirectCommand, val user: Boolean)
+    /** [wire] is what went to the device: [command], or for Need assistance its send-first form (I-563). */
+    private class Pending(val exchange: UInt, val command: CompanionDirectCommand, val user: Boolean,
+        val wire: CompanionDirectCommand = command)
     private var pending: Pending? = null
     /** OT-0632: the feature behind the command now out, should the board say it doesn't have it; null for the basics. */
-    internal val pendingFeature: CompanionFeature? get() = when (val command = pending?.command) {
+    internal val pendingFeature: CompanionFeature? get() = when (val command = pending?.wire) {
         is CompanionDirectCommand.BlockKey, is CompanionDirectCommand.ContactsOnly -> CompanionFeature.CONTACTS_ONLY_BLOCKED
         is CompanionDirectCommand.Again, CompanionDirectCommand.ReadStart -> CompanionFeature.START_CHAT_AGAIN
         is CompanionDirectCommand.Reopen -> CompanionFeature.LOCATION_AFTER_END
@@ -1206,7 +1208,7 @@ internal class BleDirectSession(
         if (request.exchange != exchange || !isCurrent()) return false
         pending = null
         val result = CompanionDirectConfigurationCodec.decodeResult(payload)
-        if (result == null || operation(result) != operation(request.command)) {
+        if (result == null || operation(result) != operation(request.wire)) {
             finish(request)
             return true
         }
@@ -1650,7 +1652,11 @@ internal class BleDirectSession(
         // I-538: chosen as it goes, so an End that waited for the device's version answer still keeps sharing on.
         val command = if (asked is CompanionDirectCommand.End && deviceHas(CompanionFeature.LOCATION_AFTER_END))
             asked.copy(keepLocation = true) else asked
-        val exchange = CompanionDirectConfigurationCodec.encode(command)?.let { payload -> allocate()?.let { it to payload } }
+        // I-563: Need assistance goes before the texts the device holds, when the device can do that. Chosen as it goes,
+        // so another device, or one whose version answer is still to come, gets the ordinary send.
+        val wire = if (command is CompanionDirectCommand.Send && V1DirectQueue.urgent(command.text.text) &&
+            deviceHas(CompanionFeature.SEND_FIRST)) CompanionDirectCommand.SendFirst(command.text) else command
+        val exchange = CompanionDirectConfigurationCodec.encode(wire)?.let { payload -> allocate()?.let { it to payload } }
         if (exchange == null) {
             if (command is CompanionDirectCommand.ContactsOnly && user) contactsOnlySaved(false)
             if (command is CompanionDirectCommand.Send) finish(Pending(0u, command, user))
@@ -1658,7 +1664,7 @@ internal class BleDirectSession(
             return false
         }
         val (id, payload) = exchange
-        val request = Pending(id, command, user)
+        val request = Pending(id, command, user, wire)
         pending = request
         if (user) changed()
         val written = try { send(id, payload) } catch (_: Exception) { false }

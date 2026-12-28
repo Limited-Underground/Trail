@@ -166,6 +166,18 @@ class V1DirectQueueTest {
 
     // ---- Need assistance ----
 
+    @Test
+    fun aMessageThatSaysSendingIsNeverDeletedHoweverLongItTakes() {
+        // It is going: only a queued or a failed one can be deleted.
+        val one = write("one")
+        goes()
+        phase(one, CompanionDirectDelivery.DELIVERED)
+        pass(3_600_000)
+        assertEquals("Sending\u2026", shown().single().second)
+        assertFalse(V1DirectChatRules.mayDelete(m.messages(alice).single(), V1DirectDeliveryText.SENDING))
+        assertFalse(m.delete(alice, one))
+    }
+
     /** Eight chats, each with a message that failed at the same moment. */
     private fun eightFailing(): List<CompanionDirectBinding> {
         val all = (0 until 8).map { binding(1 + 8 * it) }
