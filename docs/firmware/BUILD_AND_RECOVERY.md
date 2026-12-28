@@ -25,6 +25,10 @@ The Heltec V4 target builds in these profiles. `OPENTRAIL_BOARD` picks `heltec_v
 
 It shows in the boot log's `lu_ident` line, on the board's startup screen, on the app's support page and in the gateway's `hello`. An evaluation or diagnostic build passes its own name as `-DPROJECT_VER=<name>`, which replaces the number. Leave `PROJECT_VER` out of every other build; V1 production refuses it. The release generation is separate and does not change with the number.
 
+### Long folder names on Windows
+
+Windows starts no command over 32,767 characters. The build passes the include folders and path mappings in a file, so normal folder names work. It also checks the commands first and stops with "Command too long for Windows" above 30,000 characters; the message says what to shorten.
+
 The rest of this page is about the November 2 diagnostic image and how it was reconstructed.
 
 ## Select the source before a recipe
