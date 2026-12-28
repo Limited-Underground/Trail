@@ -3,40 +3,39 @@
   <Application.Resources>
     <ResourceDictionary>
       <FontFamily x:Key="Mono">avares://MeshTrail/Fonts#Atkinson Hyperlegible Mono</FontFamily>
-      <FontFamily x:Key="Body">avares://MeshTrail/Fonts#Atkinson Hyperlegible</FontFamily>
-      <!-- The Android app's two looks (MeshTrailLook.kt). -->
+      <!-- A neutral ground with MeshTrail's green and red (MeshTrailLook.kt). -->
       <ResourceDictionary.ThemeDictionaries>
         <ResourceDictionary x:Key="Dark">
-          <SolidColorBrush x:Key="Ground" Color="#05110D" />
-          <SolidColorBrush x:Key="Raised" Color="#0D251B" />
-          <SolidColorBrush x:Key="Chosen" Color="#164A3B" />
-          <SolidColorBrush x:Key="Text" Color="#E6F5EE" />
-          <SolidColorBrush x:Key="Quiet" Color="#B2CABF" />
+          <SolidColorBrush x:Key="Ground" Color="#0E0E0E" />
+          <SolidColorBrush x:Key="Raised" Color="#171717" />
+          <SolidColorBrush x:Key="Chosen" Color="#1B3A30" />
+          <SolidColorBrush x:Key="Text" Color="#EDEDED" />
+          <SolidColorBrush x:Key="Quiet" Color="#ABABAB" />
           <SolidColorBrush x:Key="Accent" Color="#65E3BC" />
           <SolidColorBrush x:Key="OnAccent" Color="#00261D" />
-          <SolidColorBrush x:Key="Line" Color="#294C3D" />
-          <SolidColorBrush x:Key="Edge" Color="#587E6B" />
-          <SolidColorBrush x:Key="Track" Color="#143125" />
+          <SolidColorBrush x:Key="Line" Color="#5E5E5E" />
+          <SolidColorBrush x:Key="Edge" Color="#8C8C8C" />
+          <SolidColorBrush x:Key="Track" Color="#4A4A4A" />
           <SolidColorBrush x:Key="Bad" Color="#FFB4AB" />
           <SolidColorBrush x:Key="OnBad" Color="#690005" />
-          <SolidColorBrush x:Key="Shade" Color="#C805110D" />
+          <SolidColorBrush x:Key="Shade" Color="#C80E0E0E" />
           <SolidColorBrush x:Key="RouteLine" Color="#F2F2EE" />
           <SolidColorBrush x:Key="RouteNode" Color="#46EDAE" />
         </ResourceDictionary>
         <ResourceDictionary x:Key="Light">
           <SolidColorBrush x:Key="Ground" Color="#FFFFFF" />
-          <SolidColorBrush x:Key="Raised" Color="#EEF2F0" />
+          <SolidColorBrush x:Key="Raised" Color="#FFFFFF" />
           <SolidColorBrush x:Key="Chosen" Color="#D3F0E3" />
-          <SolidColorBrush x:Key="Text" Color="#0B1F17" />
-          <SolidColorBrush x:Key="Quiet" Color="#3B4F46" />
+          <SolidColorBrush x:Key="Text" Color="#161616" />
+          <SolidColorBrush x:Key="Quiet" Color="#505050" />
           <SolidColorBrush x:Key="Accent" Color="#00684C" />
           <SolidColorBrush x:Key="OnAccent" Color="#FFFFFF" />
-          <SolidColorBrush x:Key="Line" Color="#C5D1CB" />
-          <SolidColorBrush x:Key="Edge" Color="#0B1F17" />
-          <SolidColorBrush x:Key="Track" Color="#D9E2DD" />
+          <SolidColorBrush x:Key="Line" Color="#9A9A9A" />
+          <SolidColorBrush x:Key="Edge" Color="#6A6A6A" />
+          <SolidColorBrush x:Key="Track" Color="#B0B0B0" />
           <SolidColorBrush x:Key="Bad" Color="#B3261E" />
           <SolidColorBrush x:Key="OnBad" Color="#FFFFFF" />
-          <SolidColorBrush x:Key="Shade" Color="#B4FFFFFF" />
+          <SolidColorBrush x:Key="Shade" Color="#C8FFFFFF" />
           <SolidColorBrush x:Key="RouteLine" Color="#0B1F17" />
           <SolidColorBrush x:Key="RouteNode" Color="#00A06F" />
         </ResourceDictionary>

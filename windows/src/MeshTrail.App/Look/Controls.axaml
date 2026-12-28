@@ -1,75 +1,65 @@
 <Styles xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <!-- One lettering and one size everywhere; weight and colour do the rest. -->
   <Style Selector="Window">
     <Setter Property="Background" Value="{DynamicResource Ground}" />
     <Setter Property="Foreground" Value="{DynamicResource Text}" />
     <Setter Property="FontFamily" Value="{StaticResource Mono}" />
-    <Setter Property="FontSize" Value="14" />
+    <Setter Property="FontSize" Value="15" />
   </Style>
   <Style Selector="TextBlock.quiet"><Setter Property="Foreground" Value="{DynamicResource Quiet}" /></Style>
   <Style Selector="TextBlock.accent"><Setter Property="Foreground" Value="{DynamicResource Accent}" /></Style>
   <Style Selector="TextBlock.bad"><Setter Property="Foreground" Value="{DynamicResource Bad}" /></Style>
-  <Style Selector="TextBlock.title">
-    <Setter Property="FontSize" Value="20" /><Setter Property="FontWeight" Value="Bold" />
-  </Style>
-  <Style Selector="TextBlock.value"><Setter Property="FontSize" Value="17" /><Setter Property="FontWeight" Value="Bold" /></Style>
-  <Style Selector="TextBlock.said">
-    <Setter Property="FontFamily" Value="{StaticResource Body}" /><Setter Property="FontSize" Value="16" />
-    <Setter Property="TextWrapping" Value="Wrap" /><Setter Property="LineHeight" Value="22" />
-  </Style>
-  <Style Selector="TextBlock.column">
-    <Setter Property="Foreground" Value="{DynamicResource Quiet}" /><Setter Property="FontSize" Value="13" />
-  </Style>
+  <Style Selector="TextBlock.strong"><Setter Property="FontWeight" Value="Bold" /></Style>
+  <Style Selector="TextBlock.head"><Setter Property="FontWeight" Value="Bold" /><Setter Property="Foreground" Value="{DynamicResource Accent}" /></Style>
+  <Style Selector="TextBlock.said"><Setter Property="TextWrapping" Value="Wrap" /><Setter Property="LineHeight" Value="21" /></Style>
+  <Style Selector="TextBlock.column"><Setter Property="Foreground" Value="{DynamicResource Quiet}" /></Style>
+  <Style Selector="TextBlock.number"><Setter Property="HorizontalAlignment" Value="Right" /></Style>
 
   <!-- A frame with its name set into the top edge. -->
   <Style Selector="HeaderedContentControl.frame">
     <Setter Property="Template">
       <ControlTemplate>
         <Panel>
-          <Border Margin="0,9,0,0" BorderBrush="{DynamicResource Edge}" BorderThickness="1" CornerRadius="5" Padding="{TemplateBinding Padding}">
+          <Border Margin="0,10,0,0" BorderBrush="{DynamicResource Edge}" BorderThickness="1.5" CornerRadius="5" Padding="{TemplateBinding Padding}">
             <ContentPresenter Content="{TemplateBinding Content}" />
           </Border>
-          <Border Background="{DynamicResource Ground}" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12,0,0,0" Padding="6,0">
+          <Border Background="{DynamicResource Ground}" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12,0,0,0" Padding="7,0">
             <TextBlock Classes="quiet" Text="{TemplateBinding Header}" />
           </Border>
         </Panel>
       </ControlTemplate>
     </Setter>
-    <Setter Property="Padding" Value="14,14,14,12" />
+    <Setter Property="Padding" Value="12,11,12,9" />
   </Style>
 
-  <Style Selector="Button.act, Button.main, Button.danger">
-    <Setter Property="FontWeight" Value="Bold" /><Setter Property="Padding" Value="14,8" />
-    <Setter Property="CornerRadius" Value="5" /><Setter Property="BorderThickness" Value="1" />
-    <Setter Property="HorizontalContentAlignment" Value="Center" />
-  </Style>
-  <Style Selector="Button.act">
+  <Style Selector="Button">
+    <Setter Property="CornerRadius" Value="3" /><Setter Property="Padding" Value="11,3" />
+    <Setter Property="BorderThickness" Value="1" /><Setter Property="HorizontalContentAlignment" Value="Center" />
     <Setter Property="Background" Value="Transparent" /><Setter Property="BorderBrush" Value="{DynamicResource Edge}" />
     <Setter Property="Foreground" Value="{DynamicResource Accent}" />
   </Style>
   <Style Selector="Button.main">
     <Setter Property="Background" Value="{DynamicResource Accent}" /><Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
-    <Setter Property="Foreground" Value="{DynamicResource OnAccent}" />
+    <Setter Property="Foreground" Value="{DynamicResource OnAccent}" /><Setter Property="FontWeight" Value="Bold" />
   </Style>
   <Style Selector="Button.danger">
-    <Setter Property="Background" Value="Transparent" /><Setter Property="BorderBrush" Value="{DynamicResource Bad}" />
-    <Setter Property="Foreground" Value="{DynamicResource Bad}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Bad}" /><Setter Property="Foreground" Value="{DynamicResource Bad}" />
   </Style>
   <!-- A small action inside a table: words only. -->
-  <Style Selector="Button.word">
-    <Setter Property="Background" Value="Transparent" /><Setter Property="BorderThickness" Value="0" />
-    <Setter Property="Foreground" Value="{DynamicResource Accent}" /><Setter Property="FontWeight" Value="Bold" />
-    <Setter Property="Padding" Value="0,3" />
+  <Style Selector="Button.word"><Setter Property="BorderThickness" Value="0" /><Setter Property="Padding" Value="0" /></Style>
+  <Style Selector="Button.tab">
+    <Setter Property="BorderThickness" Value="0" /><Setter Property="Padding" Value="0" /><Setter Property="Foreground" Value="{DynamicResource Text}" />
   </Style>
+  <Style Selector="Button.tab.on"><Setter Property="Foreground" Value="{DynamicResource Accent}" /><Setter Property="FontWeight" Value="Bold" /></Style>
+
   <Style Selector="TextBox">
     <Setter Property="Background" Value="{DynamicResource Ground}" /><Setter Property="Foreground" Value="{DynamicResource Text}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource Edge}" /><Setter Property="CornerRadius" Value="5" />
-    <Setter Property="PlaceholderForeground" Value="{DynamicResource Quiet}" /><Setter Property="Padding" Value="12,9" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Edge}" /><Setter Property="CornerRadius" Value="3" />
+    <Setter Property="Padding" Value="9,5" /><Setter Property="MinHeight" Value="30" />
   </Style>
-  <Style Selector="CheckBox"><Setter Property="Foreground" Value="{DynamicResource Text}" /></Style>
-
   <Style Selector="ListBox"><Setter Property="Background" Value="Transparent" /><Setter Property="Padding" Value="0" /></Style>
   <Style Selector="ListBoxItem">
-    <Setter Property="Padding" Value="12,9" /><Setter Property="CornerRadius" Value="5" />
+    <Setter Property="Padding" Value="8,3" /><Setter Property="CornerRadius" Value="0" /><Setter Property="MinHeight" Value="0" />
   </Style>
   <Style Selector="ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource Chosen}" /><Setter Property="Foreground" Value="{DynamicResource Text}" />

@@ -23,7 +23,13 @@ public sealed class Meter : Control
         if (Values is not { Count: > 0 } values) return;
         if (values.Count == 1)
         {
-            if (Track is not null) context.FillRectangle(Track, new Rect(0, 0, width, height));
+            if (Track is not null)
+            {
+                // The empty part is a field of dots.
+                var dots = new Pen(Track, 1, new DashStyle([1, 2], 0));
+                for (var y = 0; y < height; y += 3)
+                    context.DrawLine(dots, new Point(0, y + 0.5), new Point(width, y + 0.5));
+            }
             if (Fill is not null) context.FillRectangle(Fill, new Rect(0, 0, width * Math.Clamp(values[0], 0, 1), height));
             return;
         }

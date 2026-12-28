@@ -1,32 +1,54 @@
 <UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:v="using:MeshTrail.App.Views" x:Class="MeshTrail.App.Views.SetupView" x:DataType="v:SetupPage">
-  <StackPanel Width="620" Spacing="18" VerticalAlignment="Center">
-    <TextBlock FontSize="28" FontWeight="Bold" Text="Set up your device" />
+             xmlns:v="using:MeshTrail.App.Views" xmlns:l="using:MeshTrail.App.Look"
+             x:Class="MeshTrail.App.Views.SetupView" x:DataType="v:SetupPage">
+  <StackPanel Spacing="10">
+    <StackPanel Orientation="Horizontal" Spacing="16">
+      <TextBlock Classes="head" Text="Set up your device" />
+      <ItemsControl ItemsSource="{Binding Steps}">
+        <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="16" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+      </ItemsControl>
+    </StackPanel>
+    <l:Meter Height="17" Values="{Binding Progress}" Fill="{DynamicResource Accent}" Track="{DynamicResource Track}" />
+    <ItemsControl ItemsSource="{Binding Cards}" Margin="0,0,0,4">
+      <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" ColumnSpacing="10" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+    </ItemsControl>
     <TextBlock Classes="said" Text="Turn your device on, or restart it. For one minute it shows a six-character code. Choose the same code here." />
     <HeaderedContentControl Classes="frame" Header="Devices close to you">
-      <Panel>
+      <StackPanel>
         <TextBlock Classes="quiet" Text="Looking for devices…" IsVisible="{Binding Searching}" />
+        <Grid ColumnDefinitions="140,150,110,200,130,*" IsVisible="{Binding !Searching}" Margin="0,0,0,4">
+          <TextBlock Classes="column" Text="CODE" /><TextBlock Grid.Column="1" Classes="column" Text="DISTANCE" />
+          <TextBlock Grid.Column="2" Classes="column" Text="SIGNAL" /><TextBlock Grid.Column="4" Classes="column" Text="SEEN" Margin="20,0,0,0" />
+        </Grid>
         <ItemsControl ItemsSource="{Binding Devices}">
           <ItemsControl.ItemTemplate>
             <DataTemplate DataType="v:NearbyDevice">
-              <Grid ColumnDefinitions="190,*,Auto" Margin="0,5">
-                <TextBlock Classes="accent" FontSize="24" FontWeight="Bold" Text="{Binding Code}" VerticalAlignment="Center" />
-                <TextBlock Grid.Column="1" Classes="quiet" Text="{Binding Signal}" VerticalAlignment="Center" />
-                <Button Grid.Column="2" Classes="act" Content="This is my device" />
+              <Grid ColumnDefinitions="140,150,110,200,130,*" Margin="0,3">
+                <TextBlock Classes="head" FontSize="20" Text="{Binding Code}" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" Text="{Binding Distance}" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="2" Classes="quiet" Text="{Binding Signal}" VerticalAlignment="Center" />
+                <l:Meter Grid.Column="3" Height="17" Values="{Binding Strength}" Fill="{DynamicResource Accent}" Track="{DynamicResource Track}" />
+                <TextBlock Grid.Column="4" Classes="quiet" Text="{Binding Seen}" VerticalAlignment="Center" Margin="20,0,0,0" />
+                <Button Grid.Column="5" Content="This is my device" HorizontalAlignment="Right" />
               </Grid>
             </DataTemplate>
           </ItemsControl.ItemTemplate>
         </ItemsControl>
-      </Panel>
+      </StackPanel>
     </HeaderedContentControl>
     <HeaderedContentControl Classes="frame" Header="Pair" IsVisible="{Binding Pairing}">
-      <StackPanel Spacing="12">
-        <TextBlock Classes="said" Text="Type the six digits your device shows now." />
-        <Grid ColumnDefinitions="190,Auto" ColumnSpacing="12">
-          <TextBox Text="{Binding Digits, Mode=OneWay}" MaxLength="7" FontSize="24" FontWeight="Bold" />
-          <Button Grid.Column="1" Classes="main" Content="Pair" MinWidth="96" VerticalAlignment="Stretch" VerticalContentAlignment="Center" />
-        </Grid>
+      <StackPanel Spacing="8">
+        <TextBlock>
+          <Run Text="Pairing with" /><Run Text=" " /><Run Text="{Binding ChosenCode, Mode=OneWay}" FontWeight="Bold" Foreground="{DynamicResource Accent}" /><Run Text=". Type the six digits your device shows now." />
+        </TextBlock>
+        <StackPanel Orientation="Horizontal" Spacing="12">
+          <TextBox Width="160" Text="{Binding Digits, Mode=OneWay}" MaxLength="7" FontSize="22" FontWeight="Bold" />
+          <Button Classes="main" Content="Pair" MinWidth="90" VerticalAlignment="Stretch" VerticalContentAlignment="Center" />
+        </StackPanel>
       </StackPanel>
+    </HeaderedContentControl>
+    <HeaderedContentControl Classes="frame" Header="What comes next">
+      <ItemsControl ItemsSource="{Binding Next}" />
     </HeaderedContentControl>
     <TextBlock Classes="said quiet" Text="A device belongs to one phone or computer at a time. If it already has an owner, it shows no code until it is reset." />
   </StackPanel>
