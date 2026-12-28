@@ -545,7 +545,14 @@ def decode_public_profile(b: bytes) -> Optional[PublicProfile]:
 # Version check (CompanionCompatibility.kt): OTCV v1
 APP_STEP = 1
 OLDEST_DEVICE_STEP = 1
-FEATURES_ALL = (1 << 16) - 1  # every feature the V1 app knows (bits 0..15)
+# Feature bits this tool uses (docs/protocol/COMPATIBILITY.md). A feature is used only when both sides name it.
+FEATURE_END_PROGRESS = 1 << 15
+FEATURE_GROUP_COMING = 1 << 16
+FEATURE_GROUP_ADMIN = 1 << 17
+FEATURE_CODE_PROOF = 1 << 20
+# Bits 0..15, and the three above. Not named, so the board keeps its older ways with this tool: groups nearby (18)
+# and private texts with a server (21), which no normal build has, location after End chat (19), urgent text (22).
+FEATURES_ALL = ((1 << 16) - 1) | FEATURE_GROUP_COMING | FEATURE_GROUP_ADMIN | FEATURE_CODE_PROOF
 
 
 def encode_compat_request(step: int = APP_STEP, oldest: int = OLDEST_DEVICE_STEP,

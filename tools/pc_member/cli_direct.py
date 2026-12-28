@@ -4,10 +4,8 @@ from __future__ import annotations
 from . import codec_direct as d
 from .cli import command, extension
 from .direct import DirectClient
-from .location import LocationClient, parse_degrees
+from .location import SHARE_REFUSED, LocationClient, parse_degrees, sharing_words
 from .session import MemberSession, SessionError
-
-FINAL_PHASES = ('collected', 'failed')
 
 
 def client(member: MemberSession) -> DirectClient:
@@ -25,19 +23,12 @@ async def _chat(member: MemberSession, ref: str):
     return chats.find(ref)
 
 
-def _show_binding(binding: d.Binding) -> None:
-    print(f'  the other board is {binding.peer_device_id()}')
+def _say(text: str) -> None:
+    print(f'  {text}')
 
 
-async def _review_then_accept(member, args) -> None:
-    chats = client(member)
-    binding = await chats.wait_review()
-    _show_binding(binding)
-    if 'wait' in args:
-        print('  check the Device ID, then `chat-accept` (or `chat-decline`)')
-        return
-    chat = await chats.accept(binding)
-    print(f'  chat ready in slot {chat.slot} with {chat.label()}')
+def _ready(chat) -> None:
+    print(f'  chat ready in slot {chat.slot} with {chat.label()}, {chat.device_id}')
 
 
 @command('chats', 'chats                      list direct chats')
@@ -49,36 +40,19 @@ async def _chats(member, _args):
         print(f'  [{c.slot}] {c.label():<20} {c.device_id}  {c.state}')
 
 
-@command('chat-start', 'chat-start [wait]          start a chat: say the code shown to the other person')
-async def _start(member, args):
+@command('chat-start', 'chat-start                 start a chat: say the code shown to the other person')
+async def _start(member, _args):
     code = DirectClient.new_code()
-    await client(member).begin(d.ROLE_START, code)
     print(f'  code {code // 1000:03d} {code % 1000:03d}')
-    await _review_then_accept(member, args)
+    _ready(await client(member).by_code(d.ROLE_START, code, say=_say))
 
 
-@command('chat-join', 'chat-join CODE [wait]      join a chat by the other person\'s six-digit code')
+@command('chat-join', 'chat-join CODE             join a chat by the other person\'s six-digit code')
 async def _join(member, args):
-    if len(args) >= 2 and len(args[0]) == 3 and len(args[1]) == 3:
-        code, rest = args[0] + args[1], args[2:]  # "123 456" as shown
-    else:
-        code, rest = (args[0], args[1:]) if args else ('', [])
+    code = ''.join(args)  # "123 456" as shown, or in one piece
     if len(code) != 6 or not code.isdigit():
         raise SessionError('usage: chat-join CODE (six digits)')
-    await client(member).begin(d.ROLE_JOIN, int(code))
-    await _review_then_accept(member, rest)
-
-
-@command('chat-accept', 'chat-accept                accept the chat waiting for review')
-async def _accept(member, _args):
-    chat = await client(member).accept()
-    print(f'  chat ready in slot {chat.slot} with {chat.label()}')
-
-
-@command('chat-decline', 'chat-decline               decline the chat waiting for review')
-async def _decline(member, _args):
-    await client(member).decline()
-    print('  declined')
+    _ready(await client(member).by_code(d.ROLE_JOIN, int(code), say=_say))
 
 
 @command('chat-requests', 'chat-requests              chat requests from people nearby')
@@ -90,26 +64,20 @@ async def _requests(member, _args):
         print(f'  {request_id}  {name}  ({remaining // 1000} s left)')
 
 
-@command('chat-answer', 'chat-answer ID [wait]      accept a request from someone nearby')
+@command('chat-answer', 'chat-answer ID             accept a request from someone nearby')
 async def _answer(member, args):
-    if not args or not args[0].isdigit():
-        raise SessionError('usage: chat-answer ID [wait]  (ID from chat-requests)')
-    chats = client(member)
-    binding = await chats.answer_request(int(args[0]))
-    _show_binding(binding)
-    if 'wait' in args[1:]:
-        print('  check the Device ID, then `chat-accept` (or `chat-decline`)')
-        return
-    chat = await chats.accept(binding)
-    print(f'  chat ready in slot {chat.slot} with {chat.label()}')
+    if len(args) != 1 or not args[0].isdigit():
+        raise SessionError('usage: chat-answer ID  (ID from chat-requests)')
+    _ready(await client(member).answer_request(int(args[0]), say=_say))
 
 
 @command('chat-send', 'chat-send CHAT TEXT        send a text (up to 86 bytes)')
 async def _send(member, args):
     if len(args) < 2:
         raise SessionError('usage: chat-send CHAT TEXT')
-    sent = await client(member).send(await _chat(member, args[0]), ' '.join(args[1:]))
-    print(f'  sent as #{sent.message_id}: {sent.phase}')
+    chats = client(member)
+    sent = await chats.send(await _chat(member, args[0]), ' '.join(args[1:]))
+    print(f'  #{sent.message_id}: {chats.words(sent)}')
 
 
 @command('chat-read', 'chat-read                  show new texts in every Ready chat')
@@ -135,9 +103,10 @@ async def _delivery(member, _args):
     chats = client(member)
     if not chats.sent:
         print('  nothing sent yet')
+    for chat in [c for c in chats.chats if c.ready]:
+        await chats.pump(chat)
     for s in chats.sent:
-        phase = s.phase if s.phase in FINAL_PHASES else await chats.delivery(s)
-        print(f'  #{s.message_id} "{s.text}": {phase}')
+        print(f'  #{s.message_id} "{s.text}": {chats.words(s)}')
 
 
 @command('chat-end', 'chat-end CHAT              end a chat')
@@ -148,25 +117,21 @@ async def _end(member, args):
 
 @command('chat-block', 'chat-block CHAT            block the other person')
 async def _block(member, args):
-    chats = client(member)
-    if args and args[0] == 'pending' and chats.pending_review is not None:
-        r = await chats._ask(d.block(chats.pending_review))
-        chats.pending_review = None
-        print(f'  {r.status}')
-        return
-    await chats.block(await _chat(member, args[0] if args else ''))
+    await client(member).block(await _chat(member, args[0] if args else ''))
     print('  blocked')
 
 
-@command('chat-share', 'chat-share CHAT on|off     location sharing in a chat')
+@command('chat-share', 'chat-share CHAT [on|off]   location sharing in a chat: show it, or turn it on or off')
 async def _share(member, args):
-    if len(args) < 2 or args[1] not in ('on', 'off'):
-        raise SessionError('usage: chat-share CHAT on|off')
-    chat = await _chat(member, args[0])
-    if args[1] == 'on' and not chat.ready:
-        raise SessionError('the chat is not Ready')
-    reply = await locator(member).direct_share(chat.binding.scope, chat.generation, args[1] == 'on')
-    print(f'  {reply.status}')
+    if not args or (len(args) > 1 and args[1] not in ('on', 'off')):
+        raise SessionError('usage: chat-share CHAT [on|off]')
+    chat, where = await _chat(member, args[0]), locator(member)
+    if len(args) > 1:
+        if args[1] == 'on' and not chat.ready:
+            raise SessionError('the chat is not ready yet')
+        if (await where.direct_share(chat.binding.scope, chat.generation, args[1] == 'on')).status != 'ok':
+            raise SessionError(SHARE_REFUSED)
+    print(f'  {sharing_words(await where.direct_state(chat.binding.scope, chat.generation))}')
 
 
 @command('chat-where', 'chat-where CHAT            the other person\'s shared position (screen only)')
@@ -199,13 +164,13 @@ async def poll_once(member: MemberSession) -> None:
     """One background round: the test position, new chat texts, delivery, and new requests."""
     await locator(member).tick()
     chats = client(member)
+    before = {s.message_id: chats.words(s) for s in chats.sent}
     await read_all(member)
+    for chat in [c for c in chats.chats if c.ready]:
+        await chats.pump(chat)
     for s in chats.sent:
-        if s.phase not in FINAL_PHASES:
-            before = s.phase
-            phase = await chats.delivery(s)
-            if phase != before:
-                print(f'  #{s.message_id} "{s.text}": {phase}')
+        if chats.words(s) != before.get(s.message_id):
+            print(f'  #{s.message_id} "{s.text}": {chats.words(s)}')
     seen = member.__dict__.setdefault('extensions', {}).setdefault('requests_seen', set())
     for request_id, name, _remaining in await chats.requests():
         if request_id not in seen:

@@ -41,16 +41,22 @@ class Op:
     APPROVAL, APPROVE, REJECT = 16, 17, 18
     SEARCH, HEARD, ASK, OUTGOING, REQUESTS, ANSWER, START = 19, 20, 21, 22, 23, 24, 25
     FORGET, CONTACTS_ONLY, AGAIN, BLOCK_KEY = 26, 27, 28, 29
+    END_CHAT, REOPEN = 30, 31  # I-538: decoded only; this tool does not name feature bit 19
     SEND_FIRST = 32  # I-563: an urgent text; body and answers as SEND
     NAMES = {1: 'begin', 2: 'review', 3: 'accept', 4: 'decline', 5: 'finish', 6: 'read', 7: 'end', 8: 'block',
              9: 'unblock', 10: 'read_blocked', 11: 'send', 12: 'received', 13: 'delivery', 14: 'location',
              15: 'collected', 16: 'approval', 17: 'approve', 18: 'reject', 19: 'search', 20: 'heard', 21: 'ask',
              22: 'outgoing', 23: 'requests', 24: 'answer', 25: 'start', 26: 'forget', 27: 'contacts_only',
-             28: 'again', 29: 'block_key', 32: 'send_first'}
+             28: 'again', 29: 'block_key', 30: 'end_chat', 31: 'reopen', 32: 'send_first'}
 
 
-STATUSES = ('ok', 'busy', 'refused', 'blocked', 'full', 'expired', 'stale', 'unavailable', 'declined')
-STATES = ('empty', 'waiting_for_peer', 'accepted', 'ready', 'ending')
+STATUSES = ('ok', 'busy', 'refused', 'blocked', 'full', 'expired', 'stale', 'unavailable', 'declined',
+            'wrong_code', 'other_needs_update', 'try_later')
+# I-539: what a chat by code found out about the code comes only from the steps that can find it out.
+STATUS_OPS = {'wrong_code': (Op.REVIEW, Op.ACCEPT, Op.FINISH), 'other_needs_update': (Op.REVIEW,),
+              'try_later': (Op.BEGIN,)}
+# 'ended' (I-538): location sharing outlives the chat; not a chat to list.
+STATES = ('empty', 'waiting_for_peer', 'accepted', 'ready', 'ending', 'ended')
 DELIVERY = {1: 'queued', 2: 'delivered', 3: 'failed', 4: 'unconfirmed', 5: 'collected'}
 APPROVAL_KINDS = {1: 'chat_out', 2: 'chat_in', 3: 'qr_share', 4: 'group_qr', 5: 'group_pin', 6: 'group_approval',
                   7: 'board_pair', 8: 'post_check'}
@@ -262,7 +268,7 @@ def decode_command(b: bytes) -> Optional[bytes]:
         again_bytes = begin(wire - 2 if people else wire, int.from_bytes(b[HEADER + 1:HEADER + 5], 'little', signed=True), people)
     elif op in (Op.REVIEW, Op.DECLINE, Op.APPROVAL, Op.OUTGOING, Op.START):
         again_bytes = bytes(b) if n == HEADER else None
-    elif op in (Op.ACCEPT, Op.FINISH, Op.END, Op.BLOCK):
+    elif op in (Op.ACCEPT, Op.FINISH, Op.END, Op.BLOCK, Op.END_CHAT, Op.REOPEN):
         binding = _read_binding(b)
         again_bytes = _binding_command(op, binding) if binding else None
     elif op in (Op.UNBLOCK, Op.BLOCK_KEY, Op.AGAIN, Op.FORGET):
@@ -346,6 +352,8 @@ def decode_result(b: bytes) -> Optional[DirectResult]:
     if op is None or b[6] >= len(STATUSES):
         return None
     status = STATUSES[b[6]]
+    if op not in STATUS_OPS.get(status, (op,)):
+        return None
     n = len(b)
     if status != 'ok' or n == HEADER:
         if n != HEADER:
@@ -378,11 +386,11 @@ def decode_result(b: bytes) -> Optional[DirectResult]:
                 return None
             return ok('conversation', slot=slot, state='empty', generation=0, binding=None, peer_name=None)
         binding = Binding(peer, scope)
-        if not binding.valid() or (STATES[state] == 'ready') != (gen != 0):
+        if not binding.valid() or (STATES[state] != 'ended' and (STATES[state] == 'ready') != (gen != 0)):
             return None
         name = None
         if name_size:
-            if STATES[state] not in ('accepted', 'ready'):
+            if STATES[state] not in ('accepted', 'ready', 'ended'):
                 return None
             name = _claimed_name(b, READ_RESULT, name_size, PEER_NAME_BYTES, name_size)
             if name is None:

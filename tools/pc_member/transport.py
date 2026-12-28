@@ -10,6 +10,8 @@ import threading
 from dataclasses import dataclass
 from typing import Awaitable, Callable, Optional
 
+from .session import WriteRefused
+
 SERVICE_UUID = '5e0f2a00-7c6b-4ea3-a210-0c4f1f43b7d0'
 PAIRABLE_MARKER_UUID = '5e0f2a00-7c6b-4ea3-a210-0c4f1f43b7d1'
 PROTOCOL_INFO_UUID = '5e0f2a01-7c6b-4ea3-a210-0c4f1f43b7d0'
@@ -52,6 +54,15 @@ def describe(error: BaseException, step: str, dropped: bool) -> str:
 
 class TransportError(Exception):
     pass
+
+
+class PairingLost(TransportError):
+    """Windows or the board no longer holds the pairing: trying again cannot help."""
+
+
+NO_LONGER_PAIRED = ('the board does not know this PC any more. Choose Forget this pairing, then pair it again. A board that '
+                    'still has an owner shows no setup code: it needs a factory reset first')
+_ATT_NOT_AUTHENTICATED = (0x05, 0x0f)
 
 
 @dataclass(frozen=True)
@@ -239,10 +250,20 @@ class BleLink:
             raise TransportError(describe(error, step, self.dropped)) from error
 
     async def read_info(self) -> bytes:
-        return bytes(await self._client.read_gatt_char(PROTOCOL_INFO_UUID))
+        from bleak.exc import BleakGATTProtocolError
+        try:
+            return bytes(await self._client.read_gatt_char(PROTOCOL_INFO_UUID))
+        except BleakGATTProtocolError as error:
+            if int(error.code) in _ATT_NOT_AUTHENTICATED:
+                raise PairingLost(NO_LONGER_PAIRED) from error
+            raise TransportError(describe(error, 'reading the board', False)) from error
 
     async def write(self, frame: bytes) -> None:
-        await self._client.write_gatt_char(COMMAND_UUID, frame, response=True)
+        from bleak.exc import BleakGATTProtocolError
+        try:
+            await self._client.write_gatt_char(COMMAND_UUID, frame, response=True)
+        except BleakGATTProtocolError as error:  # bleak 3.0 or newer: the board's ATT error code
+            raise WriteRefused(int(error.code)) from error
 
     async def close(self) -> None:
         client, self._client = self._client, None

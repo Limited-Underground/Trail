@@ -18,6 +18,9 @@ from .session import MemberSession
 _ADDRESS = re.compile(r'^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$')
 _LABEL = re.compile(r'^[A-Za-z0-9_-]{1,32}$')
 
+NOT_PAIRED = ('Windows has no pairing with this board any more. Pair it again (Device, Pair a new board). A board that '
+              'still has an owner shows no setup code: it needs a factory reset first')
+
 
 class BoardBook:
     def __init__(self, path: Optional[Path] = None):
@@ -70,7 +73,11 @@ async def open_board(label_or_address: str, log=None, echo: bool = False, auto_r
     if warning:
         log.write('device_in_use', device=device or label_or_address)
         (warn or (lambda text: print(f'warning: {text}', file=sys.stderr)))(warning)
-    log.write('windows_link', **await link_state(address))
+    windows = await link_state(address)
+    log.write('windows_link', **windows)
+    if windows.get('windows_paired') is False:
+        from .transport import PairingLost
+        raise PairingLost(NOT_PAIRED)
     session = MemberSession(lambda on_frame, on_disconnect: BleLink(address, on_frame, on_disconnect), log,
                             auto_reconnect=auto_reconnect)
     await connect_with_retry(session, log)
@@ -84,16 +91,16 @@ async def connect_with_retry(session, log, delays=None) -> None:
     """The first connect, tried again after 3 and 6 seconds if the link fails before the claim. A refused claim
     or a version mismatch is not tried again."""
     from .session import ClaimDenied, SessionError
-    from .transport import TransportError
+    from .transport import PairingLost, TransportError
     delays = CONNECT_RETRY_DELAYS_S if delays is None else delays
     for attempt in range(len(delays) + 1):
         try:
             await session.connect()
             return
-        except ClaimDenied:
+        except (ClaimDenied, PairingLost):
             raise
         except (TransportError, SessionError, asyncio.TimeoutError) as error:
-            if attempt == len(delays) or 'newer' in str(error):
+            if attempt == len(delays):
                 raise
             log.write('connect_retry', try_number=attempt + 1, wait_s=delays[attempt], error=type(error).__name__)
             await asyncio.sleep(delays[attempt])

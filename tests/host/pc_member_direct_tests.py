@@ -13,7 +13,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import pc_member_tests as base  # noqa: E402  (shared fake board; also puts tools/ on the path)
 
-from pc_member import codec_direct as d, codec_location as loc  # noqa: E402
+from pc_member import codec, codec_direct as d, codec_location as loc  # noqa: E402
 from pc_member.codec import ConfigKind  # noqa: E402
 from pc_member.direct import DirectClient  # noqa: E402
 from pc_member.eventlog import MemoryLog  # noqa: E402
@@ -22,6 +22,7 @@ from pc_member.session import MemberSession, SessionError  # noqa: E402
 
 H = d.HEADER
 STATUS = {name: i for i, name in enumerate(d.STATUSES)}
+PHASE = {name: number for number, name in d.DELIVERY.items()}
 PEER = bytes(range(40, 72))
 SCOPE = bytes(range(80, 112))
 
@@ -38,6 +39,18 @@ class DirectVectorTests(unittest.TestCase):
                 results += 1
                 self.assertEqual(d.decode_result(data) is not None, accepted == '1', case)
         self.assertEqual((commands, results), (137, 172))
+
+    def test_code_proof_and_ended_chat_vectors(self):
+        count = 0
+        for name in ('companion_direct_code_proof_v1.tsv', 'companion_direct_ended_chat_v1.tsv'):
+            for case, kind, accepted, hex_text in base.tsv_rows(name):
+                data = bytes.fromhex(hex_text)
+                got = d.decode_command(data) == data if kind == 'command' else d.decode_result(data) is not None
+                if case == 'op-32':
+                    continue  # older than operation 32 (I-563), whose own vectors are in the main file
+                self.assertEqual(got, accepted == '1', case)
+                count += 1
+        self.assertEqual(count, 47)
 
     def test_command_builders_match_the_vectors(self):
         rows = {case: bytes.fromhex(h) for case, kind, ok, h in base.tsv_rows('companion_direct_configuration_v1.tsv')
@@ -86,18 +99,26 @@ class FakeDirect:
         self.requests = []
         self.start = None
         self.location = []
+        self.phase = 2  # delivered: on the other board, not yet on its phone
+        self.review_status = 'ok'
+        self.begin_status = 'ok'
+        self.send_status = 'ok'
+        self.declined = 0
 
     def handle(self, p: bytes) -> bytes:
         assert d.decode_command(p) == p, p.hex()
         op = p[5]
         if op == d.Op.BEGIN:
             self.begun = (p[H], int.from_bytes(p[H + 1:H + 5], 'little'))
+            return head(op, self.begin_status)
+        if op == d.Op.DECLINE:
+            self.declined += 1
             return head(op)
         if op == d.Op.REVIEW:
             if self.review_busy:
                 self.review_busy -= 1
                 return head(op, 'busy')
-            return head(op) + PEER + SCOPE
+            return head(op) + PEER + SCOPE if self.review_status == 'ok' else head(op, self.review_status)
         if op == d.Op.ACCEPT:
             assert p[H:] == PEER + SCOPE
             return head(op)
@@ -118,10 +139,10 @@ class FakeDirect:
         if op == d.Op.SEND:
             slot, gen, mid = p[H], struct.unpack_from('<Q', p, H + 4)[0], struct.unpack_from('<I', p, H + 12)[0]
             self.sent.append((slot, gen, mid, p[H + 16:].decode()))
-            return head(op)
+            return head(op, self.send_status)
         if op == d.Op.DELIVERY:
             slot, gen, mid = p[H], struct.unpack_from('<Q', p, H + 4)[0], struct.unpack_from('<I', p, H + 12)[0]
-            return head(op) + bytes([slot, 2, 0, 0]) + struct.pack('<QI', gen, mid)
+            return head(op) + bytes([slot, self.phase, 0, 0]) + struct.pack('<QI', gen, mid)
         if op == d.Op.RECEIVED:
             slot, gen, after = p[H], struct.unpack_from('<Q', p, H + 4)[0], struct.unpack_from('<I', p, H + 12)[0]
             for serial, sender, text in self.inbox:
@@ -173,8 +194,9 @@ class DirectFlowTests(unittest.TestCase):
         import pc_member.direct as direct_module
         direct_module.POLL_S = self.saved
 
-    def run_with(self, fake: FakeDirect, scenario):
+    def run_with(self, fake: FakeDirect, scenario, features=codec.FEATURES_ALL):
         board = base.FakeBoard()
+        board.features = features
         board.handlers[ConfigKind.DIRECT_REQUEST] = fake.handle
         board.handlers[ConfigKind.LOCATION_REQUEST] = fake.handle_location
         log = MemoryLog()
@@ -188,16 +210,13 @@ class DirectFlowTests(unittest.TestCase):
                 await member.close()
         return asyncio.run(go()), log
 
-    def test_start_by_code_review_accept_finish(self):
+    def test_start_by_code_needs_no_press(self):
         fake = FakeDirect()
 
         async def scenario(member):
             chats = DirectClient(member)
             code = chats.new_code()
-            await chats.begin(d.ROLE_START, code)
-            binding = await chats.wait_review(5)
-            chat = await chats.accept(binding, 5)
-            return code, chat
+            return code, await chats.by_code(d.ROLE_START, code, 5)
         (code, chat), log = self.run_with(fake, scenario)
         self.assertEqual(fake.begun, (d.ROLE_START, code))
         self.assertTrue(100_000 <= code <= 999_999)
@@ -227,42 +246,148 @@ class DirectFlowTests(unittest.TestCase):
         async def scenario(member):
             chats = DirectClient(member)
             found = await chats.requests()
-            binding = await chats.answer_request(found[0][0], 5)
-            return found, await chats.accept(binding, 5)
+            return found, await chats.answer_request(found[0][0], 5)
         (found, chat), _ = self.run_with(fake, scenario)
         self.assertEqual(found, [(77, 'Ana', 60_000)])
         self.assertEqual(fake.begun, (d.ROLE_JOIN + 2, 424242))
         self.assertTrue(chat.ready)
 
-    def test_texts_delivery_collected_end_block(self):
+    def test_how_a_start_by_code_can_end(self):
+        async def join(member):
+            return await DirectClient(member).by_code(d.ROLE_JOIN, 123456, 0.05)
         fake = FakeDirect()
-        fake.slots[3] = ('ready', 9, 'Ana')
-        fake.inbox = [(1, 500, 'hi'), (2, 500, 'hi'), (3, 501, 'there')]
+        with self.assertRaisesRegex(SessionError, 'Your device needs an update to chat by code'):
+            self.run_with(fake, join, features=0xffff)
+        self.assertIsNone(fake.begun)  # a board that cannot prove the code is not asked
+        for status, words in (('wrong_code', "The codes didn't match"), ('declined', 'They declined'),
+                              ('other_needs_update', 'The other device needs an update'), ('refused', "couldn't connect"),
+                              ('expired', 'ran out of time')):
+            fake = FakeDirect()
+            fake.review_status = status
+            with self.assertRaisesRegex(SessionError, words):
+                self.run_with(fake, join)
+        fake = FakeDirect()
+        fake.begin_status = 'try_later'
+        with self.assertRaisesRegex(SessionError, 'again in 30 minutes'):
+            self.run_with(fake, join)
+        fake = FakeDirect()
+        fake.review_busy = 10 ** 6
+        with self.assertRaisesRegex(SessionError, 'ran out of time'):
+            self.run_with(fake, join)
+        self.assertEqual(fake.declined, 1)  # the board stops too
+
+    def test_stopping_a_start_tells_the_board(self):
+        fake = FakeDirect()
+        fake.review_busy = 10 ** 6
 
         async def scenario(member):
+            task = asyncio.get_running_loop().create_task(DirectClient(member).by_code(d.ROLE_START, 123456))
+            await asyncio.sleep(0.05)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+        self.run_with(fake, scenario)
+        self.assertEqual(fake.declined, 1)
+
+    def texts(self, fake: FakeDirect, scenario):
+        """Run with one Ready chat and a clock the test moves."""
+        fake.slots[3] = ('ready', 9, 'Ana')
+        now = [1000.0]
+
+        async def go(member):
             chats = DirectClient(member)
+            chats.clock = lambda: now[0]
             await chats.refresh()
-            chat = chats.find('ana')
-            sent = await chats.send(chat, 'hello')
-            second = await chats.send(chat, 'again')
-            phase = await chats.delivery(sent)
+            return await scenario(chats, chats.find('ana'), now)
+        return self.run_with(fake, go)
+
+    def test_one_text_at_a_time_in_the_order_written(self):
+        fake = FakeDirect()
+
+        async def scenario(chats, chat, now):
+            a, b = await chats.send(chat, 'hello'), await chats.send(chat, 'again')
+            self.assertEqual((chats.words(a), chats.words(b)), ('Sending\u2026', 'Queued'))
+            await chats.pump(chat)
+            self.assertEqual(chats.words(a), 'Sending\u2026')  # on the other board, not on the phone yet
+            self.assertEqual([x[3] for x in fake.sent], ['hello'])
+            fake.phase = PHASE['collected']
+            await chats.pump(chat)
+            self.assertEqual((chats.words(a), chats.words(b)), ('Delivered', 'Sending\u2026'))
+            await chats.pump(chat)
+            self.assertEqual(chats.words(b), 'Delivered')
+            self.assertEqual(b.message_id, a.message_id % (d.TEXT_ID_LIMIT - 1) + 1)
+            with self.assertRaisesRegex(SessionError, 'Shorten your message'):
+                await chats.send(chat, 'x' * 87)
+        _, log = self.texts(fake, scenario)
+        self.assertEqual([x[3] for x in fake.sent], ['hello', 'again'])
+        events = [r['event'] for r in log.records]
+        self.assertIn('direct_text_sent', events)
+        self.assertIn('direct_delivery', events)
+
+    def test_a_failed_text_goes_again_with_its_number(self):
+        fake = FakeDirect()
+
+        async def scenario(chats, chat, now):
+            a = await chats.send(chat, 'hello')
+            fake.phase = PHASE['failed']
+            await chats.pump(chat)
+            self.assertEqual(chats.words(a), 'Failed sending. Will retry.')
+            self.assertEqual(len(fake.sent), 1)  # not before its minute
+            fake.phase = PHASE['queued']
+            now[0] += 61
+            await chats.pump(chat)
+            self.assertEqual(len(fake.sent), 2)
+            self.assertEqual(chats.words(a), 'Failed sending. Retrying.')
+            fake.phase = PHASE['collected']
+            await chats.pump(chat)
+            self.assertEqual(chats.words(a), 'Delivered')
+        self.texts(fake, scenario)
+        self.assertEqual(fake.sent[0], fake.sent[1])  # the same number: the other phone shows it once
+
+    def test_a_busy_board_and_a_chat_with_new_keys(self):
+        fake = FakeDirect()
+
+        async def scenario(chats, chat, now):
+            fake.send_status = 'busy'
+            a = await chats.send(chat, 'hello')
+            self.assertEqual(chats.words(a), 'Sending\u2026')
+            fake.send_status = 'ok'
+            await chats.pump(chat)
+            self.assertEqual(len(fake.sent), 1)
+            now[0] += 5.1
+            await chats.pump(chat)
+            self.assertEqual(len(fake.sent), 2)
+            fake.slots[3] = ('ready', 10, 'Ana')  # the chat was started again
+            await chats.refresh()
+            fake.phase = PHASE['queued']
+            await chats.pump(chats.find('ana'))
+            self.assertEqual([(x[1], x[2]) for x in fake.sent][-1], (10, a.message_id))
+        self.texts(fake, scenario)
+
+    def test_a_full_queue(self):
+        async def scenario(chats, chat, now):
+            for i in range(11):
+                await chats.send(chat, f'text {i}')
+            with self.assertRaisesRegex(SessionError, 'Queue is full'):
+                await chats.send(chat, 'one more')
+        self.texts(FakeDirect(), scenario)
+
+    def test_receive_collected_end(self):
+        fake = FakeDirect()
+        fake.inbox = [(1, 500, 'hi'), (2, 500, 'hi'), (3, 501, 'there')]
+
+        async def scenario(chats, chat, now):
             got = await chats.receive(chat)
             again = await chats.receive(chat)
-            with self.assertRaises(SessionError):
-                await chats.send(chat, 'x' * 87)
             await chats.end(chat)
-            return sent, second, phase, got, again, chats.chats
-        (sent, second, phase, got, again, left), log = self.run_with(fake, scenario)
-        self.assertEqual(second.message_id, sent.message_id % (d.TEXT_ID_LIMIT - 1) + 1)
-        self.assertTrue(0 < sent.message_id < d.TEXT_ID_LIMIT)
-        self.assertEqual([x[3] for x in fake.sent], ['hello', 'again'])
-        self.assertEqual(phase, 'delivered')
+            return got, again, chats.chats
+        (got, again, left), log = self.texts(fake, scenario)
         self.assertEqual(got, ['hi', 'there'])  # the repeat (same sender id) is dropped
         self.assertEqual(again, [])
         self.assertEqual(sorted(set(fake.collected)), [500, 501])
         self.assertEqual(left, [])
         events = [r['event'] for r in log.records]
-        for event in ('direct_text_sent', 'direct_delivery', 'direct_text_received', 'chat_ended'):
+        for event in ('direct_text_received', 'chat_ended'):
             self.assertIn(event, events)
 
     def test_share_position_and_peer_location_stay_out_of_the_log(self):

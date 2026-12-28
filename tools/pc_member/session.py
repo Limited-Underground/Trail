@@ -27,6 +27,12 @@ QUIET_BEFORE_CLOSE_S = 1.0  # let the board finish sending before the link goes 
 QUIET_LIMIT_S = 4.0
 RECONNECT_DELAYS_S = (1.0, 2.0, 4.0)
 RECONNECT_PERIOD_S = 15.0
+# How the board refuses a write (ATT error): it lacks the command, or it is busy and took nothing.
+ATT_NOT_SUPPORTED, ATT_BUSY = 0x06, 0x11
+BUSY_TRIES = 10
+BUSY_WAIT_S = 0.5
+UPDATE_BOARD = 'Update your device: its firmware is too old for this tool. Groups, chats and location are off until then.'
+UPDATE_TOOL = 'Update this tool: the device needs a newer one. Groups, chats and location are off until then.'
 
 # Profile 5 request kind -> the reply kind the app accepts for it.
 REPLY_KINDS = {
@@ -43,6 +49,9 @@ REPLY_KINDS = {
     ConfigKind.COMPAT_REQUEST: ConfigKind.COMPAT_RESPONSE,
 }
 
+# Not asked for while the version check says one side needs an update.
+NEEDS_VERSION = (ConfigKind.LOCATION_REQUEST, ConfigKind.GROUP_REQUEST, ConfigKind.DIRECT_REQUEST)
+
 
 class SessionError(Exception):
     pass
@@ -50,6 +59,22 @@ class SessionError(Exception):
 
 class ClaimDenied(SessionError):
     pass
+
+
+class UpdateNeeded(SessionError):
+    """The version check says one side is too old (D-352). Status, names, region and time still work."""
+
+
+class NotSupported(SessionError):
+    """The board does not have this command (ATT 0x06). The link goes on."""
+
+
+class WriteRefused(Exception):
+    """From the link: the board refused a write with this ATT error code."""
+
+    def __init__(self, code: int):
+        super().__init__(f'ATT error 0x{code:02x}')
+        self.code = code
 
 
 @dataclass
@@ -92,6 +117,24 @@ class MemberSession:
         self.on_ready: list[Callable[[], None]] = []
         self.sync_time_on_ready = True
         self._last_frame_at = 0.0
+
+    # ---------------------------------------------------------------- version check
+
+    @property
+    def update_needed(self) -> Optional[str]:
+        """What the person must update, in words; None when both sides can talk."""
+        c = self.compat
+        if c is None:
+            return None
+        if c.status == 'app_update_needed' or codec.APP_STEP < c.oldest_app_step:
+            return UPDATE_TOOL
+        if c.status == 'device_update_needed' or c.device_step < codec.OLDEST_DEVICE_STEP:
+            return UPDATE_BOARD
+        return None
+
+    def has(self, feature: int) -> bool:
+        """Both sides have this feature (codec.FEATURE_*)."""
+        return self.compat is not None and bool(self.compat.device_features & codec.FEATURES_ALL & feature)
 
     # ---------------------------------------------------------------- connection
 
@@ -187,7 +230,10 @@ class MemberSession:
         if self.compat is None:
             raise SessionError('malformed version check reply')
         self._log.write('version_check', status=self.compat.status, device_step=self.compat.device_step,
-                        oldest_app_step=self.compat.oldest_app_step)
+                        oldest_app_step=self.compat.oldest_app_step,
+                        features=f'0x{self.compat.device_features:x}')
+        if self.update_needed:
+            self._log.write('update_needed', text=self.update_needed)
 
     def _allocate(self) -> int:
         exchange = self._next_exchange
@@ -285,7 +331,8 @@ class MemberSession:
             # D-352: a board that no longer serves this app answers any command with the version check's reply.
             reply = codec.decode_compat_reply(frame.payload)
             if reply is not None and reply.status == 'app_update_needed' and not future.done():
-                future.set_exception(SessionError('the board needs a newer app (version check)'))
+                self.compat = reply
+                future.set_exception(UpdateNeeded(UPDATE_TOOL))
                 del self._pending[frame.exchange_id]
             return
         if frame.kind != expected_kind:
@@ -307,12 +354,28 @@ class MemberSession:
         self._log.write('frame_out', kind=f'0x{kind:02x}', profile=self.config_info.minor, exchange=exchange,
                         length=len(payload))
         try:
-            await link.write(frame)
+            await self._write(link, frame, kind)
             return await asyncio.wait_for(future, timeout)
         except asyncio.TimeoutError:
             raise SessionError(f'no reply to kind 0x{kind:02x} within {timeout:.0f} s') from None
         finally:
             self._pending.pop(exchange, None)
+
+    async def _write(self, link, frame: bytes, kind: int) -> None:
+        """A busy board took nothing, so the same frame goes again; one that lacks the command keeps the link."""
+        for tries_left in range(BUSY_TRIES - 1, -1, -1):
+            try:
+                await link.write(frame)
+                return
+            except WriteRefused as refused:
+                if refused.code == ATT_NOT_SUPPORTED:
+                    self._log.write('not_supported', kind=f'0x{kind:02x}')
+                    raise NotSupported('your device does not have this yet: it needs newer firmware') from None
+                if refused.code != ATT_BUSY:
+                    raise SessionError(f'the board refused the request ({refused})') from None
+                if not tries_left:
+                    raise SessionError('the board is busy; try again in a moment') from None
+                await asyncio.sleep(BUSY_WAIT_S)
 
     async def request(self, kind: int, payload: bytes, timeout: float = REQUEST_TIMEOUT_S) -> bytes:
         """One profile 5 request and its reply payload. Serialized: the board takes one at a time."""
@@ -321,6 +384,8 @@ class MemberSession:
         async with self._lock:
             if not self._ready.is_set():
                 raise SessionError('board not ready')
+            if kind in NEEDS_VERSION and self.update_needed:
+                raise UpdateNeeded(self.update_needed)
             return await self._exchange(kind, payload, self._allocate(), timeout)
 
     # ---------------------------------------------------------------- status

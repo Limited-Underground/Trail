@@ -10,7 +10,10 @@ import asyncio
 import datetime as _dt
 import json
 import secrets
+import socket
+import sys
 import threading
+import time
 import webbrowser
 from collections import deque
 from pathlib import Path
@@ -18,11 +21,12 @@ from typing import Any, Callable, Optional
 from urllib.parse import parse_qs, urlsplit
 
 from .boards import BoardBook, open_board as _open_board
-from .direct import DirectClient
+from . import codec_direct as d, codec_location as loc
+from .direct import STATE_WORDS, DirectClient
 from .eventlog import EventLog
 from .groups import GroupClient
-from .location import LocationClient, parse_degrees
-from .session import SessionError
+from .location import SHARE_REFUSED, FixedPosition, LocationClient, parse_degrees, sharing_words
+from .session import ClaimDenied, SessionError
 
 PAGE = Path(__file__).with_name('gui_page.html')
 POLL_S = 2.0
@@ -30,6 +34,13 @@ MAX_BODY = 16 * 1024
 PASSKEY_WAIT_S = 90.0
 QUICK_S = 1.5
 MAX_MESSAGES = 200
+COMING_S = 15.0
+READ_AGAIN_ROUNDS = 15  # about 30 s: names, members and chat states change without this PC
+# These wait for other people or boards, so new messages are read meanwhile.
+WAITING_ACTIONS = ('join', 'chat_start', 'chat_join', 'chat_answer')
+# A made-up spot (a field in Kansas), ready to use without typing; Device can change it.
+TEST_POSITION = FixedPosition(400_000, -1_000_000)
+ONE_AT_A_TIME_PORT = 47613
 
 
 class Refused(Exception):
@@ -50,21 +61,6 @@ def qr_svg(text: str) -> Optional[str]:
     out = io.BytesIO()
     segno.make(text, error='m', micro=False).save(out, kind='svg', scale=4, border=4, xmldecl=False)
     return out.getvalue().decode('utf-8')
-
-
-def _delivery_text(d) -> str:
-    if d is None:
-        return 'sending'
-    parts = [f'delivered to {d.delivered} of {d.total}']
-    if d.failed:
-        parts.append(f'{d.failed} failed')
-    if d.no_pair:
-        parts.append(f'{d.no_pair} not connected yet')
-    return ', '.join(parts)
-
-
-PHASE_WORDS = {None: 'sending', 'queued': 'waiting to send', 'unconfirmed': 'sent, not confirmed yet',
-               'failed': 'not delivered', 'delivered': 'delivered', 'collected': 'read by their app'}
 
 
 class GuiApp:
@@ -88,17 +84,26 @@ class GuiApp:
         self.notices: deque = deque(maxlen=12)
         self.invite: Optional[dict] = None
         self.chat_code: Optional[str] = None
-        self.review: Optional[dict] = None
         self.requests: list = []
         self.peer_positions: dict = {}
+        self.sharing: dict = {}  # conversation key -> the board's last answer about this PC's location there
+        self.coming: dict = {}  # group key -> [(member, texts still coming)]
+        self.open: dict = {'key': None, 'n': 0}  # the page opens this conversation when n goes up
+        self.test_position = TEST_POSITION
         self.conversations: dict = {}
         self.passkey_wanted = False
         self._passkey: Optional[str] = None
         self._passkey_ready = threading.Event()
         self._task: Optional[asyncio.Task] = None
         self._poller: Optional[asyncio.Task] = None
-        self._sent_groups: list = []  # (conversation key, message dict, group_id, number)
-        self._sent_direct: list = []  # (message dict, SentText)
+        self._task_name = ''
+        self._sent: list = []  # (message dict, SentGroupText or SentText)
+        self._last: Optional[tuple] = None  # (label, groups, direct) of the last board, to go on after a new connect
+        self._seen_connections = 0
+        self._rounds = 0
+        self._share_turn = 0
+        self._coming_at = 0.0
+        self._coming_turn = 0
 
     # ------------------------------------------------------------ page state
 
@@ -122,24 +127,42 @@ class GuiApp:
             'chats': [self._chat_view(c) for c in (self.direct.chats if self.direct else [])],
             'invite': self.invite,
             'chat_code': self.chat_code,
-            'review': self.review,
+            'update_needed': m.update_needed if m else None,
+            'open': self.open,
+            'test_position': {'lat': self.test_position.latitude_e4 / 10_000,
+                              'lon': self.test_position.longitude_e4 / 10_000},
             'requests': self.requests,
             'position': None if position is None else {'lat': position.latitude_e4 / 10_000,
                                                        'lon': position.longitude_e4 / 10_000},
             'conversations': self.conversations,
         }
 
-    @staticmethod
-    def _group_view(g) -> dict:
-        return {'slot': g.slot, 'key': f'g:{g.short_id}', 'name': g.name or '(no name)', 'id': g.short_id,
-                'rule': g.location_rule, 'state': g.state,
+    def _group_view(self, g) -> dict:
+        key, admin = f'g:{g.short_id}', self.groups.admins.get(g.group_id)
+        return {'slot': g.slot, 'key': key, 'name': g.name or '(no name)', 'id': g.short_id,
+                'rule': g.location_rule, 'state': g.state, 'admin': admin, 'sharing': self._sharing_view(key),
+                'coming': [f'{n} text{"" if n == 1 else "s"} from {who} still coming'
+                           for who, n in self.coming.get(key, [])],
                 'members': [{'name': m.alias, 'admin': m.administrator, 'device_id': m.device_id}
                             for m in g.members]}
 
     def _chat_view(self, c) -> dict:
         key = f'c:{c.device_id}'
-        return {'slot': c.slot, 'key': key, 'name': c.label(), 'device_id': c.device_id, 'state': c.state,
-                'ready': c.ready, 'position': self.peer_positions.get(key)}
+        return {'slot': c.slot, 'key': key, 'name': c.label(), 'device_id': c.device_id,
+                'state': STATE_WORDS.get(c.state, c.state), 'ready': c.ready, 'sharing': self._sharing_view(key),
+                'position': self.peer_positions.get(key)}
+
+    def _sharing_view(self, key: str) -> dict:
+        reply = self.sharing.get(key)
+        on = None if reply is None or reply.status != 'ok' else bool(reply.flags & loc.FLAG_SHARING)
+        return {'on': on, 'words': sharing_words(reply),
+                'fix': on and bool(reply.flags & (loc.FLAG_BOARD_FIX | loc.FLAG_PHONE_FIX))}
+
+    def _open(self, key: str) -> None:
+        self.open = {'key': key, 'n': self.open['n'] + 1}
+
+    def _say(self, text: str) -> None:
+        self.activity = text.rstrip('.')
 
     def notice(self, text: str, level: str = 'info') -> None:
         self.notices.appendleft({'time': _now(), 'level': level, 'text': text})
@@ -169,7 +192,7 @@ class GuiApp:
             return {'ok': False, 'error': f'Still busy: {self.activity or "working"}. Wait for it to finish.'}
         self.log.write('gui_action', action=name)
         task = asyncio.get_running_loop().create_task(self._run_safely(name, handler(args)))
-        self._task = task
+        self._task, self._task_name = task, name
         done, _ = await asyncio.wait({task}, timeout=QUICK_S)
         if done:
             return task.result()
@@ -205,7 +228,6 @@ class GuiApp:
         if self._task is None or self._task.done():
             return ''
         self._task.cancel()
-        self.review = None
         self.chat_code = None
         return ''
 
@@ -214,7 +236,7 @@ class GuiApp:
         kind = type(error).__name__
         if isinstance(error, (ValueError, KeyError, TypeError)):
             return 'The page sent something the tool could not read. Check what you typed.'
-        if kind == 'TransportError':
+        if any(c.__name__ == 'TransportError' for c in type(error).__mro__):
             return str(error)[:1].upper() + str(error)[1:]
         if isinstance(error, (asyncio.TimeoutError, TimeoutError)):
             return 'The board did not answer in time.'
@@ -224,9 +246,14 @@ class GuiApp:
 
     def _need_board(self) -> None:
         if self.member is None:
-            raise Refused('Connect to a board first (Device tab).')
+            raise Refused('Connect to a board first.')
         if not self.member.ready:
             raise Refused('The board is reconnecting. Wait until it shows connected.')
+
+    def _need_current(self) -> None:
+        self._need_board()
+        if self.member.update_needed:
+            raise Refused(self.member.update_needed)
 
     # ---- device
 
@@ -246,11 +273,13 @@ class GuiApp:
 
     async def _do_pair(self, args) -> str:
         code = str(args.get('code', '')).strip().upper()
-        label = str(args.get('label', '')).strip()
+        label = '-'.join(str(args.get('label', '')).split())
         if len(code) != 6:
             raise Refused('Type the 6-character setup code the board shows.')
         if not label:
             raise Refused('Give the board a name for this PC, like board-c.')
+        if len(label) > 32 or not label.replace('-', '').replace('_', '').isalnum() or not label.isascii():
+            raise Refused('A board name here is letters, digits and dashes, like board-c.')
         self.activity = 'Looking for the board with that setup code'
         address = None
         for _ in range(6):
@@ -296,19 +325,46 @@ class GuiApp:
             raise Refused('Choose a saved board.')
         await self._close_board()
         self.activity = f'Connecting to {label}'
-        member = await self._open_board(label, log=self._log_factory(label),
-                                        warn=lambda text: self.notice(f'Warning: {text}.', 'error'))
+        try:
+            member = await self._open_board(label, log=self._log_factory(label),
+                                            warn=lambda text: self.notice(f'Warning: {text}.', 'error'))
+        except ClaimDenied:
+            raise Refused('The board refused this PC: it belongs to another phone or PC now.') from None
         self.member, self.label = member, label
         self.groups, self.direct, self.location = GroupClient(member), DirectClient(member), LocationClient(member)
         self.status = None
-        self.conversations.clear()
-        self._sent_groups.clear()
-        self._sent_direct.clear()
+        if self._last is not None and self._last[0] == label:
+            # The same board again: go on with its messages, and with the texts still on their way.
+            _, groups, direct = self._last
+            self.groups.seen, self.groups.sent, self.groups.pending = groups.seen, groups.sent, groups.pending
+            self.direct.adopt(direct)
+        else:
+            self.conversations.clear()
+            self._sent.clear()
+        self._last = (label, self.groups, self.direct)
+        self._seen_connections = member.connections
         member.on_ready.append(lambda: self.notice('The board is connected again.'))
         self.activity = 'Reading the board'
-        await self._read_all()
         self._poller = asyncio.get_running_loop().create_task(self._poll_forever())
+        await self._do_status({})
+        if member.update_needed:
+            raise Refused(member.update_needed)
+        await self._read_all()
         return f'Connected to {label}.'
+
+    async def _do_forget(self, args) -> str:
+        """Remove the pairing from Windows, so the board can be paired again. The board keeps its own half."""
+        label = str(args.get('label', '')).strip()
+        if label not in self.book.load():
+            raise Refused('Choose a saved board.')
+        if self.label == label:
+            await self._close_board()
+        self.activity = 'Removing the pairing'
+        result = await self._t().unpair(self.book.address(label))
+        self.log.write('gui_unpaired', result=result)
+        self.book.forget(label)
+        self._last = None
+        return f'{label} is no longer paired with this PC.'
 
     async def _do_disconnect(self, _args) -> str:
         await self._close_board()
@@ -322,13 +378,15 @@ class GuiApp:
             await self.member.close()
         self.member = self.label = None
         self.groups = self.direct = self.location = None
-        self.status = self.invite = self.review = self.chat_code = None
+        self.status = self.invite = self.chat_code = None
         self.requests = []
+        self.sharing, self.coming, self.peer_positions = {}, {}, {}
 
     async def _read_all(self) -> None:
-        await self._do_status({})
         await self.groups.refresh()
         await self.direct.refresh()
+        for key in self._shareable():
+            await self._read_sharing(key)
 
     async def _do_status(self, _args) -> str:
         self._need_board()
@@ -386,25 +444,26 @@ class GuiApp:
     # ---- groups
 
     def _group(self, args):
-        self._need_board()
+        self._need_current()
         try:
             return self.groups.find(str(args.get('slot', '')))
         except SessionError:
-            raise Refused('That group is no longer on the board. The list was read again.') from None
+            raise Refused('That group is no longer on the board.') from None
 
     async def _do_groups(self, _args) -> str:
-        self._need_board()
+        self._need_current()
         self.activity = 'Reading groups'
         await self.groups.refresh()
         return ''
 
     async def _do_group_create(self, args) -> str:
-        self._need_board()
+        self._need_current()
         rule = str(args.get('rule', 'off'))
         if rule not in ('off', 'preferred', 'required'):
             raise Refused('Choose a location rule.')
         self.activity = 'Creating the group'
         g = await self.groups.create(str(args.get('name', '')).strip() or None, rule, bool(args.get('agree')))
+        self._open(f'g:{g.short_id}')
         return f'Group "{g.name}" created.'
 
     async def _do_invite(self, args) -> str:
@@ -420,16 +479,22 @@ class GuiApp:
         return {'label': invite.label, 'rule': invite.location_rule}
 
     async def _do_join(self, args) -> str:
-        self._need_board()
+        self._need_current()
         code = str(args.get('code', ''))
         invite = GroupClient.review(code)
         agree = bool(args.get('agree'))
         if invite.location_rule == 'required' and not agree:
             raise Refused('This group requires location sharing. Agree to share to join.')
-        self.activity = f'Joining "{invite.label}": confirm on the boards when they ask'
-        g = await self.groups.join(code, agree and invite.location_rule != 'off', 180.0)
-        if g is None or not g.active:
-            raise Refused('The join did not finish. Look at both boards, then try a new invitation.')
+        self.activity = f'Joining "{invite.label}"'
+        g = await self.groups.join(code, agree and invite.location_rule != 'off', 180.0, say=self._say)
+        if g is None:
+            return ("Joined. The group shows here once the administrator's device has sent its list. "
+                    'Nothing to press.')
+        return await self._joined(g)
+
+    async def _joined(self, g) -> str:
+        await self._read_sharing(f'g:{g.short_id}')
+        self._open(f'g:{g.short_id}')
         return f'Joined "{g.name}".'
 
     async def _group_change(self, args, what: str) -> str:
@@ -453,107 +518,88 @@ class GuiApp:
         return await self._group_change(args, 'forget')
 
     async def _do_group_share(self, args) -> str:
-        g = self._group(args)
-        on = bool(args.get('on'))
+        g, on = self._group(args), bool(args.get('on'))
+        if g.location_rule == 'off':
+            raise Refused('Location sharing is off in this group.')
+        if not on and g.location_rule == 'required' and g.active:
+            raise Refused('This group requires sharing. To stop, ' +
+                          ('end' if self.groups.admins.get(g.group_id) else 'leave') + ' the group.')
         reply = await self.groups.share(g, on)
+        await self._read_sharing(f'g:{g.short_id}')
         if reply.status != 'ok':
-            raise Refused(f'The board said {reply.status}.')
+            raise Refused(SHARE_REFUSED)
         return f'Location sharing with "{g.name}" is {"on" if on else "off"}.'
 
     async def _do_group_send(self, args) -> str:
         g = self._group(args)
         text = str(args.get('text', '')).strip()
         if not text:
-            raise Refused('Type a message.')
+            raise Refused('Enter a message before sending.')
         if len(text.encode('utf-8')) > 80:
-            raise Refused('A group message is at most 80 bytes.')
-        d = await self.groups.send(g, text)
-        message = self._add(f'g:{g.short_id}', g.name, {'mine': True, 'from': 'You', 'text': text,
-                                                         'state': _delivery_text(d)})
-        self._sent_groups.append((message, g.group_id, d.number, d))
+            raise Refused('Shorten your message before sending.')
+        sent = await self.groups.send(g, text)
+        self._sent.append((self._add(f'g:{g.short_id}', g.name, {'mine': True, 'from': 'You', 'text': text,
+                                                                 'state': sent.words()}), sent))
         return ''
 
     # ---- direct chats
 
     def _chat(self, args):
-        self._need_board()
+        self._need_current()
         try:
             return self.direct.find(str(args.get('slot', '')))
         except SessionError:
-            raise Refused('That chat is no longer on the board. The list was read again.') from None
+            raise Refused('That chat is no longer on the board.') from None
 
     async def _do_chats(self, _args) -> str:
-        self._need_board()
+        self._need_current()
         await self.direct.refresh()
         return ''
 
     async def _do_chat_start(self, _args) -> str:
-        self._need_board()
+        self._need_current()
         code = DirectClient.new_code()
-        await self.direct.begin(1, code)
         self.chat_code = f'{code // 1000:03d} {code % 1000:03d}'
         self.activity = 'Waiting for the other person to type the code'
         try:
-            await self._wait_review()
+            return await self._chat_ready(await self.direct.by_code(d.ROLE_START, code, say=self._chat_say))
         finally:
             self.chat_code = None
-        return ''
 
     async def _do_chat_join(self, args) -> str:
-        self._need_board()
+        self._need_current()
         code = ''.join(ch for ch in str(args.get('code', '')) if ch.isdigit())
         if len(code) != 6:
             raise Refused('The code is six digits.')
-        await self.direct.begin(2, int(code))
-        self.activity = 'Waiting for the other board'
-        await self._wait_review()
-        return ''
+        self.activity = 'Looking for the other device'
+        return await self._chat_ready(await self.direct.by_code(d.ROLE_JOIN, int(code), say=self._chat_say))
 
     async def _do_chat_answer(self, args) -> str:
-        self._need_board()
+        self._need_current()
         try:
             request_id = int(args.get('id', 0))
         except (TypeError, ValueError):
             raise Refused('That chat request is no longer there.') from None
         self.activity = 'Starting the chat'
-        binding = await self.direct.answer_request(request_id)
         self.requests = [r for r in self.requests if r['id'] != request_id]
-        self.review = {'device_id': binding.peer_device_id()}
-        return 'Check the Device ID, then accept or decline.'
+        return await self._chat_ready(await self.direct.answer_request(request_id, say=self._chat_say))
 
-    async def _wait_review(self) -> None:
-        binding = await self.direct.wait_review()
-        self.review = {'device_id': binding.peer_device_id()}
-        self.notice('Check the other board\'s Device ID, then accept or decline.')
+    def _chat_say(self, text: str) -> None:
+        if text.startswith('Setting up'):
+            self.chat_code = None  # the code did its work
+        self._say(text)
 
-    async def _do_chat_accept(self, _args) -> str:
-        self._need_board()
-        if self.review is None:
-            raise Refused('No chat is waiting for your answer.')
-        self.activity = 'Connecting the chat'
-        try:
-            chat = await self.direct.accept()
-        finally:
-            self.review = None
+    async def _chat_ready(self, chat) -> str:
+        await self._read_sharing(f'c:{chat.device_id}')
+        self._open(f'c:{chat.device_id}')
         return f'Chat with {chat.label()} is ready.'
-
-    async def _do_chat_decline(self, _args) -> str:
-        self._need_board()
-        self.review = None
-        await self.direct.decline()
-        return 'Declined.'
 
     async def _do_chat_send(self, args) -> str:
         c = self._chat(args)
         text = str(args.get('text', '')).strip()
-        if not text:
-            raise Refused('Type a message.')
-        if len(text.encode('utf-8')) > 86:
-            raise Refused('A message is at most 86 bytes.')
         sent = await self.direct.send(c, text)
-        message = self._add(f'c:{c.device_id}', c.label(), {'mine': True, 'from': 'You', 'text': text,
-                                                            'state': PHASE_WORDS.get(sent.phase, sent.phase)})
-        self._sent_direct.append((message, sent))
+        self._sent.append((self._add(f'c:{c.device_id}', c.label(), {'mine': True, 'from': 'You', 'text': text,
+                                                                     'state': self.direct.words(sent)}), sent))
         return ''
 
     async def _do_chat_end(self, args) -> str:
@@ -572,23 +618,43 @@ class GuiApp:
         if on and not c.ready:
             raise Refused('The chat is not ready yet.')
         reply = await self.location.direct_share(c.binding.scope, c.generation, on)
+        await self._read_sharing(f'c:{c.device_id}')
         if reply.status != 'ok':
-            raise Refused(f'The board said {reply.status}.')
+            raise Refused(SHARE_REFUSED)
         return f'Location sharing with {c.label()} is {"on" if on else "off"}.'
 
     async def _do_position(self, args) -> str:
-        self._need_board()
+        self._need_current()
         if args.get('off'):
             self.location.position = None
             self.log.write('test_position', on=False)
             return 'Test position off.'
         try:
-            self.location.position = parse_degrees(str(args.get('lat', '')), str(args.get('lon', '')))
+            if 'lat' in args or 'lon' in args:
+                self.test_position = parse_degrees(str(args.get('lat', '')), str(args.get('lon', '')))
+            self.location.position = self.test_position
         except ValueError:
             raise Refused('Type the latitude and longitude as numbers in degrees, with a dot for decimals.') from None
         self.log.write('test_position', on=True)
         reply = await self.location.send_position()
-        return f'Test position set; the board said {reply.status}. It is sent again every 5 seconds.'
+        for key in self._shareable():
+            await self._read_sharing(key)
+        if reply.status != 'ok':
+            return 'The board did not take the test position yet. It is sent again every 5 seconds.'
+        return 'Test position on. Only the groups and chats you share with get it.'
+
+    def _shareable(self) -> list:
+        """Where this PC's location can go: active groups with a location rule, and Ready chats."""
+        return [f'g:{g.short_id}' for g in self.groups.groups if g.active and g.location_rule != 'off'] + \
+            [f'c:{c.device_id}' for c in self.direct.chats if c.ready]
+
+    async def _read_sharing(self, key: str) -> None:
+        g = next((g for g in self.groups.groups if f'g:{g.short_id}' == key), None)
+        c = next((c for c in self.direct.chats if f'c:{c.device_id}' == key), None)
+        if g is not None:
+            self.sharing[key] = await self.groups.share_state(g)
+        elif c is not None:
+            self.sharing[key] = await self.location.direct_state(c.binding.scope, c.generation)
 
     # ------------------------------------------------------------ background
 
@@ -597,46 +663,59 @@ class GuiApp:
             await asyncio.sleep(POLL_S)
             if self.member is None or not self.member.ready:
                 continue
-            if self._task is not None and not self._task.done():
-                continue  # a long action is talking to the board; the next round reads
+            if self._task is not None and not self._task.done() and self._task_name not in WAITING_ACTIONS:
+                continue  # an action is talking to the board; the next round reads
             try:
                 await self.poll_once()
             except Exception as error:  # noqa: BLE001 - keep polling; the log keeps the type
                 self.log.write('gui_poll_failed', error=type(error).__name__)
 
     async def poll_once(self) -> None:
-        """New texts, delivery of sent texts, chat requests, positions shared with this PC, the test position."""
-        self._rounds = getattr(self, '_rounds', 0) + 1
-        if self.member.connections != getattr(self, '_seen_connections', None):
+        """New texts, how far sent texts got, chat requests, shared positions, the test position."""
+        if self.member.update_needed:
+            return
+        self._rounds += 1
+        if self.member.connections != self._seen_connections or self._rounds % READ_AGAIN_ROUNDS == 0 or \
+                any(not c.ready for c in self.direct.chats):
             self._seen_connections = self.member.connections
             await self.groups.refresh()
             await self.direct.refresh()
+        if self.groups.pending is not None and (self._task is None or self._task.done()):
+            joined = await self.groups.settle_join()
+            if joined is not None:
+                self.notice(await self._joined(joined))
         await self.location.tick()
         for r in await self.groups.receive():
             g = r.group
             key = f'g:{g.short_id}' if g else 'g:?'
             self._add(key, g.name if g else 'A group', {'mine': False, 'from': r.sender, 'text': r.text,
                                                          'missed_before': r.missing_before})
-        for item in self._sent_groups:
-            message, group_id, number, last = item
-            if last.total and last.delivered + last.failed >= last.total:
-                continue
-            d = await self.groups.delivery(group_id, number)
-            if d is not None:
-                item_index = self._sent_groups.index(item)
-                self._sent_groups[item_index] = (message, group_id, number, d)
-                message['state'] = _delivery_text(d)
+        for sent in [s for s in self.groups.sent if s.due()]:
+            await self.groups.delivery(sent)
         for chat in [c for c in self.direct.chats if c.ready]:
             for text in await self.direct.receive(chat):
                 self._add(f'c:{chat.device_id}', chat.label(), {'mine': False, 'from': chat.label(), 'text': text})
-        for message, sent in self._sent_direct:
-            if sent.phase not in ('collected', 'failed'):
-                phase = await self.direct.delivery(sent)
-                message['state'] = PHASE_WORDS.get(phase, phase)
+            await self.direct.pump(chat)
+        for message, sent in self._sent:
+            message['state'] = self.direct.words(sent) if hasattr(sent, 'peer') else sent.words()
         self.requests = [{'id': rid, 'name': name, 'seconds_left': remaining // 1000}
                          for rid, name, remaining in await self.direct.requests()]
+        places = self._shareable()
+        self.sharing = {k: v for k, v in self.sharing.items() if k in places}
+        if places:
+            self._share_turn += 1
+            await self._read_sharing(places[self._share_turn % len(places)])
+        await self._coming_once()
         if self._rounds % 3 == 0:
             await self.peer_positions_once()
+
+    async def _coming_once(self) -> None:
+        active = [g for g in self.groups.groups if g.active]
+        if active and time.monotonic() - self._coming_at >= COMING_S:
+            self._coming_at = time.monotonic()
+            self._coming_turn += 1
+            g = active[self._coming_turn % len(active)]
+            self.coming[f'g:{g.short_id}'] = await self.groups.coming(g)
 
     async def peer_positions_once(self) -> None:
         for chat in [c for c in self.direct.chats if c.ready]:
@@ -740,7 +819,25 @@ class GuiServer:
         return 404, text, b'Not found', {}
 
 
-async def run_gui(open_browser: bool = True, port: int = 0) -> None:
+def only_one() -> Optional[socket.socket]:
+    """Held while the tool runs, so a second double-click does not fight over the board. None: one runs already."""
+    held = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    if sys.platform == 'win32':
+        held.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+    try:
+        held.bind(('127.0.0.1', ONE_AT_A_TIME_PORT))
+    except OSError:
+        held.close()
+        return None
+    return held
+
+
+async def run_gui(open_browser: bool = True, port: int = 0) -> int:
+    held = only_one()
+    if held is None:
+        print('MeshTrail PC member is running already. Look for its page in your browser, or copy the address from')
+        print('its window. To start fresh, close that window first.')
+        return 1
     app = GuiApp()
     server = GuiServer(app, port)
     await server.start()
@@ -755,3 +852,4 @@ async def run_gui(open_browser: bool = True, port: int = 0) -> None:
     finally:
         await app.close()
         await server.stop()
+        held.close()
