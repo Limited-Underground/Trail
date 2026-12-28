@@ -146,7 +146,7 @@ class V1GroupChatUiTest {
         }
         ui.onNodeWithText("No longer in this group").assertExists()
         ui.onNodeWithText("Crew").performClick()
-        val note = "You are no longer in this group. You can still read its messages here."
+        val note = "You are no longer in this group. You can still read its messages."
         fun reading(words: String) {
             ui.onNodeWithText("Crew").assertExists()
             ui.onNodeWithText("Late 8").assertExists()
@@ -159,7 +159,7 @@ class V1GroupChatUiTest {
         ui.runOnIdle { state.value = V1BoardGroupState() }
         reading(note)
         // An ended group, still on the device or not.
-        val ended = "This group has ended. You can still read its messages here."
+        val ended = "This group has ended. You can still read its messages."
         ui.runOnIdle { chat.value = chat.value.copy(left = mapOf(GROUP to V1GroupLeft.ENDED)) }
         reading(ended)
         ui.runOnIdle { state.value = groups.copy(groups = listOf(group.copy(ended = true))); chat.value = chat.value.copy(left = emptyMap()) }

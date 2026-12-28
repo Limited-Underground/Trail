@@ -2,7 +2,7 @@
 <!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-28 (D-192, I-583 old group chats). Needs a native speaker's review before release. -->
 <resources>
     <string name="group_left_row">Vous n\'êtes plus dans ce groupe</string>
-    <string name="group_left_chat">Vous n\'êtes plus dans ce groupe. Vous pouvez toujours lire ses messages ici.</string>
-    <string name="group_left_ended_chat">Ce groupe est terminé. Vous pouvez toujours lire ses messages ici.</string>
+    <string name="group_left_chat">Vous n\'êtes plus dans ce groupe. Vous pouvez toujours lire ses messages.</string>
+    <string name="group_left_ended_chat">Ce groupe est terminé. Vous pouvez toujours lire ses messages.</string>
     <string name="group_clear_delete_chat">Supprimer aussi la discussion de ce groupe de ce téléphone</string>
 </resources>

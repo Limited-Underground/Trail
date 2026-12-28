@@ -2,7 +2,7 @@
 <!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-28 (D-192, I-583 old group chats). Needs a native speaker's review before release. -->
 <resources>
     <string name="group_left_row">Вы больше не в этой группе</string>
-    <string name="group_left_chat">Вы больше не в этой группе. Её сообщения всё ещё можно читать здесь.</string>
-    <string name="group_left_ended_chat">Эта группа завершена. Её сообщения всё ещё можно читать здесь.</string>
+    <string name="group_left_chat">Вы больше не в этой группе. Её сообщения всё ещё можно читать.</string>
+    <string name="group_left_ended_chat">Эта группа завершена. Её сообщения всё ещё можно читать.</string>
     <string name="group_clear_delete_chat">Также удалить чат этой группы с этого телефона</string>
 </resources>

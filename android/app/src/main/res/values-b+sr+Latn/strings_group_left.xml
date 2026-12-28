@@ -2,7 +2,7 @@
 <!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-28 (D-192, I-583 old group chats). Needs a native speaker's review before release. -->
 <resources>
     <string name="group_left_row">Više niste u ovoj grupi</string>
-    <string name="group_left_chat">Više niste u ovoj grupi. I dalje ovde možete da čitate njene poruke.</string>
-    <string name="group_left_ended_chat">Ova grupa je završena. I dalje ovde možete da čitate njene poruke.</string>
+    <string name="group_left_chat">Više niste u ovoj grupi. I dalje možete da čitate njene poruke.</string>
+    <string name="group_left_ended_chat">Ova grupa je završena. I dalje možete da čitate njene poruke.</string>
     <string name="group_clear_delete_chat">Izbriši i razgovor ove grupe sa ovog telefona</string>
 </resources>
