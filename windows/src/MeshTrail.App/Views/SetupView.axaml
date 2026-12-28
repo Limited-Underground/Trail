@@ -1,0 +1,33 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:v="using:MeshTrail.App.Views" x:Class="MeshTrail.App.Views.SetupView" x:DataType="v:SetupPage">
+  <StackPanel Width="620" Spacing="18" VerticalAlignment="Center">
+    <TextBlock FontSize="28" FontWeight="Bold" Text="Set up your device" />
+    <TextBlock Classes="said" Text="Turn your device on, or restart it. For one minute it shows a six-character code. Choose the same code here." />
+    <HeaderedContentControl Classes="frame" Header="Devices close to you">
+      <Panel>
+        <TextBlock Classes="quiet" Text="Looking for devices…" IsVisible="{Binding Searching}" />
+        <ItemsControl ItemsSource="{Binding Devices}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate DataType="v:NearbyDevice">
+              <Grid ColumnDefinitions="190,*,Auto" Margin="0,5">
+                <TextBlock Classes="accent" FontSize="24" FontWeight="Bold" Text="{Binding Code}" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" Classes="quiet" Text="{Binding Signal}" VerticalAlignment="Center" />
+                <Button Grid.Column="2" Classes="act" Content="This is my device" />
+              </Grid>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </Panel>
+    </HeaderedContentControl>
+    <HeaderedContentControl Classes="frame" Header="Pair" IsVisible="{Binding Pairing}">
+      <StackPanel Spacing="12">
+        <TextBlock Classes="said" Text="Type the six digits your device shows now." />
+        <Grid ColumnDefinitions="190,Auto" ColumnSpacing="12">
+          <TextBox Text="{Binding Digits, Mode=OneWay}" MaxLength="7" FontSize="24" FontWeight="Bold" />
+          <Button Grid.Column="1" Classes="main" Content="Pair" MinWidth="96" VerticalAlignment="Stretch" VerticalContentAlignment="Center" />
+        </Grid>
+      </StackPanel>
+    </HeaderedContentControl>
+    <TextBlock Classes="said quiet" Text="A device belongs to one phone or computer at a time. If it already has an owner, it shows no code until it is reset." />
+  </StackPanel>
+</UserControl>

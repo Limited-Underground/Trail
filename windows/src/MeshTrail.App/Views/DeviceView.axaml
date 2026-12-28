@@ -1,0 +1,66 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:v="using:MeshTrail.App.Views" xmlns:l="using:MeshTrail.App.Look"
+             x:Class="MeshTrail.App.Views.DeviceView" x:DataType="v:DevicePage">
+  <ScrollViewer>
+    <StackPanel Spacing="16">
+      <ItemsControl ItemsSource="{Binding Cards}" Margin="-6,0">
+        <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="4" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate>
+          <DataTemplate DataType="v:Card">
+            <HeaderedContentControl Classes="frame" Header="{Binding Title}" Margin="6,0,6,8">
+              <StackPanel Spacing="3">
+                <TextBlock Classes="value" Text="{Binding Value}" TextTrimming="CharacterEllipsis" />
+                <TextBlock Classes="quiet" FontSize="13" Text="{Binding Context}" TextTrimming="CharacterEllipsis" />
+                <l:Meter Height="24" Margin="0,6,0,0" Values="{Binding Values}" Fill="{DynamicResource Accent}" Track="{DynamicResource Track}" />
+              </StackPanel>
+            </HeaderedContentControl>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+      <Grid ColumnDefinitions="390,*" ColumnSpacing="30">
+        <StackPanel Spacing="16">
+          <ItemsControl ItemsSource="{Binding Fills}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate DataType="v:Fill">
+                <StackPanel Spacing="5" Margin="0,0,0,10">
+                  <StackPanel Orientation="Horizontal" Spacing="12">
+                    <TextBlock Classes="accent" FontWeight="Bold" Text="{Binding Label}" />
+                    <TextBlock Classes="quiet" Text="{Binding Text}" />
+                  </StackPanel>
+                  <l:Meter Height="16" Values="{Binding Share}" Fill="{DynamicResource Accent}" Track="{DynamicResource Track}" />
+                </StackPanel>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <Grid ColumnDefinitions="130,*" RowDefinitions="Auto,Auto,Auto" RowSpacing="8">
+            <TextBlock Classes="quiet" Text="Your name" /><TextBlock Grid.Column="1" FontWeight="Bold" Text="{Binding YourName}" />
+            <TextBlock Grid.Row="1" Classes="quiet" Text="Radio region" /><TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding Region}" />
+            <TextBlock Grid.Row="2" Classes="quiet" Text="Device ID" /><TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding DeviceId}" />
+          </Grid>
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button Classes="act" Content="Change name" />
+            <Button Classes="danger" Content="Forget this device" />
+          </StackPanel>
+        </StackPanel>
+        <StackPanel Grid.Column="1" Spacing="8">
+          <TextBlock Classes="accent" FontWeight="Bold" Text="Recent messages" />
+          <Grid ColumnDefinitions="78,150,90,*">
+            <TextBlock Classes="column" Text="TIME" /><TextBlock Grid.Column="1" Classes="column" Text="TO" />
+            <TextBlock Grid.Column="2" Classes="column" Text="TOOK" /><TextBlock Grid.Column="3" Classes="column" Text="STATUS" />
+          </Grid>
+          <ItemsControl ItemsSource="{Binding Recent}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate DataType="v:Line">
+                <Grid ColumnDefinitions="78,150,90,*" Margin="0,3">
+                  <TextBlock Classes="quiet" Text="{Binding Time}" /><TextBlock Grid.Column="1" Text="{Binding From}" TextTrimming="CharacterEllipsis" />
+                  <TextBlock Grid.Column="2" Classes="quiet" Text="{Binding Text}" />
+                  <TextBlock Grid.Column="3" Classes.accent="{Binding Good}" Classes.bad="{Binding Trouble}" Classes.quiet="{Binding Pending}" Text="{Binding Status}" TextWrapping="Wrap" />
+                </Grid>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </Grid>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

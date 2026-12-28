@@ -1,0 +1,64 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:v="using:MeshTrail.App.Views" x:Class="MeshTrail.App.Views.MessagesView" x:DataType="v:MessagesPage">
+  <Grid ColumnDefinitions="310,*" ColumnSpacing="18">
+    <Grid RowDefinitions="*,Auto">
+      <ListBox ItemsSource="{Binding Conversations}" SelectedIndex="{Binding Selected, Mode=OneWay}">
+        <ListBox.ItemTemplate>
+          <DataTemplate DataType="v:Conversation">
+            <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" RowSpacing="3">
+              <TextBlock Text="{Binding Name}" FontWeight="Bold" FontSize="15" TextTrimming="CharacterEllipsis" />
+              <TextBlock Grid.Column="1" Classes="quiet" FontSize="13" Text="{Binding Time}" VerticalAlignment="Center" />
+              <TextBlock Grid.Row="1" Classes="quiet" FontFamily="{StaticResource Body}" Text="{Binding Preview}" TextTrimming="CharacterEllipsis" />
+              <Border Grid.Row="1" Grid.Column="1" Background="{DynamicResource Accent}" CornerRadius="3" Padding="6,1" HorizontalAlignment="Right" IsVisible="{Binding HasUnread}">
+                <TextBlock Foreground="{DynamicResource OnAccent}" FontSize="12" FontWeight="Bold" Text="{Binding Unread}" />
+              </Border>
+            </Grid>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+      <Grid Grid.Row="1" ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="8" Margin="0,12,0,0">
+        <Button Classes="act" HorizontalAlignment="Stretch" Content="Start a chat" />
+        <Button Grid.Column="1" Classes="act" HorizontalAlignment="Stretch" Content="Enter code" />
+        <Button Grid.Row="1" Classes="act" HorizontalAlignment="Stretch" Content="Join group" />
+        <Button Grid.Row="1" Grid.Column="1" Classes="act" HorizontalAlignment="Stretch" Content="Create group" />
+      </Grid>
+    </Grid>
+    <Grid Grid.Column="1" RowDefinitions="Auto,Auto,*,Auto">
+      <Grid ColumnDefinitions="*,Auto">
+        <StackPanel Spacing="3">
+          <TextBlock Classes="title accent" Text="{Binding Title}" />
+          <TextBlock Classes="quiet" Text="{Binding Subtitle}" TextTrimming="CharacterEllipsis" />
+        </StackPanel>
+        <Button Grid.Column="1" Classes="act" Content="{Binding OptionsLabel}" VerticalAlignment="Top" />
+      </Grid>
+      <Border Grid.Row="1" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Margin="0,16,0,4" Padding="10,0,10,6">
+        <Grid ColumnDefinitions="78,100,*,190">
+          <TextBlock Classes="column" Text="TIME" />
+          <TextBlock Grid.Column="1" Classes="column" Text="FROM" />
+          <TextBlock Grid.Column="2" Classes="column" Text="MESSAGE" />
+          <TextBlock Grid.Column="3" Classes="column" Text="STATUS" />
+        </Grid>
+      </Border>
+      <ScrollViewer Grid.Row="2">
+        <ItemsControl ItemsSource="{Binding Lines}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate DataType="v:Line">
+              <Grid ColumnDefinitions="78,100,*,190" Margin="10,7">
+                <TextBlock Classes="quiet" Text="{Binding Time}" Margin="0,2,0,0" />
+                <TextBlock Grid.Column="1" Classes.accent="{Binding !Mine}" FontWeight="Bold" Text="{Binding From}" Margin="0,2,8,0" TextTrimming="CharacterEllipsis" />
+                <TextBlock Grid.Column="2" Classes="said" Text="{Binding Text}" Margin="0,0,16,0" />
+                <TextBlock Grid.Column="3" Classes.accent="{Binding Good}" Classes.bad="{Binding Trouble}" Classes.quiet="{Binding Pending}"
+                           Text="{Binding Status}" TextWrapping="Wrap" Margin="0,2,0,0" />
+              </Grid>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </ScrollViewer>
+      <Grid Grid.Row="3" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12" Margin="0,12,0,0">
+        <TextBox Text="{Binding Draft, Mode=OneWay}" PlaceholderText="Message" FontFamily="{StaticResource Body}" FontSize="16" />
+        <TextBlock Grid.Column="1" Classes="quiet" FontSize="13" Text="{Binding Counter}" VerticalAlignment="Center" />
+        <Button Grid.Column="2" Classes="main" Content="Send" MinWidth="86" VerticalAlignment="Stretch" VerticalContentAlignment="Center" />
+      </Grid>
+    </Grid>
+  </Grid>
+</UserControl>

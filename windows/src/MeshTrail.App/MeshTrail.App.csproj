@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>MeshTrail</AssemblyName>
+    <RootNamespace>MeshTrail.App</RootNamespace>
+    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The Android app's fonts (SIL Open Font License). Its Mono file holds every weight and Avalonia shows only the
+         thinnest, so Fonts/ has the regular and bold weights cut from it (fonttools 4.60.1, wght 400 and 700). -->
+    <AvaloniaResource Include="../../../android/app/src/main/res/font/atkinson_hyperlegible_regular.ttf" Link="Fonts/%(Filename)%(Extension)" />
+    <AvaloniaResource Include="../../../android/app/src/main/res/font/atkinson_hyperlegible_bold.ttf" Link="Fonts/%(Filename)%(Extension)" />
+    <AvaloniaResource Include="Fonts/*.ttf" />
+    <PackageReference Include="Avalonia" />
+    <PackageReference Include="Avalonia.Desktop" />
+    <PackageReference Include="Avalonia.Themes.Fluent" />
+    <ProjectReference Include="../MeshTrail.Core/MeshTrail.Core.csproj" />
+    <ProjectReference Include="../MeshTrail.Platform/MeshTrail.Platform.csproj" />
+  </ItemGroup>
+</Project>
