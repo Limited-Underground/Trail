@@ -6,7 +6,8 @@ import shutil
 import subprocess
 
 from .cli import command, extension
-from .groups import GroupClient
+from .groups import PAIR_WORDS, GroupClient
+from .location import SHARE_REFUSED, sharing_words
 from .session import MemberSession, SessionError
 
 RULES = ('off', 'preferred', 'required')
@@ -31,15 +32,6 @@ def _print_groups(groups: list) -> None:
               f'  {x.state}')
         for m in x.members:
             print(f'      {"admin " if m.administrator else "      "}{m.alias:<20} {m.device_id}')
-
-
-def _delivery_line(d) -> str:
-    parts = [f'{d.delivered}/{d.total} delivered']
-    if d.failed:
-        parts.append(f'{d.failed} failed')
-    if d.no_pair:
-        parts.append(f'{d.no_pair} not connected yet')
-    return ', '.join(parts)
 
 
 @command('groups', 'groups                     list the board\'s groups and members')
@@ -98,7 +90,10 @@ async def _join(member, args):
     share = 'share' in args[1:]
     wait = next((float(a) for a in args[1:] if a.replace('.', '', 1).isdigit()), 180.0)
     group = await client(member).join(args[0], share, wait)
-    if group is not None:
+    if group is None:
+        print('  joined, but the board does not list the group yet; it shows in `groups` once the administrator\'s '
+              'device has sent the list')
+    else:
         _print_groups([group])
 
 
@@ -111,8 +106,8 @@ async def _progress(member, args):
 async def _send(member, args):
     if len(args) < 2:
         raise SessionError('usage: group-send GROUP TEXT')
-    d = await client(member).send(await _group(member, args[0]), ' '.join(args[1:]))
-    print(f'  sent as #{d.number}: {_delivery_line(d)}')
+    s = await client(member).send(await _group(member, args[0]), ' '.join(args[1:]))
+    print(f'  sent as #{s.number}: {s.words()}')
 
 
 @command('group-read', 'group-read                 show new group texts')
@@ -136,8 +131,9 @@ async def _delivery(member, _args):
     if not groups.sent:
         print('  nothing sent yet')
     for s in groups.sent:
-        d = await groups.delivery(s.group_id, s.number) or s.last
-        print(f'  #{s.number} "{s.text}": {_delivery_line(d)}')
+        if not s.settled:
+            await groups.delivery(s)
+        print(f'  #{s.number} "{s.text}": {s.words()}')
 
 
 @command('group-leave', 'group-leave GROUP          leave (a member)')
@@ -167,23 +163,26 @@ async def _forget(member, args):
 @command('group-pairs', 'group-pairs GROUP          board-to-board connections in the group')
 async def _pairs(member, args):
     for alias, state in await client(member).pairs(await _group(member, args[0] if args else '')):
-        print(f'  {alias:<20} {state}')
+        print(f'  {alias:<20} {PAIR_WORDS[state]}')
 
 
-@command('group-accept', 'group-accept GROUP MEMBER  the administrator\'s OK for a member (alias or Device ID)')
-async def _accept(member, args):
-    if len(args) < 2:
-        raise SessionError('usage: group-accept GROUP MEMBER')
-    await client(member).accept(await _group(member, args[0]), ' '.join(args[1:]))
-    print('  accepted')
+@command('group-coming', 'group-coming GROUP         texts each member still has coming to this board')
+async def _coming(member, args):
+    found = await client(member).coming(await _group(member, args[0] if args else ''))
+    for alias, count in found:
+        print(f'  {count} text{"" if count == 1 else "s"} from {alias} still coming')
+    if not found:
+        print('  nothing coming')
 
 
-@command('group-share', 'group-share GROUP on|off   location sharing with the group')
+@command('group-share', 'group-share GROUP [on|off] location sharing with the group: show it, or turn it on or off')
 async def _share(member, args):
-    if len(args) < 2 or args[1] not in ('on', 'off'):
-        raise SessionError('usage: group-share GROUP on|off')
-    reply = await client(member).share(await _group(member, args[0]), args[1] == 'on')
-    print(f'  {reply.status}')
+    if not args or (len(args) > 1 and args[1] not in ('on', 'off')):
+        raise SessionError('usage: group-share GROUP [on|off]')
+    groups, group = client(member), await _group(member, args[0])
+    if len(args) > 1 and (await groups.share(group, args[1] == 'on')).status != 'ok':
+        raise SessionError(SHARE_REFUSED)
+    print(f'  {sharing_words(await groups.share_state(group))}')
 
 
 async def poll_once(member: MemberSession) -> None:
@@ -191,15 +190,16 @@ async def poll_once(member: MemberSession) -> None:
     groups = client(member)
     if not groups.groups:
         await groups.refresh()
+    joined = await groups.settle_join()
+    if joined is not None:
+        _print_groups([joined])
     for r in await groups.receive():
         _print_text(r)
-    for s in groups.sent:
-        if s.last and s.last.delivered + s.last.failed >= s.last.total:
-            continue
-        before = s.last
-        d = await groups.delivery(s.group_id, s.number)
-        if d and d != before:
-            print(f'  #{s.number} "{s.text}": {_delivery_line(d)}')
+    for s in [s for s in groups.sent if s.due()]:
+        before = s.words()
+        await groups.delivery(s)
+        if s.words() != before:
+            print(f'  #{s.number} "{s.text}": {s.words()}')
 
 
 async def watch(member: MemberSession, seconds: float, every: float = 2.0) -> None:

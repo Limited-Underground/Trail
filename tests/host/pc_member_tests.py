@@ -20,10 +20,11 @@ sys.path.insert(0, str(ROOT / 'tools'))
 
 from pc_member import codec, session as session_module  # noqa: E402
 from pc_member.boards import BoardBook, connect_with_retry  # noqa: E402
-from pc_member.transport import MINIMUM_ATT_MTU, TransportError, describe, settled_mtu  # noqa: E402
+from pc_member.transport import MINIMUM_ATT_MTU, PairingLost, TransportError, describe, settled_mtu  # noqa: E402
 from pc_member.codec import ConfigKind, FrameKind, Fragment  # noqa: E402
 from pc_member.eventlog import EventLog, MemoryLog, redact  # noqa: E402
-from pc_member.session import REPLY_KINDS, ClaimDenied, MemberSession, SessionError  # noqa: E402
+from pc_member.session import (REPLY_KINDS, ClaimDenied, MemberSession, NotSupported, SessionError,  # noqa: E402
+                               UpdateNeeded, WriteRefused)
 
 session_module.QUIET_BEFORE_CLOSE_S = 0.01  # the fake board is quiet at once; LinkTests checks the real wait
 
@@ -192,7 +193,7 @@ class CodecTests(unittest.TestCase):
     def test_version_check(self):
         request = codec.encode_compat_request()
         self.assertEqual(request[:8], b'OTCV\x01\x00\x00\x00')
-        self.assertEqual(struct.unpack_from('<HHQ', request, 8), (1, 1, (1 << 16) - 1))
+        self.assertEqual(struct.unpack_from('<HHQ', request, 8), (1, 1, (1 << 18) - 1 | 1 << 20))  # not 18, 19, 21, 22
         reply = codec.decode_compat_reply(b'OTCV\x01\x00\x00\x00\x00' + struct.pack('<HHQ', 2, 1, 0xff))
         self.assertEqual((reply.status, reply.device_step), ('ok', 2))
         self.assertIsNone(codec.decode_compat_reply(b'OTCV\x01\x00\x00\x00\x07' + bytes(12)))
@@ -252,6 +253,9 @@ class FakeBoard:
         self.name = 'Board C'
         self.handlers = {}  # kind -> fn(payload) -> reply payload (groups, direct chats, location)
         self.times: list = []
+        self.features = codec.FEATURES_ALL
+        self.device_step = 2
+        self.refuse: list[int] = []  # ATT error codes for the next group, chat or location writes
 
     def info(self) -> bytes:
         self.info_reads += 1
@@ -266,6 +270,8 @@ class FakeBoard:
         self.requests.append(frame)
         if frame.kind in self.silent_kinds:
             return []
+        if frame.kind in session_module.NEEDS_VERSION and self.refuse:
+            raise WriteRefused(self.refuse.pop(0))
 
         def reply(kind: int, payload: bytes, minor: int = 5) -> bytes:
             return codec.encode_fragment(Fragment(kind, frame.session_nonce, frame.exchange_id, payload, minor=minor))
@@ -283,8 +289,8 @@ class FakeBoard:
             return [reply(FrameKind.SNAPSHOT, payload)]
         if frame.kind == ConfigKind.COMPAT_REQUEST:
             return [reply(ConfigKind.COMPAT_RESPONSE,
-                          b'OTCV\x01\x00\x00\x00' + bytes([self.compat_status]) + struct.pack('<HHQ', 2, 1, 0xffff))]
-        if self.compat_status == 1:
+                          b'OTCV\x01\x00\x00\x00' + bytes([self.compat_status]) + struct.pack('<HHQ', self.device_step, 1, self.features))]
+        if self.compat_status == 1 and frame.kind in session_module.NEEDS_VERSION:
             return [reply(ConfigKind.COMPAT_RESPONSE,
                           b'OTCV\x01\x00\x00\x00\x01' + struct.pack('<HHQ', 2, 2, 0xffff))]
         if frame.kind in self.handlers:
@@ -447,10 +453,53 @@ class SessionTests(unittest.TestCase):
             member, _ = self.make(board)
             await member.connect()
             self.assertEqual(member.compat.status, 'app_update_needed')
-            with self.assertRaises(SessionError):
-                await member.device_name()
+            before = len(board.requests)
+            for kind in (ConfigKind.GROUP_REQUEST, ConfigKind.DIRECT_REQUEST, ConfigKind.LOCATION_REQUEST):
+                with self.assertRaisesRegex(UpdateNeeded, 'Update this tool'):
+                    await member.request(kind, b'x')
+            self.assertEqual(len(board.requests), before)  # nothing went to the board
+            self.assertEqual(await member.device_name(), 'Board C')  # status and names still work
             await member.close()
         run(scenario())
+
+    def test_board_with_firmware_that_is_too_old(self):
+        for board in (FakeBoard(compat_status=2), FakeBoard()):
+            if not board.compat_status:
+                board.device_step = 0
+
+            async def scenario():
+                member, _ = self.make(board)
+                await member.connect()
+                with self.assertRaisesRegex(UpdateNeeded, 'Update your device'):
+                    await member.request(ConfigKind.GROUP_REQUEST, b'x')
+                await member.close()
+            run(scenario())
+
+    def test_busy_board_is_asked_again_and_a_missing_command_keeps_the_link(self):
+        board = FakeBoard()
+        board.handlers[ConfigKind.GROUP_REQUEST] = lambda p: p
+        saved = session_module.BUSY_WAIT_S
+        session_module.BUSY_WAIT_S = 0.001
+
+        async def scenario():
+            member, _ = self.make(board)
+            await member.connect()
+            board.refuse = [0x11, 0x11]
+            await member.request(ConfigKind.GROUP_REQUEST, b'x')
+            board.refuse = [0x11] * session_module.BUSY_TRIES
+            with self.assertRaisesRegex(SessionError, 'busy'):
+                await member.request(ConfigKind.GROUP_REQUEST, b'x')
+            board.refuse = [0x06]
+            with self.assertRaises(NotSupported):
+                await member.request(ConfigKind.GROUP_REQUEST, b'x')
+            self.assertTrue(member.ready)
+            await member.request(ConfigKind.GROUP_REQUEST, b'x')
+            self.assertEqual(member.connections, 1)
+            await member.close()
+        try:
+            run(scenario())
+        finally:
+            session_module.BUSY_WAIT_S = saved
 
     def test_reconnects_after_board_restart(self):
         board = FakeBoard()
@@ -754,6 +803,20 @@ class LinkTests(unittest.TestCase):
         with self.assertRaises(ClaimDenied):
             run(connect_with_retry(Denied(), log, delays=(0.01,)))
         self.assertEqual(Denied.calls, 1)
+
+    def test_a_lost_pairing_is_not_tried_again(self):
+        class Unpaired:
+            calls = 0
+
+            async def connect(self):
+                Unpaired.calls += 1
+                raise PairingLost('gone')
+
+        async def scenario():
+            with self.assertRaises(PairingLost):
+                await connect_with_retry(Unpaired(), MemoryLog(), (0.0, 0.0))
+        run(scenario())
+        self.assertEqual(Unpaired.calls, 1)
 
     def test_cli_error_line_is_never_empty(self):
         from pc_member import cli

@@ -237,6 +237,8 @@ async def _session(args, script: Optional[list[str]]) -> int:
     log = EventLog(args.label, echo=args.verbose)
     member = await open_board(args.label, log=log, auto_reconnect=True, device=args.device, me=args.me)
     print(f'connected to {args.label} (log: {log.path})')
+    if member.update_needed:
+        print(f'  {member.update_needed}')
     try:
         if script is not None:
             for line in script:
@@ -256,8 +258,7 @@ async def _session(args, script: Optional[list[str]]) -> int:
 
 async def cmd_gui(args) -> int:
     from .gui import run_gui
-    await run_gui(open_browser=not args.no_browser, port=args.port)
-    return 0
+    return await run_gui(open_browser=not args.no_browser, port=args.port)
 
 
 async def cmd_status(args) -> int:

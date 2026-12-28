@@ -14,6 +14,20 @@ from .codec import ConfigKind
 from .session import MemberSession, SessionError
 
 SEND_EVERY_S = 5.0
+SHARE_REFUSED = "Your device can't share your location here right now."
+
+
+def sharing_words(reply: Optional[loc.LocationReply]) -> str:
+    """What this board shares in one chat or group, in the app's words (location_mine_*)."""
+    if reply is None or reply.status != 'ok':
+        return 'Your location: checking with your device\u2026'
+    if not reply.flags & loc.FLAG_SHARING:
+        return 'Your location: not shared'
+    if reply.flags & loc.FLAG_BOARD_FIX:
+        return "Your location: shared every 5 minutes from your device's GPS"
+    if reply.flags & loc.FLAG_PHONE_FIX:
+        return 'Your location: shared every 5 minutes from the test position'
+    return 'Your location: sharing is on, waiting for a GPS fix'
 
 
 @dataclass
@@ -69,13 +83,20 @@ class LocationClient:
 
     async def direct_share(self, scope: bytes, generation: int, on: bool) -> loc.LocationReply:
         """Share on/off with a Ready direct chat: its ID is the chat scope's first 8 bytes (little-endian)."""
-        scope_id = int.from_bytes(scope[:8], 'little')
-        reply = await self._ask(loc.LocationRequest(loc.LocOp.SHARE_ON if on else loc.LocOp.SHARE_OFF,
-                                                    kind=loc.DIRECT_KIND, slot=loc.DIRECT_SLOT, scope_id=scope_id,
-                                                    generation=generation if on else generation))
-        if reply.scope_id != scope_id:
-            raise SessionError('location: the board answered for another chat')
+        reply = await self._direct(scope, generation, loc.LocOp.SHARE_ON if on else loc.LocOp.SHARE_OFF)
         self.session._log.write('direct_share', on=on, status=reply.status,
                                 sharing=bool(reply.flags & loc.FLAG_SHARING),
                                 peer_shares=bool(reply.flags & loc.FLAG_PEER_SHARES))
+        return reply
+
+    async def direct_state(self, scope: bytes, generation: int) -> loc.LocationReply:
+        """Whether this board shares its location in a chat (changes nothing)."""
+        return await self._direct(scope, generation, loc.LocOp.STATE)
+
+    async def _direct(self, scope: bytes, generation: int, operation: int) -> loc.LocationReply:
+        scope_id = int.from_bytes(scope[:8], 'little')
+        reply = await self._ask(loc.LocationRequest(operation, kind=loc.DIRECT_KIND, slot=loc.DIRECT_SLOT,
+                                                    scope_id=scope_id, generation=generation))
+        if reply.scope_id != scope_id:
+            raise SessionError('location: the board answered for another chat')
         return reply

@@ -14,12 +14,14 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import pc_member_tests as base  # noqa: E402  (shared fake board; also puts tools/ on the path)
 
-from pc_member import codec_group as g, codec_location as loc  # noqa: E402
+from pc_member import codec, codec_group as g, codec_location as loc, groups as groups_module  # noqa: E402
 from pc_member.codec import ConfigKind  # noqa: E402
 from pc_member.eventlog import MemoryLog  # noqa: E402
-from pc_member.groups import GroupClient, decode_invite_text, encode_invite_text, invite_text_problem  # noqa: E402
+from pc_member.groups import (GroupClient, SentGroupText, decode_invite_text, delivery_text,  # noqa: E402
+                              encode_invite_text, invite_text_problem)
 from pc_member.session import MemberSession, SessionError  # noqa: E402
 
+groups_module.LISTED_POLL_S = 0.001
 STATUS = {name: i for i, name in enumerate(g.STATUSES)}
 ADMIN_KEY = bytes(range(1, 33))
 OWN_KEY = bytes(range(101, 133))
@@ -111,6 +113,14 @@ class FakeGroups:
         self.pending_join_group = None
         self.location: list[bytes] = []
         self.invites: dict[bytes, bytes] = {}
+        self.list_after = 3  # the joined group shows only some reads later, as on a real board (I-550)
+        self.joining: dict = {}
+        self.sharing: set = set()
+        self.phone_fix = False
+        self.share_status = 1
+        self.settled = {}  # number -> (delivered, failed), or None once the board follows it no more
+        self.coming: list = [(OTHER_KEY, 3)]
+        self.asked: list = []
 
     def add(self, slot: int, group_id: int, version: int, rule: int, members: list, label: str, state: int = 1):
         wire = roster_wire(group_id, version, rule, members, label, ended=state == 3)
@@ -126,6 +136,11 @@ class FakeGroups:
             return header(op)
         if op == g.Op.READ_ROSTER:
             slot, offset = p[H], struct.unpack_from('<H', p, H + 2)[0]
+            if self.joining and slot == 0 and offset == 0:
+                self.list_after -= 1
+                if self.list_after <= 0:
+                    self.add(next(i for i in range(4) if i not in self.slots), **self.joining)
+                    self.joining = {}
             entry = self.slots.get(slot)
             if entry is None:
                 return header(op, 'missing')
@@ -171,9 +186,10 @@ class FakeGroups:
             step = self.join_steps.pop(0) if len(self.join_steps) > 1 else self.join_steps[0]
             invite = self.pending_join_group
             if step == 'joined' and not any(e['scope'].group_id == invite.group_id for e in self.slots.values()):
-                slot = next(i for i in range(4) if i not in self.slots)
-                self.add(slot, invite.group_id, 2, g.LOCATION_RULES.index(invite.location_rule),
-                         [('Phone A', invite.admin, 1), ('PC member', OWN_KEY, 2)], invite.label)
+                self.joining = {'group_id': invite.group_id, 'version': 2,
+                                'rule': g.LOCATION_RULES.index(invite.location_rule),
+                                'members': [('Phone A', invite.admin, 1), ('PC member', OWN_KEY, 2)],
+                                'label': invite.label}
             return header(op) + bytes([g.JOIN_STEPS.index(step), 1, 0, 0]) + struct.pack('<Q', invite.group_id)
         if op == g.Op.SEND_GROUP_TEXT:
             group_id = struct.unpack_from('<Q', p, H)[0]
@@ -181,7 +197,10 @@ class FakeGroups:
             return header(op) + struct.pack('<QIBB', group_id, self.sent_number, 2, 1)
         if op == g.Op.GROUP_DELIVERY:
             group_id, number = struct.unpack_from('<QI', p, H)
-            return header(op) + struct.pack('<QIBBBB', group_id, number, 2, 1, 1, 0)
+            delivered = self.settled.get(number, (1, 0))
+            if delivered is None:
+                return header(op, 'missing')
+            return header(op) + struct.pack('<QIBBBB', group_id, number, 2, 1, *delivered)
         if op == g.Op.READ_GROUP_MESSAGES:
             after = struct.unpack_from('<I', p, H)[0]
             for serial, group_id, sender, number, text in self.inbox:
@@ -204,15 +223,31 @@ class FakeGroups:
         if op == g.Op.GROUP_PAIRS:
             group_id = struct.unpack_from('<Q', p, H)[0]
             return header(op) + struct.pack('<QB', group_id, 1) + OTHER_KEY[:8] + bytes([2])
-        if op == g.Op.ACCEPT_MEMBER:
-            return header(op) + p[H:H + 16]
+        if op == g.Op.GROUP_COMING:
+            self.asked.append(op)
+            return header(op) + p[H:H + 8] + bytes([len(self.coming)]) + \
+                b''.join(key[:8] + bytes([count]) for key, count in self.coming)
+        if op == g.Op.GROUP_ADMIN:
+            self.asked.append(op)
+            group_id = struct.unpack_from('<Q', p, H)[0]
+            entry = next(e for e in self.slots.values() if e['scope'].group_id == group_id)
+            return header(op) + p[H:H + 8] + bytes([1 if entry['scope'].admin == OWN_KEY else 0])
         raise AssertionError(f'unexpected op {op}')
 
     def handle_location(self, p: bytes) -> bytes:
         assert loc.valid_location_command(p), p.hex()
         self.location.append(p)
         _, op, kind, slot, sid, gen = struct.unpack_from('>BBBBQQ', p)
-        return struct.pack('>BBBBQQQ', 2, op, 1, loc.FLAG_SHARING if op == loc.LocOp.SHARE_ON else 0, sid, gen, 0)
+        if op == loc.LocOp.PHONE_POSITION:
+            self.phone_fix = True
+        if op in (loc.LocOp.SHARE_ON, loc.LocOp.SHARE_OFF) and self.share_status != 1:
+            return struct.pack('>BBBBQQQ', 2, op, self.share_status, 0, sid, gen, 0)
+        if op == loc.LocOp.SHARE_ON:
+            self.sharing.add(sid)
+        if op == loc.LocOp.SHARE_OFF:
+            self.sharing.discard(sid)
+        flags = (loc.FLAG_SHARING if sid in self.sharing else 0) | (loc.FLAG_PHONE_FIX if self.phone_fix else 0)
+        return struct.pack('>BBBBQQQ', 2, op, 1, flags, sid, gen, 0)
 
 
 def tsv(name: str) -> list:
@@ -249,6 +284,37 @@ class GroupVectorTests(unittest.TestCase):
                 self.assertEqual(g.decode_result(data) is not None, accepted == '1', case)
         self.assertEqual((commands, results), (16, 24))
 
+    def test_coming_and_administrator(self):
+        group = struct.pack('<Q', 7)
+        for build, op in ((g.group_coming, 18), (g.group_admin, 19)):
+            self.assertEqual(build(7), b'OTGC' + bytes([1, op, 0, 0]) + group)
+            self.assertTrue(g.valid_command(build(7)))
+            self.assertIsNone(build(0))
+            self.assertFalse(g.valid_command(build(7) + b'\0'))
+        two = bytes([2]) + OWN_KEY[:8] + bytes([0]) + OTHER_KEY[:8] + bytes([200])
+        self.assertEqual(g.decode_result(header(18) + group + two).coming, ((OWN_KEY[:8], 0), (OTHER_KEY[:8], 200)))
+        self.assertIsNone(g.decode_result(header(18) + group + two + b'\0'))
+        self.assertIsNone(g.decode_result(header(18) + group + bytes([1]) + bytes(8) + b'\1'))
+        self.assertTrue(g.decode_result(header(19) + group + b'\1').administrator)
+        self.assertFalse(g.decode_result(header(19) + group + b'\0').administrator)
+        self.assertIsNone(g.decode_result(header(19) + group + b'\2'))
+        self.assertFalse(g.valid_command(b'OTGC' + bytes([1, 14, 0, 0]) + bytes([1]) * 16))  # retired (D-375)
+
+    def test_delivery_words_are_the_apps(self):
+        def words(total, delivered, failed, no_pair=0, **how):
+            return delivery_text(g.Delivery(7, 1, total, no_pair, delivered, failed), **how)
+        self.assertEqual(delivery_text(None), 'Sending')
+        self.assertEqual(words(0, 0, 0), "Not sent: there's no one else in this group")
+        self.assertEqual(words(0, 0, 0, 2), 'Not sent: no member is connected with your device yet')
+        self.assertEqual(words(2, 0, 0), 'Sending to 2')
+        self.assertEqual(words(2, 1, 0, 1), 'Delivered to 1 of 2, still sending \u00b7 1 member not connected yet')
+        self.assertEqual(words(3, 3, 0), 'Delivered to all 3')
+        self.assertEqual(words(1, 1, 0), 'Delivered')
+        self.assertEqual(words(3, 2, 1), 'Delivered to 2 of 3 \u00b7 1 not delivered')
+        self.assertEqual(words(3, 0, 3), 'Not delivered')
+        self.assertEqual(words(3, 1, 0, waiting=True), 'Delivered to 1 of 3 \u00b7 2 waiting')
+        self.assertEqual(words(3, 0, 1, waiting=True), 'Not delivered yet \u00b7 1 not delivered \u00b7 2 waiting')
+
     def test_invite_code_text(self):
         raw = invite_bytes(ADMIN_KEY, 77, 3, 2, 'Ridge walk', bytes([1]) * 16)
         text = encode_invite_text(raw)
@@ -274,8 +340,9 @@ class GroupVectorTests(unittest.TestCase):
 
 
 class GroupFlowTests(unittest.TestCase):
-    def run_with(self, groups: FakeGroups, scenario):
+    def run_with(self, groups: FakeGroups, scenario, features=codec.FEATURES_ALL):
         board = base.FakeBoard()
+        board.features = features
         board.handlers[ConfigKind.GROUP_REQUEST] = groups.handle
         board.handlers[ConfigKind.LOCATION_REQUEST] = groups.handle_location
         log = MemoryLog()
@@ -405,15 +472,17 @@ class GroupFlowTests(unittest.TestCase):
             await client.refresh()
             group = client.find('camp')
             sent = await client.send(group, 'test 1')
-            delivery = await client.delivery(group.group_id, sent.number)
+            at_first = sent.last
+            delivery = await client.delivery(sent)
             first = await client.receive()
             again = await client.receive()
             groups.inbox.append((3, 7, OTHER_KEY, 2, 'more'))
             later = await client.receive()
-            return sent, delivery, first, again, later
-        (sent, delivery, first, again, later), log = self.run_with(groups, scenario)
+            return at_first, sent.words(), delivery.last, first, again, later
+        (sent, words, delivery, first, again, later), log = self.run_with(groups, scenario)
         self.assertEqual((sent.number, sent.total, sent.no_pair), (1, 2, 1))
-        self.assertEqual((delivery.delivered, delivery.failed), (1, 0))
+        self.assertEqual((delivery.delivered, delivery.failed, delivery.no_pair), (1, 0, 1))
+        self.assertEqual(words, 'Delivered to 1 of 2, still sending \u00b7 1 member not connected yet')
         self.assertEqual([(r.sender, r.text) for r in first], [('Board B', 'hello from B'), ('Phone A', 'hi all')])
         self.assertEqual(again, [])
         self.assertEqual([r.text for r in later], ['more'])
@@ -442,7 +511,107 @@ class GroupFlowTests(unittest.TestCase):
         self.assertEqual([r.text for r in second], ['two'])
         self.assertEqual([r.text for r in third], ['after restart'])
 
-    def test_leave_end_remove_forget_pairs_accept(self):
+    def test_delivery_the_board_follows_no_more(self):
+        groups = FakeGroups()
+        groups.add(0, 7, 2, 0, [('Phone A', ADMIN_KEY, 1), ('Board B', OTHER_KEY, 2)], 'Camp')
+
+        async def scenario(client):
+            await client.refresh()
+            sent = await client.send(client.find('camp'), 'test 1')
+            await client.delivery(sent)
+            waiting = SentGroupText(7, 1, 'x', sent.last, sent_at=sent.sent_at - 100, asked_at=sent.asked_at)
+            self.assertFalse(waiting.due())  # a waiting text is asked about every 10 s
+            self.assertTrue(waiting.due(waiting.asked_at + 11))
+            groups.settled[1] = None
+            await client.delivery(sent)
+            return sent
+        sent, _ = self.run_with(groups, scenario)
+        self.assertEqual(sent.words(), 'Delivered to 1 of 2 \u00b7 1 not delivered \u00b7 1 member not connected yet')
+        self.assertFalse(sent.due())
+
+    def test_kept_texts_come_once_after_a_restart(self):
+        groups = FakeGroups()
+        groups.add(0, 7, 2, 0, [('Phone A', ADMIN_KEY, 1), ('Board B', OTHER_KEY, 2)], 'Camp')
+        groups.inbox = [(1, 7, OTHER_KEY, 1, 'one'), (2, 7, OTHER_KEY, 2, 'two')]
+
+        async def scenario(client):
+            await client.refresh()
+            first = await client.receive()
+            groups.boot += 1
+            client.session.connections += 1
+            groups.inbox = [(1, 7, OTHER_KEY, 2, 'two'), (2, 7, OTHER_KEY, 3, 'three')]
+            return first, await client.receive()
+        (first, second), _ = self.run_with(groups, scenario)
+        self.assertEqual([r.text for r in first], ['one', 'two'])
+        self.assertEqual([r.text for r in second], ['three'])
+
+    def test_coming_and_admin_only_when_the_board_has_them(self):
+        def rig():
+            groups = FakeGroups()
+            groups.add(0, 7, 2, 0, [('Phone A', ADMIN_KEY, 1), ('Board B', OTHER_KEY, 2)], 'Camp')
+            groups.add(1, 8, 1, 0, [('PC member', OWN_KEY, 1)], 'Mine')
+            return groups
+
+        async def scenario(client):
+            await client.refresh()
+            return client.admins, await client.coming(client.find('camp'))
+        groups = rig()
+        found, _ = self.run_with(groups, scenario)
+        self.assertEqual(found, ({7: False, 8: True}, [('Board B', 3)]))
+        groups = rig()
+        found, _ = self.run_with(groups, scenario, features=0xffff)
+        self.assertEqual(found, ({7: None, 8: None}, []))
+        self.assertEqual(groups.asked, [])
+
+    def test_join_problems_are_said_in_words(self):
+        code = encode_invite_text(invite_bytes(ADMIN_KEY, 4242, 1, 0, 'Lake loop', bytes([2]) * 16))
+
+        class Refuses(FakeGroups):
+            def handle(self, p):
+                return header(p[5], 'refused') if p[5] == g.Op.JOIN else super().handle(p)
+
+        async def join(client):
+            return await client.join(code, wait_s=5.0)
+        with self.assertRaisesRegex(SessionError, 'works once, for 3 minutes'):
+            self.run_with(Refuses(), join)
+        full = FakeGroups()
+        for slot in range(4):
+            full.add(slot, 50 + slot, 2, 0, [('A', ADMIN_KEY, 1)], f'Old {slot}', state=3 if slot else 1)
+        with self.assertRaisesRegex(SessionError, 'clear it to make room'):
+            self.run_with(full, join)
+        self.assertNotIn('bytes', full.join)
+
+        class Cancels(FakeGroups):
+            def handle(self, p):
+                out = super().handle(p)
+                if p[5] == g.Op.JOIN:
+                    self.join_steps = ['waiting', 'cancelled']
+                return out
+        with self.assertRaisesRegex(SessionError, "The join didn't happen"):
+            self.run_with(Cancels(), join)
+
+    def test_a_group_listed_late_is_picked_up_later(self):
+        groups = FakeGroups()
+        groups.list_after = 10 ** 6
+        code = encode_invite_text(invite_bytes(ADMIN_KEY, 4242, 1, 2, 'Lake loop', bytes([2]) * 16))
+        saved = groups_module.LISTED_WAIT_S
+        groups_module.LISTED_WAIT_S = 0.01
+
+        async def scenario(client):
+            joined = await client.join(code, share=True, wait_s=5.0)
+            self.assertIsNone(joined)
+            self.assertIsNone(await client.settle_join())
+            groups.list_after = 1
+            return await client.settle_join(), client.pending
+        try:
+            (late, pending), _ = self.run_with(groups, scenario)
+        finally:
+            groups_module.LISTED_WAIT_S = saved
+        self.assertEqual(late.name, 'Lake loop')
+        self.assertIsNone(pending)
+        self.assertEqual(groups.sharing, {4242})  # the agreement given at the join still counts
+
+    def test_leave_end_remove_forget_pairs(self):
         groups = FakeGroups()
         groups.add(0, 7, 2, 0, [('Phone A', ADMIN_KEY, 1), ('Board B', OTHER_KEY, 2)], 'Camp')
         groups.add(1, 8, 1, 0, [('PC member', OWN_KEY, 1)], 'Mine')
@@ -450,7 +619,6 @@ class GroupFlowTests(unittest.TestCase):
         async def scenario(client):
             await client.refresh()
             pairs = await client.pairs(client.find('camp'))
-            await client.accept(client.find('camp'), 'board b')
             await client.leave(client.find('camp'))
             await client.end(client.find('mine'))
             ended = client.find('mine').state
@@ -461,7 +629,7 @@ class GroupFlowTests(unittest.TestCase):
             await client.forget(client.find('camp'))
             return pairs, ended, removed, [x.name for x in client.groups]
         (pairs, ended, removed, left), _ = self.run_with(groups, scenario)
-        self.assertEqual(pairs, [('Board B', 'needs_your_ok')])
+        self.assertEqual(pairs, [('Board B', 'waiting')])
         self.assertEqual((ended, removed, left), ('ended', 'distrusted', ['Mine']))
 
     def test_shell_commands_log_only_the_verb(self):
@@ -471,7 +639,7 @@ class GroupFlowTests(unittest.TestCase):
 
         async def scenario(client):
             member = client.session
-            for line in ('groups', f'join {code} 3', 'group-send lake "hello there"', 'group-delivery',
+            for line in ('groups', f'join {code} 10', 'group-send lake "hello there"', 'group-delivery',
                          'group-read', 'group-send nothing x', 'quit'):
                 if not await cli.run_line(member, line):
                     break

@@ -5,21 +5,29 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MeshTrail PC member (test)</title>
 <style>
-  :root { --bg:#f4f5f2; --card:#fff; --ink:#1d2320; --muted:#5d6762; --line:#d9ddd8; --accent:#2f6b4f;
-          --accent-ink:#fff; --warn:#9a3b16; --soft:#e7efe9; }
+  :root { color-scheme:light dark; --bg:#f4f5f2; --card:#fff; --ink:#1d2320; --muted:#5d6762; --line:#d9ddd8;
+          --accent:#2f6b4f; --accent-ink:#fff; --mark:#2f6b4f; --warn:#9a3b16; --soft:#e7efe9; --field:#fff;
+          --badge:#eee; --ok:#d7eadf; --ok-ink:#1f5a3c; --wait:#f6e6c8; --wait-ink:#7a4b06; --warn-line:#e5b9a6;
+          --warn-bg:#fbefe9; --soft-line:#cfe0d5; --theirs:#f0f1ee; --mine:#dcebe2; --code:#f6f7f4; }
+  @media (prefers-color-scheme:dark) {
+    :root { --bg:#141816; --card:#1d2320; --ink:#e6eae7; --muted:#a0aba5; --line:#36403b; --accent:#2f7a57;
+            --mark:#6fc09a; --warn:#f0a07c; --soft:#26332c; --field:#171c19; --badge:#323a36; --ok:#234434;
+            --ok-ink:#a9dfc3; --wait:#4a3914; --wait-ink:#f1cf8b; --warn-line:#7a4532; --warn-bg:#33211a;
+            --soft-line:#3f5a4b; --theirs:#2a312d; --mine:#244236; --code:#171c19; }
+  }
   * { box-sizing:border-box; }
   body { margin:0; font:15px/1.45 system-ui, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); }
   header { background:var(--card); border-bottom:1px solid var(--line); padding:10px 18px; display:flex;
            gap:14px; align-items:center; flex-wrap:wrap; }
   header h1 { font-size:16px; margin:0; font-weight:600; }
-  .badge { padding:2px 10px; border-radius:99px; font-size:13px; background:#eee; }
-  .badge.connected { background:#d7eadf; color:#1f5a3c; }
-  .badge.reconnecting { background:#f6e6c8; color:#7a4b06; }
+  .badge { padding:2px 10px; border-radius:99px; font-size:13px; background:var(--badge); }
+  .badge.connected { background:var(--ok); color:var(--ok-ink); }
+  .badge.reconnecting { background:var(--wait); color:var(--wait-ink); }
   .test { margin-left:auto; color:var(--muted); font-size:13px; }
   nav { display:flex; gap:4px; padding:0 18px; background:var(--card); border-bottom:1px solid var(--line); }
   nav button { border:0; background:none; padding:10px 16px; font:inherit; color:var(--muted); cursor:pointer;
                border-bottom:3px solid transparent; }
-  nav button.on { color:var(--ink); border-bottom-color:var(--accent); font-weight:600; }
+  nav button.on { color:var(--ink); border-bottom-color:var(--mark); font-weight:600; }
   main { max-width:1100px; margin:0 auto; padding:16px 18px 60px; }
   section.tab { display:none; } section.tab.on { display:block; }
   .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px;
@@ -27,10 +35,10 @@
   .card h2 { font-size:15px; margin:0 0 10px; }
   .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:6px 0; }
   input[type=text], select { font:inherit; padding:7px 9px; border:1px solid var(--line); border-radius:7px;
-                             background:#fff; min-width:0; }
+                             background:var(--field); color:var(--ink); min-width:0; }
   input.wide { flex:1; min-width:220px; }
-  button.b { font:inherit; padding:7px 13px; border-radius:7px; border:1px solid var(--line); background:#fff;
-             cursor:pointer; }
+  button.b { font:inherit; padding:7px 13px; border-radius:7px; border:1px solid var(--line); background:var(--field);
+             color:var(--ink); cursor:pointer; }
   button.b.primary { background:var(--accent); border-color:var(--accent); color:var(--accent-ink); }
   button.b.danger { color:var(--warn); }
   button.b:disabled { opacity:.5; cursor:default; }
@@ -38,26 +46,29 @@
   .activity { background:var(--soft); border-radius:8px; padding:8px 12px; margin-bottom:12px; display:none;
               align-items:center; gap:10px; }
   .notices { margin-bottom:12px; }
-  .notice { padding:6px 12px; border-radius:7px; margin-bottom:4px; background:#fff; border:1px solid var(--line);
+  .notice { padding:6px 12px; border-radius:7px; margin-bottom:4px; background:var(--card); border:1px solid var(--line);
             font-size:14px; }
-  .notice.error { border-color:#e5b9a6; background:#fbefe9; color:var(--warn); }
+  .notice.error { border-color:var(--warn-line); background:var(--warn-bg); color:var(--warn); }
   .messages { display:grid; grid-template-columns:260px 1fr; gap:14px; }
   .convs .conv { padding:9px 11px; border-radius:8px; cursor:pointer; border:1px solid transparent; }
-  .convs .conv.on { background:var(--soft); border-color:#cfe0d5; }
+  .convs .conv.on { background:var(--soft); border-color:var(--soft-line); }
   .convs .conv small { display:block; color:var(--muted); }
   .thread { min-height:260px; max-height:55vh; overflow:auto; padding:6px 2px; }
-  .msg { max-width:75%; margin:6px 0; padding:7px 11px; border-radius:10px; background:#f0f1ee; }
-  .msg.mine { margin-left:auto; background:#dcebe2; }
+  .msg { max-width:75%; margin:6px 0; padding:7px 11px; border-radius:10px; background:var(--theirs); overflow-wrap:anywhere; }
+  .msg.mine { margin-left:auto; background:var(--mine); }
   .msg .meta { font-size:12px; color:var(--muted); margin-top:2px; }
   .code { font:600 26px/1.2 ui-monospace, Consolas, monospace; letter-spacing:2px; }
   .devid { font-family:ui-monospace, Consolas, monospace; }
   .invite-text { font-family:ui-monospace, Consolas, monospace; font-size:12px; word-break:break-all;
-                 background:#f6f7f4; padding:8px; border-radius:7px; }
-  .qr svg { width:220px; height:220px; }
+                 background:var(--code); padding:8px; border-radius:7px; }
+  .qr svg { width:220px; height:220px; background:#fff; }  /* a QR code stays black on white */
   table.kv td { padding:3px 14px 3px 0; vertical-align:top; } table.kv td:first-child { color:var(--muted); }
   .group { border-top:1px solid var(--line); padding:10px 0; } .group:first-of-type { border-top:0; }
   .members { margin:4px 0 6px; font-size:14px; }
-  .highlight { border-color:var(--accent); box-shadow:0 0 0 2px #cfe0d5; }
+  .highlight { border-color:var(--mark); box-shadow:0 0 0 2px var(--soft-line); }
+  .share { background:var(--soft); border-radius:8px; padding:6px 10px; margin:8px 0; display:none; }
+  .share .row { margin:4px 0; }
+  :focus-visible { outline:2px solid var(--mark); outline-offset:2px; }
   @media (max-width:760px) { .messages { grid-template-columns:1fr; } }
 </style>
 </head>
@@ -77,19 +88,18 @@
   <div id="activity" class="activity"><span id="activityText"></span>
     <button class="b" id="cancel">Stop</button></div>
   <div id="notices" class="notices"></div>
+  <div id="update" class="card highlight" style="display:none"><h2>Update needed</h2><div id="updateText"></div></div>
+  <div id="start" class="card highlight" style="display:none">
+    <h2>Connect your board</h2>
+    <p class="muted" id="startInfo"></p>
+    <div class="row" id="startButtons"></div>
+  </div>
 
   <section class="tab on" id="tab-messages">
-    <div id="review" class="card highlight" style="display:none">
-      <h2>A chat is waiting for your answer</h2>
-      <div>The other board's Device ID: <span class="devid" id="reviewId"></span></div>
-      <p class="muted">Check it with the other person before you accept.</p>
-      <div class="row"><button class="b primary" data-act="chat_accept">Accept</button>
-        <button class="b" data-act="chat_decline">Decline</button></div>
-    </div>
     <div id="chatCode" class="card highlight" style="display:none">
       <h2>Tell the other person this code</h2>
       <div class="code" id="chatCodeText"></div>
-      <p class="muted">They type it in their app (or with “Join with a code”). It works for a short time.</p>
+      <p class="muted">They choose Join with a code in the MeshTrail App and type it. It works for a short time. Nothing else to press.</p>
     </div>
     <div id="requests" class="card" style="display:none"><h2>Chat requests</h2><div id="requestList"></div></div>
     <div class="messages">
@@ -97,24 +107,40 @@
         <h2>Chats and groups</h2>
         <div id="convList"></div>
         <div class="row" style="margin-top:12px"><button class="b primary" id="startChat">Start a chat</button></div>
-        <div class="row"><input type="text" id="joinCode" placeholder="Code, like 123 456" size="12">
+        <div class="row"><input type="text" id="joinCode" placeholder="Code, like 123 456" size="16">
           <button class="b" id="joinChat">Join with a code</button></div>
+        <div class="row"><button class="b" id="goJoin">Join a group</button></div>
       </div>
       <div class="card">
         <h2 id="threadTitle">Choose a chat or group</h2>
         <div id="threadInfo" class="muted"></div>
+        <div id="share" class="share"><span id="shareWords"></span><div class="row" id="shareButtons"></div></div>
         <div id="thread" class="thread"></div>
         <div class="row" id="composer" style="display:none">
-          <input type="text" id="text" class="wide" placeholder="Message" maxlength="86">
+          <input type="text" id="text" class="wide" placeholder="Message">
           <button class="b primary" id="send">Send</button>
         </div>
+        <div id="coming" class="muted"></div>
         <div class="row" id="threadActions"></div>
       </div>
     </div>
   </section>
 
   <section class="tab" id="tab-group">
+    <div class="card"><h2>Join a group</h2>
+      <p class="muted">Copy the invite code from the server's admin page, or the invitation text from another member,
+        and paste it here. It works once, for 3 minutes. Keep the two devices near each other.</p>
+      <div class="row"><input type="text" id="inviteCode" class="wide" placeholder="Paste the invitation text">
+        <button class="b" id="checkInvite">Check</button></div>
+      <div id="joinBox" style="display:none">
+        <p id="joinWhat"></p>
+        <label class="row" id="joinAgreeRow" style="flex-wrap:nowrap"><input type="checkbox" id="joinAgree">
+          <span id="joinAgreeText"></span></label>
+        <div class="row"><button class="b primary" id="joinGroup">Join</button></div>
+      </div>
+    </div>
     <div class="card"><h2>Groups on this board</h2>
+      <p class="muted">A board holds 4 groups. To make room, leave or end an old one, then clear it.</p>
       <div id="groupList" class="muted">Connect to a board first.</div>
       <div class="row"><button class="b" data-act="groups">Read again</button></div>
     </div>
@@ -124,16 +150,6 @@
       <div class="qr" id="inviteQr"></div>
       <div class="invite-text" id="inviteText"></div>
       <div class="row"><button class="b" id="copyInvite">Copy the text</button></div>
-    </div>
-    <div class="card"><h2>Join a group</h2>
-      <div class="row"><input type="text" id="inviteCode" class="wide" placeholder="Paste the invitation text">
-        <button class="b" id="checkInvite">Check</button></div>
-      <div id="joinBox" style="display:none">
-        <p id="joinWhat"></p>
-        <label class="row" id="joinAgreeRow"><input type="checkbox" id="joinAgree">
-          <span id="joinAgreeText"></span></label>
-        <div class="row"><button class="b primary" id="joinGroup">Join</button></div>
-      </div>
     </div>
     <div class="card"><h2>Create a group</h2>
       <div class="row"><input type="text" id="newName" placeholder="Group name" maxlength="40">
@@ -152,7 +168,8 @@
     <div class="card"><h2>Board</h2>
       <div class="row"><select id="boardSelect"></select>
         <button class="b primary" id="connect">Connect</button>
-        <button class="b" data-act="disconnect">Disconnect</button></div>
+        <button class="b" data-act="disconnect">Disconnect</button>
+        <button class="b danger" id="forget">Forget this pairing</button></div>
       <p class="muted" id="connInfo"></p>
     </div>
     <div class="card"><h2>Status</h2>
@@ -170,7 +187,8 @@
         maxlength="40"><button class="b" id="saveName">Save nearby name</button></div>
     </div>
     <div class="card"><h2>Pair a new board</h2>
-      <p class="muted">Restart the board. For 60 seconds it can pair and shows a 6-character setup code.</p>
+      <p class="muted">Restart the board. For 60 seconds it can pair and shows a 6-character setup code. A board that
+        still has an owner shows no code: it needs a factory reset first, which clears its groups and chats.</p>
       <div class="row"><input type="text" id="setupCode" placeholder="Setup code" maxlength="6" size="9">
         <input type="text" id="pairLabel" placeholder="Name for this PC, like board-c" size="22">
         <button class="b primary" id="pair">Pair</button></div>
@@ -182,11 +200,11 @@
       <div id="scanList" class="muted"></div>
     </div>
     <div class="card"><h2>Test position</h2>
-      <p class="muted">The board uses this as the phone's GPS position when it has no fix of its own.
-        It is kept in memory only.</p>
+      <p class="muted">A made-up place this PC gives the board, used when the board has no GPS fix of its own. It goes
+        only to the groups and chats you share your location with. It is kept in memory only.</p>
       <div class="row"><input type="text" id="lat" placeholder="Latitude, like 45.2671" size="18">
         <input type="text" id="lon" placeholder="Longitude, like 19.8335" size="18">
-        <button class="b" id="setPosition">Set</button><button class="b" id="positionOff">Off</button></div>
+        <button class="b" id="setPosition">Use this position</button><button class="b" id="positionOff">Off</button></div>
       <div id="positionNow" class="muted"></div>
     </div>
   </section>
@@ -194,7 +212,7 @@
 <script nonce="__NONCE__">
 'use strict';
 const TOKEN = '__TOKEN__';
-let state = null, current = null;
+let state = null, current = null, opened = null;
 const $ = id => document.getElementById(id);
 function el(tag, attrs, ...kids) {
   const e = document.createElement(tag);
@@ -220,27 +238,31 @@ async function act(name, args) {
 }
 function showLocal(text) { $('notices').prepend(el('div', {class: 'notice error'}, text)); }
 
-document.querySelectorAll('nav button').forEach(b => b.addEventListener('click', () => {
-  document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b));
-  document.querySelectorAll('section.tab').forEach(s => s.classList.toggle('on', s.id === 'tab-' + b.dataset.tab));
-}));
+function showTab(name) {
+  document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x.dataset.tab === name));
+  document.querySelectorAll('section.tab').forEach(s => s.classList.toggle('on', s.id === 'tab-' + name));
+}
+document.querySelectorAll('nav button').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
 document.querySelectorAll('[data-act]').forEach(b => b.addEventListener('click', () => act(b.dataset.act)));
 $('cancel').onclick = () => act('cancel');
 $('startChat').onclick = () => act('chat_start');
 $('joinChat').onclick = () => { act('chat_join', {code: $('joinCode').value}); $('joinCode').value = ''; };
+$('goJoin').onclick = () => { showTab('group'); $('inviteCode').focus(); };
 $('send').onclick = sendText;
 $('text').addEventListener('keydown', e => { if (e.key === 'Enter') sendText(); });
-function sendText() {
-  const text = $('text').value.trim();
-  if (!text || !current) return;
-  const [kind, slot] = [current.kind, current.slot];
-  act(kind === 'g' ? 'group_send' : 'chat_send', {slot: String(slot), text});
+async function sendText() {
+  const text = $('text').value.trim(), to = current;
+  if (!text || !to) return;
   $('text').value = '';
+  const r = await act(to.kind === 'g' ? 'group_send' : 'chat_send', {slot: String(to.slot), text});
+  if (!r.ok && !$('text').value) $('text').value = text;  // not sent: nothing typed is lost
 }
 $('newRule').onchange = () => { $('createAgreeRow').style.display = $('newRule').value === 'off' ? 'none' : 'flex'; };
 $('createGroup').onclick = () => act('group_create', {name: $('newName').value, rule: $('newRule').value,
                                                      agree: $('createAgree').checked});
-$('checkInvite').onclick = async () => {
+$('checkInvite').onclick = checkInvite;
+$('inviteCode').addEventListener('paste', () => setTimeout(checkInvite, 0));
+async function checkInvite() {
   const r = await act('invite_check', {code: $('inviteCode').value});
   if (!r.ok) { $('joinBox').style.display = 'none'; return; }
   $('joinBox').style.display = 'block';
@@ -248,12 +270,20 @@ $('checkInvite').onclick = async () => {
   $('joinAgreeRow').style.display = r.rule === 'off' ? 'none' : 'flex';
   $('joinAgree').checked = false;
   $('joinAgreeText').textContent = r.rule === 'required'
-    ? 'Everyone in this group shares their location. I agree to share this PC\u2019s location.'
-    : 'The group prefers sharing. Share this PC\u2019s location (optional).';
+    ? 'This group requires location sharing. Your device shares your location with the group, also while this tool ' +
+      'is closed, until you leave the group. I agree to share.'
+    : 'People in this group are asked to share their location. You can join either way and change it later. ' +
+      'Share my location.';
+}
+$('joinGroup').onclick = async () => {
+  const r = await act('join', {code: $('inviteCode').value, agree: $('joinAgree').checked});
+  if (r.ok) { $('inviteCode').value = ''; $('joinBox').style.display = 'none'; }
 };
-$('joinGroup').onclick = () => act('join', {code: $('inviteCode').value, agree: $('joinAgree').checked});
 $('copyInvite').onclick = () => navigator.clipboard.writeText($('inviteText').textContent);
 $('connect').onclick = () => act('connect', {label: $('boardSelect').value});
+$('forget').onclick = () => $('boardSelect').value && confirm('Forget the pairing with ' + $('boardSelect').value +
+  ' on this PC? To pair it again, the board needs a factory reset if it still has an owner.') &&
+  act('forget', {label: $('boardSelect').value});
 $('pair').onclick = () => act('pair', {code: $('setupCode').value, label: $('pairLabel').value});
 $('sendPasskey').onclick = () => { act('passkey', {passkey: $('passkey').value}); $('passkey').value = ''; };
 $('saveName').onclick = () => act('public_name', {name: $('publicName').value});
@@ -262,21 +292,63 @@ $('setRegion').onclick = () => act('region', {region: 'US915'});
 $('setPosition').onclick = () => act('position', {lat: $('lat').value, lon: $('lon').value});
 $('positionOff').onclick = () => act('position', {off: true});
 
+const drawn = {};
+function changed(name, value) {
+  const text = JSON.stringify(value);
+  if (drawn[name] === text) return false;
+  drawn[name] = text; return true;
+}
+
 function render() {
   const s = state;
   $('board').textContent = s.board ? 'Board: ' + s.board : 'No board';
   $('conn').textContent = s.connection;
-  $('conn').className = 'badge ' + s.connection;
+  $('conn').className = 'badge ' + s.connection.replace(' ', '-');
   $('activity').style.display = s.activity ? 'flex' : 'none';
   $('activityText').textContent = s.activity || '';
   $('notices').replaceChildren(...s.notices.slice(0, 4).map(n => el('div', {class: 'notice ' + n.level},
                                                                       n.time + '  ' + n.text)));
-  renderMessages(s); renderGroups(s); renderDevice(s);
+  $('update').style.display = s.update_needed ? 'block' : 'none';
+  $('updateText').textContent = s.update_needed || '';
+  renderStart(s); renderMessages(s); renderGroups(s); renderDevice(s);
+}
+
+function renderStart(s) {
+  $('start').style.display = s.board || s.activity ? 'none' : 'block';
+  if (!changed('start', s.boards)) return;
+  $('startInfo').textContent = s.boards.length
+    ? 'Switch the board on and keep it near this PC.'
+    : 'No board is paired with this PC yet.';
+  $('startButtons').replaceChildren(...(s.boards.length
+    ? s.boards.map(b => el('button', {class: 'b primary', onclick: () => act('connect', {label: b})}, 'Connect ' + b))
+    : [el('button', {class: 'b primary', onclick: () => showTab('device')}, 'Pair a board')]));
+}
+
+function renderShare(s) {
+  const c = current && (current.chat || current.group);
+  const can = c && (current.chat ? c.ready : c.state === 'active');
+  $('share').style.display = can ? 'block' : 'none';
+  if (!can || !changed('share', [current.key, c.slot, c.rule, c.admin, c.sharing, s.position, s.test_position])) return;
+  const buttons = [], slot = String(current.slot), what = current.chat ? 'chat_share' : 'group_share';
+  const p = s.position || s.test_position, place = `${p.lat.toFixed(4)}, ${p.lon.toFixed(4)}`;
+  if (c.rule === 'off') $('shareWords').textContent = 'Location sharing is off in this group.';
+  else {
+    $('shareWords').textContent = c.sharing.words;
+    if (c.sharing.on === false)
+      buttons.push(el('button', {class: 'b', onclick: () => act(what, {slot, on: true})}, 'Share my location'));
+    if (c.sharing.on && c.rule === 'required') buttons.push(el('span', {class: 'muted'},
+      `This group requires sharing. To stop, ${c.admin ? 'end' : 'leave'} the group.`));
+    else if (c.sharing.on)
+      buttons.push(el('button', {class: 'b', onclick: () => act(what, {slot, on: false})}, 'Stop sharing'));
+    if (s.position) buttons.push(el('span', {class: 'muted'}, 'Test position on: ' + place),
+      el('button', {class: 'b', onclick: () => act('position', {off: true})}, 'Test position off'));
+    else if (c.sharing.on)
+      buttons.push(el('button', {class: 'b', onclick: () => act('position')}, `Use the test position (${place})`));
+  }
+  $('shareButtons').replaceChildren(...buttons);
 }
 
 function renderMessages(s) {
-  $('review').style.display = s.review ? 'block' : 'none';
-  if (s.review) $('reviewId').textContent = s.review.device_id;
   $('chatCode').style.display = s.chat_code ? 'block' : 'none';
   $('chatCodeText').textContent = s.chat_code || '';
   $('requests').style.display = s.requests.length ? 'block' : 'none';
@@ -285,13 +357,16 @@ function renderMessages(s) {
     el('button', {class: 'b primary', onclick: () => act('chat_answer', {id: r.id})}, 'Accept'))));
   const convs = [];
   for (const c of s.chats) convs.push({kind: 'c', key: c.key, slot: c.slot, title: c.name,
-    sub: c.ready ? 'Chat · ' + c.device_id : 'Chat · ' + c.state.replace(/_/g, ' '), chat: c});
+    sub: c.ready ? 'Chat · ' + c.device_id : 'Chat · ' + c.state, chat: c});
   for (const g of s.groups) convs.push({kind: 'g', key: g.key, slot: g.slot, title: g.name,
-    sub: `Group · ${g.members.length} members` + (g.state !== 'active' ? ' · ' + g.state : ''), group: g});
+    sub: `Group · ${g.members.length} member${g.members.length === 1 ? '' : 's'}` + (g.state !== 'active' ? ' · ' + g.state : ''), group: g});
+  if (opened === null) opened = s.open.n;  // a page opened later does not jump
+  const target = s.open.n > opened && convs.find(c => c.key === s.open.key);
+  if (target) { opened = s.open.n; current = target; showTab('messages'); }
   if (current) current = convs.find(c => c.key === current.key) || null;
-  $('convList').replaceChildren(...(convs.length ? convs.map(c => el('div', {class: 'conv' +
+  if (changed('convs', [s.board, convs, current && current.key])) $('convList').replaceChildren(...(convs.length ? convs.map(c => el('div', {class: 'conv' +
       (current && current.key === c.key ? ' on' : ''), onclick: () => { current = c; render(); }},
-      c.title, el('small', {}, c.sub))) : [el('div', {class: 'muted'}, 'No chats or groups yet.')]));
+      c.title, el('small', {}, c.sub))) : [el('div', {class: 'muted'}, s.board ? 'No chats or groups yet.' : 'Connect your board first.')]));
   const thread = current ? (s.conversations[current.key] || {messages: []}).messages : [];
   $('threadTitle').textContent = current ? current.title : 'Choose a chat or group';
   const info = [];
@@ -300,8 +375,11 @@ function renderMessages(s) {
     const p = current.chat.position;
     if (p) info.push(`shares position ${p.lat.toFixed(4)}, ${p.lon.toFixed(4)} (${p.current ? 'current' : 'old'})`);
   }
-  if (current && current.group) info.push('Location: ' + current.group.rule);
+  if (current && current.group) info.push(current.group.members.map(m => m.name).join(', '));
   $('threadInfo').textContent = info.join(' · ');
+  $('coming').textContent = current && current.group ? current.group.coming.join(' · ') : '';
+  $('startChat').disabled = $('joinChat').disabled = $('goJoin').disabled = !s.board;
+  renderShare(s);
   const box = $('thread');
   const atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 10;
   box.replaceChildren(...thread.map(m => el('div', {class: 'msg' + (m.mine ? ' mine' : '')},
@@ -311,40 +389,32 @@ function renderMessages(s) {
   if (atEnd) box.scrollTop = box.scrollHeight;
   const canSend = current && (current.chat ? current.chat.ready : current.group.state === 'active');
   $('composer').style.display = canSend ? 'flex' : 'none';
-  $('text').maxLength = current && current.group ? 80 : 86;
   const actions = [];
   if (current && current.chat) {
     const slot = String(current.slot);
-    actions.push(el('button', {class: 'b', onclick: () => act('chat_share', {slot, on: true})}, 'Share location'),
-      el('button', {class: 'b', onclick: () => act('chat_share', {slot, on: false})}, 'Stop sharing'),
+    actions.push(
       el('button', {class: 'b danger', onclick: () => confirm('End this chat?') && act('chat_end', {slot})}, 'End chat'),
       el('button', {class: 'b danger', onclick: () => confirm('Block this person?') && act('chat_block', {slot})}, 'Block'));
   }
-  $('threadActions').replaceChildren(...actions);
-}
-
-const drawn = {};
-function changed(name, value) {
-  const text = JSON.stringify(value);
-  if (drawn[name] === text) return false;
-  drawn[name] = text; return true;
+  if (changed('actions', current && [current.key, current.slot])) $('threadActions').replaceChildren(...actions);
 }
 
 function renderGroups(s) {
-  if (!changed('groups', [s.board, s.groups])) { /* keep typed invite names */ }
+  if (!changed('groups', [s.board, s.groups.map(g => [g.slot, g.key, g.name, g.rule, g.state, g.admin, g.members])])) { /* keep typed invite names */ }
   else if (!s.board) { $('groupList').textContent = 'Connect to a board first.'; }
   else if (!s.groups.length) { $('groupList').textContent = 'No groups on this board.'; }
   else $('groupList').replaceChildren(...s.groups.map(g => {
     const slot = String(g.slot);
     const buttons = [];
     if (g.state === 'active') {
-      buttons.push(el('input', {type: 'text', id: 'label' + slot, placeholder: 'Invite for (a name)', size: 16}),
+      if (g.admin !== false) buttons.push(el('input', {type: 'text', id: 'label' + slot, placeholder: 'Invite for (a name)', size: 16}),
         el('button', {class: 'b primary', onclick: () => act('invite', {slot, label: $('label' + slot).value})}, 'Invite'));
-      if (g.rule !== 'off') buttons.push(
-        el('button', {class: 'b', onclick: () => act('group_share', {slot, on: true})}, 'Share location'),
-        el('button', {class: 'b', onclick: () => act('group_share', {slot, on: false})}, 'Stop sharing'));
-      buttons.push(el('button', {class: 'b danger', onclick: () => confirm('Leave this group?') && act('group_leave', {slot})}, 'Leave'),
-        el('button', {class: 'b danger', onclick: () => confirm('End this group for everyone?') && act('group_end', {slot})}, 'End group'),
+      buttons.push(el('button', {class: 'b', onclick: () => { current = {key: g.key}; showTab('messages'); render(); }}, 'Open chat'));
+      if (g.admin !== true) buttons.push(el('button', {class: 'b danger',
+        onclick: () => confirm('Leave this group?') && act('group_leave', {slot})}, 'Leave'));
+      if (g.admin !== false) buttons.push(el('button', {class: 'b danger',
+        onclick: () => confirm('End this group for everyone?') && act('group_end', {slot})}, 'End group'));
+      buttons.push(
         el('button', {class: 'b danger', onclick: () => confirm('Remove this group from this board?') && act('group_remove', {slot})}, 'Remove'));
     } else {
       buttons.push(el('button', {class: 'b', onclick: () => act('group_clear', {slot})}, 'Clear'));
@@ -362,7 +432,7 @@ function renderGroups(s) {
     $('inviteText').textContent = s.invite.code;
     if (s.invite.qr) $('inviteQr').innerHTML = s.invite.qr;
     else $('inviteQr').replaceChildren(el('p', {class: 'muted'},
-      'No QR picture: install it with “python -m pip install segno”, then start the tool again.'));
+      'No QR picture on this PC. Use Copy the text instead.'));
   }
 }
 
@@ -389,7 +459,10 @@ function renderDevice(s) {
     a.pairable ? `A board ready to pair, setup code ${a.setup_code || '?'}`
                : 'A board with an owner' + (a.saved_as ? ` (saved as ${a.saved_as})` : ''),
     `  · signal ${a.signal ?? '?'}`)));
-  $('positionNow').textContent = s.position ? `Now: ${s.position.lat}, ${s.position.lon}` : 'No test position set.';
+  $('positionNow').textContent = s.position ? `On: ${s.position.lat}, ${s.position.lon}` : 'Off.';
+  if (!$('lat').value && !$('lon').value && document.activeElement !== $('lat') && document.activeElement !== $('lon')) {
+    $('lat').value = s.test_position.lat; $('lon').value = s.test_position.lon;
+  }
 }
 
 async function refresh() {

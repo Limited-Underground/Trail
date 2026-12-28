@@ -44,19 +44,21 @@ class Op:
     READ_GROUP_MESSAGES = 11
     GROUP_DELIVERY = 12
     READ_GROUP_LOCATIONS = 13
-    ACCEPT_MEMBER = 14
     GROUP_PAIRS = 15
     FORGET_GROUP = 16
     LEAVE_GROUP = 17
+    GROUP_COMING = 18  # feature bit 16
+    GROUP_ADMIN = 19  # feature bit 17
     NAMES = {1: 'discover', 2: 'create', 3: 'stop_trust', 4: 'read_roster', 5: 'invite', 6: 'read_invite',
              7: 'join', 8: 'join_progress', 9: 'end_group', 10: 'send_group_text', 11: 'read_group_messages',
-             12: 'group_delivery', 13: 'read_group_locations', 14: 'accept_member', 15: 'group_pairs',
-             16: 'forget_group', 17: 'leave_group'}
+             12: 'group_delivery', 13: 'read_group_locations', 15: 'group_pairs',
+             16: 'forget_group', 17: 'leave_group', 18: 'group_coming', 19: 'group_admin'}
 
 
 STATUSES = ('ok', 'unavailable', 'refused', 'stale', 'uncertain', 'missing', 'records_full')
 ROSTER_STATES = {1: 'active', 2: 'distrusted', 3: 'ended'}
-PAIR_STATES = ('none', 'connected', 'needs_your_ok', 'waiting', 'connecting', 'failed')
+# 2 was "needs your OK" (operation 14, retired): the app reads it as waiting (D-375).
+PAIR_STATES = ('none', 'connected', 'waiting', 'waiting', 'connecting', 'failed')
 JOIN_STEPS = ('none', 'waiting', 'review_ids', 'review_code', 'waiting_peer', 'saving', 'joined', 'cancelled',
               'failed', 'update_this_device', 'update_other_device')
 JOIN_SIDES = ('none', 'joiner', 'admin')
@@ -240,21 +242,24 @@ def read_group_locations(group_id: int, index: int) -> Optional[bytes]:
     return bytes(out)
 
 
-def accept_member(group_id: int, member: bytes) -> Optional[bytes]:
-    if group_id == 0 or len(member) < SENDER_TAG_BYTES or not nonzero(member[:SENDER_TAG_BYTES]):
+def _group_command(op: int, group_id: int) -> Optional[bytes]:
+    if group_id == 0:
         return None
-    out = _command(HEADER + 16, Op.ACCEPT_MEMBER)
-    out[HEADER:HEADER + 8] = le(group_id, 8)
-    out[HEADER + 8:] = member[:SENDER_TAG_BYTES]
+    out = _command(HEADER + 8, op)
+    out[HEADER:] = le(group_id, 8)
     return bytes(out)
 
 
 def group_pairs(group_id: int) -> Optional[bytes]:
-    if group_id == 0:
-        return None
-    out = _command(HEADER + 8, Op.GROUP_PAIRS)
-    out[HEADER:] = le(group_id, 8)
-    return bytes(out)
+    return _group_command(Op.GROUP_PAIRS, group_id)
+
+
+def group_coming(group_id: int) -> Optional[bytes]:
+    return _group_command(Op.GROUP_COMING, group_id)
+
+
+def group_admin(group_id: int) -> Optional[bytes]:
+    return _group_command(Op.GROUP_ADMIN, group_id)
 
 
 def _operation(b: bytes) -> Optional[int]:
@@ -288,9 +293,7 @@ def valid_command(b: bytes) -> bool:
         return n == HEADER + 4
     if op == Op.READ_GROUP_LOCATIONS:
         return n == HEADER + 9 and u64(b, HEADER) != 0 and b[HEADER + 8] < MAX_LOCATION_PEERS
-    if op == Op.ACCEPT_MEMBER:
-        return n == HEADER + 16 and u64(b, HEADER) != 0 and nonzero(b[HEADER + 8:HEADER + 16])
-    if op == Op.GROUP_PAIRS:
+    if op in (Op.GROUP_PAIRS, Op.GROUP_COMING, Op.GROUP_ADMIN):
         return n == HEADER + 8 and u64(b, HEADER) != 0
     if op == Op.GROUP_DELIVERY:
         return n == HEADER + 12 and u64(b, HEADER) != 0
@@ -395,6 +398,8 @@ class GroupResult:
     location: Optional[GroupLocation] = None
     pairs: Optional[tuple] = None
     pairs_group: int = 0
+    coming: Optional[tuple] = None  # (sender tag, texts still coming) for each member
+    administrator: Optional[bool] = None
 
 
 def _plain(op: int, status: str, b: bytes) -> Optional[GroupResult]:
@@ -435,17 +440,16 @@ def decode_result(b: bytes) -> Optional[GroupResult]:
             return None
         return GroupResult(op, status, location=GroupLocation(
             group, index, count, bytes(b[HEADER + 10:HEADER + 10 + SENDER_TAG_BYTES]), stale == 1, lat, lon, age))
-    if op in (Op.ACCEPT_MEMBER, Op.GROUP_PAIRS):
+    if op in (Op.GROUP_PAIRS, Op.GROUP_COMING, Op.GROUP_ADMIN):
         if status != 'ok':
             return _plain(op, status, b)
         if n < HEADER + 8 or u64(b, HEADER) == 0:
             return None
         group = u64(b, HEADER)
-        if op == Op.ACCEPT_MEMBER:
-            tag = bytes(b[HEADER + 8:HEADER + 16])
-            if n != HEADER + 16 or not nonzero(tag):
+        if op == Op.GROUP_ADMIN:
+            if n != HEADER + 9 or b[HEADER + 8] > 1:
                 return None
-            return GroupResult(op, status, pairs=(Pair(tag, 'none'),), pairs_group=group)
+            return GroupResult(op, status, pairs_group=group, administrator=b[HEADER + 8] == 1)
         if n < HEADER + 9:
             return None
         count = b[HEADER + 8]
@@ -454,10 +458,12 @@ def decode_result(b: bytes) -> Optional[GroupResult]:
         members = []
         for i in range(count):
             at = HEADER + 9 + i * 9
-            tag, state = bytes(b[at:at + 8]), b[at + 8]
-            if state >= len(PAIR_STATES) or not nonzero(tag):
+            tag, value = bytes(b[at:at + 8]), b[at + 8]
+            if not nonzero(tag) or (op == Op.GROUP_PAIRS and value >= len(PAIR_STATES)):
                 return None
-            members.append(Pair(tag, PAIR_STATES[state]))
+            members.append((tag, value) if op == Op.GROUP_COMING else Pair(tag, PAIR_STATES[value]))
+        if op == Op.GROUP_COMING:
+            return GroupResult(op, status, coming=tuple(members), pairs_group=group)
         return GroupResult(op, status, pairs=tuple(members), pairs_group=group)
     if op in (Op.SEND_GROUP_TEXT, Op.READ_GROUP_MESSAGES, Op.GROUP_DELIVERY):
         if status != 'ok':

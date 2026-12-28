@@ -32,6 +32,12 @@ class Book:
     def save(self, label, address):
         self.boards[label] = address
 
+    def address(self, label):
+        return self.boards[label]
+
+    def forget(self, label):
+        return self.boards.pop(label, None) is not None
+
 
 class Rig:
     """A GuiApp whose board is the shared fake board with groups, direct chats and location behind it."""
@@ -185,7 +191,7 @@ class AppTests(unittest.TestCase):
         async def scenario(rig):
             return await rig.act('group_send', slot='0', text='hi')
         result, rig = run(scenario)
-        self.assertEqual(result, {'ok': False, 'error': 'Connect to a board first (Device tab).'})
+        self.assertEqual(result, {'ok': False, 'error': 'Connect to a board first.'})
         self.assertEqual(rig.app.notices[0]['level'], 'error')
 
     def test_connect_reads_status_groups_and_chats(self):
@@ -264,39 +270,37 @@ class AppTests(unittest.TestCase):
         key = state['groups'][0]['key']
         messages = state['conversations'][key]['messages']
         self.assertEqual([(m['mine'], m['text']) for m in messages], [(True, 'on my way'), (False, 'see you')])
-        self.assertIn('delivered', messages[0]['state'])
+        self.assertEqual(messages[0]['state'], 'Delivered to 1 of 2, still sending \u00b7 1 member not connected yet')
         self.assertEqual(messages[1]['from'], 'Ben')
 
-    def test_direct_chat_by_code_accept_send_receive(self):
+    def test_direct_chat_by_code_opens_and_sends(self):
         async def scenario(rig):
             await rig.act('connect', label='board-c')
             joined = await rig.act('chat_join', code='123 456')
-            review = rig.app.state()['review']
-            accepted = await rig.act('chat_accept')
+            opened = rig.app.state()['open']
             chat = rig.app.state()['chats'][0]
             sent = await rig.act('chat_send', slot=str(chat['slot']), text='hello')
             rig.direct.inbox = [(1, 500, 'hi back')]
             await rig.app.poll_once()
-            return joined, review, accepted, sent, rig.app.state()
+            return joined, opened, sent, rig.app.state()
         old = direct_tests.d
         import pc_member.direct as direct_module
         saved = direct_module.POLL_S
         direct_module.POLL_S = 0.01
         try:
-            (joined, review, accepted, sent, state), rig = run(scenario)
+            (joined, opened, sent, state), rig = run(scenario)
         finally:
             direct_module.POLL_S = saved
         self.assertTrue(joined['ok'])
         self.assertEqual(rig.direct.begun, (old.ROLE_JOIN, 123456))
-        self.assertEqual(len(review['device_id']), 19)
-        self.assertTrue(accepted['ok'], accepted)
-        self.assertIsNone(state['review'])
+        self.assertTrue(sent['ok'], sent)
+        self.assertEqual(opened, {'key': state['chats'][0]['key'], 'n': 1})
         key = state['chats'][0]['key']
         self.assertEqual([(m['mine'], m['text']) for m in state['conversations'][key]['messages']],
                          [(True, 'hello'), (False, 'hi back')])
         self.assertNotIn('123456', rig.text())
 
-    def test_chat_request_answer_shows_device_id(self):
+    def test_chat_request_answer_opens_the_chat(self):
         async def scenario(rig):
             await rig.act('connect', label='board-c')
             rig.direct.requests = [(77, 'Ana')]
@@ -313,7 +317,8 @@ class AppTests(unittest.TestCase):
             direct_module.POLL_S = saved
         self.assertEqual([(r['id'], r['name']) for r in requests], [(77, 'Ana')])
         self.assertTrue(answered['ok'], answered)
-        self.assertEqual(len(state['review']['device_id']), 19)
+        self.assertEqual(state['open']['key'], state['chats'][0]['key'])
+        self.assertEqual(state['chats'][0]['state'], 'Connected')
         self.assertEqual(state['requests'], [])
 
     def test_test_position_kept_in_memory_not_logged(self):
@@ -333,6 +338,98 @@ class AppTests(unittest.TestCase):
         self.assertIsNone(off)
         self.assertNotIn('45.2671', rig.text())
         self.assertNotIn('452671', rig.text())
+
+    def test_join_opens_the_chat_and_shares_the_test_position(self):
+        code = encode_invite_text(group_tests.invite_bytes(group_tests.ADMIN_KEY, 4242, 1, 2, 'Lake loop',
+                                                           bytes([2]) * 16))
+        words = []
+
+        async def scenario(rig):
+            await rig.act('connect', label='board-c')
+            joined = await rig.act('join', code=code, agree=True)
+            state = rig.app.state()
+            group = state['groups'][0]
+            words.append(group['sharing']['words'])
+            stop = await rig.act('group_share', slot=str(group['slot']), on=False)
+            await rig.act('position')
+            words.append(rig.app.state()['groups'][0]['sharing']['words'])
+            return joined, state, group, stop, rig.app.state()['position']
+        (joined, state, group, stop, position), rig = run(scenario)
+        self.assertEqual(joined['message'], 'Joined "Lake loop".')
+        self.assertEqual(state['open'], {'key': group['key'], 'n': 1})
+        self.assertEqual((group['admin'], group['sharing']['on'], group['sharing']['fix']), (False, True, False))
+        self.assertEqual(words, ['Your location: sharing is on, waiting for a GPS fix',
+                                 'Your location: shared every 5 minutes from the test position'])
+        self.assertEqual(stop['error'], 'This group requires sharing. To stop, leave the group.')
+        self.assertEqual(position, {'lat': 40.0, 'lon': -100.0})
+
+    def test_sharing_the_board_refuses(self):
+        async def scenario(rig):
+            rig.groups.add(0, 7, 2, 1, [('Admin person', group_tests.ADMIN_KEY, 1)], 'Ridge')
+            rig.groups.share_status = 3
+            await rig.act('connect', label='board-c')
+            return await rig.act('group_share', slot='0', on=True)
+        result, _ = run(scenario)
+        self.assertEqual(result['error'], "Your device can't share your location here right now.")
+
+    def test_an_update_needed_stops_groups_and_chats_only(self):
+        async def scenario(rig):
+            rig.board.compat_status = 1
+            connected = await rig.act('connect', label='board-c')
+            refused = [await rig.act(name, code='123456') for name in ('groups', 'chat_start', 'join')]
+            renamed = await rig.act('device_name', name='Bench 3')
+            await rig.app.poll_once()
+            return connected, refused, renamed, rig.app.state()
+        (connected, refused, renamed, state), rig = run(scenario)
+        self.assertFalse(connected['ok'])
+        self.assertEqual({r['error'] for r in refused}, {state['update_needed']})
+        self.assertIn('Update this tool', state['update_needed'])
+        self.assertTrue(renamed['ok'])
+        self.assertEqual((state['connection'], state['status']['name']), ('connected', 'Bench 3'))
+        self.assertFalse(rig.direct.begun)
+
+    def test_the_same_board_goes_on_with_its_messages(self):
+        async def scenario(rig):
+            rig.groups.add(0, 7, 2, 0, [('Admin person', group_tests.ADMIN_KEY, 1),
+                                        ('Ben', group_tests.OTHER_KEY, 2)], 'Ridge')
+            rig.groups.inbox = [(1, 7, group_tests.OTHER_KEY, 1, 'see you')]
+            await rig.act('connect', label='board-c')
+            await rig.app.poll_once()
+            await rig.act('disconnect')
+            await rig.act('connect', label='board-c')
+            await rig.app.poll_once()
+            return rig.app.state()
+        state, _ = run(scenario)
+        messages = state['conversations'][state['groups'][0]['key']]['messages']
+        self.assertEqual([m['text'] for m in messages], ['see you'])
+
+    def test_forget_a_pairing(self):
+        class Transport:
+            removed = []
+
+            async def unpair(self, address):
+                self.removed.append(address)
+                return '0'
+
+        async def scenario(rig):
+            rig.app._transport = Transport()
+            await rig.act('connect', label='board-c')
+            result = await rig.act('forget', label='board-c')
+            return result, rig.app.state()
+        (result, state), _ = run(scenario)
+        self.assertTrue(result['ok'], result)
+        self.assertEqual((state['boards'], state['board'], Transport.removed), ([], None, ['saved']))
+
+    def test_page_has_no_terminal_steps_and_no_fixed_colours(self):
+        page = gui.PAGE.read_text(encoding='utf-8')
+        style, rest = page.split('</style>', 1)
+        rules = style.split('* { box-sizing', 1)[1].replace('background:#fff; }  /* a QR', '')
+        self.assertNotRegex(rules, r'#[0-9a-f]{3,6}\b')
+        self.assertIn('prefers-color-scheme:dark', style)
+        self.assertNotIn('pip install', rest)
+        import re
+        ids = set(re.findall(r'id="(\w+)"', page))
+        self.assertEqual(set(re.findall(r"\$\('(\w+)'\)", page)) - ids, set())
 
     def test_errors_are_words_not_traces(self):
         async def scenario(rig):

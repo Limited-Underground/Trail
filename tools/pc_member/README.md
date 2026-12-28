@@ -22,7 +22,10 @@ snapshot, version check, then one request at a time.
 | Warns before connecting when the device register (D-380) shows someone else holds the board | OT-0616 |
 | Invite codes checked against the app's rules before they are shown; a cut-short code is named as such | OT-0625 |
 
-Not tried on a board yet: the first hardware run is the coordinator's, with the owner present.
+| Brought up to the current app and firmware: joins and chats by code need no confirming, texts wait and go again | OT-0723 |
+
+Used on board C on 2026-12-22 (pairing, a group, group texts). The OT-0723 changes have run only against the fake
+board in the host tests.
 
 ## Setup
 
@@ -107,13 +110,14 @@ For example: `region us915`, `name Trail Bench 3`, `nearby-name Trail Bench 3`, 
 | `group-create NAME [off\|preferred\|required] [share]` | create a group; `share` is the agreement to share location, needed for Required |
 | `invite GROUP LABEL` | print an invite code (works once, for 3 minutes); the QR code carries the same text |
 | `invite-check CODE` | show the group name and location rule of a code without joining |
-| `join CODE [share] [SECONDS]` | join; for a Required group `share` is required, for Preferred it is optional. The join then needs the people at the boards to confirm; the tool shows each step |
+| `join CODE [share] [SECONDS]` | join; for a Required group `share` is required, for Preferred it is optional. Nobody confirms anything on the boards; the tool shows each step. The group is listed once the administrator's device has sent its list, a few seconds after "Joined" |
 | `join-progress [SECONDS]` | follow a join that is running |
 | `group-send GROUP TEXT` | send a group text (up to 80 bytes) |
 | `group-read` | show new group texts |
-| `group-delivery` | delivery of the texts this tool sent: delivered, failed, not connected yet |
-| `group-share GROUP on\|off` | location sharing with a group |
-| `group-pairs GROUP`, `group-accept GROUP MEMBER` | board-to-board connections; the administrator's OK for a member |
+| `group-delivery` | delivery of the texts this tool sent, in the app's words |
+| `group-coming GROUP` | how many texts each member still has coming to this board |
+| `group-share GROUP [on\|off]` | show location sharing with a group, or turn it on or off |
+| `group-pairs GROUP` | whether this board is connected with each member |
 | `group-leave`, `group-end`, `group-remove`, `group-forget` | leave (member), end (administrator), stop trusting, clear the place of a removed or ended group |
 
 `GROUP` is the slot number, the group's name (or its start), or the last six characters of its ID.
@@ -123,18 +127,19 @@ For example: `region us915`, `name Trail Bench 3`, `nearby-name Trail Bench 3`, 
 | Command | What it does |
 |---|---|
 | `chats` | list direct chats: slot, the other person's name and Device ID, state |
-| `chat-start [wait]` | start a chat: prints a six-digit code to tell the other person |
-| `chat-join CODE [wait]` | join with the other person's code (`123456` or `123 456`) |
-| `chat-accept`, `chat-decline` | after `wait`: accept or decline once you have checked the other board's Device ID |
-| `chat-requests`, `chat-answer ID [wait]` | requests from people nearby, and accepting one |
-| `chat-send CHAT TEXT`, `chat-read`, `chat-delivery` | texts (up to 86 bytes), new texts, delivery (queued, delivered, collected, failed) |
-| `chat-end CHAT`, `chat-block CHAT` | end a chat; block the other person (`chat-block pending` during review) |
-| `chat-share CHAT on\|off`, `chat-where CHAT` | location sharing in a chat; the other person's shared position, on screen only |
+| `chat-start` | start a chat: prints a six-digit code to tell the other person |
+| `chat-join CODE` | join with the other person's code (`123456` or `123 456`) |
+| `chat-requests`, `chat-answer ID` | requests from people nearby, and accepting one |
+| `chat-send CHAT TEXT`, `chat-read`, `chat-delivery` | texts (up to 86 bytes), new texts, delivery, in the app's words |
+| `chat-end CHAT`, `chat-block CHAT` | end a chat; block the other person |
+| `chat-share CHAT [on\|off]`, `chat-where CHAT` | show location sharing in a chat, or turn it on or off; the other person's shared position, on screen only |
 | `position LAT LON`, `position off` | this PC's fixed test position in degrees, sent as the phone's fix every 5 s while `listen on` runs |
 
-Without `wait`, `chat-start` and `chat-join` show the other board's Device ID and accept at once: typing the
-command stands in for the app's Accept tap. `CHAT` is the slot number, the other person's name (or its start),
-or the start of their Device ID. A board holds up to 8 chats, and the I-333 check needs two of them on one board.
+The two boards prove the code to each other, so nobody confirms anything after typing it. Both boards need firmware
+with feature bit 20 (chat by code with code proof). A text waits until the one before it has arrived, and one that did
+not arrive goes again by itself, as in the app, while the test page or `listen on` runs.
+
+`CHAT` is the slot number, the other person's name (or its start), or the start of their Device ID. A board holds up to 8 chats, and the I-333 check needs two of them on one board.
 
 Scriptable from Python:
 
@@ -160,28 +165,25 @@ asyncio.run(main())
 The test page does everything the commands do, with buttons. It is a test tool, not the MeshTrail App
 (D-373): nobody else sees it, and it only works on this PC.
 
-1. **Start it.** Double-click `tools\pc_member\MeshTrail PC member.cmd`, or run
-   `python tools/pc_member gui` from the repository root. A black window opens and your browser shows the page.
-   Keep the black window open; closing it stops the tool. If the browser does not open, copy the address the
+1. **Start it.** Double-click `tools\pc_member\MeshTrail PC member.cmd`. A black window opens and your browser shows
+   the page. Keep the black window open; closing it stops the tool. If the browser does not open, copy the address the
    window shows (it starts with `http://127.0.0.1:`) into the browser.
-2. **Pair the board** (once per board). Open **Device**. Restart the board: for 60 seconds it shows a
-   6-character setup code. Type that code and a name for the board (for example `board-c`), press **Pair**,
-   then type the six-digit passkey the board shows when the page asks. The page claims the board and connects.
-   Next time, choose the board's name and press **Connect**.
+2. **Connect.** Press **Connect board-c** at the top of the page. For a board this PC has not paired yet, open
+   **Device** and restart the board: for 60 seconds it shows a 6-character setup code. Type that code and a name for
+   the board, press **Pair**, then type the six-digit passkey the board shows when the page asks.
    A new board also needs **Set up this board**: press **Save US915** (until then it does not transmit),
    then save **Your name** and **Nearby name**.
-3. **Chat with one person.** Open **Messages** and press **Start a chat**: the page shows a code to tell the
-   other person. Or type their code and press **Join with a code**. When both boards meet, the page shows the
-   other board's Device ID: check it with the other person, then press **Accept**. Choose the chat on the left
-   to read and send. Under each of your messages you see how far it got (sent, delivered, read by their app).
-   Someone nearby asking to chat shows under **Chat requests**.
-4. **Groups.** Open **Group**. To make one, type a name, choose the location rule and press **Create**
-   (Required asks you to agree to share). To invite, type who it is for and press **Invite**: show the QR code
-   to the other phone or copy the text. To join, paste an invitation, press **Check**, agree if asked, then
-   **Join** and confirm on the boards. Group messages are on **Messages** like chats.
-5. **Location.** **Share location** and **Stop sharing** are on each chat and group. **Device** has a test
-   position: type a latitude and longitude and press **Set**; the board uses it as this PC's GPS fix until
-   you press **Off** or close the tool.
+3. **Join a group.** Press **Join a group**, copy the invite code from the server's admin page (or another member's
+   invitation) and paste it. Agree to share if the group requires it, then press **Join**. It works once, for
+   3 minutes. Nobody presses anything on the boards. The group's chat opens by itself when the group is there.
+4. **Chat with one person.** On **Messages**, press **Start a chat** and tell the other person the code, or type
+   their code and press **Join with a code**. The chat opens by itself. Under each of your messages you see how far it
+   got, in the app's words. Someone nearby asking to chat shows under **Chat requests**.
+5. **Share the test position.** In the group or chat, press **Share my location**, then **Use the test position**.
+   It is a made-up place; **Device** can change it. Only the groups and chats where sharing is on get it. In a group
+   that requires sharing you cannot stop; leave the group instead.
+6. **Make a group** on the **Group** tab, and invite with the QR code or the copied text. The same tab leaves, ends
+   and clears groups: a board holds 4.
 
 The top line shows whether the board is connected or reconnecting; after a board restart it reconnects by
 itself. Messages in grey at the top say what happened, in words. The log rules below apply to the page too.
@@ -189,6 +191,23 @@ itself. Messages in grey at the top say what happened, in words. The log rules b
 The page listens on this PC only (127.0.0.1), and its address carries a key that is new each time, so other
 programs cannot use it. Codes, invitations, passkeys and the test position stay in the tool's memory: they are
 not written to the logs or to disk.
+
+### When the board gets another firmware image
+
+With the board's storage kept, the pairing with this PC and the board's groups, chats, names and region stay, because
+the gateway and the client image use the same storage areas. Press **Connect** as before. This is read from the code and
+not tried on a board.
+
+- "Kept" means both storage areas, `nvs` and `ot_state`. With only one of them erased, the board refuses to start its
+  secure functions.
+- If the pairing is lost on one side, the page says so. Press **Forget this pairing** on **Device** and pair again. A
+  board that still has an owner needs a factory reset first, which clears its groups and chats.
+- Old groups stay on the board and take up its 4 places. Leave or end one, then clear it, to make room.
+
+### When an update is needed
+
+If the version check says that the board or this tool is too old, the page says which one to update. Groups, chats and
+location are then off; status, names and the radio region still work.
 
 ## Logs and saved data
 
@@ -203,5 +222,6 @@ The keys stay on the board.
 
 ## Tests
 
-`python -X utf8 -B tests/host/pc_member_tests.py`, `pc_member_groups_tests.py` and `pc_member_direct_tests.py`: the codecs against
-the shared fixtures in `tests/fixtures/`, and the app's flows against a fake board. No Bluetooth needed.
+`python -X utf8 -B tests/host/pc_member_tests.py`, and the same for `pc_member_groups_tests.py`,
+`pc_member_direct_tests.py` and `pc_member_gui_tests.py`: the codecs against the shared fixtures in `tests/fixtures/`,
+the app's flows against a fake board, and the test page's server, actions and rules. No Bluetooth needed.
