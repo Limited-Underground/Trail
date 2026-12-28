@@ -67,7 +67,7 @@ class V1ServerChatScreenTest {
         compose.onNodeWithText(WHO).assertExists()
         chat = chat.copy(live = false)
         compose.onNodeWithText(WHO).assertExists()
-        compose.onNodeWithText("Lake group").assertExists()
+        compose.onNodeWithText("Lake group · Server").assertExists()
         compose.onNodeWithText("Private chat with the group's server").assertExists()
     }
 
@@ -191,6 +191,7 @@ class V1ServerChatScreenTest {
         }
         assertEquals(1, state.shown.size)
         compose.onAllNodesWithText("Private chat with the group's server").assertCountEqualsTo(1)
+        compose.onNodeWithText("MeshTrail group · Server").assertExists()
         compose.onNodeWithContentDescription("1 unread").assertExists()
         compose.onNodeWithText("Gate 2 is open").performClick()
         compose.onNodeWithText(WHO).assertExists()
@@ -213,7 +214,8 @@ class V1ServerChatScreenTest {
         assertEquals("New message", posted().single().notification.extras.getString("android.text"))
         val open = AndroidV1MessageNotifications(context, phoneLocked = { false })
         open.showServer(5uL, text(2, "Gate 2 is open"), V1BoardGroupState(), names)
-        assertTrue(posted().any { it.notification.extras.getString("android.text") == "Server: Gate 2 is open" })
+        assertTrue(posted().any { it.notification.extras.getString("android.text") == "Gate 2 is open" &&
+            it.notification.extras.getString("android.title") == "MeshTrail group · Server" })
         open.clear(V1ConversationKey.Server(5uL))
         assertTrue(posted().isEmpty())
         // Nothing for the chat the person is reading.
@@ -226,6 +228,34 @@ class V1ServerChatScreenTest {
         assertTrue(posted().isEmpty())
         assertEquals(V1ConversationKey.Server(5uL), V1ConversationKey.parse("server:5"))
         assertNull(V1ConversationKey.parse("server:0"))
+    }
+
+    @Test fun theChatHasItsOwnNameEverywhere() {
+        show()
+        compose.onNodeWithText("Lake group · Server").assertExists()
+        compose.onNodeWithText("Lake group").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Chat options").performClick()
+        compose.onNodeWithText("Lake group · Server").assertExists()
+        compose.onNodeWithText("Private chat with the group's server").assertExists()
+    }
+
+    // With the real letter widths.
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    @Test fun aLongNameIsShortenedAndTheWordStays() {
+        val titled = { name: String -> "$name · Server" }
+        assertEquals("Lake · Server", V1ServerChatTitleRules.fitted("Lake", titled) { it.length <= 13 })
+        assertEquals("Lak… · Server", V1ServerChatTitleRules.fitted("Lake group", titled) { it.length <= 13 })
+        assertEquals("Lake… · Server", V1ServerChatTitleRules.fitted("Lake group", titled) { it.length <= 15 })
+        // An emoji is kept whole or left out.
+        assertEquals("La… · Server", V1ServerChatTitleRules.fitted("La\uD83D\uDE00ke", titled) { it.length <= 13 })
+        assertEquals("… · Server", V1ServerChatTitleRules.fitted("Lake", titled) { false })
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val long = "Family trip to Tara and Zlatibor in July"
+        val normal = V1ServerChatTitleRules.notification(context, long)
+        org.robolectric.RuntimeEnvironment.setFontScale(2f)
+        val largest = V1ServerChatTitleRules.notification(ApplicationProvider.getApplicationContext(), long)
+        for (title in listOf(normal, largest)) assertTrue(title, title.startsWith("F") && title.endsWith("… · Server"))
+        assertTrue(largest.length < normal.length)
     }
 
     @Test fun theStoreKeepsWhatWasSeenAndDeletesOnlyAnEndedChat() {

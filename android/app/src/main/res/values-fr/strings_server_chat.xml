@@ -2,6 +2,7 @@
 <!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-28 (D-192, D-426 server chat). Needs a native speaker's review before release.
      When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
 <resources>
+    <string name="server_chat_title">%1$s · Serveur</string>
     <string name="server_chat_mark">Discussion privée avec le serveur du groupe</string>
     <string name="server_chat_who_reads">Le groupe ne voit pas ces messages. Toute personne pouvant se connecter à ce serveur peut les lire et y répondre.</string>
     <string name="server_chat_new">Nouvelle discussion commencée</string>
@@ -21,7 +22,6 @@
     <string name="server_chat_delete">Supprimer la discussion</string>
     <string name="server_chat_delete_title">Supprimer cette discussion ?</string>
     <string name="server_chat_delete_body">Ses messages sont supprimés de ce téléphone.</string>
-    <string name="server_chat_notification">Serveur : %1$s</string>
     <plurals name="server_chat_skipped">
         <item quantity="one">%d message précédent n’est pas arrivé.</item>
         <item quantity="many">%d de messages précédents ne sont pas arrivés.</item>

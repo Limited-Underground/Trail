@@ -2,6 +2,7 @@
 <!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-28 (D-192, D-426 server chat). Needs a native speaker's review before release.
      When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
 <resources>
+    <string name="server_chat_title">%1$s · Сервер</string>
     <string name="server_chat_mark">Личный чат с сервером группы</string>
     <string name="server_chat_who_reads">Группа этого не видит. Любой, кто может войти на этот сервер, может прочитать и ответить.</string>
     <string name="server_chat_new">Начат новый чат</string>
@@ -21,7 +22,6 @@
     <string name="server_chat_delete">Удалить чат</string>
     <string name="server_chat_delete_title">Удалить этот чат?</string>
     <string name="server_chat_delete_body">Его сообщения удаляются с этого телефона.</string>
-    <string name="server_chat_notification">Сервер: %1$s</string>
     <plurals name="server_chat_skipped">
         <item quantity="one">%d предыдущее сообщение не дошло.</item>
         <item quantity="few">%d предыдущих сообщения не дошли.</item>

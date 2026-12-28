@@ -1,6 +1,5 @@
 package io.github.nbjelanovic.otclient
 
-import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -63,10 +62,6 @@ internal val V1ServerTextState.shown: Int get() = when (this) {
     V1ServerTextState.NOT_SENT, V1ServerTextState.FAILED, V1ServerTextState.UNKNOWN -> R.string.direct_failed
 }
 
-/** The words of a notification: that it comes from the server, and the text. */
-internal fun v1ServerNotificationText(context: Context, text: String): String =
-    context.getString(R.string.server_chat_notification, text)
-
 /** Why nothing can be written now; null when it can, or will in a moment. */
 internal fun v1ServerChatNote(chat: V1ServerChat, connected: Boolean): Int? = when {
     !chat.live -> R.string.server_chat_ended
@@ -77,7 +72,7 @@ internal fun v1ServerChatNote(chat: V1ServerChat, connected: Boolean): Int? = wh
     else -> null
 }
 
-/** D-426: the chat with a group's server in the Messages list, marked as one: the group's own chat has the same name. */
+/** D-426: the chat with a group's server in the Messages list, marked as one. */
 @Composable
 internal fun V1ServerChatCard(chat: V1ServerChat, name: String, nowMillis: () -> Long, onOpen: () -> Unit) {
     val last = chat.messages.lastOrNull()
@@ -91,8 +86,9 @@ internal fun V1ServerChatCard(chat: V1ServerChat, name: String, nowMillis: () ->
     Card(onClick = onOpen, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(name, style = MaterialTheme.typography.titleMedium,
-                    fontWeight = if (unread > 0) FontWeight.Bold else null, modifier = Modifier.weight(1f))
+                V1ServerChatTitle(name, MaterialTheme.typography.titleMedium.let {
+                    if (unread > 0) it.copy(fontWeight = FontWeight.Bold) else it
+                }, Modifier.weight(1f))
                 if (unread > 0) Badge(Modifier.semantics { contentDescription = unreadLabel }) { Text("$unread") }
             }
             Text(stringResource(R.string.server_chat_mark), style = MaterialTheme.typography.bodySmall)
@@ -185,7 +181,7 @@ internal fun V1ServerChatScreen(
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             V1BackArrowButton(stringResource(R.string.back_label_messages), onBack)
             Column(Modifier.weight(1f)) {
-                Text(name, style = MaterialTheme.typography.titleLarge)
+                V1ServerChatTitle(name, MaterialTheme.typography.titleLarge)
                 Text(stringResource(R.string.server_chat_mark), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -285,7 +281,7 @@ private fun V1ServerChatOptions(chat: V1ServerChat, name: String, onAction: (V1S
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(name, style = MaterialTheme.typography.headlineSmall)
+                V1ServerChatTitle(name, MaterialTheme.typography.headlineSmall)
                 Text(stringResource(R.string.server_chat_mark), style = MaterialTheme.typography.bodyMedium)
             }
             Text(stringResource(R.string.server_chat_who_reads), style = MaterialTheme.typography.bodyMedium)

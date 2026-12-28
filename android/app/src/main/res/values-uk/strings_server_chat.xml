@@ -2,6 +2,7 @@
 <!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-28 (D-192, D-426 server chat). Needs a native speaker's review before release.
      When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
 <resources>
+    <string name="server_chat_title">%1$s · Сервер</string>
     <string name="server_chat_mark">Приватний чат із сервером групи</string>
     <string name="server_chat_who_reads">Група цього не бачить. Кожен, хто може увійти на цей сервер, може прочитати й відповісти.</string>
     <string name="server_chat_new">Почато новий чат</string>
@@ -21,7 +22,6 @@
     <string name="server_chat_delete">Видалити чат</string>
     <string name="server_chat_delete_title">Видалити цей чат?</string>
     <string name="server_chat_delete_body">Його повідомлення видаляються з цього телефону.</string>
-    <string name="server_chat_notification">Сервер: %1$s</string>
     <plurals name="server_chat_skipped">
         <item quantity="one">%d попереднє повідомлення не дійшло.</item>
         <item quantity="few">%d попередні повідомлення не дійшли.</item>

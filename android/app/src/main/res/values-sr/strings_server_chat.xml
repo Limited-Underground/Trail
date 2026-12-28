@@ -2,6 +2,7 @@
 <!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-28 (D-192, D-426 server chat). Needs a native speaker's review before release.
      When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
 <resources>
+    <string name="server_chat_title">%1$s · Сервер</string>
     <string name="server_chat_mark">Приватни разговор са сервером групе</string>
     <string name="server_chat_who_reads">Група ово не види. Свако ко може да се пријави на овај сервер може да чита и одговори.</string>
     <string name="server_chat_new">Започет је нови разговор</string>
@@ -21,7 +22,6 @@
     <string name="server_chat_delete">Избриши разговор</string>
     <string name="server_chat_delete_title">Избрисати овај разговор?</string>
     <string name="server_chat_delete_body">Његове поруке се бришу са овог телефона.</string>
-    <string name="server_chat_notification">Сервер: %1$s</string>
     <plurals name="server_chat_skipped">
         <item quantity="one">%d ранија порука није стигла.</item>
         <item quantity="few">%d раније поруке нису стигле.</item>

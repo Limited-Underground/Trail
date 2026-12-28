@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- D-426: the private chat with a group's server. -->
 <resources>
+    <!-- The chat's name: the group's name, then the word for its server. -->
+    <string name="server_chat_title">%1$s · Server</string>
     <string name="server_chat_mark">Private chat with the group\'s server</string>
     <string name="server_chat_who_reads">Private from the group. Anyone who can sign in to this server can read it and answer.</string>
     <string name="server_chat_new">New chat started</string>
@@ -20,7 +22,6 @@
     <string name="server_chat_delete">Delete chat</string>
     <string name="server_chat_delete_title">Delete this chat?</string>
     <string name="server_chat_delete_body">Its messages are deleted from this phone.</string>
-    <string name="server_chat_notification">Server: %1$s</string>
     <!-- That many messages just before this one never arrived. -->
     <plurals name="server_chat_skipped">
         <item quantity="one">%d earlier message didn\'t arrive.</item>
