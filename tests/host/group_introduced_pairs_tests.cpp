@@ -238,6 +238,13 @@ struct Node final : public companion::IntroducedPairsPort, public companion::Gro
     }
     std::int64_t ticks{0};
     std::int64_t clock_us() override { return ++ticks; }
+#if OPENTRAIL_SERVER_DIRECT
+    bool direct_parts(DirectParts& out) override {
+        out = {&kv, &kv, &kv, admin};
+        return true;
+    }
+    bool direct_random(std::uint8_t* out, std::size_t size) override { return random(out, size); }
+#endif
 };
 
 struct Group {
@@ -916,6 +923,76 @@ void test_removed_member_with_link_open() {
 
 }  // namespace
 
+#if OPENTRAIL_SERVER_DIRECT
+// SERVER_DIRECT_MESSAGES_V1.md, row 2: a private text, a notice and an answer
+// count only on the QR pair with the administrator. C changes its firmware and
+// sends them to B over their own pair, with the right tag.
+void test_direct_kinds_refused_between_members() {
+    namespace wire = delivery::server_direct;
+    Three t;
+    connect_and_settle(t);
+    expect(t.a.messenger->direct(t.world.now)->set_server(true) && t.b.messenger->direct(t.world.now)->set_app(true),
+           "on");
+    t.world.run(1800);
+    const auto chat = t.b.messenger->direct_with(kGroup, nullptr);
+    const auto before = chat ? t.b.messenger->direct(t.world.now)->info(*chat) : std::nullopt;
+    expect(before && before->server && before->on, "B heard the server's notice from A");
+
+    t.c.messenger->reset();
+    std::optional<std::size_t> index;
+    Introducer::Link link{};
+    for (std::size_t i = 0; i < Introducer::kLinks && !index; ++i)
+        if (t.c.intro->link(i, link, true) && link.peer == t.b.key) index = i;
+    expect(index.has_value(), "C's pair with B");
+    companion::GroupPairChannel::Keys keys{};
+    keys.local = t.c.key;
+    keys.peer = t.b.key;
+    keys.group = kGroup;
+    keys.epoch = link.epoch;
+    keys.transaction = link.transaction;
+    keys.transmit = link.transmit;
+    keys.receive = link.receive;
+    keys.local_is_admin = link.local_is_initiator;
+    keys.introduced = true;
+    const auto send = [&](std::uint32_t id, const std::uint8_t* plain, std::size_t size) {
+        // A frame that stays unanswered ends its link: a new one each time.
+        expect(t.c.intro->link(*index, link, true), "C's lanes");
+        companion::GroupPairChannel channel(keys, link.lanes, t.c.air, [](void*, protocol::v1::View) { return true; },
+                                            nullptr);
+        expect(channel.open(), "C's own link");
+        (void)t.c.air.take();
+        t.world.now += 60000;
+        expect(size != 0 && channel.send(id, {plain, size}, t.world.now), "C sends");
+        channel.service(t.world.now);
+        for (auto& frame : t.c.air.take())
+            (void)t.b.messenger->on_receive(frame.data(), frame.size(), t.world.now);
+        t.b.messenger->service(t.world.now);
+        bool confirmed = false;
+        for (auto& frame : t.b.air.take())
+            confirmed = channel.receive({frame.data(), frame.size()}, t.world.now) ==
+                            companion::GroupPairChannel::Received::acknowledged || confirmed;
+        (void)t.c.air.take();
+        return confirmed;
+    };
+    std::array<std::uint8_t, wire::kMostPlaintext> plain{};
+    const std::uint8_t words[] = {'f', 'a', 'k', 'e'};
+    // The link itself works: a question about a text is taken and confirmed.
+    const std::uint8_t want[] = {companion::group_member_wire::kWant, 0, 0, 0, 9};
+    expect(send(101, want, sizeof want), "an ordinary frame from C is confirmed");
+    const auto text = wire::encode(wire::Text{before->tag, 1, words, 4}, plain.data(), plain.size());
+    expect(!send(102, plain.data(), text), "a private text from C is not");
+    const auto notice = wire::encode(wire::Notice{true, false, false, before->tag + 1}, plain.data(), plain.size());
+    expect(!send(103, plain.data(), notice), "nor a notice");
+    const auto answer = wire::encode(wire::Answer{wire::AnswerState::off, false, before->tag}, plain.data(), plain.size());
+    expect(send(105, want, sizeof want), "an ordinary one still is");
+    expect(!send(104, plain.data(), answer), "nor an answer");
+    const auto after = t.b.messenger->direct(t.world.now)->info(*chat);
+    expect(after && after->on && after->tag == before->tag &&
+               t.b.messenger->direct(t.world.now)->next_received(0) == nullptr, "B's chat with the server is unchanged");
+    std::fprintf(stderr, "  direct kinds refused between members: ok\n");
+}
+#endif
+
 int main() {
     test_consent_then_handshake();
     test_fan_out();
@@ -930,6 +1007,10 @@ int main() {
     test_replay_after_commit();
     test_removed_member_with_link_open();
     test_full_checks_per_frame();
+#if OPENTRAIL_SERVER_DIRECT
+    test_direct_kinds_refused_between_members();
+    std::printf("PASS 1 direct message group over introduced pairs\n");
+#endif
     std::printf("PASS 13 I-159 introduced pair groups\n");
     return 0;
 }

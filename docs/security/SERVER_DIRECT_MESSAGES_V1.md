@@ -1,6 +1,6 @@
 # Direct messages between the server and one member
 
-Status: design, 2026-12-27 (OT-0708, D-426). Only the storage areas in every build exist (OT-0712); nothing writes to them yet. It ships after bench testing and stays out of every normal build until then; the V1 scope does not change.
+Status: design, 2026-12-27 (OT-0708, D-426). The storage areas are in every build (OT-0712). The kinds, the kept records (OT-0713) and the messenger part (OT-0714) exist behind the [build switch](#build-switch), without a way to use them yet: no phone or gateway command. None of it ran on a board. It ships after bench testing and stays out of every normal build until then; the V1 scope does not change.
 
 MeshTrail Server runs a group through its gateway board, which is the group's administrator. This adds private texts between that server and one member, both ways. The commands between the server and its board are in the [gateway contract](../firmware/GATEWAY_LINK_COMMANDS.md#direct-messages-planned-not-built).
 
@@ -48,14 +48,16 @@ New content kinds inside the pair's protected frames. The kind is the first byte
 | Kind | Name | From | Content after the kind byte |
 |---:|---|---|---|
 | 11 | Server notice | administrator to member | version 1, flags (1), chat tag (4). Flags: bit 0 "this administrator is a server", bit 1 "private texts are on", bit 2 "no room now" |
-| 12 | Member answer | member to administrator | version 1, state (1), flags (1), chat tag (4). State: 1 ready, 2 turned off by the person, 3 the phone's app cannot show them, 4 no room now. Flag bit 0: "my record is new" (below) |
+| 12 | Member answer | member to administrator | version 1, state (1), flags (1), chat tag (4). State: 1 ready, 2 turned off by the person, 3 the phone's app cannot show them, 4 no room now. Flag bit 0: "my record is new"; bit 1: "a text did not fit" (both below) |
 | 13 | Private text | both | version 1, chat tag (4), number (4), size (1), text (1 to 80 bytes, UTF-8) |
 | 14 | Kept free for the request between two members ([below](#private-chat-between-two-members)) | | |
 
 - **Server notice.** Only a gateway build sends it, and only for groups it administers. It is what the board claims. A board with changed firmware could claim it falsely or, worse, stay silent while many people read along. Nothing on the radio can prevent that: a person with a phone can also show their chats to others. Without a notice there is no private chat at all, so the app never shows one without the warning above.
 - **"On" depends on the server.** Bit 1 is set only after a server on a protected link has said it takes direct messages. When a server connects without saying so, or over a plain link, every member who was told "on" is told "off". The last value is saved, and used after a restart until the next server connects; a short loss of the link changes nothing. While it is off, the gateway confirms no private text, and a member's waiting texts stay on their board, up to their 24 hours.
 - **Member answer.** Sent after a notice, and again when it changes. "Ready" needs an app that advertises the feature. The board stores what the last connected app could do, so a restart does not change the answer.
-- **No private text goes out before both:** the member's board has taken a notice with bits 0 and 1, and has answered "ready" for the present tag.
+- **No private text goes out before both:** the member's board has taken a notice with bits 0 and 1, and has answered "ready" for the present tag. A member that answered "no room" may still send its own: its answer is about texts to it.
+- **"No room" goes only to a member whose text was refused for want of room,** and is taken back when there is room. The others hear nothing.
+- **Nothing before a server.** A gateway makes a record of a member only once a server is on, so a group without one looks and sounds as before.
 - **Saved before confirmed.** Notice and answer are stored before their confirmation goes, as texts are. An answer that is not confirmed stays due through a restart and is sent again, so "turned off" is not lost while the gateway is away.
 - **The present value counts.** A resend carries the present state, never a queued old one. The pair's counters refuse repeated and older frames.
 - **"Ready" can go stale,** for example when a board goes back to older firmware. If three rounds of a private text go unanswered while that board is heard, the gateway treats it as unknown, sends the notice again and waits for an answer.
@@ -68,7 +70,7 @@ The roster cannot carry the mark: today's boards refuse a roster with a flag the
 | | What happens |
 |---|---|
 | Member board without the feature | It refuses the notice and sends no confirmation. It never gets a private text. The server shows that this member's device may need an update. |
-| How often it is asked | After a join, a gateway start or "check again": at once, then after 1, 2 and 5 minutes. If it has never answered, once per 24 hours after that, while it is heard. |
+| How often it is asked | After a join, a gateway start or "check again": at once, then after 1, 2 and 5 minutes. If it was near and did not answer any of these, once per 24 hours after that. If it was away, as soon as it is heard again. |
 | A board that has answered before | It gets a changed or unconfirmed notice like a private text, with the same [tries](#numbers-confirmation-and-order), and the present notice at least once per 24 hours, so that a lost record on either side is noticed. |
 | What a refused notice costs | One round of four short frames over about 20 seconds, and the pair's link opens again for the next text (under a second). It touches neither the member's roster progress nor the waiting times of its group texts. |
 | Many old boards at once | One notice round at a time on the whole gateway, at least 30 seconds apart. A roster or group text whose try is due now goes first. One that only waits for a silent member does not hold notices back. A gateway has three open links, and notices must never hold them all. |
@@ -98,7 +100,10 @@ No version number or protocol step is raised. The app and the board use a new fe
   - the member answers "my record is new" for the present tag, although a text was confirmed or taken under it;
   - a text under the present tag does not fit (below).
 - **Only the present tag can lead to a new one.** A text or answer under another tag is not confirmed and changes nothing, except that the present notice is due. Otherwise a member that has not heard of the new tag yet would cause the next one, without end.
-- **"My record is new"** means the member's board made its record for this tag anew and has taken no text since. It is saved with the record until the answer that carries it is confirmed. A member's board that gets a text that does not fit starts its record anew and answers so. One that finds its record damaged answers with tag 0 and this flag, and the gateway replies with the notice.
+- **"My record is new"** means the member's board made its record for this tag anew and has taken no text since. It is saved with the record until the answer that carries it is confirmed. A member's board that finds its record damaged answers with tag 0 and this flag, and the gateway replies with the notice. An answer with tag 0 is never confirmed; the notice ends it.
+- **"A text did not fit":** a member's board that gets such a text takes nothing more under that tag, whatever the number, until a notice brings another tag. It saves that first and then answers with this flag. The gateway makes a new tag for it every time, also when its own record knows of no text under the present one. The link sends an unconfirmed frame again, byte for byte, and the answer can arrive between two copies: with a record started anew under the same tag, a text refused once would be taken the second time.
+- **A record started anew forgets the numbers of old texts.** Received texts still waiting for the app stay readable, but only texts taken after the new start count for the last number.
+- **A notice that a member's frame asked for** goes at most once a minute after the last confirmed one.
 - **The person's "turned off"** is lost with a damaged record. The app keeps it too and sets it again.
 - **One at a time, in order.** The next text goes when the one before is confirmed or given up. The receiver keeps the last number taken and a short digest of that text:
 
@@ -108,14 +113,16 @@ No version number or protocol step is raised. The app and the board use a new fe
   | The same, same text | Confirmed again, not shown again |
   | The same with other text, or lower | Does not fit. Never confirmed, because that would report a text as delivered that nobody saw |
 
-- **Receiver, order of saving:** the text, then the number and digest, then the confirmation. At a start it takes the higher of the kept number and the newest kept text under the present tag. A collected text is erased only after its number is saved.
+- **Receiver, order of saving:** the text, then the number and digest, then the confirmation. At a start it takes the higher of the kept number and the newest text it kept since that record began. A collected text is erased only after its number is saved.
 - **Sender, order of saving:** the text with its number, then the next number, then the first frame. The next number is one more than the highest of both records under the present tag, so a power cut between the two loses nothing and repeats nothing.
 - **`delivered` means the other board has stored it.** It does not mean read. **`failed` means not confirmed:** when only the confirmation was lost, the text may have arrived.
+- **A notice or answer that was not confirmed may have arrived too.** It stays due until one is confirmed, also when the value has changed back meanwhile, and once after a start. Otherwise the two boards could disagree until the next daily notice.
+- **A lost record can show a text twice.** When the confirmation of a text is lost and the receiver's record is lost before the next try, the text is taken again under the same tag and number. The app and the server drop a text they already have with the same group, tag, number and words.
 - **Size:** 1 to 80 bytes, as group texts.
 
 **Turns.** For each member: the roster first, then group texts, then notice or answer, then private texts, then questions about missing texts, then positions.
 
-**Tries.** Private texts have their own waiting times, separate from group texts: after 1, 2 and 5 minutes, then every 10, then every 30 when the member is silent. Hearing the member brings the next try forward at most once in 10 minutes. Without that limit, a board that is near but refuses would start a new round with every position it sends. A board without room says so (state 4 or bit 2), and the sender waits for the word that there is room again. After 30 minutes without it, it tries once as usual, because the word can be lost. A confirmed text ends the wait. On the whole board one such round runs at a time, and group texts go first.
+**Tries.** Private texts have their own waiting times, separate from group texts: after 1, 2 and 5 minutes, then every 10, then every 30 when the member is silent. Hearing the member brings the next try forward at most once in 10 minutes. Without that limit, a board that is near but refuses would start a new round with every position it sends. A board without room says so (state 4 or bit 2), and the sender waits for the word that there is room again. After 30 minutes without it, it tries once as usual, because the word can be lost. A confirmed text ends the wait. On the whole board one such round runs at a time, and group texts go first. The member that has waited longest for that round gets it, and an answer does not shorten a wait more than any other word from that member: one that confirms nothing cannot keep the others waiting.
 
 ## When it ends
 
@@ -162,7 +169,7 @@ Blocking the gateway's key as a contact does not apply: it is never a contact.
 - Received texts also count at most 4 per member, so one member cannot fill the gateway for everyone alone. Four members together still can while the server is away.
 - **Memory:** about 6 KB, in external RAM with the rest of the group messenger. No new task and no new buffer in internal RAM.
 - **At rest:** texts are in plain flash, like group texts and the pair keys: a received one until it is collected, however long that takes, because its sender was told it is delivered; a sent one until it is confirmed, cancelled or 24 hours old. Normal private chats keep no text in flash; waiting through a restart needs it.
-- **Time** is the board's running time, as for group texts.
+- **Time** is the board's running time, as for group texts. A waiting text's age is saved every 4 hours, so a restart gives it back at most that much.
 
 ### Phone commands
 
@@ -213,6 +220,10 @@ The attacker can hear everything, send anything, repeat old frames, run changed 
 An independent review of the first version of this design on 2026-12-27 found no way for another member or a third party to read or write a private text, given a genuine invite. It did find wrong claims and gaps: going back to older firmware, false "delivered" after a lost record, what a join at a gateway proves, tries that refusals could multiply, and rules missing from the contract. They are corrected above.
 
 A second look at the corrections found no way in either. It found that two boards could keep making new chat tags or wait for each other for a day. The rules on the tag, on when a notice goes and on "no room" are its result. They have to be proven by tests that lose every kind of confirmation and cut the power at every save.
+
+A third review, of these rules as code (OT-0714), ran them with random losses, restarts and power cuts. With intact records it found no false "delivered", no text shown twice and none lost without a result. It found faults that are corrected, each with a test: a member away when first asked stayed without a chat for a day, a value that changed back after a lost confirmation left the boards disagreeing for as long, one member could take every round from the others, and clearing a group after a storage fault could use a number twice. What remains: when the gateway's storage is put back to before a text and the same words are sent again, they are reported as delivered and not shown a second time.
+
+A fourth review repeated refused frames, as the link does. It found that a member's board took such a text the second time, and that one failed read of who administers the group ended the chats on the gateway. Both are corrected, each with a test. "Not the administrator" now counts only when the roster agrees.
 
 **Needs attention in the build**
 

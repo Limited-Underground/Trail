@@ -120,9 +120,10 @@ void decode_text(const std::uint8_t* fields, Text& t) {
     r.bytes(t.text);
 }
 
-constexpr std::array<bool State::*, 10> kStateFlags{
+constexpr std::array<bool State::*, 11> kStateFlags{
     &State::administrator, &State::notice_known,  &State::notice_server, &State::notice_on, &State::notice_no_room,
-    &State::maybe_on,      &State::ever_answered, &State::used,          &State::turned_off, &State::new_record};
+    &State::maybe_on,      &State::ever_answered, &State::used,          &State::turned_off, &State::new_record,
+    &State::misfit};
 
 void encode_state(const State& s, std::uint8_t* fields) {
     Writer w{fields};
@@ -264,6 +265,10 @@ bool ServerDirectStore::load() {
     }
     const auto highest = highest_serial();
     next_serial_ = highest == 0xFFFFFFFFU ? 1 : highest + 1;
+    // Also when the received texts themselves were lost: a record started
+    // anew only counts texts from its serial on.
+    for (std::size_t i = 0; i < kStates; ++i)
+        if (slots_[i] == Slot::kept) next_serial_ = std::max(next_serial_, states_[i].from_serial);
     std::uint32_t order = 0;
     for (const auto& t : outbox_)
         if (t.state != Text::State::empty) order = std::max(order, t.serial);

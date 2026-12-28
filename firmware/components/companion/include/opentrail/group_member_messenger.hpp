@@ -52,6 +52,15 @@
 #include "opentrail/v1_location_frame.hpp"
 #include "opentrail/v1_location_stays_on.hpp"
 
+// Direct messages between a server's board and one member
+// (docs/security/SERVER_DIRECT_MESSAGES_V1.md): not in a normal build.
+#ifndef OPENTRAIL_SERVER_DIRECT
+#define OPENTRAIL_SERVER_DIRECT 0
+#endif
+#if OPENTRAIL_SERVER_DIRECT
+#include "opentrail/server_direct.hpp"
+#endif
+
 namespace opentrail::companion {
 
 namespace group_member_wire {
@@ -221,6 +230,24 @@ public:
     // I-499: where an ended group's progress is kept (GroupEndedProgress).
     // Null keeps it in RAM only.
     [[nodiscard]] virtual persistence::PersistentKvBackend* ended_storage() { return nullptr; }
+#if OPENTRAIL_SERVER_DIRECT
+    // Where private texts with a server are kept. False: this board does not
+    // have the feature, and their kinds stay unknown.
+    struct DirectParts {
+        persistence::PersistentKvBackend* inbox{nullptr};
+        persistence::PersistentKvBackend* outbox{nullptr};
+        persistence::PersistentKvBackend* state{nullptr};
+        bool gateway{false};  // this board may be a server's board
+    };
+    [[nodiscard]] virtual bool direct_parts(DirectParts& out) {
+        (void)out;
+        return false;
+    }
+    [[nodiscard]] virtual bool direct_random(std::uint8_t* out, std::size_t size) {
+        (void)out, (void)size;
+        return false;
+    }
+#endif
     // I-314: a member board holds the admin's "group ended" roster and the
     // admin has gone quiet on that pair (it has the member's ACK): the
     // group's pair keys can go. True once they are gone.
@@ -382,6 +409,17 @@ public:
     [[nodiscard]] bool forget_inbound(std::uint64_t group);
     // D-377 part 2: Clear and Stop Trust drop the group's kept sent texts too.
     [[nodiscard]] bool forget_outbound(std::uint64_t group);
+#if OPENTRAIL_SERVER_DIRECT
+    // Private texts with a server: null while the board cannot have them.
+    // direct_with() names the chat with `member`, or with the group's
+    // administrator when that is null; the pair must be there now.
+    [[nodiscard]] ServerDirect* direct(std::uint64_t now_ms);
+    [[nodiscard]] std::optional<ServerDirect::Chat> direct_with(std::uint64_t group,
+                                                                const identity::roster::PublicKey* member);
+    // Clear: that group's private texts and state go. Nothing while the records
+    // were not opened (nullopt): the caller erases them in storage itself.
+    [[nodiscard]] std::optional<bool> forget_direct(std::uint64_t group);
+#endif
     // D-377 part 3: how many numbers from `member` this board still expects
     // in `group`: missing from its window and not answered "gone". Nothing
     // when there is no pair with it or its history cannot be read.
@@ -468,7 +506,9 @@ public:
     [[nodiscard]] bool launch_allowed();
 
 private:
-    enum class Flight : std::uint8_t { none, text, roster, position, leave, want, gone };
+    // direct: a notice, an answer or a private text. Its own kind, so that it
+    // never counts for the group text with the same number.
+    enum class Flight : std::uint8_t { none, text, roster, position, leave, want, gone, direct };
     struct Pair {
         bool used{false};
         bool introduced{false};  // I-159: a pair between two members
@@ -575,6 +615,16 @@ private:
     };
 
     static bool admit(void* context, protocol::v1::View plain);
+#if OPENTRAIL_SERVER_DIRECT
+    static_assert(ServerDirect::kPlaces == kQrPairs);
+    [[nodiscard]] ServerDirect::Place direct_place(std::size_t pair);
+    void sync_direct(std::uint64_t now_ms);
+    [[nodiscard]] bool group_work_due(std::uint64_t now_ms);
+    [[nodiscard]] bool pump_direct(std::size_t pair, std::uint64_t now_ms);
+#endif
+    [[nodiscard]] bool roster_due(const Pair& state, const GroupMemberView& view, bool held,
+                                  std::uint64_t now_ms) const;
+    [[nodiscard]] Sent* text_due(std::size_t pair);
     [[nodiscard]] bool admit_plain(std::size_t pair, protocol::v1::View plain);
     // D-377 (I-465): a text is checked, numbered and kept before its ACK.
     [[nodiscard]] bool take_text(std::size_t pair, protocol::v1::View plain);
@@ -643,6 +693,9 @@ private:
     std::optional<delivery::GroupKeptInbox> kept_;
     std::optional<delivery::GroupKeptOutbox> kept_out_;
     std::optional<delivery::GroupEndedProgress> ended_;
+#if OPENTRAIL_SERVER_DIRECT
+    std::optional<ServerDirect> direct_;
+#endif
     bool sent_restored_{false};
     // I-533: the pair whose timed text round is in flight, and when the next
     // timed round may start.
