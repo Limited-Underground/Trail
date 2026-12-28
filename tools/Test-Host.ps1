@@ -1224,6 +1224,8 @@ $builds = @(
         Output = Join-Path $buildDirectory 'gateway_group_port_direct_tests.exe'
         Arguments = @('-DOPENTRAIL_SERVER_DIRECT=1')
         Sources = @(
+            (Join-Path $projectRoot 'firmware\components\companion\src\companion_server_direct_configuration.cpp'),
+            (Join-Path $projectRoot 'firmware\components\delivery\src\group_frame.cpp'),
             (Join-Path $projectRoot 'firmware\components\gateway\src\gateway_commands.cpp'),
             (Join-Path $projectRoot 'firmware\components\gateway\src\gateway_group_port.cpp'),
             (Join-Path $projectRoot 'firmware\components\companion\src\companion_group_owner.cpp'),
