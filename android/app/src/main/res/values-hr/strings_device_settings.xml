@@ -28,6 +28,8 @@
     <string name="ds_nearby_title">Ljudi u blizini</string>
     <string name="ds_nearby_body">Ljudi u blizini mogu vas pronaći po imenu i zatražiti razgovor. Ne vide vašu lokaciju ni grupu.</string>
     <string name="ds_save">Spremi</string>
+    <string name="ds_saving">Spremanje…</string>
+    <string name="ds_not_saved">Nije potvrđeno da je spremljeno. Pokušajte ponovno.</string>
     <string name="ds_change_needs_update">Uređaj treba ažuriranje da biste ovo promijenili.</string>
     <string name="ds_region_title">Radijska regija</string>
     <string name="ds_region_not_chosen">Još nije odabrana</string>

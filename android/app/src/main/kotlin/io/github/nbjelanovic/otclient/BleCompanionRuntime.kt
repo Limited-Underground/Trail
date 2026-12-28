@@ -73,6 +73,8 @@ internal const val NEGOTIATION_STEP_TIMEOUT_MILLIS = 15_000L
 internal const val ACTION_RESULT_TIMEOUT_MILLIS = 10_000L
 /** The board works on one request for at most 5 s; the next one waits for its answer, or this long. */
 internal const val BOARD_REQUEST_TIMEOUT_MILLIS = 6_000L
+/** I-558: how long a saved setting may wait for the lane before the screen says it was not saved. */
+internal const val SETTINGS_WRITE_WAIT_MILLIS = 20_000L
 /** I-523: the second page of the device's readings is asked only with this much of their 5 s left. */
 internal const val PARAMETER_SECOND_PAGE_MILLIS = 2_000L
 /**
@@ -736,6 +738,12 @@ class BleCompanionRuntime(
             return true
         }
         if (directChatEnabled && action is V1DirectAction.Send) return submitDirectSend(action)
+        // D-428: a queued message is only on this phone: changing it needs no device and waits for none.
+        if (directChatEnabled && (action is V1DirectAction.EditQueued || action is V1DirectAction.DeleteQueued)) {
+            val session = configurationSession?.takeIf { state is BleRuntimeState.Ready && !deliveringObserver }
+            return (if (session != null) session.submitDirect(action) else directChatStore.changeQueue(action))
+                .also { scheduleDirectChat() }
+        }
         return directChatEnabled && submitDirectOther(action)
     }
 
@@ -784,14 +792,14 @@ class BleCompanionRuntime(
     private fun submitDirectSend(action: V1DirectAction.Send): Boolean {
         val session = configurationSession?.takeIf { state is BleRuntimeState.Ready }
         // I-442 (2026-12-21 bench, A10 R7): with this phone's device off, a text in a chat that was Ready is kept on the
-        // phone and goes by itself once the chat is back (D-264), instead of Send being turned off.
+        // phone (D-428: in the chat's queue) and goes by itself once the chat is back, instead of Send being turned off.
         if (session == null && !deliveringObserver) {
             var refused: V1DirectSendGuard? = null
-            if (directChatStore.model.sendLater(action.binding, action.text) { refused = it }) {
+            if (directChatStore.model.write(action.binding, action.text) { refused = it }) {
                 directChatStore.textSent(action.binding.peer)  // D-381
                 return true
             }
-            // Not a Ready chat, or paused: the usual "not connected" refusal; a text that can't be sent says so.
+            // Not a Ready chat: the usual "not connected" refusal; a text that can't be sent says so.
             refused?.takeIf { it != V1DirectSendGuard.CHAT_NOT_READY && it != V1DirectSendGuard.NOT_CONNECTED }?.let {
                 directChatStore.refuse(it, action.binding)
                 return false
@@ -3077,17 +3085,40 @@ class BleCompanionRuntime(
         return if (state is BleRuntimeState.Ready) configurationSession?.boardGroupState() ?: V1BoardGroupState()
         else V1BoardGroupState()
     }
-    fun writePublicProfile(name: String, visible: Boolean): Boolean { requireOwnerThread(); return configurationOperation { it.writePublicProfile(name,visible) } }
-    fun savePersonName(name: String, visible: Boolean?): Boolean { requireOwnerThread(); return configurationOperation { it.savePersonName(name,visible) } }
+    fun writePublicProfile(name: String, visible: Boolean): Boolean { requireOwnerThread(); return settingsWrite(V1SettingsWrite.PublicProfile(name,visible)) }
+    fun savePersonName(name: String, visible: Boolean?): Boolean { requireOwnerThread(); return settingsWrite(V1SettingsWrite.PersonName(name,visible)) }
     fun readRadioRegion(): Boolean { requireOwnerThread(); return configurationOperation { it.readRegion() } }
-    fun writeRadioRegion(selectionId: Int): Boolean { requireOwnerThread(); return configurationOperation { it.writeRegion(selectionId) } }
+    fun writeRadioRegion(selectionId: Int): Boolean { requireOwnerThread(); return settingsWrite(V1SettingsWrite.Region(selectionId)) }
     fun readDeviceName(): Boolean { requireOwnerThread(); return configurationOperation { it.readName() } }
     fun writeDeviceName(value: String): Boolean {
         requireOwnerThread()
         val name=V1DeviceName.create(value) ?: return false
-        return configurationOperation { it.writeName(name) }
+        return settingsWrite(V1SettingsWrite.DeviceName(name))
     }
-    fun synchronizeDisplayTime(): Boolean { requireOwnerThread(); return configurationOperation { it.synchronizeTime() } }
+    fun synchronizeDisplayTime(): Boolean { requireOwnerThread(); return settingsWrite(V1SettingsWrite.Clock) }
+    /**
+     * I-558 (2026-12-27 bench): two of three presses on Save name did nothing while the app was reading the device's
+     * status or asking a background question. A save now waits its turn and goes once the lane is free; one that can't
+     * go in [SETTINGS_WRITE_WAIT_MILLIS] fails and the screen says so.
+     */
+    private fun settingsWrite(write: V1SettingsWrite): Boolean {
+        val session=configurationSession?.takeIf { state is BleRuntimeState.Ready && !deliveringObserver } ?: return false
+        if(session.updateNeeded || session.settingsWriteOut) return false
+        val laneHeld=pendingAction!=null || pendingStatusRefresh!=null || groupConfirmationSession?.busy==true
+        if(!laneHeld && !session.busy) return configurationOperation { it.sendWrite(write) }
+        if(!session.holdWrite(write)) return false
+        settingsWriteTimeout?.close()
+        val callbackGeneration=generation
+        settingsWriteTimeout=scheduler.schedule(SETTINGS_WRITE_WAIT_MILLIS) {
+            requireOwnerThread()
+            if(accepts(callbackGeneration) && configurationSession===session) session.failWaitingWrite()
+        }
+        return true
+    }
+    private var settingsWriteTimeout: BleReconnectLease?=null
+    /** I-558: the save the last link ended without, with its device. */
+    private var unsavedSetting: Pair<String,V1SettingsWrite>?=null
+    private var settingsDevice=""
     // Coalesce source-clock changes; queued work never steals an occupied action/configuration lane.
     /**
      * I-380: each waiting Stop whose chat (with that device, under its current keys) or group the device lists now is
@@ -3174,7 +3205,7 @@ class BleCompanionRuntime(
         if (!updateNeeded) sendRememberedShares(session)
         if (!updateNeeded && phoneGpsRunning) updatePhoneGps()
         if (session.busy || (!locationCommands.ready() && !locationStaysOn.due(session.locationKeys()) &&
-                !session.groupSendWaiting && !session.groupActionWaiting &&
+                !session.groupSendWaiting && !session.groupActionWaiting && !session.settingsWriteWaiting &&
                 !automaticNameReadPending && !automaticTimeSyncPending &&
                 !automaticGroupReadPending && !groupChatDue && !session.groupMessagesWaiting &&
                 !session.groupReadHeld && !session.groupRereadDue && !(groupCheckDue && !joinGoesFirst(session)) && !(directChatEnabled && session.directGoesFirst(false)) &&
@@ -3201,6 +3232,12 @@ class BleCompanionRuntime(
                     session.groupSendWaiting -> if (!session.sendWaitingGroupText() && !session.busy) break
                     // I-202: a group action the person tapped while the lane was held goes next.
                     session.groupActionWaiting -> if (!session.sendWaitingGroupAction() && !session.busy) break
+                    // I-558: a setting the person saved while the lane was held. One that could not go has failed.
+                    session.settingsWriteWaiting -> {
+                        val sent = session.sendWaitingWrite()
+                        if (!session.settingsWriteWaiting) { settingsWriteTimeout?.close(); settingsWriteTimeout = null }
+                        if (!sent && !session.busy) continue
+                    }
                     // D-287: this phone's fix while the device has none, and each chat's and group's sharing.
                     locationStaysOn.due(session.locationKeys()) -> if (!sendLocationWork(session) && !session.busy) continue
                     automaticNameReadPending -> { automaticNameReadPending=false;session.readName() }
@@ -3294,6 +3331,9 @@ class BleCompanionRuntime(
                     publish(BleRuntimeState.Ready(current.session.copy(configuration=configuration)))
             })
         val session=checkNotNull(configurationSession)
+        settingsDevice=ready.session.companion.endpointToken
+        unsavedSetting?.let { (device,write) -> if(device==settingsDevice) session.recallUnsaved(write) }
+        unsavedSetting=null
         session.onLocationAnswer = { key, reply ->
             if (accepts(callbackGeneration) && configurationSession === session) {
                 locationStaysOn.answered(key, reply)
@@ -4771,6 +4811,9 @@ class BleCompanionRuntime(
         locationStaysOn.reset()
         rememberedShareTried.clear()
         updatePhoneGps()
+        settingsWriteTimeout?.close()
+        settingsWriteTimeout = null
+        configurationSession?.unsavedWrite?.let { unsavedSetting = settingsDevice to it }
         configurationSession?.close()
         configurationSession = null
         configurationTimeout?.close()

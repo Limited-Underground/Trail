@@ -50,4 +50,28 @@ inline constexpr std::size_t kGroupQrPairKeyRoomMostKept = 16;
     return keys.reclaim_unheld(keep.data(), count, dropped);
 }
 
+// I-562: the places inside one group. The administrator keeps the pair with a
+// member it removed, because the removal goes to that member over it. A new
+// joiner that finds all five places taken gets one of those. Never freed:
+// - a member of the present roster, or a device whose join is committed and
+//   whose roster is not stored yet (both in `keep`);
+// - anything while the roster is not known (refused).
+// `told`: removed members whose boards have taken their removal; they go first.
+// One that has not loses its pair: it hears no more from this board, as if the
+// administrator were out of range, until its person leaves the group.
+struct GroupQrPairPlaceRoom {
+    std::uint64_t group{0};
+    const identity::roster::PublicKey* keep{nullptr};
+    std::size_t keep_count{0};
+    const identity::roster::PublicKey* told{nullptr};
+    std::size_t told_count{0};
+};
+
+[[nodiscard]] inline GroupQrPairKeyError free_pair_place(GroupQrPairKeys& keys, const GroupQrPairPlaceRoom& room,
+                                                         std::size_t& dropped) {
+    dropped = 0;
+    if (room.keep == nullptr || room.keep_count == 0) return GroupQrPairKeyError::refused;
+    return keys.free_place(room.group, room.keep, room.keep_count, room.told, room.told_count, dropped);
+}
+
 }  // namespace opentrail::persistence

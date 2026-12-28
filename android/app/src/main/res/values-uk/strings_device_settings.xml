@@ -28,6 +28,8 @@
     <string name="ds_nearby_title">Люди поруч</string>
     <string name="ds_nearby_body">Люди поруч можуть знайти вас за ім’ям і запросити чат. Ваше місцезнаходження й групу вони не бачать.</string>
     <string name="ds_save">Зберегти</string>
+    <string name="ds_saving">Збереження…</string>
+    <string name="ds_not_saved">Збереження не підтверджено. Спробуйте ще раз.</string>
     <string name="ds_change_needs_update">Пристрою потрібне оновлення, щоб змінити це.</string>
     <string name="ds_region_title">Радіорегіон</string>
     <string name="ds_region_not_chosen">Ще не вибрано</string>

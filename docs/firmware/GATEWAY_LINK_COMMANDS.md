@@ -164,6 +164,97 @@ People nearby can find a group and ask to join it; its administrator compares a 
 - **Time left.** Events are resent unchanged until acknowledged, so `expiresIn` in a late event can be too high. Read `join.list` after every `welcome`, and whenever the exact time matters.
 - `group.list` and `group.roster` gain `discoverable` (boolean).
 
+## Direct messages (planned, not built)
+
+Private texts between the server and one member of a group its gateway administers, both ways ([design](../security/SERVER_DIRECT_MESSAGES_V1.md)). Other members cannot read them. Everyone who can sign in to the admin page can. No gateway has this yet: it answers these commands with `unsupported`.
+
+**When it is available.** Both sides say so, each time they connect:
+
+- The gateway's `hello` carries `directMessages: true`. It does so only on a link where it has checked the server's certificate. On the plain development link it leaves the field out, answers `unsupported`, and offers nothing to the members (whoever was told "on" before is told "off"). Only a bench image can lift this, for tests with made-up texts.
+- The server's `welcome` carries `directMessages: true`. Without it the gateway sends no `direct_text` and none of the events below, so an older server sees nothing new. It also tells the members that direct messages are off, so nobody writes to a server that cannot take it.
+
+The server must offer this only to people who are signed in, never on a page open to everyone.
+
+| `command` | Fields | Result fields when `ok` is true |
+|---|---|---|
+| `direct.send` | `group`, `member`, `chat`, `text` (1 to 80 bytes UTF-8) | `group`, `member`, `chat`, `number` |
+| `direct.delivery` | `group`, `member`, `chat`, `number` | `group`, `member`, `chat`, `number`, `state`, `reason` (only when `failed`) |
+| `direct.cancel` | `group`, `member`, `chat`, `number` | the same as `direct.delivery` |
+| `direct.status` | `group`, `member` | `group`, `member`, `direct`, `chat`, `lastSent`, `waiting` |
+| `direct.check` | `group`, `member` | `group`, `member`, `direct` |
+
+- **`chat`** is 8 lowercase hex characters, chosen by the board for one membership. When the person joins again, or the two boards had to start over, it is another chat: draw a line. Texts of the old one are over. `direct.status` leaves it out while there is none. `direct.send` names it so that a text written for the old membership cannot go into the new one.
+- **`number`** is a decimal string and counts from `"1"` in each chat, separately for each direction.
+- **`lastSent`** is the number of the last text from the server to this member that the board has stored, `"0"` when none; `waiting` (a number) is how many of them wait.
+- **`direct.send`**: `ok` means the board has stored the text and will try for up to 24 hours of its running time, through restarts. Texts go one at a time, in order. At most 4 can wait for one member and 16 for the board.
+- **`direct.cancel`** gives up a waiting text and frees its place. A text already `delivered` or `failed` stays as it is; the result says which. A cancelled text may still have arrived.
+- **`direct.check`** asks the member's board again whether it can do this. It is for `unknown`, after someone updated their device. `ok` means the question is queued; the answer comes as `direct.changed`, and none comes from older firmware. At most once per 10 minutes and member, otherwise `busy`.
+
+### Can this member get them
+
+`direct` in `direct.status`, `direct.changed` and, for each member except the gateway itself, in `group.roster`:
+
+| `direct` | Meaning | Show |
+|---|---|---|
+| `ready` | The board and the phone's app can do it. Also while that board has no room for more just now: texts then wait | The message box |
+| `off` | The person turned direct messages from this server off | "Turned off by this person" |
+| `app` | The phone's app is too old | "Their app needs an update" |
+| `unknown` | The board has not answered: older firmware, or not heard since it joined | "Not available yet. Their device may need an update" |
+
+Left out of `group.roster` when direct messages are not available on this link.
+
+### Delivery
+
+| `state` | Meaning |
+|---|---|
+| `waiting` | Kept on the gateway. The member may be out of range |
+| `delivered` | The member's board has stored it. It does not mean read |
+| `failed` | Given up. `reason`: `expired` (24 hours), `off`, `removed` (no longer a member, or joined again) or `ended` (the group) |
+
+Further reasons: `cancelled`, and `restarted` (the boards had to start a new `chat`).
+
+`failed` means not confirmed. If only the confirmation was lost, the text may have arrived, so do not send it again without asking the person. More states may come (`read` is not planned): show an unknown one as `waiting`.
+
+The gateway keeps a finished text until the server has acknowledged its event, and then until it needs the place. After that `direct.delivery` answers `not_found`. If the server still has it as `waiting`, show "not known", never "waiting".
+
+### A text from a member
+
+```json
+{"type":"direct_text","id":"d-1a2b3c4d-5","group":"8123456789012345678","member":"<64 hex>","name":"Ana","chat":"1a2b3c4d","number":"5","missing":0,"text":"At the north gate"}
+```
+
+- The server stores it, then answers `ack` with the same `id`, as for a `group_text`. The gateway resends until then and keeps it through a restart. The `id` never changes. The server keeps it together with the text, durably, and drops a repeat: the same gateway, group, member and `id`.
+- Only `ack` counts. After an `error` the gateway keeps the text and sends it again on the next connection, or after 10 minutes. A text the server will never take must be acknowledged all the same, because it blocks the member's later ones.
+- Texts of one chat come in order. `missing` counts texts just before this one that never arrived.
+- Never show or keep it among the group's texts, and never put it on a page that is open without sign-in. It can hold personal matters, so keep it out of logs.
+- After `off`, `removed` or `ended`, a text the board had already taken can still come. Store it. `group.forget` answers `busy` while such texts are on their way to this server.
+
+### Events for direct messages
+
+| `event` | When | Fields besides `id` |
+|---|---|---|
+| `direct.delivery` | A text became `delivered` or `failed` | `group`, `member`, `chat`, `number`, `state`, `reason` |
+| `direct.changed` | `direct` changed for a member | `group`, `member`, `direct` |
+
+The board keeps a `direct.delivery` that is due through a restart, so it can come twice with different ids. `direct.changed` can be lost. After every `welcome`, read `direct.status` for the members in use, and `direct.delivery` for each text the server still has as `waiting`.
+
+### Results for direct messages
+
+| `code` | For these commands |
+|---|---|
+| `unsupported` | This gateway does not have it, or the link is not protected |
+| `not_found` | No such group, member, chat or number |
+| `not_admin` | The gateway does not run this group |
+| `refused` | The group has ended, `direct` is not `ready` or `chat` is not the present one (both for `direct.send`), or the member is the gateway itself. Read `direct.status` |
+| `full` | 4 texts already wait for this member, or 16 on the board. The person decides: wait, or cancel one |
+| `invalid`, `busy`, `unavailable`, `uncertain` | As in [Results](#results) |
+
+**Repeats.** `direct.send` and `direct.cancel` are remembered with the other changing commands, so the same `id` does not send twice.
+
+- **Failures are remembered too.** After `full`, `busy` or `refused`, try again with a new `id`.
+- **One changing command at a time per gateway:** send the next one only after the result of the one before, whatever kind it is. The gateway remembers only 8, so with more at once a late repeat could run twice.
+- **After a restart of the board** (a new `boot`) without a result, read `direct.status`. If `chat` is the same and `lastSent` is higher than the last number the server knows, the board has the text, and `lastSent` is its number. If `lastSent` is not higher, the text was not stored. If `chat` differs, it is not known; let the person decide.
+
 ## The same code as a phone administrator
 
 | Command | What a phone administrator uses today |

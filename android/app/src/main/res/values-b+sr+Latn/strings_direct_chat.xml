@@ -45,4 +45,25 @@
         <item quantity="few">%d nepročitane</item>
         <item quantity="other">%d nepročitanih</item>
     </plurals>
+    <string name="direct_message">Poruka</string>
+    <string name="direct_send">Pošalji</string>
+    <string name="direct_queue">U red</string>
+    <string name="direct_queued">U redu za slanje</string>
+    <string name="direct_queue_full">Red za slanje je pun</string>
+    <string name="direct_sending">Šalje se…</string>
+    <string name="direct_failed_retrying">Slanje nije uspelo. Pokušava se ponovo.</string>
+    <string name="direct_failed_will_retry">Slanje nije uspelo. Pokušaće se ponovo.</string>
+    <string name="direct_failed">Slanje nije uspelo.</string>
+    <string name="direct_delivered">Isporučeno</string>
+    <string name="direct_edit">Uredi</string>
+    <string name="direct_delete">Izbriši</string>
+    <string name="direct_delete_title">Izbrisati ovu poruku?</string>
+    <string name="direct_delete_sent">Možda je već stigla. Brisanje samo zaustavlja ponovno slanje.</string>
+    <string name="direct_save">Sačuvaj</string>
+    <string name="direct_editing">Uredi poruku u redu</string>
+    <string name="direct_edit_missed">Ova poruka se već slala, pa nije promenjena.</string>
+    <string name="direct_send_quick">Pošalji: %1$s</string>
+    <string name="direct_queue_quick">U red: %1$s</string>
+    <string name="direct_edit_spoken">Uredi: %1$s</string>
+    <string name="direct_delete_spoken">Izbriši: %1$s</string>
 </resources>

@@ -33,6 +33,8 @@ class BleDirectSessionTest {
         val received = mutableListOf<V1DirectMessage>()
         var current = true
         var writes = true
+        /** I-563: the device said it can send an urgent text before the ones it holds. */
+        var sendFirst = false
         /** Times the session told the screen its state changed. */
         var changes = 0
         /** I-330: the checks that turned a Send away, by name. */
@@ -41,7 +43,7 @@ class BleDirectSessionTest {
         val session = BleDirectSession(store, { current }, { next++ }, { id, bytes ->
             check(sent.size < 20_000) { "never ends, last ${sent.takeLast(5)}" }  // a loop in a test fails instead of hanging
             sent += id to checkNotNull(CompanionDirectConfigurationCodec.decodeCommand(bytes)); writes
-        }, { changes++ }, { _, m -> received += m }, { code }, { proof && it == CompanionFeature.CODE_PROOF })
+        }, { changes++ }, { _, m -> received += m }, { code }, { (proof && it == CompanionFeature.CODE_PROOF) || (sendFirst && it == CompanionFeature.SEND_FIRST) })
 
         val last get() = sent.last()
         fun answer(payload: ByteArray) = assertTrue(session.receive(last.first, payload))
@@ -397,13 +399,13 @@ class BleDirectSessionTest {
         // I-527 (2026-12-23 bench): the board had both receipts, and the phone showed the second more than 25 s later.
         val waits = (0L until 30_000L step 700L).map { offset ->
             val p = Paced()
-            listOf("R1", "R2").forEach { assertTrue(p.h.session.submit(V1DirectAction.Send(binding, it))); p.answer() }
+            assertTrue(p.h.session.submit(V1DirectAction.Send(binding, "R1"))); p.answer()
             val collected = p.h.now + 20_000L + offset
             p.collectedAt = collected
             p.runUntil(collected + 60_000L)
             checkNotNull(p.shownAt) { "not shown within a minute" } - collected
         }
-        assertTrue(waits.max() <= 8_000L, "both texts, at worst ${waits.max()} ms: $waits")
+        assertTrue(waits.max() <= 8_000L, "at worst ${waits.max()} ms: $waits")
     }
 
     @Test
@@ -464,11 +466,11 @@ class BleDirectSessionTest {
                 else -> error("unexpected $c")
             }
         }
-        for (chat in listOf(binding, other)) repeat(2) {
-            assertTrue(h.session.submit(V1DirectAction.Send(chat, "text $it"))); answer()
+        for (chat in listOf(binding, other)) {
+            assertTrue(h.session.submit(V1DirectAction.Send(chat, "text"))); answer()
         }
         val ids = h.sent.mapNotNull { (it.second as? CompanionDirectCommand.Send)?.text?.messageId }.toSet()
-        assertEquals(4, ids.size)
+        assertEquals(2, ids.size)
         repeat(12) { if (h.session.poll()) answer(); while (h.session.waiting && h.session.poll()) answer() }
         val before = h.sent.size
         repeat(12) { if (h.session.poll()) answer(); while (h.session.waiting && h.session.poll()) answer() }
@@ -478,11 +480,17 @@ class BleDirectSessionTest {
     @Test
     fun lateTextsAreAskedAboutLastAndDoNotSlowNewerOnes() {
         // I-528: five texts past their 24 hours, never collected, and one just delivered.
+        // An app before D-428 gave them up; they are in the file it left.
         val p = Paced()
-        repeat(5) { assertTrue(p.h.session.submit(V1DirectAction.Send(binding, "old $it"))); p.answer() }
-        p.runUntil(p.h.now + 60_000L)
-        p.h.now += DIRECT_RESEND_WINDOW_MILLIS
-        p.runUntil(p.h.now + 1_000L)
+        fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
+        val texts = (1u..5u).map { V1DirectMessage(it, true, "old $it", CompanionDirectDelivery.DELIVERED,
+            atMillis = p.h.now - DIRECT_RESEND_WINDOW_MILLIS, generation = 3uL, gaveUp = true) }
+        val file = V1DirectChatSnapshot(6u, listOf(V1DirectSavedChat(hex(binding.peer), hex(binding.scope), texts)))
+        p.h.store.model.attach(object : V1DirectChatStorage {
+            override fun load() = V1DirectChatLoad.Found(file)
+            override fun save(snapshot: V1DirectChatSnapshot) = true
+            override fun keepAside() = true
+        })
         val old = p.h.store.model.messages(binding).map { it.messageId }.toSet()
         assertTrue(p.h.store.model.messages(binding).all { it.gaveUp && it.delivery == CompanionDirectDelivery.DELIVERED })
         p.h.session.connected()
@@ -522,28 +530,39 @@ class BleDirectSessionTest {
 
     @Test
     fun askingAgainAboutADeliveredTextIsNotHearingTheOtherDevice() {
-        // One text is on the other device, uncollected; then that device is off. The answer about the first text stays
-        // the same however often it is asked, and must not hide that the second one goes unanswered.
+        // One text is on the other device, uncollected; then that device is off and a second text waits behind the
+        // first. The answer about the first stays the same however often it is asked; only a copy that does not reach
+        // the other device says it is not answering.
         val h = Harness()
         h.session.connected()
         h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.READY, 3uL)))
-        fun send(body: String): UInt {
-            h.now += 1_000L
-            assertTrue(h.session.submit(V1DirectAction.Send(binding, body)))
-            h.answer(plain(CompanionDirectOperation.SEND))
-            return (h.sent.last { it.second is CompanionDirectCommand.Send }.second as CompanionDirectCommand.Send).text.messageId
-        }
-        fun phase(id: UInt, phase: CompanionDirectDelivery) = h.store.model.onResult(
-            io.github.nbjelanovic.otprotocol.CompanionDirectResult.Delivery(0, 3uL, id, phase))
-        val first = send("one")
-        phase(first, CompanionDirectDelivery.DELIVERED)
-        val second = send("two")
-        val sentAt = h.now
-        repeat(20) { h.now += 6_000L; phase(first, CompanionDirectDelivery.DELIVERED); phase(second, CompanionDirectDelivery.QUEUED) }
-        assertEquals(sentAt, V1DirectChatRules.notAnsweringSince(h.session.state().chats.single(), h.now))
-        // Its receipt is news.
-        phase(first, CompanionDirectDelivery.COLLECTED)
-        assertNull(V1DirectChatRules.notAnsweringSince(h.session.state().chats.single(), h.now))
+        h.now += 1_000L
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "one")))
+        h.answer(plain(CompanionDirectOperation.SEND))
+        val first = h.store.model.messages(binding).single().messageId
+        fun phase(phase: CompanionDirectDelivery) = h.store.model.onResult(
+            io.github.nbjelanovic.otprotocol.CompanionDirectResult.Delivery(0, 3uL, first, phase))
+        fun since() = V1DirectChatRules.notAnsweringSince(h.session.state().chats.single(), h.now)
+        phase(CompanionDirectDelivery.DELIVERED)
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "two")))
+        h.now += DIRECT_RESEND_FIRST_MILLIS
+        repeat(20) { h.now += 6_000L; phase(CompanionDirectDelivery.DELIVERED) }
+        assertNull(since(), "nothing is known about the other device")
+        val copyAt = h.now
+        assertEquals(first, (h.store.model.resendDue(binding) as CompanionDirectCommand.Send).text.messageId)
+        h.store.model.sendAnswered(binding, first, CompanionDirectStatus.OK)
+        phase(CompanionDirectDelivery.QUEUED)
+        h.now += 30_000L
+        phase(CompanionDirectDelivery.FAILED)
+        h.now += DIRECT_NOT_ANSWERING_MILLIS
+        assertEquals(copyAt, since())
+        assertTrue(h.store.model.headUnanswered(binding), "the chat may be gone there: it can be started again (D-306)")
+        assertEquals("Sending\u2026", V1DirectChatRules.deliveryText(h.store.model.messages(binding).first()), "their device has it")
+        // A copy that arrives is news, and so is the receipt.
+        phase(CompanionDirectDelivery.QUEUED)
+        phase(CompanionDirectDelivery.DELIVERED)
+        assertNull(since())
+        assertFalse(h.store.model.headUnanswered(binding))
     }
 
     @Test
@@ -564,17 +583,38 @@ class BleDirectSessionTest {
         h.drainReads(mapOf(1 to readResult(1, CompanionDirectState.READY, 9uL)))
         assertTrue(h.session.poll(), "a poll holds the lane")
         val polled = h.last
-        assertTrue(h.session.submit(V1DirectAction.Send(binding, "queued")))
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "first")))
         assertTrue(h.session.state().busy)
-        // I-334: a second text waits too and goes after the first.
+        // D-428: a second text is queued; it goes once the first is on the other phone.
         assertTrue(h.session.submit(V1DirectAction.Send(binding, "second")))
         h.session.receive(polled.first, plain(CompanionDirectOperation.RECEIVED, CompanionDirectStatus.BUSY))
         assertTrue(h.session.waiting)
         assertTrue(h.session.poll())
-        assertEquals("queued", assertIs<CompanionDirectCommand.Send>(h.last.second).text.text)
+        assertEquals("first", assertIs<CompanionDirectCommand.Send>(h.last.second).text.text)
         h.answer(plain(CompanionDirectOperation.SEND))
+        val (first, second) = h.store.model.messages(binding).map { it.messageId }
+        val queue = h.session.state().chats.single().queue
+        assertEquals(V1DirectQueueState(first, 1), queue)
+        var collected = false
+        var polls = 0
+        while (!collected) { if (h.session.poll()) {
+            assertTrue(++polls < 50)
+            assertTrue(h.last.second !is CompanionDirectCommand.Send, "the second waits")
+            when (val c = h.last.second) {
+                is CompanionDirectCommand.PollDelivery -> {
+                    collected = polls > 10
+                    h.answer(delivery(1, 9uL, c.messageId,
+                        if (collected) CompanionDirectDelivery.COLLECTED else CompanionDirectDelivery.DELIVERED))
+                }
+                is CompanionDirectCommand.PollLocation -> h.answer(plain(CompanionDirectOperation.LOCATION, CompanionDirectStatus.BUSY))
+                is CompanionDirectCommand.PollReceived -> h.answer(plain(CompanionDirectOperation.RECEIVED, CompanionDirectStatus.BUSY))
+                is CompanionDirectCommand.Read -> h.answer(readResult(c.slot, CompanionDirectState.READY, 9uL).takeIf { c.slot == 1 } ?: readEmpty(c.slot))
+                else -> error("unexpected $c")
+            }
+        } }
+        assertTrue(h.session.waiting, "at once")
         assertTrue(h.session.poll())
-        assertEquals("second", assertIs<CompanionDirectCommand.Send>(h.last.second).text.text)
+        assertEquals(second, assertIs<CompanionDirectCommand.Send>(h.last.second).text.messageId)
         h.answer(plain(CompanionDirectOperation.SEND))
 
         // The link drops and comes back: the chat stays listed until the board is read again.
@@ -585,7 +625,7 @@ class BleDirectSessionTest {
     }
 
     @Test
-    fun withTheOtherDeviceOffNeedAssistanceStillSendsFirstAndThePauseComes() {
+    fun withTheOtherDeviceOffNeedAssistanceIsOfferedUntilTakenAndGoesFirst() {
         // I-322/I-320, 2026-12-11 bench: the other device was off; this device kept the first text queued and answered
         // every later send "busy" ("Your device is still sending"). Need assistance must still go.
         val h = Harness()
@@ -601,7 +641,7 @@ class BleDirectSessionTest {
             is CompanionDirectCommand.PollLocation -> plain(CompanionDirectOperation.LOCATION, CompanionDirectStatus.BUSY)
             is CompanionDirectCommand.Read -> if (c.slot == 0) readResult(0, CompanionDirectState.READY, 3uL) else readEmpty(c.slot)
             // D-306: the chat is a contact's (remembered when Ready), so its unanswered text asks to restart it;
-            // the other device is off, so the request goes unanswered and the pause comes as before.
+            // the other device is off, so the request goes unanswered.
             is CompanionDirectCommand.Again -> plain(CompanionDirectOperation.AGAIN)
             CompanionDirectCommand.ReadOutgoing -> plain(CompanionDirectOperation.OUTGOING, CompanionDirectStatus.BUSY)
             CompanionDirectCommand.ReadStart -> plain(CompanionDirectOperation.START, CompanionDirectStatus.BUSY)
@@ -619,28 +659,22 @@ class BleDirectSessionTest {
         val help = V1DirectChatRules.assistanceLabel
         assertTrue(h.session.submit(V1DirectAction.Send(binding, "one"))); h.answer(board(h.last.second))
         assertTrue(h.session.submit(V1DirectAction.Send(binding, "two")))
-        // Need assistance tapped before the device answered: kept, not turned away with "Try again in a moment".
+        // Need assistance goes ahead of both.
         assertTrue(h.session.submit(V1DirectAction.Send(binding, help)))
         assertTrue(h.session.state().busy)
-        h.answer(board(h.last.second))
-        assertTrue(h.session.state().notice!!.contains("still sending"))
-        assertTrue(h.session.poll())
-        assertEquals(help, assertIs<CompanionDirectCommand.Send>(h.last.second).text.text, "it goes next")
+        assertEquals(help, assertIs<CompanionDirectCommand.Send>(h.last.second).text.text, "it goes at once")
         h.answer(board(h.last.second))
 
         runFor(55_000L)
-        val chat = { h.session.state().chats.single() }
-        assertFalse(V1DirectChatPause.of(chat().messages).paused)
-        runFor(10_000L)
-        assertTrue(V1DirectChatPause.of(chat().messages).paused, "the pause comes once they waited a minute")
         assertEquals(listOf("one"), taken)
+        assertTrue(h.session.state().chats.single().queue.urgent)
         assertTrue(h.sent.count { (it.second as? CompanionDirectCommand.Send)?.text?.text == help } > 5,
             "Need assistance keeps being offered to the device")
 
-        // The device frees up: Need assistance is the first thing it takes.
+        // The device frees up: Need assistance is the first thing it takes, and nothing else goes until it arrived.
         boardFree = true
-        runFor(10_000L)
-        assertEquals(listOf("one", help, "two"), taken)
+        runFor(100_000L)
+        assertEquals(setOf(help), taken.drop(1).toSet())
     }
 
     @Test
@@ -656,73 +690,176 @@ class BleDirectSessionTest {
         val waiting = h.store.model.messages(binding).drop(1)
         assertEquals(listOf(V1DirectChatRules.assistanceLabel, "two"), waiting.map { it.text })
         waiting.forEach {
-            assertEquals(CompanionDirectDelivery.FAILED, it.delivery, "never left the phone")
+            assertTrue(it.onPhone, "never left the phone")
             assertFalse(it.missedAck, "says nothing about the other device")
-            assertEquals(h.now, it.nextAttemptMillis, "goes with the next resend")
+            assertTrue(it.nextAttemptMillis <= h.now, "goes when its turn comes")
         }
     }
 
     @Test
-    fun textsTypedWhileAnEarlierSendIsOutWaitInOrderUpToTheLimit() {
+    fun textsTypedWhileAnEarlierSendIsOutAreQueuedAndGoOneByOne() {
         // I-334, 2026-12-11 bench: Send was greyed out for a few seconds while the app was busy; a tap did nothing.
         val h = Harness()
         h.session.connected()
         h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.READY, 3uL)))
         assertTrue(h.session.submit(V1DirectAction.Send(binding, "first")))
         val out = h.sent.size
-        val typed = (1..V1_TEXTS_WAITING_MAX).map { "next $it" }
-        typed.forEach { assertTrue(h.session.submit(V1DirectAction.Send(binding, it)), "$it waits its turn") }
+        val typed = (1..V1DirectQueue.LIMIT).map { "next $it" }
+        typed.forEach { assertTrue(h.session.submit(V1DirectAction.Send(binding, it)), "$it is queued") }
         assertEquals(out, h.sent.size, "nothing more is written while the first is out")
-        // A quick status tapped now still goes first (I-322).
         assertTrue(h.session.submit(V1DirectAction.Send(binding, V1DirectChatRules.assistanceLabel)))
-        // One more typed text than the limit is turned away and says why.
         assertFalse(h.session.submit(V1DirectAction.Send(binding, "too many")))
-        assertEquals(V1DirectSendGuard.REQUEST_OUT.notice, h.session.state().noticeFor(binding))
-        assertEquals(listOf(V1DirectSendGuard.REQUEST_OUT), h.refused)
+        assertEquals("Queue is full", h.session.state().noticeFor(binding))
+        assertEquals(listOf(V1DirectSendGuard.QUEUE_FULL), h.refused)
         h.answer(plain(CompanionDirectOperation.SEND))
+        // The other phone has each a moment after it went.
         val order = mutableListOf<String>()
-        while (h.session.waiting) {
-            assertTrue(h.session.poll())
-            order += assertIs<CompanionDirectCommand.Send>(h.last.second).text.text
-            h.answer(plain(CompanionDirectOperation.SEND))
+        repeat(200) {
+            if (!h.session.poll()) { h.now += 1_000L; return@repeat }
+            when (val c = h.last.second) {
+                is CompanionDirectCommand.Send -> { order += c.text.text; h.answer(plain(CompanionDirectOperation.SEND)) }
+                is CompanionDirectCommand.PollDelivery -> h.answer(delivery(0, 3uL, c.messageId, CompanionDirectDelivery.COLLECTED))
+                is CompanionDirectCommand.PollReceived -> h.answer(plain(CompanionDirectOperation.RECEIVED, CompanionDirectStatus.BUSY))
+                is CompanionDirectCommand.PollLocation -> h.answer(plain(CompanionDirectOperation.LOCATION, CompanionDirectStatus.BUSY))
+                is CompanionDirectCommand.Read -> h.answer(if (c.slot == 0) readResult(0, CompanionDirectState.READY, 3uL) else readEmpty(c.slot))
+                CompanionDirectCommand.ReadStart -> h.answer(plain(CompanionDirectOperation.START, CompanionDirectStatus.BUSY))
+                else -> error("unexpected $c")
+            }
         }
         assertEquals(listOf(V1DirectChatRules.assistanceLabel) + typed, order)
-        assertTrue(h.store.model.messages(binding).none { it.text == "too many" })
+        assertEquals(V1DirectQueueState(), h.session.state().chats.single().queue)
     }
 
     @Test
-    fun aTextWaitingWhenItsChatPausesIsHeldBackAndNamed() {
-        // OT-0454 (D-276): the pause is checked again when a waiting text's turn comes, not only when it was typed.
-        val h = Harness()
+    fun severalChatsThatDoNotAnswerLeaveTheTurnsForPositionsAndReads() {
+        // D-428: every chat has a failing message; the positions are asked for as often as without them.
+        fun asked(failing: Boolean): Pair<Int, List<Long>> {
+            val h = Harness()
+            h.session.connected()
+            h.drainReads((0 until 8).associateWith { slot -> readResult(slot, CompanionDirectState.READY, 3uL).also { it[20] = slot.toByte() } })
+            val chats = h.store.model.conversations.map { it.binding }
+            assertEquals(8, chats.size)
+            val sends = mutableListOf<Long>()
+            var positions = 0
+            fun reply() = when (val c = h.last.second) {
+                is CompanionDirectCommand.Send -> { sends += h.now; h.answer(plain(CompanionDirectOperation.SEND)) }
+                is CompanionDirectCommand.PollDelivery -> h.answer(delivery(c.slot, 3uL, c.messageId, CompanionDirectDelivery.FAILED))
+                is CompanionDirectCommand.PollLocation -> { positions++; h.answer(plain(CompanionDirectOperation.LOCATION, CompanionDirectStatus.BUSY)) }
+                is CompanionDirectCommand.PollReceived -> h.answer(plain(CompanionDirectOperation.RECEIVED, CompanionDirectStatus.BUSY))
+                is CompanionDirectCommand.Read -> h.answer(readResult(c.slot, CompanionDirectState.READY, 3uL).also { it[20] = c.slot.toByte() })
+                else -> h.session.lost(h.last.first)
+            }
+            if (failing) chats.forEach { assertTrue(h.session.submit(V1DirectAction.Send(it, "hello"))); reply() }
+            repeat(100) { h.now += 3_000; if (h.session.poll()) reply() }  // the first copies fail
+            sends.clear(); positions = 0
+            repeat(400) { h.now += 3_000; if (h.session.poll()) reply() }
+            return positions to sends
+        }
+        val (quiet, none) = asked(failing = false)
+        val (busy, sends) = asked(failing = true)
+        assertTrue(none.isEmpty())
+        assertTrue(sends.size > 20, "they do go again: ${sends.size}")
+        assertTrue(sends.zipWithNext().all { (a, b) -> b - a >= DIRECT_REPEAT_GAP_MILLIS }, "$sends")
+        assertTrue(quiet > 0 && busy * 4 >= quiet * 3, "positions $busy, without waiting chats $quiet")
+    }
+
+    private val help = V1DirectChatRules.assistanceLabel
+
+    @Test
+    fun needAssistanceIsSentFirstOnADeviceThatCan() {
+        val h = Harness().apply { sendFirst = true }
         h.session.connected()
         h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.READY, 3uL)))
         assertTrue(h.session.submit(V1DirectAction.Send(binding, "one")))
-        h.session.lost(h.last.first)
-        assertTrue(h.session.submit(V1DirectAction.Send(binding, "two")))
-        val two = h.last.first
-        // Typed while "two" is out, before the chat paused: both wait their turn.
-        assertTrue(h.session.submit(V1DirectAction.Send(binding, "three")))
-        assertTrue(h.session.submit(V1DirectAction.Send(binding, V1DirectChatRules.assistanceLabel)))
-        assertFalse(h.session.state().chats.single().pause.paused)
-        // "two" gets no answer from the device either: now the chat is paused.
-        h.session.lost(two)
-        assertTrue(h.session.state().chats.single().pause.paused)
-
-        val before = h.sent.size
-        assertTrue(h.session.poll())
-        assertEquals(V1DirectChatRules.assistanceLabel, assertIs<CompanionDirectCommand.Send>(h.last.second).text.text,
-            "Need assistance still goes")
+        assertIs<CompanionDirectCommand.Send>(h.last.second)
+        assertNull(h.session.pendingFeature)
         h.answer(plain(CompanionDirectOperation.SEND))
-        h.session.poll()
-        val written = h.sent.drop(before).mapNotNull { (it.second as? CompanionDirectCommand.Send)?.text?.text }
-        assertFalse("three" in written, "held back, not sent")
-        assertTrue(h.store.model.messages(binding).none { it.text == "three" }, "it never left this phone")
-        assertEquals(V1DirectChatRules.unsent(V1DirectSendGuard.PAUSED.notice, listOf("three")),
-            h.session.state().noticeFor(binding))
-        assertEquals(V1DirectSendGuard.PAUSED, h.refused.last(), "logged by name")
-        // Not sent by itself later either.
-        repeat(5) { if (h.session.poll()) h.session.lost(h.last.first) }
-        assertTrue(h.sent.none { (it.second as? CompanionDirectCommand.Send)?.text?.text == "three" })
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, help)))
+        val urgent = assertIs<CompanionDirectCommand.SendFirst>(h.last.second).text
+        assertEquals(help, urgent.text)
+        assertEquals(CompanionFeature.SEND_FIRST, h.session.pendingFeature)
+        h.answer(plain(CompanionDirectOperation.SEND_FIRST))
+        fun sent() = h.store.model.messages(binding).single { it.messageId == urgent.messageId }
+        assertEquals(CompanionDirectDelivery.QUEUED, sent().delivery, "its answer counts as any send's")
+        // Not answered for a minute: the same id again, still first.
+        h.now += DIRECT_RESEND_FIRST_MILLIS
+        val before = h.sent.size
+        repeat(20) { if (h.session.poll()) when (val c = h.last.second) {
+            is CompanionDirectCommand.SendFirst -> h.answer(plain(CompanionDirectOperation.SEND_FIRST))
+            is CompanionDirectCommand.PollDelivery -> h.answer(delivery(0, 3uL, c.messageId, CompanionDirectDelivery.QUEUED))
+            else -> h.session.lost(h.last.first)
+        } }
+        val again = h.sent.drop(before).map { it.second }
+        assertEquals(listOf(urgent.messageId), again.filterIsInstance<CompanionDirectCommand.SendFirst>().map { it.text.messageId })
+        assertTrue(again.none { it is CompanionDirectCommand.Send }, "no regular one until it arrived")
+    }
+
+    @Test
+    fun needAssistanceUsesTheOrdinarySendOnADeviceThatCannot() {
+        val h = Harness()
+        h.session.connected()
+        h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.READY, 3uL)))
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, help)))
+        assertEquals(help, assertIs<CompanionDirectCommand.Send>(h.last.second).text.text)
+        assertNull(h.session.pendingFeature)
+        h.answer(plain(CompanionDirectOperation.SEND))
+        assertEquals(CompanionDirectDelivery.QUEUED, h.store.model.messages(binding).single().delivery)
+    }
+
+    @Test
+    fun anotherDeviceInBetweenGetsTheSendItKnowsWithTheSameId() {
+        val h = Harness().apply { sendFirst = true }
+        val reads = mapOf(0 to readResult(0, CompanionDirectState.READY, 3uL))
+        h.session.connected()
+        h.drainReads(reads)
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, help)))
+        val id = assertIs<CompanionDirectCommand.SendFirst>(h.last.second).text.messageId
+        fun next(): CompanionDirectCommand {
+            h.now += DIRECT_RESEND_FIRST_MILLIS
+            repeat(60) {
+                if (h.session.poll()) when (val c = h.last.second) {
+                    is CompanionDirectCommand.Send, is CompanionDirectCommand.SendFirst -> return c
+                    is CompanionDirectCommand.Read -> h.answer(reads[c.slot] ?: readEmpty(c.slot))
+                    is CompanionDirectCommand.ReadBlocked -> h.answer(blocked(c.slot, null))
+                    else -> h.session.lost(h.last.first)
+                }
+            }
+            error("not sent again")
+        }
+        // No answer, and the next device (or the same one before its version answer) can't do it.
+        h.session.lost(h.last.first)
+        h.sendFirst = false
+        h.session.connected()
+        assertEquals(id, assertIs<CompanionDirectCommand.Send>(next()).text.messageId)
+        h.session.lost(h.last.first)
+        h.sendFirst = true
+        h.session.connected()
+        assertEquals(id, assertIs<CompanionDirectCommand.SendFirst>(next()).text.messageId)
+        h.answer(plain(CompanionDirectOperation.SEND_FIRST))
+        assertEquals(1, h.store.model.messages(binding).size)
+    }
+
+    @Test
+    fun aQueuedMessageIsChangedOrDeletedWithoutTheDevice() {
+        // D-428: only this phone has it, so neither waits for the request that is out.
+        val h = Harness()
+        h.session.connected()
+        h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.READY, 3uL)))
+        listOf("one", "two", "three").forEach { assertTrue(h.session.submit(V1DirectAction.Send(binding, it))) }
+        val ids = h.store.model.messages(binding).map { it.messageId }
+        val out = h.sent.size
+        assertTrue(h.session.submit(V1DirectAction.EditQueued(binding, ids[1], "two, changed")))
+        assertFalse(h.session.submit(V1DirectAction.EditQueued(binding, ids[1], " ")), "nothing to send")
+        assertFalse(h.session.submit(V1DirectAction.EditQueued(binding, ids[0], "too late")))
+        assertTrue(h.session.submit(V1DirectAction.DeleteQueued(binding, ids[2])))
+        assertEquals(listOf("one", "two, changed"), h.session.state().chats.single().messages.map { it.text })
+        assertEquals(out, h.sent.size)
+        // The one on its way fails and is deleted: the next goes by itself.
+        h.answer(plain(CompanionDirectOperation.SEND))
+        h.store.model.onResult(io.github.nbjelanovic.otprotocol.CompanionDirectResult.Delivery(0, 3uL, ids[0], CompanionDirectDelivery.FAILED))
+        assertTrue(h.session.submit(V1DirectAction.DeleteQueued(binding, ids[0])))
+        assertTrue(h.session.poll())
+        assertEquals("two, changed", assertIs<CompanionDirectCommand.Send>(h.last.second).text.text)
     }
 
     @Test
@@ -749,20 +886,10 @@ class BleDirectSessionTest {
         h.session.receive(poll.first, plain(CompanionDirectOperation.RECEIVED, CompanionDirectStatus.BUSY))
         assertTrue(h.session.poll())
         h.session.lost(h.last.first)
-        // Two texts the device couldn't confirm: sending pauses (D-276); a new text is turned away and says so.
-        assertTrue(h.session.submit(V1DirectAction.Send(binding, "three")))
-        h.session.lost(h.last.first)
-        assertTrue(h.session.state().chats.single().pause.paused)
-        refusedWith(V1DirectSendGuard.PAUSED, "four")
-        // Try again sends the oldest unanswered text once (D-309; also after its last copy got no answer from the
-        // device); while that copy waits for the other device, another tap says so.
-        refusedWith(V1DirectSendGuard.PAUSED, "three")
-        assertTrue(h.session.submit(V1DirectAction.Send(binding, "one")))
-        assertEquals("one", assertIs<CompanionDirectCommand.Send>(h.last.second).text.text)
-        h.answer(plain(CompanionDirectOperation.SEND))
-        assertTrue(h.session.state().chats.single().pause.trying)
-        refusedWith(V1DirectSendGuard.TRYING, "one")
-        // Need assistance still goes while paused (D-276).
+        // D-428: ten messages wait already; an eleventh is turned away and says so.
+        repeat(V1DirectQueue.LIMIT) { assertTrue(h.session.submit(V1DirectAction.Send(binding, "queued $it"))) }
+        refusedWith(V1DirectSendGuard.QUEUE_FULL, "four")
+        // Need assistance still goes.
         assertTrue(h.session.submit(V1DirectAction.Send(binding, V1DirectChatRules.assistanceLabel)))
         // The link changed under the tap.
         h.current = false
@@ -772,21 +899,17 @@ class BleDirectSessionTest {
 
     @Test
     fun aMinuteWithoutAnswerTellsTheScreenAtOnce() {
-        // I-330: the send path and the screen read one pause. When two texts pass a minute without an answer, the poll
-        // that marks them tells the screen there and then, so Send is never shown while the send path is paused.
+        // I-320: a text the device still calls queued after a minute counts as unanswered; the poll that marks it tells
+        // the screen there and then.
         val h = Harness()
         h.session.connected()
         h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.READY, 3uL)))
         assertTrue(h.session.submit(V1DirectAction.Send(binding, "one"))); h.answer(plain(CompanionDirectOperation.SEND))
-        assertTrue(h.session.submit(V1DirectAction.Send(binding, "two"))); h.answer(plain(CompanionDirectOperation.SEND))
-        assertFalse(h.session.state().chats.single().pause.paused)
         h.now += DIRECT_NO_ANSWER_MILLIS
         val before = h.changes
         assertTrue(h.session.poll())
         assertTrue(h.changes > before, "told before the device answers this poll")
-        val chat = h.session.state().chats.single()
-        assertTrue(chat.pause.paused)
-        assertEquals(h.store.model.pause(binding), chat.pause, "the screen's pause is the send path's")
+        assertTrue(h.session.state().chats.single().messages.single().missedAck)
     }
 
     @Test
@@ -801,9 +924,9 @@ class BleDirectSessionTest {
         assertTrue(h.sent.none { it.second is CompanionDirectCommand.Send }, "not sent while the lane is held")
         h.session.close()
         val waiting = h.store.model.messages(binding).single()
-        assertEquals(CompanionDirectDelivery.FAILED, waiting.delivery, "never left the phone")
+        assertTrue(waiting.onPhone, "never left the phone")
         assertFalse(waiting.missedAck, "says nothing about the other device")
-        assertEquals(h.now, waiting.nextAttemptMillis, "goes with the next resend")
+        assertTrue(waiting.nextAttemptMillis <= h.now, "goes once the chat is back")
     }
 
     @Test
@@ -969,6 +1092,7 @@ class BleDirectSessionTest {
         assertNull(chat().waitingSince)
         assertEquals("Connected", V1DirectChatRules.statusText(chat(), V1DirectInvite.None, h.now))
 
+        model(delivery(0, 3uL, id, CompanionDirectDelivery.COLLECTED))
         // A text from the other device clears it too.
         h.now += 1_000
         assertTrue(h.session.submit(V1DirectAction.Send(binding, "two")))
@@ -978,6 +1102,7 @@ class BleDirectSessionTest {
         model(text(0, 3uL, 1u, "here"))
         assertNull(chat().waitingSince)
 
+        model(delivery(0, 3uL, h.store.model.messages(binding).last { it.outgoing }.messageId, CompanionDirectDelivery.COLLECTED))
         // So does a position it sent after the text, counted back by its age; an older one does not.
         h.now += 1_000
         assertTrue(h.session.submit(V1DirectAction.Send(binding, "three")))
@@ -1053,11 +1178,18 @@ class BleDirectSessionTest {
         val id = (h.sent.last { it.second is CompanionDirectCommand.Send }.second as CompanionDirectCommand.Send).text.messageId
         h.store.model.onResult(io.github.nbjelanovic.otprotocol.CompanionDirectResult.Delivery(0, 3uL, id, CompanionDirectDelivery.DELIVERED))
         assertEquals(DIRECT_POLL_MILLIS, h.session.pollDelayMillis(), "delivered: the usual pace")
+        h.store.model.onResult(io.github.nbjelanovic.otprotocol.CompanionDirectResult.Delivery(0, 3uL, id, CompanionDirectDelivery.COLLECTED))
         // One that never gets there: a minute at most.
         assertTrue(h.session.submit(V1DirectAction.Send(binding, "two")))
         h.answer(plain(CompanionDirectOperation.SEND))
         assertEquals(DIRECT_POLL_FAST_MILLIS, h.session.pollDelayMillis())
         h.now += DIRECT_FRESH_SEND_MILLIS
+        assertTrue(h.session.poll())
+        assertIs<CompanionDirectCommand.Again>(h.last.second)  // the chat may be gone there (D-306)
+        h.answer(plain(CompanionDirectOperation.AGAIN, CompanionDirectStatus.STALE))
+        assertTrue(h.session.poll())
+        assertIs<CompanionDirectCommand.Send>(h.last.second)  // its copy is due (D-428)
+        h.answer(plain(CompanionDirectOperation.SEND))
         assertEquals(DIRECT_POLL_MILLIS, h.session.pollDelayMillis())
     }
 

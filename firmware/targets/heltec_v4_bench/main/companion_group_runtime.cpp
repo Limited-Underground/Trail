@@ -132,6 +132,8 @@ LeaveHandler g_leave_handler = nullptr;
 void* g_leave_context = nullptr;
 JoinCompletedHandler g_join_completed_handler = nullptr;
 void* g_join_completed_context = nullptr;
+RemovalTakenHandler g_removal_taken_handler = nullptr;
+void* g_removal_taken_context = nullptr;
 GroupRecordsRoomHandler g_room_handler = nullptr;
 void* g_room_context = nullptr;
 GroupForgetRecordsHandler g_forget_records_handler = nullptr;
@@ -580,6 +582,15 @@ void group_join_completed(std::uint64_t group) {
 void register_join_completed_handler(JoinCompletedHandler handler, void* context) {
     g_join_completed_context = context;
     g_join_completed_handler = handler;
+}
+
+bool group_removal_taken(std::uint64_t group, const identity::roster::PublicKey& member) {
+    return g_removal_taken_handler != nullptr && g_removal_taken_handler(g_removal_taken_context, group, member);
+}
+
+void register_removal_taken_handler(RemovalTakenHandler handler, void* context) {
+    g_removal_taken_context = context;
+    g_removal_taken_handler = handler;
 }
 
 void register_leave_handler(LeaveHandler handler, void* context) {

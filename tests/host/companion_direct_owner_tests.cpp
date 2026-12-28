@@ -516,6 +516,12 @@ void send_and_polls_reach_the_radio_route() {
             slot = s; generation = g; id = i; size = n;
             return answer;
         }
+        unsigned urgent{0};
+        DirectResult send_first(std::size_t s, std::uint64_t g, std::uint32_t i, const std::uint8_t* bytes,
+                                std::size_t n) override {
+            ++urgent;
+            return send(s, g, i, bytes, n);
+        }
         DirectResult received(std::size_t s, std::uint64_t g, std::uint32_t after,
                               DirectReceivedText& out) override {
             slot = s; generation = g; id = after;
@@ -576,6 +582,14 @@ void send_and_polls_reach_the_radio_route() {
     CHECK(traffic.slot == 2 && traffic.generation == 9 && traffic.id == 5 && traffic.size == 2);
     traffic.answer = DirectResult::busy;
     CHECK(run(send).status == Status::busy);
+    // I-563: an urgent text (32) takes its own way, with the same answers.
+    CHECK(traffic.urgent == 0);
+    send.operation = Op::send_first;
+    send.text.message_id = 6;
+    CHECK(run(send).status == Status::busy && traffic.urgent == 1 && traffic.id == 6 && traffic.size == 2);
+    traffic.answer = DirectResult::ok;
+    CHECK(run(send).status == Status::ok && traffic.urgent == 2);
+    traffic.answer = DirectResult::busy;
 
     DirectConfigurationCommand poll{Op::received};
     poll.text.slot = 3;

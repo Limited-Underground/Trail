@@ -419,6 +419,7 @@ says what it carries. These are the kinds in the code
 | 8 | "want": asks the sender for a missing text number (D-377) |
 | 9 | "gone": the sender no longer keeps that text (D-377) |
 | 10 | reserved for a [relayed text](GROUP_DELIVERY_V1.md#relaying-later); not built |
+| 11 to 14 | reserved for [direct messages with a server](SERVER_DIRECT_MESSAGES_V1.md) (11 to 13) and the request between two members (14); not built |
 
 The first design had 7 as roster fetch, 8 as leave and 9 as group closed. The
 roster is sent without being fetched, and a group ends with a last roster
@@ -1018,6 +1019,14 @@ Under D-170 (b) the join runs only in Link Test builds
     to this board's identity and protected by a CRC.
   - Writing the same keys again is a no-op. Any other keys for that pair are
     refused.
+  - A removed member's keys keep their place, because the administrator's
+    board sends the removal over them. When a new member joins and all five
+    places are taken, one removed member's place is freed (I-562): first one
+    whose board has taken its removal since this board started. A member of
+    the present roster, or a device whose join is committed and not on the
+    roster yet, never loses its place. A removed board that was away until
+    then no longer hears of its removal from this board; the other members
+    refuse it as before.
   - Stop Trust overwrites the group's record with an empty one, because group
     storage never erases. It reports uncertain if that cannot be confirmed.
   - Factory reset erases the whole partition.

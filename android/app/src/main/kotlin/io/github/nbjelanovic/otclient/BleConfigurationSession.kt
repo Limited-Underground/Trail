@@ -21,6 +21,10 @@ data class BleConfigurationState(
     val compatibility: V1DeviceCompatibility? = null,
     /** D-423: how saving the person's one name went; null: not saved on this connection. */
     val nameSave: V1NameSave? = null,
+    /** I-558: the setting being saved: waiting for the app's lane to the device, or out. */
+    val saving: V1SettingsItem? = null,
+    /** I-558: the last save the device did not confirm; it stays until the next save, or until a read shows it. */
+    val saveFailed: V1SettingsItem? = null,
 ) {
     override fun toString() = "BleConfigurationState(available=$available, busy=$busy, name=redacted)"
 }
@@ -31,6 +35,28 @@ data class BleConfigurationState(
  * device's own name was not confirmed.
  */
 enum class V1NameSave { SAVING, SAVED, FAILED, HALF }
+
+/** I-558: what a person saves in Settings and setup. */
+enum class V1SettingsItem { NAME, NEARBY, REGION, CLOCK }
+
+/** I-558: one save. It waits when the app is busy with the device, instead of being dropped. */
+internal sealed interface V1SettingsWrite {
+    val item: V1SettingsItem
+    data class DeviceName(val name: V1DeviceName) : V1SettingsWrite {
+        override val item get() = V1SettingsItem.NAME
+        override fun toString() = "DeviceName(redacted)"
+    }
+    data class PersonName(val name: String, val visible: Boolean?) : V1SettingsWrite {
+        override val item get() = V1SettingsItem.NAME
+        override fun toString() = "PersonName(redacted)"
+    }
+    data class PublicProfile(val name: String, val visible: Boolean) : V1SettingsWrite {
+        override val item get() = V1SettingsItem.NEARBY
+        override fun toString() = "PublicProfile(redacted)"
+    }
+    data class Region(val selectionId: Int) : V1SettingsWrite { override val item get() = V1SettingsItem.REGION }
+    data object Clock : V1SettingsWrite { override val item get() = V1SettingsItem.CLOCK }
+}
 
 /** One authenticated runtime session supplies this owner; it never establishes authority itself. */
 internal class BleConfigurationSession(
@@ -404,6 +430,7 @@ internal class BleConfigurationSession(
         groupMessages?.dropWaiting(V1GroupSendGuard.UPDATE_NEEDED)
         groups?.dropWaiting(GROUP_ACTION_UPDATE_NEEDED)
         direct?.dropWaiting(V1DirectChatRules.ACTION_UPDATE_NEEDED)
+        failWaitingWrite()
         update(state.copy(busy = busy))
     }
 
@@ -473,6 +500,109 @@ internal class BleConfigurationSession(
         dropWaitingForUpdate()
         return true
     }
+
+    // I-558 (2026-12-27 bench): Save name was dropped without a word while the app was busy with the device.
+    private var write: V1SettingsWrite? = null
+    private var writeSent = false
+    private var writeConfirmed = false
+    private var writeReads = 0
+    private var failedWrite: V1SettingsWrite? = null
+    val settingsWriteOut: Boolean get() = write != null
+    val settingsWriteWaiting: Boolean get() = !closed && write != null && !writeSent
+    private fun take(value: V1SettingsWrite, sent: Boolean) {
+        write=value;writeSent=sent;writeConfirmed=false;writeReads=0;failedWrite=null
+        state=state.copy(saving=value.item,saveFailed=null)
+    }
+    /** Sends [value] now, on a free lane. False: not sent. */
+    fun sendWrite(value: V1SettingsWrite): Boolean {
+        if(closed || !isCurrent() || busy || write!=null) return false
+        val before=state
+        take(value,sent=true)
+        if(start(value)) return true
+        // Turned away without a request; one the link did not take has already failed.
+        if(write===value) { write=null;state=state.copy(saving=null,saveFailed=before.saveFailed) }
+        return false
+    }
+    /** Keeps [value] until the lane is free ([sendWaitingWrite]); one at a time. */
+    fun holdWrite(value: V1SettingsWrite): Boolean {
+        if(closed || !isCurrent() || !state.available || write!=null) return false
+        val valid=when(value) {
+            is V1SettingsWrite.PersonName -> V1DeviceName.create(value.name)!=null
+            is V1SettingsWrite.PublicProfile -> V1PublicName.create(value.name)!=null && CompanionPublicProfileCodec.validName(value.name)
+            is V1SettingsWrite.Region -> RegionSelectionCatalog.find(value.selectionId)!=null
+            is V1SettingsWrite.DeviceName, V1SettingsWrite.Clock -> true
+        }
+        if(!valid) return false
+        take(value,sent=false)
+        update(state)
+        return true
+    }
+    /** The lane is free: the save goes. What was being read meanwhile may have cleared a revision it needs; that is read first. */
+    fun sendWaitingWrite(): Boolean {
+        val value=write ?: return false
+        if(closed || writeSent || busy) return false
+        val read=missingRead(value)
+        if(read!=null) {
+            if(writeReads++<MAX_WRITE_READS && read()) return true
+            failWaitingWrite()
+            return false
+        }
+        writeSent=true
+        if(start(value)) return true
+        if(write===value) { writeSent=false;failWaitingWrite() }
+        return false
+    }
+    fun failWaitingWrite() {
+        val value=write ?: return
+        if(writeSent) return
+        write=null;failedWrite=value
+        update(state.copy(saving=null,saveFailed=value.item))
+    }
+    private fun start(value: V1SettingsWrite): Boolean = when(value) {
+        is V1SettingsWrite.DeviceName -> writeName(value.name)
+        is V1SettingsWrite.PersonName -> savePersonName(value.name,value.visible)
+        is V1SettingsWrite.PublicProfile -> writePublicProfile(value.name,value.visible)
+        is V1SettingsWrite.Region -> writeRegion(value.selectionId)
+        V1SettingsWrite.Clock -> synchronizeTime()
+    }
+    private fun missingRead(value: V1SettingsWrite): (() -> Boolean)? {
+        val public=value is V1SettingsWrite.PublicProfile || value is V1SettingsWrite.PersonName && state.publicProfileAvailable
+        return when {
+            value==V1SettingsWrite.Clock -> null
+            value !is V1SettingsWrite.Region && state.nameRevision==null -> ::readName
+            (public || value is V1SettingsWrite.Region) && state.regionRevision==null -> ::readRegion
+            public && state.publicRevision==null -> ::readPublicProfile
+            else -> null
+        }
+    }
+    /** The save's own answer decides how it ended, once none of its requests is out. */
+    private fun settledWrite(next: BleConfigurationState): BleConfigurationState {
+        val value=write
+        if(value==null) {
+            val failed=failedWrite ?: return next
+            // The answer was lost, but the device has it: a later read shows so.
+            val kept=when(failed) {
+                is V1SettingsWrite.DeviceName -> next.nameRevision!=null && next.deviceName==failed.name.value
+                is V1SettingsWrite.PersonName -> next.nameSave==V1NameSave.SAVED || next.nameRevision!=null &&
+                    next.deviceName==failed.name && (!next.publicProfileAvailable || next.publicName==failed.name)
+                is V1SettingsWrite.PublicProfile -> next.publicRevision!=null && next.publiclyDiscoverable==failed.visible
+                is V1SettingsWrite.Region -> next.regionRevision!=null && next.regionSelectionId==failed.selectionId
+                V1SettingsWrite.Clock -> false
+            }
+            if(!kept) return next
+            failedWrite=null
+            return next.copy(saveFailed=null)
+        }
+        if(!writeSent || namePending!=null || regionPending!=null || publicPending!=null || timeExchange!=null) return next
+        write=null
+        val saved=if(value is V1SettingsWrite.PersonName) next.nameSave==V1NameSave.SAVED else writeConfirmed
+        if(!saved) failedWrite=value
+        return next.copy(saving=null,saveFailed=if(saved) null else value.item)
+    }
+    /** A save this link ends without: the same device's next connection says it was not saved. */
+    val unsavedWrite: V1SettingsWrite? get() = (write ?: failedWrite)?.takeIf { it!=V1SettingsWrite.Clock }
+    fun recallUnsaved(value: V1SettingsWrite) { failedWrite=value;state=state.copy(saveFailed=value.item) }
+    private companion object { const val MAX_WRITE_READS = 4 }
 
     fun readRegion(): Boolean = startRegion(CompanionRegionPayload(1))
     fun writeRegion(selectionId: Int): Boolean {
@@ -643,6 +773,7 @@ internal class BleConfigurationSession(
                 val next=settledNameSave(state.copy(busy=false,publicName=result!!.name.ifEmpty { null },
                     publiclyDiscoverable=result.visible && named,publicRevision=result.revision,
                     notice=if(applied) "Your device confirmed your profile was saved.\nSaving it doesn't make you visible yet." else "Your device confirmed your saved profile."))
+                if(applied) writeConfirmed=true
                 if(applied && next.nameSave==V1NameSave.SAVING) {
                     // Half is saved: nothing says "saved" before the other half is confirmed too.
                     state=next.copy(notice="")
@@ -661,6 +792,7 @@ internal class BleConfigurationSession(
                     notice=if(result.selectionId==0) "No radio region is saved." else "Your device confirmed its saved region."))
             } else if(result?.kind==0x82 && region.request.kind==2 && region.request.revision!=ULong.MAX_VALUE &&
                 result.revision==region.request.revision+1u && result.selectionId==region.request.selectionId) {
+                writeConfirmed=true
                 update(state.copy(busy=false,regionSelectionId=result.selectionId,regionRevision=null,
                     notice="Your device saved the region and will follow its radio rules."))
             } else uncertainRegion()
@@ -683,6 +815,7 @@ internal class BleConfigurationSession(
                     if(name!=null && receipt!=null && names.consume(receipt,context.setupLabel,context.sessionToken,name)) {
                         val both=state.nameSave==V1NameSave.SAVING && savingName==name
                         if(both) savingName=null
+                        writeConfirmed=true
                         update(state.copy(busy=false,deviceName=name.value,suggestedDeviceName=null,nameRevision=request.payload.revision+1u,
                             nameSave=if(both) V1NameSave.SAVED else state.nameSave,
                             notice="Your device confirmed the new name was saved."))
@@ -707,6 +840,7 @@ internal class BleConfigurationSession(
         }
         if(time.kind!=4 || time.challenge!=(challenge ?: 0uL)) return false
         timeExchange=null;challenge=null
+        if(time.code==0) writeConfirmed=true
         update(state.copy(busy=false,notice=if(time.code==0) "Your device clock is set." else "Your device refused the time change.\nTry again."))
         return true
     }
@@ -758,7 +892,8 @@ internal class BleConfigurationSession(
         direct?.close()
         val pending = locationPending
         locationPending = null
-        state=clearPublic(state).copy(available=false,busy=false,publicProfileAvailable=false,suggestedDeviceName=null)
+        write=null;failedWrite=null
+        state=clearPublic(state).copy(available=false,busy=false,saving=null,saveFailed=null,publicProfileAvailable=false,suggestedDeviceName=null)
         regionPending=null;publicPending=null;namePending=null;timeExchange=null;challenge=null;compatibilityExchange=null
         pending?.result?.invoke(null)
         names.lifecycle(context,V1NameLifecycle.DISCONNECTED)
@@ -766,5 +901,5 @@ internal class BleConfigurationSession(
     private fun uncertain() = update(state.copy(busy=false,nameRevision=null,suggestedDeviceName=null,
         nameSave=nameSaveLost(half=state.publicProfileAvailable),
         notice="Couldn't confirm the new name.\nTry again."))
-    private fun update(next: BleConfigurationState) { state=next;changed(next) }
+    private fun update(next: BleConfigurationState) { state=settledWrite(next);changed(state) }
 }

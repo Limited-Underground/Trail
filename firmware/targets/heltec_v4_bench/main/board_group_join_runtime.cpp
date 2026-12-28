@@ -190,6 +190,44 @@ struct BoardGroupJoinRuntime::Parts final : security_evaluation::GroupQrJoinBoar
         sodium_memzero(&local, sizeof local);
         return ok;
     }
+    // I-562: all five places of this group are taken and the roster has room,
+    // so at least one place is a removed member's: the pair stayed to tell it.
+    // Kept: everyone on the present roster, and a joiner whose committed
+    // receipt names this roster version (its roster N+1 is still to come).
+    void free_removed_member_place(persistence::GroupQrPairKeys& keys, const qr::Descriptor& d) {
+        auto* group = companion_group_owner_started();
+        std::array<roster::PublicKey, roster::kMaximumMembers + persistence::GroupQrReceipts::kSlots> keep{};
+        std::array<roster::PublicKey, persistence::GroupQrPairKeys::kGroups * persistence::GroupQrPairKeys::kPeers> told{};
+        persistence::GroupQrPairPlaceRoom room{};
+        room.group = d.group;
+        if (group != nullptr && receipts && group->qr_join_roster(d, join_current)) {
+            for (std::size_t i = 0; i < join_current.member_count; ++i)
+                keep[room.keep_count++] = join_current.members[i].key;
+            for (std::size_t i = 0; i < persistence::GroupQrReceipts::kSlots; ++i) {
+                const auto kept = receipts->at(i);
+                if (kept && kept->decision.side == qr::Side::admin && kept->decision.kind == qr::Kind::committed &&
+                    kept->state.group == d.group && kept->state.roster_version == d.roster_version)
+                    keep[room.keep_count++] = kept->state.joiner;
+            }
+            room.keep = keep.data();
+        }
+        for (std::size_t g = 0; g < persistence::GroupQrPairKeys::kGroups; ++g) {
+            for (std::size_t p = 0; p < persistence::GroupQrPairKeys::kPeers; ++p) {
+                std::uint64_t held = 0;
+                persistence::GroupQrPairKeys::Entry kept{};
+                if (keys.at(g, p, held, kept) && held == d.group && group_removal_taken(held, kept.peer))
+                    told[room.told_count++] = kept.peer;
+                sodium_memzero(&kept, sizeof kept);
+            }
+        }
+        room.told = told.data();
+        std::size_t dropped = 0;
+        const auto result = persistence::free_pair_place(keys, room, dropped);
+        if (result == persistence::GroupQrPairKeyError::storage_failure) companion_group_pair_keys_reopen();
+        ESP_LOGI(kTag, "pair keys: place of a removed member freed=%u told=%u (status=%u)",
+                 static_cast<unsigned>(dropped), static_cast<unsigned>(room.told_count), static_cast<unsigned>(result));
+    }
+
     // #546 review: the join's pair keys are staged before this board's prepared
     // receipt; refused (no room, or the write failed) aborts the join.
     bool stage_pair_keys(const qr::DescriptorBytes& invite, const roster::PublicKey& peer, std::uint32_t epoch,
@@ -207,6 +245,10 @@ struct BoardGroupJoinRuntime::Parts final : security_evaluation::GroupQrJoinBoar
         if (!keys->can_take(d.group, peer)) {
             reclaim_pair_key_places(*keys, d.group, owner.fresh_groups_.data(), owner.fresh_groups_.size());
             keys = companion_group_pair_keys();
+            if (keys != nullptr && !keys->can_take(d.group, peer)) {
+                free_removed_member_place(*keys, d);
+                keys = companion_group_pair_keys();
+            }
             if (keys == nullptr) {
                 sodium_memzero(&entry, sizeof entry);
                 return false;

@@ -374,4 +374,34 @@ GroupQrPairKeyError GroupQrPairKeys::reclaim_unheld(const std::uint64_t* held, s
     return Error::none;
 }
 
+GroupQrPairKeyError GroupQrPairKeys::free_place(std::uint64_t group, const identity::roster::PublicKey* keep,
+                                                std::size_t keep_count, const identity::roster::PublicKey* first,
+                                                std::size_t first_count, std::size_t& dropped) {
+    dropped = 0;
+    if (!loaded_) return Error::storage_failure;
+    if (group == 0 || (keep == nullptr && keep_count != 0) || (first == nullptr && first_count != 0))
+        return Error::invalid;
+    const auto at = std::find_if(groups_.begin(), groups_.end(), [&](const Group& g) { return g.id == group; });
+    if (at == groups_.end()) return Error::none;
+    const auto in = [](const identity::roster::PublicKey* list, std::size_t count,
+                       const identity::roster::PublicKey& peer) { return std::find(list, list + count, peer) != list + count; };
+    auto place = at->peers.size();
+    bool preferred = false;
+    for (std::size_t i = 0; i < at->peers.size(); ++i) {
+        const auto& slot = at->peers[i];
+        if (!slot.used) return Error::none;  // there is room
+        if (preferred || in(keep, keep_count, slot.entry.peer)) continue;
+        preferred = in(first, first_count, slot.entry.peer);
+        if (preferred || place == at->peers.size()) place = i;
+    }
+    if (place == at->peers.size()) return Error::none;
+    Group next = *at;
+    wipe(&next.peers[place], sizeof(next.peers[place]));
+    next.peers[place] = {};
+    const auto result = write(static_cast<std::size_t>(at - groups_.begin()), next);
+    wipe(next.peers.data(), sizeof(next.peers));
+    if (result == Error::none) dropped = 1;
+    return result;
+}
+
 } // namespace opentrail::persistence

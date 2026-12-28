@@ -51,35 +51,25 @@ class V1DirectReceiptTest {
     }
 
     @Test
-    fun aTextInAChatThatNeverComesBackStopsSayingTryingAgainAfterTheWindow() {
-        // I-238 (review of #395): a text was given up only by resendDue, which runs only while the chat is Ready.
-        // With the other device off for good, it said it was trying again for ever.
+    fun aTextIsNeverGivenUpAndGoesOnceTheChatIsBack() {
+        // D-428: others wait behind it, so no text is given up after a day any more.
         val m = model()
-        // Three texts go out before any answer comes (so no send pause is in the way).
-        val (failed, unconfirmed, reached) = listOf("one", "two", "three").map { text ->
-            (m.send(alice, text) as CompanionDirectCommand.Send).text.messageId.also {
-                m.sendAnswered(alice, it, CompanionDirectStatus.OK)
-            }
-        }
-        m.onResult(delivery(failed, CompanionDirectDelivery.FAILED))
-        m.deliveryUnknown(alice, unconfirmed)
-        m.onResult(delivery(reached, CompanionDirectDelivery.DELIVERED))
-        // The chat stops being Ready (its keys are gone) and never comes back.
+        val id = (m.send(alice, "one") as CompanionDirectCommand.Send).text.messageId
+        m.sendAnswered(alice, id, CompanionDirectStatus.OK)
+        m.onResult(delivery(id, CompanionDirectDelivery.FAILED))
         m.onResult(CompanionDirectResult.Conversation(0, CompanionDirectState.ACCEPTED, 0uL, alice))
+        now += 3 * DIRECT_RESEND_WINDOW_MILLIS
         assertNull(m.resendDue(alice), "nothing is sent while the chat is not Ready")
-
-        now += DIRECT_RESEND_WINDOW_MILLIS - 1
-        assertEquals(listOf("Failed sending. Will retry.", "Failed sending. Will retry.", "Sending…"),
-            m.messages(alice).map(V1DirectChatRules::deliveryText))
-        now += 1
-        val after = m.messages(alice)
-        assertEquals(listOf("Failed sending.", "Failed sending.", "Sending…"),
-            after.map(V1DirectChatRules::deliveryText))
-        assertTrue(after.none { it.retrying })
-        assertTrue(after.all { it.gaveUp })
-        // Back at last: a given-up text does not go again by itself.
+        assertEquals("Failed sending. Will retry.", V1DirectChatRules.deliveryText(m.messages(alice).single()))
         m.onResult(CompanionDirectResult.Conversation(0, CompanionDirectState.READY, 9uL, alice))
+        assertEquals(id, (m.resendDue(alice) as CompanionDirectCommand.Send).text.messageId)
+        m.sendAnswered(alice, id, CompanionDirectStatus.OK)
+        // Still away: after a day it goes every half hour, not every minute.
+        m.onResult(delivery(id, CompanionDirectDelivery.FAILED, 9uL))
+        now += DIRECT_RESEND_MAX_MILLIS - 1
         assertNull(m.resendDue(alice))
+        now += 1
+        assertEquals(id, (m.resendDue(alice) as CompanionDirectCommand.Send).text.messageId)
     }
 
     @Test
@@ -137,7 +127,7 @@ class V1DirectReceiptTest {
     }
 
     @Test
-    fun refusedTextIsRetriedAndStopsAfterTheWindow() {
+    fun refusedTextIsRetried() {
         val m = model()
         val send = m.send(alice, "ping") as CompanionDirectCommand.Send
         m.sendAnswered(alice, send.text.messageId, CompanionDirectStatus.BUSY)
@@ -151,10 +141,7 @@ class V1DirectReceiptTest {
         m.sendAnswered(alice, again.text.messageId, CompanionDirectStatus.BUSY)
         assertEquals(CompanionDirectDelivery.FAILED, m.messages(alice).single().delivery)
         now += DIRECT_RESEND_WINDOW_MILLIS
-        assertNull(m.resendDue(alice))
-        val gone = m.messages(alice).single()
-        assertTrue(gone.gaveUp)
-        assertEquals("Failed sending.", V1DirectChatRules.deliveryText(gone))
+        assertEquals(send.text.messageId, (m.resendDue(alice) as CompanionDirectCommand.Send).text.messageId, "a day later too")
     }
 
     @Test
@@ -209,9 +196,9 @@ class V1DirectReceiptTest {
     fun idsStartWhereAskedAndStayInTheTextSpace() {
         val m = model(firstId = TEXT_ID_MAX)
         val a = m.send(alice, "a") as CompanionDirectCommand.Send
-        val b = m.send(alice, "b") as CompanionDirectCommand.Send
+        assertTrue(m.write(alice, "b"))
         assertEquals(TEXT_ID_MAX, a.text.messageId)
-        assertEquals(1u, b.text.messageId)
+        assertEquals(1u, m.messages(alice).last().messageId)
         val first = V1DirectConversations({ now }).send(alice, "x")
         assertNull(first)
         val ids = (1..4).map { V1DirectConversations({ now }).also {

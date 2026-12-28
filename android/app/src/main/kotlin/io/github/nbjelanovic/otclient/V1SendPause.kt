@@ -15,7 +15,7 @@ import io.github.nbjelanovic.otprotocol.CompanionQuickStatus
 internal const val V1_SEND_PAUSE_TAG = "v1-send-pause"
 
 /**
- * D-276: the sender-side pause. After the last [THRESHOLD] finished messages to one person or group went
+ * D-276: the sender-side pause of group chats (a private chat has a queue instead: D-428, [V1DirectQueue]). After the last [THRESHOLD] finished messages to one person or group went
  * unanswered, with nothing heard from them since, the app stops adding messages to that chat. Any
  * acknowledgement or any message heard from them lifts it, also a late one for an older message (each
  * model then clears the unanswered mark on the messages sent before it); Try again sends the oldest

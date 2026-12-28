@@ -54,8 +54,14 @@ enum class Feature : std::uint8_t {
     // I-539: a chat by code is reviewed only after both boards proved the code
     // (OTDC statuses 9 to 11).
     chat_code_proof = 20,
+    // Kept for direct messages with a server (docs/security/
+    // SERVER_DIRECT_MESSAGES_V1.md), which no build has yet.
+    server_direct = 21,
+    // I-563 (D-428): an urgent chat text goes before the texts the board
+    // holds (OTDC 32).
+    chat_send_first = 22,
 };
-inline constexpr std::size_t kFeatureCount = 21;
+inline constexpr std::size_t kFeatureCount = 23;
 
 [[nodiscard]] constexpr std::uint64_t feature_bit(Feature feature) {
     return std::uint64_t{1} << static_cast<unsigned>(feature);
@@ -68,7 +74,8 @@ inline constexpr std::uint64_t kStandaloneFeatures =
     feature_bit(Feature::region_configuration) | feature_bit(Feature::factory_reset) |
     feature_bit(Feature::board_gnss);
 // What a board with the radio runtime (the Link Test build today) serves.
-inline constexpr std::uint64_t kRadioFeatures = kKnownFeatures & ~feature_bit(Feature::groups_nearby);
+inline constexpr std::uint64_t kRadioFeatures =
+    kKnownFeatures & ~(feature_bit(Feature::groups_nearby) | feature_bit(Feature::server_direct));
 
 // The compatibility exchange: the app's first configuration command in every
 // session (kind 0x0d), answered with kind 0x91. Both payloads start with the

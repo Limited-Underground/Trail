@@ -66,6 +66,8 @@ internal object V1DirectChatSnapshotCodec {
     private const val VERSION = 1
     /** D-423: with each chat's name changes; written only when there are any, so other files stay as they were. */
     private const val VERSION_NAMES = 2
+    /** D-428: with messages only this phone has; written only when there are any. Has the name changes too. */
+    private const val VERSION_QUEUE = 3
     private const val NAME = V1ContactMemory.MAX_NAME_BYTES
     /** A binding's peer key and scope: 32 bytes each. */
     private const val ID = 32
@@ -79,14 +81,16 @@ internal object V1DirectChatSnapshotCodec {
     private const val OUTGOING = 1
     private const val GAVE_UP = 2
     private const val MISSED_ACK = 4
+    private const val ON_PHONE = 8
     private val key = Regex("[0-9a-f]{${2 * ID}}")
 
     fun encode(snapshot: V1DirectChatSnapshot): ByteArray? {
         if (!valid(snapshot)) return null
-        val named = snapshot.chats.any { it.names.isNotEmpty() }
+        val queued = snapshot.chats.any { chat -> chat.messages.any { it.onPhone } }
+        val named = queued || snapshot.chats.any { it.names.isNotEmpty() }
         val buffer = ByteArrayOutputStream()
         DataOutputStream(buffer).use { out ->
-            out.writeByte(if (named) VERSION_NAMES else VERSION)
+            out.writeByte(if (queued) VERSION_QUEUE else if (named) VERSION_NAMES else VERSION)
             out.writeInt(snapshot.nextMessageId.toInt())
             out.writeByte(snapshot.chats.size)
             for (chat in snapshot.chats) {
@@ -99,7 +103,7 @@ internal object V1DirectChatSnapshotCodec {
                 for (m in chat.messages) {
                     out.writeInt(m.messageId.toInt())
                     out.writeByte((if (m.outgoing) OUTGOING else 0) or (if (m.gaveUp) GAVE_UP else 0) or
-                        (if (m.missedAck) MISSED_ACK else 0))
+                        (if (m.missedAck) MISSED_ACK else 0) or (if (m.onPhone) ON_PHONE else 0))
                     out.writeByte(m.delivery?.wire ?: 0)
                     out.writeLong(m.atMillis)
                     out.writeLong(m.generation.toLong())
@@ -135,7 +139,8 @@ internal object V1DirectChatSnapshotCodec {
         return try {
             DataInputStream(ByteArrayInputStream(bytes)).use { input ->
                 val version = input.readUnsignedByte()
-                if (version != VERSION && version != VERSION_NAMES) return null
+                if (version !in VERSION..VERSION_QUEUE) return null
+                val known = OUTGOING or GAVE_UP or MISSED_ACK or (if (version == VERSION_QUEUE) ON_PHONE else 0)
                 val next = input.readInt().toUInt()
                 val count = input.readUnsignedByte()
                 if (count > DIRECT_SAVED_CHATS) return null
@@ -150,7 +155,7 @@ internal object V1DirectChatSnapshotCodec {
                     val messages = List(messageCount) {
                         val id = input.readInt().toUInt()
                         val flags = input.readUnsignedByte()
-                        if (flags and (OUTGOING or GAVE_UP or MISSED_ACK).inv() != 0) return null
+                        if (flags and known.inv() != 0) return null
                         val wire = input.readUnsignedByte()
                         val delivery = if (wire == 0) null
                             else CompanionDirectDelivery.entries.firstOrNull { it.wire == wire } ?: return null
@@ -164,7 +169,8 @@ internal object V1DirectChatSnapshotCodec {
                         val text = Charsets.UTF_8.newDecoder()
                             .decode(ByteBuffer.wrap(ByteArray(size).also(input::readFully))).toString()
                         V1DirectMessage(id, flags and OUTGOING != 0, text, delivery, at, generation, sender, attempts,
-                            nextAttempt, flags and GAVE_UP != 0, flags and MISSED_ACK != 0)
+                            nextAttempt, flags and GAVE_UP != 0, flags and MISSED_ACK != 0,
+                            onPhone = flags and ON_PHONE != 0)
                     }
                     val seenCount = input.readUnsignedShort()
                     if (seenCount > DIRECT_SEEN_IDS) return null
@@ -207,9 +213,9 @@ internal object V1DirectChatSnapshotCodec {
                 if (m.messageId == 0u || m.atMillis < 0 || m.nextAttemptMillis < 0 || m.attempts !in 0..MAX_ATTEMPTS ||
                     text.size !in 1..TEXT || text.toString(Charsets.UTF_8) != m.text) return false
                 // Only what is written comes back: the two timers of a running app are not kept.
-                if (m.takenAtMillis != 0L || m.heldSinceMillis != 0L) return false
+                if (m.takenAtMillis != 0L || m.heldSinceMillis != 0L || m.wentAtMillis != 0L) return false
                 // A received text has no delivery or resend state of its own.
-                if (!m.outgoing && (m.delivery != null || m.gaveUp || m.missedAck)) return false
+                if (!m.outgoing && (m.delivery != null || m.gaveUp || m.missedAck || m.onPhone)) return false
             }
         }
         return true

@@ -314,9 +314,12 @@ public:
     // F8 member messages: qr_lanes, the counter and replay lanes of those
     // pairs; numbers, each group's sender numbers; receive, each sender's
     // receive history. I-159: pair_records and pair_lanes, the introduced
-    // pairs' records and lanes (GroupPairRecords).
+    // pairs' records and lanes (GroupPairRecords). OT-0712: direct_inbox,
+    // direct_outbox and direct_state, the areas of direct messages with a
+    // server (server_direct_areas.hpp). Every build knows them; a build
+    // without that feature only erases a forgotten group's records there.
     enum class Store { roster, catalog, join, qr_receipts, qr_pair_keys, qr_lanes, numbers, receive, pair_records,
-                       pair_lanes, inbox, outbox };
+                       pair_lanes, inbox, outbox, direct_inbox, direct_outbox, direct_state };
 
     explicit GroupNvsStorage(Store store) : store_(store) {}
     ~GroupNvsStorage() override;

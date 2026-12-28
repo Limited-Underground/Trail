@@ -65,7 +65,7 @@ bool binding_valid(const DirectConfigurationBinding& b) { return nonzero(b.peer)
 bool zero(const std::uint8_t* in, std::size_t size) {
     return std::all_of(in, in + size, [](std::uint8_t v) { return v == 0; });
 }
-bool known_op(std::uint8_t value) { return value >= 1 && value <= static_cast<std::uint8_t>(Op::reopen); }
+bool known_op(std::uint8_t value) { return value >= 1 && value <= static_cast<std::uint8_t>(Op::send_first); }
 
 // A claimed name: 1..max bytes of well-formed UTF-8 without controls, zero
 // padded to its field. The board applies the stricter discovery name rules.
@@ -229,7 +229,7 @@ std::size_t command_size(const DirectConfigurationCommand& c) {
     case Op::contacts_only: return c.contacts_only <= 2 ? kContactsOnlyBytes : 0;
     case Op::read: return c.slot < kDirectConfigurationConversations ? kSlotBytes : 0;
     case Op::read_blocked: return c.slot < kDirectConfigurationBlocked ? kSlotBytes : 0;
-    case Op::send: return text_valid(c.text) ? kTextHeaderBytes + c.text.size : 0;
+    case Op::send: case Op::send_first: return text_valid(c.text) ? kTextHeaderBytes + c.text.size : 0;
     case Op::received:
         return poll_valid(c.text) ? kTextHeaderBytes : 0;
     case Op::delivery:
@@ -345,7 +345,7 @@ ConfigurationEncodeResult encode_direct_configuration_command(const DirectConfig
     case Op::unblock: case Op::forget: case Op::again: case Op::block_key: std::copy(c.binding.peer.begin(), c.binding.peer.end(), body); break;
     case Op::contacts_only: body[0] = c.contacts_only; break;
     case Op::read: case Op::read_blocked: body[0] = c.slot; break;
-    case Op::send:
+    case Op::send: case Op::send_first:
         write_text_header(body, c.text);
         std::copy_n(c.text.bytes.begin(), c.text.size, body + 16);
         break;
@@ -389,7 +389,7 @@ ConfigurationDecodeResult<DirectConfigurationCommand> decode_direct_configuratio
         if (size != kSlotBytes) return {ConfigurationCodecError::malformed, {}};
         c.slot = body[0];
         break;
-    case Op::send:
+    case Op::send: case Op::send_first:
         if (size <= kTextHeaderBytes || size > kTextHeaderBytes + kDirectConfigurationMaxTextBytes ||
             !zero(body + 1, 3)) return {ConfigurationCodecError::malformed, {}};
         c.text = read_text(body, body_size - 16);

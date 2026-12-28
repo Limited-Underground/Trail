@@ -3550,6 +3550,7 @@ struct Hub {
     struct Text { std::size_t slot; std::uint32_t id; std::uint64_t asked_ms; bool done; std::uint64_t done_ms; };
     std::vector<Text> texts;
     std::uint64_t next_phone_ms{0};
+    std::array<std::vector<std::uint32_t>, 2> arrived;  // the other phones' message ids, as read
 
     Hub(Board& authority, std::array<BoardRadioPort*, 2> ports, std::array<DirectBinding, 2> bindings, unsigned seed)
         : port(queue, ports, {bindings[0].scope, bindings[1].scope}), random(static_cast<std::uint8_t>(seed)),
@@ -3605,6 +3606,7 @@ struct Hub {
             DirectReceivedText in{};
             for (std::uint32_t after = 0; radio.received(at[slot], gen, after, in) == DirectResult::ok;) {
                 after = in.message_id;
+                arrived[slot].push_back(in.sender_id);
                 (void)radio.collected(at[slot], gen, in.sender_id);
             }
             if (next == texts.end()) continue;
@@ -3810,6 +3812,197 @@ void radio_paired_chat_goes_first() {
     std::fprintf(stderr, "I-511 while A pairs again every 25 s: C's text %llu ms\n",
                  static_cast<unsigned long long>(starved));
     CHECK(starved <= DirectConversationRadio::kPairedTurnEveryMs);
+}
+
+// I-563 (D-428, OTDC 32): an urgent text goes before the texts the board holds.
+void radio_urgent_text_first() {
+    using Phase = DirectConfigurationDelivery;
+    using Ids = std::vector<std::uint32_t>;
+    f5_test::active_case = "I-563: three boards, a chat between each two";
+    fake::reset();
+    auto ab = std::make_unique<Chat>(1, 81, 1);
+    auto cb = std::make_unique<Chat>(5, 81, 11);
+    auto ca = std::make_unique<Chat>(5, 1, 21);
+    auto a = std::make_unique<Hub>(ab->x, std::array{&ab->px, &ca->py}, std::array{*ab->binding_x, *ca->binding_y}, 41);
+    auto b = std::make_unique<Hub>(ab->y, std::array{&ab->py, &cb->py}, std::array{*ab->binding_y, *cb->binding_y}, 42);
+    auto c = std::make_unique<Hub>(cb->x, std::array{&cb->px, &ca->px}, std::array{*cb->binding_x, *ca->binding_x}, 43);
+    Trio air{{a.get(), b.get(), c.get()}};
+    a->text(0, 1); a->text(1, 2);
+    CHECK(air.until_delivered(600000) <= 300000);
+    // Board A's texts below are sent by hand. Its chat 0 is with board B
+    // (B's chat 0), its chat 1 with board C (C's chat 1).
+    const auto gen = [&](std::size_t chat) { return a->owner.held_generation(a->chats[chat]); };
+    const auto send = [&](std::size_t chat, std::uint32_t id, bool first) {
+        const Packet bytes{'t', static_cast<std::uint8_t>('a' + id % 26)};
+        return first ? a->radio.send_first(a->at[chat], gen(chat), id, bytes.data(), bytes.size())
+                     : a->radio.send(a->at[chat], gen(chat), id, bytes.data(), bytes.size());
+    };
+    const auto phase = [&](std::size_t chat, std::uint32_t id) {
+        Phase out{};
+        CHECK(a->radio.delivery(a->at[chat], gen(chat), id, out) == DirectResult::ok);
+        return out;
+    };
+    const auto there = [&](std::size_t chat) -> Ids& { return chat == 0 ? b->arrived[0] : c->arrived[1]; };
+    const auto until = [&](std::uint64_t limit_ms, const std::function<bool()>& done) {
+        for (std::uint64_t spent = 0; spent < limit_ms; spent += 200) {
+            if (done()) return true;
+            air.tick();
+        }
+        return false;
+    };
+    const auto collected = [&](std::size_t chat, std::uint32_t id) { return phase(chat, id) == Phase::collected; };
+
+    f5_test::active_case = "I-563: urgent before held; the held ones read failed and go again later";
+    CHECK(a->radio.live_slot());
+    const std::size_t other = *a->radio.live_slot() == a->at[0] ? 1 : 0;
+    there(other).clear();
+    CHECK(send(other, 101, false) == DirectResult::ok && send(other, 102, false) == DirectResult::ok);
+    CHECK(send(other, 110, true) == DirectResult::ok);
+    CHECK(phase(other, 101) == Phase::failed && phase(other, 102) == Phase::failed);
+    CHECK(phase(other, 110) == Phase::queued);
+    CHECK(until(300000, [&] { return collected(other, 110); }));
+    CHECK(there(other) == Ids{110});
+    for (const std::uint32_t id : {101U, 102U}) {
+        CHECK(send(other, id, false) == DirectResult::ok);
+        CHECK(until(60000, [&] { return collected(other, id); }));
+    }
+    CHECK((there(other) == Ids{110, 101, 102}));
+
+    f5_test::active_case = "I-563: all places full: the newest regular text gives way, an urgent one never";
+    there(0).clear();
+    there(1).clear();
+    a->pairing_now = true;  // neither chat has the radio
+    air.run(1000);
+    for (std::uint32_t id = 201; id <= 204; ++id) CHECK(send(0, id, false) == DirectResult::ok);
+    CHECK(send(0, 205, false) == DirectResult::busy && send(1, 205, false) == DirectResult::busy);
+    CHECK(send(1, 210, true) == DirectResult::ok);
+    CHECK(phase(0, 204) == Phase::failed && phase(0, 203) == Phase::queued);
+    CHECK(send(1, 210, true) == DirectResult::ok);  // the answer was lost: no second place
+    CHECK(phase(0, 203) == Phase::queued);
+    CHECK(send(1, 211, true) == DirectResult::ok);  // two urgent texts in one chat
+    CHECK(phase(0, 203) == Phase::failed && phase(0, 202) == Phase::queued && phase(1, 210) == Phase::queued);
+    CHECK(send(0, 202, true) == DirectResult::ok);  // a held text made urgent keeps its place
+    CHECK(phase(0, 201) == Phase::failed && phase(0, 202) == Phase::queued);
+    CHECK(send(0, 213, true) == DirectResult::ok);
+    CHECK(send(1, 214, true) == DirectResult::busy && send(0, 215, false) == DirectResult::busy);
+    CHECK(phase(1, 210) == Phase::queued && phase(1, 211) == Phase::queued && phase(0, 202) == Phase::queued);
+    a->pairing_now = false;
+    CHECK(until(600000, [&] {
+        return collected(1, 210) && collected(1, 211) && collected(0, 202) && collected(0, 213);
+    }));
+    air.run(60000);
+    CHECK((there(0) == Ids{202, 213} && there(1) == Ids{210, 211}));
+
+    f5_test::active_case = "I-563: a text on the air ends first; its ACK is not the urgent one's";
+    CHECK(until(60000, [&] { return a->radio.live_slot().has_value(); }));
+    const std::size_t live = *a->radio.live_slot() == a->at[0] ? 0 : 1;
+    there(live).clear();
+    CHECK(until(60000, [&] { return send(live, 301, false) == DirectResult::ok; }));
+    CHECK(send(live, 302, false) == DirectResult::busy);
+    CHECK(send(live, 310, true) == DirectResult::ok && send(live, 310, true) == DirectResult::ok);
+    CHECK(until(20000, [&] { return phase(live, 301) != Phase::queued; }));
+    CHECK(phase(live, 301) == Phase::delivered && phase(live, 310) == Phase::queued);
+    CHECK(until(60000, [&] { return phase(live, 310) == Phase::delivered || collected(live, 310); }));
+    CHECK(until(60000, [&] { return collected(live, 310); }));
+    CHECK((there(live) == Ids{301, 310}));
+
+    f5_test::active_case = "I-563: the phone missed the answer: on the air or collected, it goes once";
+    there(live).clear();
+    CHECK(until(60000, [&] { return send(live, 401, true) == DirectResult::ok && phase(live, 401) == Phase::queued; }));
+    CHECK(send(live, 401, true) == DirectResult::ok);
+    CHECK(until(60000, [&] { return collected(live, 401); }));
+    CHECK(send(live, 401, true) == DirectResult::ok && collected(live, 401));
+    air.run(30000);
+    CHECK(there(live) == Ids{401} && collected(live, 401));
+
+    f5_test::active_case = "I-563: the other board has it but its ACK was lost";
+    there(live).clear();
+    auto& peer = live == 0 ? *b : *c;
+    CHECK(send(live, 501, true) == DirectResult::ok);
+    CHECK(until(20000, [&] {
+        peer.next_phone_ms = 0;
+        return !there(live).empty();
+    }));
+    air.in_range[0] = false;
+    CHECK(until(60000, [&] { return phase(live, 501) != Phase::queued; }));
+    CHECK(phase(live, 501) == Phase::failed);  // nothing told this board that it arrived
+    CHECK(send(live, 501, true) == DirectResult::ok);
+    air.in_range[0] = true;
+    CHECK(until(300000, [&] {
+        if (phase(live, 501) == Phase::failed) (void)send(live, 501, true);
+        return collected(live, 501);
+    }));
+    for (int i = 0; i < 300; ++i) {
+        air.tick();
+        CHECK(collected(live, 501));  // stays so: no copy goes again
+    }
+    // The other phone knows a second copy by its id.
+    CHECK(std::all_of(there(live).begin(), there(live).end(), [](std::uint32_t id) { return id == 501; }));
+}
+
+// I-563: held texts are in RAM only. After a restart the phone sends again.
+void radio_urgent_text_and_restart() {
+    using Phase = DirectConfigurationDelivery;
+    f5_test::active_case = "I-563: board X restarts while it holds an urgent text";
+    fake::reset();
+    Chat chat(1, 81, 7);
+    chat.sx.now = chat.sy.now = 200000;
+    std::vector<std::uint32_t> arrived;
+    std::uint32_t cursor = 0;
+    const auto slot_x = *chat.owner_x.scope_slot(*chat.binding_x), slot_y = *chat.owner_y.scope_slot(*chat.binding_y);
+    const auto read_y = [&] {
+        DirectReceivedText in{};
+        const auto gen = chat.owner_y.held_generation(*chat.binding_y);
+        while (chat.radio_y.received(slot_y, gen, cursor, in) == DirectResult::ok) {
+            cursor = in.message_id;
+            arrived.push_back(in.sender_id);
+            CHECK(chat.radio_y.collected(slot_y, gen, in.sender_id) == DirectResult::ok);
+        }
+    };
+    const Packet help{'h', 'e', 'l', 'p'};
+    const auto first = [&](DirectConversationRadio& radio, Owner& owner, std::uint32_t id) {
+        return radio.send_first(slot_x, owner.held_generation(*chat.binding_x), id, help.data(), help.size());
+    };
+    const auto phase = [&](DirectConversationRadio& radio, Owner& owner, std::uint32_t id, Phase& out) {
+        return radio.delivery(slot_x, owner.held_generation(*chat.binding_x), id, out);
+    };
+    Phase out{};
+    {
+        Air air{chat.radio_x, chat.radio_y, chat.qx, chat.qy, chat.sx, chat.sy};
+        CHECK(air.until_ready(chat.owner_x, *chat.binding_x, chat.owner_y, *chat.binding_y, 30000));
+        air.run(20000);
+        // This one is on the other board, not yet read by its phone.
+        CHECK(first(chat.radio_x, chat.owner_x, 1) == DirectResult::ok);
+        air.run(3000);
+        CHECK(phase(chat.radio_x, chat.owner_x, 1, out) == DirectResult::ok && out == Phase::delivered);
+    }
+    chat.radio_x.service(false, false);
+    CHECK(first(chat.radio_x, chat.owner_x, 2) == DirectResult::ok);
+    CHECK(phase(chat.radio_x, chat.owner_x, 2, out) == DirectResult::ok && out == Phase::queued);
+    chat.radio_x.close();
+
+    DirectConversationRadio radio(chat.px, chat.qx, chat.rx);
+    Owner owner(chat.cx, chat.pairing_x, radio);
+    radio.bind(owner);
+    chat.pairing_x.bind(radio);
+    CHECK(owner.load());
+    // Not failed and not delivered: the board does not know them any more.
+    CHECK(phase(radio, owner, 1, out) == DirectResult::refused && phase(radio, owner, 2, out) == DirectResult::refused);
+    CHECK(first(radio, owner, 2) == DirectResult::ok && first(radio, owner, 1) == DirectResult::ok);
+    CHECK(first(radio, owner, 2) == DirectResult::ok);
+    Air air{radio, chat.radio_y, chat.qx, chat.qy, chat.sx, chat.sy};
+    const auto collected = [&](std::uint32_t id) {
+        return phase(radio, owner, id, out) == DirectResult::ok && out == Phase::collected;
+    };
+    for (unsigned i = 0; i < 3000 && !(collected(1) && collected(2)); ++i) {
+        air.tick(100);
+        // Y's phone comes back once both have arrived again.
+        if (phase(radio, owner, 1, out) == DirectResult::ok && out == Phase::delivered) read_y();
+    }
+    CHECK(collected(1) && collected(2));
+    air.run(20000);
+    read_y();
+    CHECK((arrived == std::vector<std::uint32_t>{1, 2}));  // each once
 }
 
 class PhoneLink final : public DirectLinkPort {
@@ -4067,6 +4260,13 @@ int main(int argc, char** argv) {
     if (argc == 2 && std::strcmp(argv[1], "paired-first") == 0) {
         direct_text_test::radio_paired_chat_goes_first();
         std::cout << "PASS 1 direct protected text groups (paired-first)\n";
+        return 0;
+    }
+    // I-563: an urgent text goes before the texts the board holds.
+    if (argc == 2 && std::strcmp(argv[1], "urgent-first") == 0) {
+        direct_text_test::radio_urgent_text_first();
+        direct_text_test::radio_urgent_text_and_restart();
+        std::cout << "PASS 2 direct protected text groups (urgent-first)\n";
         return 0;
     }
     // I-538: End chat while someone shares location.

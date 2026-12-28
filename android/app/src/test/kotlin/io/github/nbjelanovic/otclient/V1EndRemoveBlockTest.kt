@@ -89,7 +89,7 @@ class V1EndRemoveBlockTest {
     @Test
     fun aContactsUnansweredTextRestartsTheChatByItselfWithNothingShown() {
         // D-306: the other person ended the chat; this phone's text goes unanswered. As they are a contact, the chat
-        // starts again by itself (no button, no Accept), nothing shows, sending is not paused meanwhile, and the
+        // starts again by itself (no button, no Accept), nothing shows, and the
         // window continues under the new keys with the text going again.
         val h = Harness()
         h.session.connected(); h.drainReads(mapOf(0 to read(0, CompanionDirectState.READY, 3uL, scope)))
@@ -99,7 +99,7 @@ class V1EndRemoveBlockTest {
         val again = h.pollFor<CompanionDirectCommand.Again>(20)
         assertContentEquals(peer, again.peer)
         assertNull(h.session.state().people.again)
-        assertFalse(h.session.state().chats.single().pause.paused)
+        assertTrue(h.session.state().chats.single().queue.waits)
         h.answer(plainOf(CompanionDirectOperation.AGAIN))
         // D-328, D-406: asked and not answered (they are away, or removed this phone): the text is being retried. One on
         // the other device already is still on its way to their phone.
@@ -172,7 +172,9 @@ class V1EndRemoveBlockTest {
 
         /** [taken]: this phone's own device takes the text, whether or not the other one is there. */
         fun type(text: String, taken: Boolean = false) {
+            val before = h.sent.size
             assertTrue(h.session.submit(V1DirectAction.Send(binding, text)))
+            if (h.sent.size == before) return  // queued behind the one on its way (D-428)
             if (taken) h.answer(plainOf(CompanionDirectOperation.SEND)) else answer()
         }
 
@@ -251,7 +253,7 @@ class V1EndRemoveBlockTest {
         walk.request = CompanionOutgoingState.WAITING
         walk.run(120)
         assertEquals(1, walk.asked, "the text typed while the first ran asks for no second one")
-        // Two texts unanswered: sending is paused, but a quick status always goes, as on the walk.
+        // Need assistance goes ahead of the waiting texts, as on the walk.
         walk.type("Need assistance")
         walk.run(90)
         assertEquals(2, walk.asked)
@@ -306,7 +308,7 @@ class V1EndRemoveBlockTest {
         h.pollFor<CompanionDirectCommand.ReadOutgoing>(20); h.answer(outgoing(CompanionOutgoingState.NO_ANSWER.wire))
         assertTrue(h.store.restartAllowed.isEmpty())
         // The next text the person sends allows one again (D-381).
-        assertTrue(h.session.submit(V1DirectAction.Send(binding, "I'm OK"))); h.answer(plainOf(CompanionDirectOperation.SEND))
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "I'm OK")))
         assertEquals(1, h.store.restartAllowed.size)
     }
 
@@ -429,7 +431,7 @@ class V1EndRemoveBlockTest {
         val h = Harness()
         h.session.connected(); h.drainReads(mapOf(0 to read(0, CompanionDirectState.READY, 3uL, scope)))
         assertTrue(h.session.submit(V1DirectAction.Send(binding, "one"))); h.answer(plainOf(CompanionDirectOperation.SEND))
-        assertTrue(h.session.submit(V1DirectAction.Send(binding, "two"))); h.answer(plainOf(CompanionDirectOperation.SEND))
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "two")), "queued behind it")
         val sent = mutableListOf<String>()
         fun readAs(state: CompanionDirectState, generation: ULong) {
             repeat(40) {
@@ -643,8 +645,10 @@ class V1EndRemoveBlockTest {
         h.session.connected(); h.drainReads(mapOf(0 to read(0, CompanionDirectState.READY, 3uL, scope)))
         keepPolling(30)
         assertEquals(1, h.sent.count { it.second is CompanionDirectCommand.Again })
-        // A new text the person sends allows one more.
-        assertTrue(h.session.submit(V1DirectAction.Send(binding, "two"))); h.answer(plainOf(CompanionDirectOperation.SEND))
+        // A new text the person sends allows one more, also one queued behind another (D-428).
+        val before = h.sent.size
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "two")))
+        if (h.sent.size > before) h.answer(plainOf(CompanionDirectOperation.SEND))
         h.now += DIRECT_NO_ANSWER_MILLIS
         keepPolling(30)
         assertEquals(2, h.sent.count { it.second is CompanionDirectCommand.Again })
@@ -980,6 +984,30 @@ class V1EndRemoveBlockTest {
         h.answer(plainOf(CompanionDirectOperation.CONTACTS_ONLY, CompanionDirectStatus.UNAVAILABLE))
         assertEquals(true, h.session.state().contactsOnly)
         assertEquals("Your device didn't save that. Try again.", h.session.state().notice)
+    }
+
+    /** I-558: the switch was turned away while another tapped action was out; now it waits, shows so, and says a failure. */
+    @Test
+    fun contactsOnlyWaitsForAnotherActionAndSaysWhenItFailed() {
+        val h = Harness()
+        h.session.connected(); h.drainReads()
+        assertTrue(h.session.submit(V1DirectAction.ReadContactsOnly)); h.answer(contactsOnly(false))
+        assertTrue(h.session.submit(V1DirectAction.RemoveContact(peer)))
+        assertTrue(h.session.submit(V1DirectAction.SetContactsOnly(true)))
+        assertEquals(true, h.session.state().contactsOnlySaving)
+        assertEquals(false, h.session.state().contactsOnly)
+        h.answer(plainOf(CompanionDirectOperation.FORGET))
+        assertTrue(h.session.waiting); assertTrue(h.session.poll())
+        assertEquals(CompanionDirectCommand.ContactsOnly(CompanionContactsOnlyAction.ON), h.last.second)
+        h.answer(contactsOnly(true))
+        assertEquals(true, h.session.state().contactsOnly)
+        assertNull(h.session.state().contactsOnlySaving); assertFalse(h.session.state().contactsOnlyFailed)
+        // The shared lane is held; then the device does not answer.
+        assertTrue(h.session.submit(V1DirectAction.SetContactsOnly(false), laneFree = false))
+        assertTrue(h.session.poll())
+        h.session.lost(h.last.first)
+        assertEquals(true, h.session.state().contactsOnly)
+        assertNull(h.session.state().contactsOnlySaving); assertTrue(h.session.state().contactsOnlyFailed)
     }
 
     @Test

@@ -45,4 +45,25 @@
         <item quantity="many">%d sin leer</item>
         <item quantity="other">%d sin leer</item>
     </plurals>
+    <string name="direct_message">Mensaje</string>
+    <string name="direct_send">Enviar</string>
+    <string name="direct_queue">A la cola</string>
+    <string name="direct_queued">En cola</string>
+    <string name="direct_queue_full">La cola está llena</string>
+    <string name="direct_sending">Enviando…</string>
+    <string name="direct_failed_retrying">Error al enviar. Reintentando.</string>
+    <string name="direct_failed_will_retry">Error al enviar. Se volverá a intentar.</string>
+    <string name="direct_failed">Error al enviar.</string>
+    <string name="direct_delivered">Entregado</string>
+    <string name="direct_edit">Editar</string>
+    <string name="direct_delete">Eliminar</string>
+    <string name="direct_delete_title">¿Eliminar este mensaje?</string>
+    <string name="direct_delete_sent">Puede que ya haya llegado. Al eliminarlo solo se deja de reenviar.</string>
+    <string name="direct_save">Guardar</string>
+    <string name="direct_editing">Editar mensaje en cola</string>
+    <string name="direct_edit_missed">Este mensaje ya se estaba enviando, así que no se cambió.</string>
+    <string name="direct_send_quick">Enviar: %1$s</string>
+    <string name="direct_queue_quick">A la cola: %1$s</string>
+    <string name="direct_edit_spoken">Editar: %1$s</string>
+    <string name="direct_delete_spoken">Eliminar: %1$s</string>
 </resources>

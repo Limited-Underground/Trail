@@ -312,6 +312,7 @@ def run(output, cached_component=None, part="all"):
                    f5_components / "delivery/src/group_receive_state.cpp",
                    f5_components / "delivery/src/group_inbox.cpp",
                    f5_components / "delivery/src/group_frame.cpp",
+                   f5_components / "delivery/src/server_direct_areas.cpp",
                    f5_components / "persistence/src/configuration_store.cpp",
                    ROOT / "tests/host/f5_pairing_nvs_tests.cpp"],
                   [ROOT / "tests/host/f5_pairing_nvs_stubs", f5_target, f5_components / "companion/include", *base,
@@ -330,6 +331,7 @@ def run(output, cached_component=None, part="all"):
                    f5_components / "companion/src/companion_device_name_codec.cpp",
                    f5_components / "companion/src/direct_text_session.cpp",
                    f5_components / "companion/src/direct_conversation_radio.cpp", f5_target / "pairing_nvs_storage.cpp",
+                   f5_components / "delivery/src/server_direct_areas.cpp",
                    # D-296: the contact secret both boards derive (discovery tokens).
                    f5_components / "companion/src/discovery_tokens.cpp",
                    f5_components / "location/src/v1_location_frame.cpp",
@@ -353,7 +355,7 @@ def run(output, cached_component=None, part="all"):
                   # I-511: three boards, a chat between each two, after a range walk.
                   cases=("", "cut-restart", "cut-leave", "restart-end", "silent-peer", "peer-name",
                          "late-ack", "renewal-loss", "silent-block", "scope-mismatch", "ended-share", "three-boards", "back-in-reach",
-                         "paired-first"),
+                         "paired-first", "urgent-first"),
                   defines=("-DOPENTRAIL_HOST_F5_NVS_FIXTURE=1",))
             # F8 member messages: pair links over the kept QR pair keys, the
             # messenger, roster delivery and the lanes (real libsodium).
@@ -400,6 +402,13 @@ def run(output, cached_component=None, part="all"):
                    ROOT / "tests/host/group_introduced_pairs_tests.cpp"],
                   [*base, *f5_includes, f5_components / "identity/include", f5_components / "location/include"],
                   (), " I-159 introduced pair groups")
+            # OT-0713: direct messages with a group's server: their kinds and
+            # kept records, with power gone at each save.
+            direct_sources = [f5_components / "delivery/src" / name for name in
+                              ("server_direct_areas.cpp", "server_direct_wire.cpp", "server_direct_store.cpp",
+                               "group_frame.cpp")]
+            suite("server_direct_store_tests", [*direct_sources, ROOT / "tests/host/server_direct_store_tests.cpp"],
+                  [*base, f5_components / "delivery/include", f5_components / "identity/include"], (), " direct message kind and record groups")
             # F12 B12: the Link Test power-cut hook at every counter and receive
             # floor write, and a cut copy of the store reopened at each point.
             suite("f12_cut_point_tests",
@@ -572,7 +581,7 @@ def run(output, cached_component=None, part="all"):
                   ROOT / "firmware/components/persistence/src/configuration_store.cpp",
                   *[ROOT / "firmware/components/delivery/src" / name for name in
                     ("group_message_numbers.cpp", "group_receive_state.cpp", "group_kept_inbox.cpp",
-                     "group_kept_outbox.cpp", "group_inbox.cpp", "group_frame.cpp")],
+                     "group_kept_outbox.cpp", "server_direct_areas.cpp", "group_inbox.cpp", "group_frame.cpp")],
                   ROOT / "firmware/components/identity/src/group_roster.cpp",
                   ROOT / "firmware/components/companion/src/device_factory_reset_executor.cpp",
                   *[ROOT / "firmware/targets/heltec_v4_bench/main" / name for name in

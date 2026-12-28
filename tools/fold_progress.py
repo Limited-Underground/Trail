@@ -106,7 +106,7 @@ def fold(root: Path, cutoff: date | None) -> list[str]:
     log_path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     moved = {relative for relative, _, _ in chosen}
     for document in _markdown_files(root):
-        if document == PROGRESS or document.startswith(PROGRESS_DIR + "/"):
+        if document in moved:  # deleted below; the log and the records that stay may link to it
             continue
         path = root / document
         try:

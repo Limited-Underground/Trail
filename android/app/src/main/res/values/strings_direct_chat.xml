@@ -43,4 +43,26 @@
         <item quantity="one">%d unread</item>
         <item quantity="other">%d unread</item>
     </plurals>
+    <!-- D-428: the message queue of a private chat. -->
+    <string name="direct_message">Message</string>
+    <string name="direct_send">Send</string>
+    <string name="direct_queue">Queue</string>
+    <string name="direct_queued">Queued</string>
+    <string name="direct_queue_full">Queue is full</string>
+    <string name="direct_sending">Sending…</string>
+    <string name="direct_failed_retrying">Failed sending. Retrying.</string>
+    <string name="direct_failed_will_retry">Failed sending. Will retry.</string>
+    <string name="direct_failed">Failed sending.</string>
+    <string name="direct_delivered">Delivered</string>
+    <string name="direct_edit">Edit</string>
+    <string name="direct_delete">Delete</string>
+    <string name="direct_delete_title">Delete this message?</string>
+    <string name="direct_delete_sent">It may already have arrived. Deleting it only stops sending it again.</string>
+    <string name="direct_save">Save</string>
+    <string name="direct_editing">Edit queued message</string>
+    <string name="direct_edit_missed">This message was already being sent, so it wasn\'t changed.</string>
+    <string name="direct_send_quick">Send: %1$s</string>
+    <string name="direct_queue_quick">Queue: %1$s</string>
+    <string name="direct_edit_spoken">Edit: %1$s</string>
+    <string name="direct_delete_spoken">Delete: %1$s</string>
 </resources>

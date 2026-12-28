@@ -8,7 +8,7 @@ counterpart of the Heltec V4.3 radio-off candidate (D-142). The Wio Tracker
 L1 Pro is a Nordic nRF52840 board, so the ESP-IDF Heltec application cannot be
 rebuilt for it. Instead this target:
 
-- compiles, unchanged, the same 41 shared `firmware/components` sources that
+- compiles, unchanged, the same 42 shared `firmware/components` sources that
   the Heltec V4 default build compiles (a host test keeps the two lists equal);
 - adds a board layer of its own: a pin map read from Seeed's schematic, its
   own Arduino variant (identity pin map) and a radio-off start-up; technical

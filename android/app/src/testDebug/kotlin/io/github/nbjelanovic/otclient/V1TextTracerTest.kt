@@ -17,6 +17,7 @@ import io.github.nbjelanovic.otprotocol.CompanionGroupConfigurationCodec
 import io.github.nbjelanovic.otprotocol.CompanionGroupDelivery
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -56,16 +57,18 @@ class V1TextTracerTest {
         ready()
         val first = send("secret words")
         answered()
-        val second = send("more")
-        answered()
-        phase(second, CompanionDirectDelivery.DELIVERED)
+        // D-428: queued until the first is on the other phone; it counts as sent once it goes.
+        assertNull(model.send(peer, "more"))
         phase(first, CompanionDirectDelivery.DELIVERED)
         phase(first, CompanionDirectDelivery.DELIVERED)
         phase(first, CompanionDirectDelivery.COLLECTED)
-        assertEquals(listOf("SENT direct 1", "ACCEPTED direct 1", "SENT direct 2", "ACCEPTED direct 2",
-            "DELIVERED direct 2", "DELIVERED direct 1"), events)
-        assertEquals(listOf("DIRECT n=1 SENT", "DIRECT n=1 QUEUED", "DIRECT n=2 SENT", "DIRECT n=2 QUEUED",
-            "DIRECT n=2 DELIVERED", "DIRECT n=1 DELIVERED", "DIRECT n=1 COLLECTED"), rows)
+        val second = (model.resendDue(peer) as CompanionDirectCommand.Send).text.messageId
+        answered()
+        phase(second, CompanionDirectDelivery.DELIVERED)
+        assertEquals(listOf("SENT direct 1", "ACCEPTED direct 1", "DELIVERED direct 1", "SENT direct 2", "ACCEPTED direct 2",
+            "DELIVERED direct 2"), events)
+        assertEquals(listOf("DIRECT n=1 SENT", "DIRECT n=1 QUEUED", "DIRECT n=1 DELIVERED", "DIRECT n=1 COLLECTED",
+            "DIRECT n=2 SENT", "DIRECT n=2 QUEUED", "DIRECT n=2 DELIVERED"), rows)
     }
 
     @Test fun aRefusedTextIsAcceptedOnlyOnceTheDeviceTakesACopy() {

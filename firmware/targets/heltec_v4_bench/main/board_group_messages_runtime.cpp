@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cstring>
+#include <iterator>
+#include <memory>
 #include <new>
 #include <string_view>
 
@@ -17,6 +19,7 @@
 #include "opentrail/group_message_numbers.hpp"
 #include "opentrail/group_receive_state.hpp"
 #include "opentrail/companion_location_owner.hpp"
+#include "opentrail/server_direct_areas.hpp"
 #include "sodium/utils.h"
 
 namespace opentrail::target::heltec_v4_bench {
@@ -302,13 +305,24 @@ bool BoardGroupMessagesRuntime::forget_records(const identity::roster::GroupName
         gone = delivery::GroupEndedProgress(ended_).forget(group.group_id) && gone;
         inbox = inbox && gone;
     }
+    // OT-0712: private texts with the group's server that a build with that
+    // feature left here. One area at a time: a store holds a record buffer.
+    bool direct = true;
+    constexpr GroupNvsStorage::Store kDirectStores[] = {GroupNvsStorage::Store::direct_inbox,
+                                                        GroupNvsStorage::Store::direct_outbox,
+                                                        GroupNvsStorage::Store::direct_state};
+    for (std::size_t i = 0; i < std::size(kDirectStores); ++i) {
+        const std::unique_ptr<GroupNvsStorage> store(new (std::nothrow) GroupNvsStorage(kDirectStores[i]));
+        direct = store && store->ready() &&
+                 delivery::forget_server_direct(*store, *delivery::kServerDirectAreas[i], group.group_id) && direct;
+    }
     const auto histories = delivery::GroupReceiveState::forget(receive_, local, group);
     const auto number = numbers ? delivery::GroupMessageNumbers::forget(numbers_, local, group)
                                 : delivery::GroupMessageNumberError::none;
     // I-160: the error each one returned (0 none); number 255: kept (a member's).
-    ESP_LOGI(kTag, "group records freed histories=%u number=%u inbox=%u", static_cast<unsigned>(histories),
-             numbers ? static_cast<unsigned>(number) : 255U, inbox ? 1U : 0U);
-    return inbox && histories == delivery::GroupReceiveStateError::none &&
+    ESP_LOGI(kTag, "group records freed histories=%u number=%u inbox=%u direct=%u", static_cast<unsigned>(histories),
+             numbers ? static_cast<unsigned>(number) : 255U, inbox ? 1U : 0U, direct ? 1U : 0U);
+    return inbox && direct && histories == delivery::GroupReceiveStateError::none &&
            number == delivery::GroupMessageNumberError::none;
 }
 
@@ -363,6 +377,13 @@ bool BoardGroupMessagesRuntime::begin() {
         [](void* context, std::uint64_t group) {
             auto& owner = *static_cast<BoardGroupMessagesRuntime*>(context);
             if (owner.messenger_ != nullptr) owner.messenger_->join_completed(group);
+        },
+        this);
+    // I-562: a join that needs a place asks which removed members know it.
+    register_removal_taken_handler(
+        [](void* context, std::uint64_t group, const identity::roster::PublicKey& member) {
+            auto& owner = *static_cast<BoardGroupMessagesRuntime*>(context);
+            return owner.messenger_ != nullptr && owner.messenger_->removal_taken(group, member);
         },
         this);
     // D-337 (I-425): a member's Leave from the phone.
@@ -492,6 +513,7 @@ void BoardGroupMessagesRuntime::close() {
     register_member_accepted_handler(nullptr, nullptr);
     register_leave_handler(nullptr, nullptr);
     register_join_completed_handler(nullptr, nullptr);
+    register_removal_taken_handler(nullptr, nullptr);
     // The messenger first: its open introduced links borrow the introducer's lanes.
     if (messenger_ != nullptr) {
         messenger_->reset();

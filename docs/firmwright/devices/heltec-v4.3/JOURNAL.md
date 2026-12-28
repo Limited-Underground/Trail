@@ -1632,3 +1632,85 @@ The first run on board C: Portfolio `playbooks/V43-FULL-FIRMWARE-SESSION.md`
 (owner present, recorded go-ahead).
 
 ### Later findings
+
+## W-015: Direct message storage areas in every build, no hardware
+
+- date: 2026-12-27
+- stage: 3 (build), 4 (host tests)
+- author: Claude (session "TRL direct messages")
+- hardware: none
+- go-ahead: none needed (no hardware)
+- commits: 6c92d104, 5ae7997b
+- pr: #723
+- issue: #100
+
+### Goal
+
+Every build knows the storage areas of direct messages (OT-0712), so that a
+board can go back to a build without them. This entry covers the V4.3 images.
+
+### Done
+
+1. Added three record areas to the shared storage code and its budget. No build
+   writes there yet.
+2. Built the V4.3 gateway and V1 production images.
+3. Added `delivery/src/server_direct_areas.cpp` to the V4.3 radio-off target as
+   its first shared source, and built it. Its admission test keeps its list
+   equal to the V4 default build's and failed without it.
+
+### Commands
+
+In `D:\LimitedUnderground\Build\trl-direct`, with ESP-IDF v6.0.2 and
+`IDF_TARGET=esp32s3`; `$t` is the target's folder, `$o` that build folder:
+
+    idf.py -C $t -B "$o\gw43" -DIDF_TARGET=esp32s3 "-DSDKCONFIG=$o\gw43.sdkconfig" -DOPENTRAIL_GATEWAY=ON -DOPENTRAIL_BOARD=heltec_v4_3 "-DOPENTRAIL_GATEWAY_SETTINGS=$o\fake.settings" reconfigure
+    ninja -C "$o\gw43" -j3 all
+    idf.py -C $t -B "$o\prod43" -DIDF_TARGET=esp32s3 "-DSDKCONFIG=$o\prod43.sdkconfig" -DOPENTRAIL_V1_PRODUCTION=ON -DOPENTRAIL_RELEASE_GENERATION=1 -DOPENTRAIL_BOARD=heltec_v4_3 reconfigure
+    ninja -C "$o\prod43" -j3 all
+    idf.py -C $t -B "$o\v43off" -DIDF_TARGET=esp32s3 "-DSDKCONFIG=$o\v43off.sdkconfig" reconfigure
+    ninja -C "$o\v43off" -j2 all
+
+`fake.settings` is the example settings file. In the worktree:
+
+    python -X utf8 -B tests/host/heltec_v43_radio_off_target_tests.py
+    python -X utf8 -B tests/host/heltec_v43_radio_check_target_tests.py
+    python -X utf8 -B tests/host/heltec_v4_bench_target_tests.py
+
+### Results
+
+| Image | Exit | App size | Free in its partition |
+|---|---|---|---|
+| Gateway | 0 | 0x1a4290 | 67% |
+| V1 production | 0 | 0x140000 | 75% |
+| Radio-off | 0 | 0x2c9a0 | 96% |
+
+- The gateway and production images were built before the change moved onto the
+  `main` that has PR #722, and were not built again after that. The radio-off
+  image has the target files of `5ae7997b`; only the progress record changed
+  after its build. Its app SHA-256 is
+  `e7e18cefcba0a43b662cd9bdc0fad6698de1df0006c52d1face8828b71df0fe9`.
+- `heltec_v43_radio_off_target_tests`: FAIL before step 3 ("V4.3 shared sources
+  must equal the Heltec V4 default build's shared component sources, in
+  order"), PASS after it. The radio check test passes, and the bench target
+  test passes with 51 groups.
+- No image was flashed.
+
+### Dead ends
+
+- The radio-off source was first added last in the list; the test also checks
+  the order.
+
+### Decisions
+
+None.
+
+### Back-references
+
+- builds on: W-014 (the V4.3 build of the full firmware)
+
+### Next
+
+Direct messages themselves, behind `OPENTRAIL_SERVER_DIRECT` (off by default).
+They need a bench before they are in any normal build.
+
+### Later findings
