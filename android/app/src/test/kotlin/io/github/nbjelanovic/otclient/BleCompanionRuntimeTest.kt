@@ -4377,6 +4377,10 @@ class BleCompanionRuntimeTest {
             }
         }
         assertIs<BleRuntimeState.Ready>(f.runtime.state)
+        // A text sent again takes the old one's place only when it was taken.
+        f.runtime.serverChatState().chats.singleOrNull()?.messages?.lastOrNull()?.let {
+            assertFalse(f.runtime.submitServerChat(V1ServerChatAction.Send(wire.GROUP_ID, "On my way", it.id)))
+        }
         val asked = f.gatt.commands.mapNotNull(::op)
         assertTrue(asked.count { it == 11 } > 5, "group texts are still read: $asked")
         f.owner?.close()
