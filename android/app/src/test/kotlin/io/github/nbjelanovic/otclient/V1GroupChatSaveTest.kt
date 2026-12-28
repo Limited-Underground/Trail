@@ -90,17 +90,111 @@ class V1GroupChatSaveTest {
         assertEquals(4L, assertNotNull(second.receive(1u, "new")).id)
     }
 
-    @Test fun aClearedGroupStaysOnScreenButIsNotKept() {
+    private fun group(id: ULong, distrusted: Boolean = false, ended: Boolean = false) =
+        V1BoardGroupSummary(0, id, 1u, 0, emptyList(), distrusted, ended)
+
+    @Test fun theDevicesListSaysWhichChatsAreOldAndThatIsKept() {
+        // I-583: old group chats looked usable and said "Connect to your device".
+        val disk = Disk()
+        val first = Run(disk)
+        (5..8).forEach { first.receive(it.toUInt(), "from $it", group = it.toULong()) }
+        assertTrue(first.store.left.isEmpty(), "nothing is said before the device listed its groups")
+        assertEquals(1, assertNotNull(disk.bytes)[0].toInt(), "an app before I-583 can still read it")
+        first.store.groupsListed(listOf(group(5uL), group(6uL, distrusted = true), group(7uL, ended = true)))
+        val old = mapOf(6uL to V1GroupLeft.GONE, 7uL to V1GroupLeft.ENDED, 8uL to V1GroupLeft.GONE)
+        assertEquals(old, first.store.left)
+        // Without a connection after a restart too.
+        val second = Run(disk)
+        assertEquals(old, second.store.left)
+        assertEquals(4, second.texts().size)
+        // An ended group that was cleared still says it ended; one joined again is a live chat.
+        second.store.groupsListed(listOf(group(5uL), group(6uL)))
+        assertEquals(mapOf(7uL to V1GroupLeft.ENDED, 8uL to V1GroupLeft.GONE), second.store.left)
+    }
+
+    @Test fun aDeletedChatStaysDeletedWhenTheBoardOffersItsTextsAgain() {
+        val disk = Disk()
+        val first = Run(disk)
+        val gone = mutableListOf<ULong>()
+        first.store.deletedChat = { gone += it }
+        first.receive(1u, "A", number = 11u, group = 5uL)
+        first.receive(2u, "A2", number = 12u, group = 5uL)
+        first.receive(3u, "B", number = 13u, group = 6uL)
+        first.store.groupsListed(listOf(group(5uL), group(6uL)))
+        assertFalse(first.store.delete(5uL), "a group in use keeps its chat")
+        first.store.groupsListed(listOf(group(6uL)))
+        assertTrue(first.store.delete(5uL))
+        assertEquals(listOf(5uL), gone)
+        assertEquals(listOf("B"), first.texts())
+        assertTrue(first.store.left.isEmpty())
+
+        val second = Run(disk)
+        assertEquals(listOf("B"), second.texts())
+        // The board was not restarted: it reads from the start and offers all it still has.
+        assertNull(second.receive(1u, "A", number = 11u, group = 5uL))
+        assertNull(second.receive(2u, "A2", number = 12u, group = 5uL))
+        assertEquals(2u, second.store.lastSerial)
+        // In the group again: what comes now is shown.
+        assertNotNull(second.receive(4u, "A3", number = 14u, group = 5uL))
+        assertEquals(listOf("B", "A3"), second.texts())
+        assertEquals(listOf("B", "A3"), Run(disk).texts())
+    }
+
+    @Test fun aChatIsNotDeletedWhileTheKeptFileCannotBeRead() {
+        val disk = Disk()
+        Run(disk).receive(1u, "kept")
+        disk.fails = true
+        val run = Run(disk)
+        run.receive(2u, "new")
+        run.store.groupsListed(emptyList())
+        assertFalse(run.store.delete(5uL))
+        disk.fails = false
+        assertTrue(run.store.delete(5uL))
+        assertTrue(run.texts().isEmpty() && Run(disk).texts().isEmpty())
+    }
+
+    @Test fun aNewSetupForgetsOldAndDeletedChats() {
+        val disk = Disk()
+        val run = Run(disk)
+        run.receive(1u, "A", group = 5uL)
+        run.receive(2u, "B", group = 6uL)
+        run.store.groupsListed(emptyList())
+        run.store.delete(5uL)
+        run.store.newBoard()
+        assertTrue(run.store.left.isEmpty())
+        // Another device: its numbers start low.
+        assertNotNull(run.receive(1u, "A", group = 5uL, boot = 9u))
+        assertTrue(run.store.left.isEmpty())
+    }
+
+    @Test fun onlySoManyDeletedSendersAreRememberedTheNewestOnes() {
+        val disk = Disk()
+        val run = Run(disk)
+        val count = V1GroupChatSnapshotCodec.DELETED_LIMIT + 1
+        for (id in 1..count) {
+            run.receive(id.toUInt(), "t$id", group = id.toULong())
+            run.store.groupsListed(emptyList())
+            assertTrue(run.store.delete(id.toULong()))
+        }
+        val next = Run(disk)
+        assertNotNull(next.receive(1u, "t1", group = 1uL))
+        assertNull(next.receive(2u, "t2", group = 2uL))
+        assertNull(next.receive(count.toUInt(), "last", group = count.toULong()))
+    }
+
+    @Test fun aClearedGroupsChatStaysUnlessItGoesToo() {
         val disk = Disk()
         val first = Run(disk)
         first.receive(1u, "A", group = 5uL)
         first.receive(2u, "B", group = 6uL)
         first.store.groupCleared(5uL)
         assertEquals(listOf("A", "B"), first.texts())
-        assertEquals(listOf("B"), Run(disk).texts())
-        // Invited to it again: only its new texts are kept.
-        first.receive(3u, "A2", group = 5uL)
-        assertEquals(listOf("B", "A2"), Run(disk).texts())
+        // I-583: what is on screen is also what is kept.
+        assertEquals(listOf("A", "B"), Run(disk).texts())
+        assertEquals(mapOf(5uL to V1GroupLeft.GONE), Run(disk).store.left)
+        first.store.groupCleared(6uL, deleteChat = true)
+        assertEquals(listOf("A"), first.texts())
+        assertEquals(listOf("A"), Run(disk).texts())
     }
 
     @Test fun aTextThatCouldNotBeSavedIsNotReadPastSoTheBoardKeepsIt() {

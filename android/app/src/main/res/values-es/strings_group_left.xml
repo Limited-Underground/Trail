@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-28 (D-192, I-583 old group chats). Needs a native speaker's review before release. -->
+<resources>
+    <string name="group_left_row">Ya no estás en este grupo</string>
+    <string name="group_left_chat">Ya no estás en este grupo. Todavía puedes leer sus mensajes.</string>
+    <string name="group_left_ended_chat">Este grupo ha finalizado. Todavía puedes leer sus mensajes.</string>
+    <string name="group_clear_delete_chat">Eliminar también el chat de este grupo de este teléfono</string>
+</resources>

@@ -104,6 +104,8 @@ internal fun V1MessagesScreen(
     groupChat: V1GroupChatState = V1GroupChatState(),
     groups: V1BoardGroupState = V1BoardGroupState(),
     onSubmitGroupText: (ULong, String) -> Boolean = { _, _ -> false },
+    /** I-583: deletes the chat of a group this device is no longer in. */
+    onDeleteGroupChat: (ULong) -> Boolean = { false },
     /** Task 6: chats outside a group, and whether the device is connected now. */
     directChat: V1DirectChatState = V1DirectChatState(),
     onDirectAction: (V1DirectAction) -> Boolean = { false },
@@ -155,13 +157,19 @@ internal fun V1MessagesScreen(
     val groupSeen by V1GroupChatReadMarks.seen.collectAsState()
     val groupEntries = remember(groups, groupChat, names) {
         val active = groups.groups.filter { !it.distrusted }
-        val ids = (if (groupChat.available == true) active.map { it.groupId } else emptyList()) +
+        // I-583: an ended group shows only while it has messages, so its chat can be deleted.
+        val ids = (if (groupChat.available == true) active.filter { it.active }.map { it.groupId } else emptyList()) +
             groupChat.messages.map { it.groupId }
         ids.distinct().map { id ->
             val group = active.firstOrNull { it.groupId == id }
             V1GroupConversationEntry(id, V1GroupNameRules.shown(group, id, names), group,
                 V1GroupNameRules.administrator(id, names, groups),
-                lastMembers = if (group == null) names.members(id) else emptyList())
+                lastMembers = if (group == null) names.members(id) else emptyList(),
+                left = when {
+                    group == null -> groupChat.left[id]
+                    group.ended -> V1GroupLeft.ENDED
+                    else -> null
+                })
         }
     }
     val selectedGroup = (V1ConversationKey.parse(selected) as? V1ConversationKey.Group)?.let { key ->
@@ -425,6 +433,13 @@ internal fun V1MessagesScreen(
             },
             onSend = { value -> onSubmitGroupText(selectedGroup.groupId, value) },
             onOptions = onOpenGroupTab,
+            onDelete = {
+                val group = selectedGroup.groupId
+                if (onDeleteGroupChat(group)) {
+                    groupDrafts = groupDrafts - group
+                    page = V1MessagesPage.LIST
+                }
+            },
         ) else V1ConversationScreen(
             onBack = { page = V1MessagesPage.LIST },
             quickStatus = quickStatus,

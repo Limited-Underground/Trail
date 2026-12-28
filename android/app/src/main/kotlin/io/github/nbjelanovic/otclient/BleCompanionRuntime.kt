@@ -565,6 +565,8 @@ class BleCompanionRuntime(
     private val groupAdministratorKnown: (ULong) -> Boolean = { true },
     /** I-542: a group's members as the device just listed them; empty once the group is cleared. */
     private val groupMembersRead: (ULong, List<V1BoardGroupMember>) -> Unit = { _, _ -> },
+    /** I-583: a group's own name, from the roster the device just listed. */
+    private val groupNameRead: (ULong, String) -> Unit = { _, _ -> },
     /** D-426: the chats with group servers; null in a build without them. */
     private val serverChatStore: V1ServerChatStore? = null,
     private val appSide: io.github.nbjelanovic.otprotocol.CompanionCompatibilitySide = V1ServerDirect.appSide,
@@ -746,13 +748,21 @@ class BleCompanionRuntime(
         return V1ServerChatState(store.chats, session?.serverChatsDescribed().orEmpty(), store.notKept)
     }
 
+    /** I-583: deletes an old group's chat from this phone, connected or not. False for a group the device still uses. */
+    fun deleteGroupChat(groupId: ULong): Boolean {
+        requireOwnerThread()
+        if (!groupChatStore.delete(groupId)) return false
+        groupMembersRead(groupId, emptyList())
+        return true
+    }
+
     internal fun groupChatState(): V1GroupChatState {
         requireOwnerThread()
         val session = configurationSession
         return if (state is BleRuntimeState.Ready && session != null) session.groupChatState()
         else V1GroupChatState(groupChatStore.available, groupChatStore.messages,
             notice = groupChatStore.notice, noticeGroup = groupChatStore.noticeGroup,
-            notices = groupChatStore.noticesByGroup, notKept = groupChatStore.notKept)
+            notices = groupChatStore.noticesByGroup, notKept = groupChatStore.notKept, left = groupChatStore.left)
     }
 
     /** Turns chats outside a group on for the connections that follow (task 6). */
@@ -3371,6 +3381,7 @@ class BleCompanionRuntime(
             onDirectReceived = { chat, message -> onDirectChatReceived(chat, message) },
             groupAdministratorKnown = groupAdministratorKnown,
             groupMembersRead = groupMembersRead,
+            groupNameRead = groupNameRead,
             serverChat = serverChatStore.takeIf { groupChatEnabled },
             onServerReceived = { groupId, message -> onServerChatReceived(groupId, message) },
             appSide = appSide,

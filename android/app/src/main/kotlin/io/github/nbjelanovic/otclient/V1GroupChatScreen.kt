@@ -1,5 +1,6 @@
 package io.github.nbjelanovic.otclient
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
@@ -20,6 +22,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
@@ -31,6 +34,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -80,6 +84,8 @@ internal class V1GroupConversationEntry(
     val administrator: Boolean?,
     /** I-542: the members as last read, used while [group] is not known. */
     private val lastMembers: List<V1BoardGroupMember> = emptyList(),
+    /** I-583: set when this device is no longer in the group (or it ended): the chat is only for reading. */
+    val left: V1GroupLeft? = null,
 ) {
     val key get() = V1ConversationKey.Group(groupId)
     fun senderName(tag: String) = V1GroupChatRules.senderName(tag, group, administrator, lastMembers)
@@ -114,9 +120,40 @@ internal fun V1GroupConversationCard(
             Text(listOf(preview, time).filter { it.isNotEmpty() }.joinToString(" · "),
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (urgent) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+            entry.left?.let {
+                Text(stringResource(if (it == V1GroupLeft.ENDED) R.string.group_row_ended else R.string.group_left_row),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }
+
+/** I-583: Chat options of an old group's chat: what it is now, and Delete chat with a question first. */
+@Composable
+private fun V1OldGroupChatOptions(entry: V1GroupConversationEntry, onDelete: () -> Unit, onBack: () -> Unit) {
+    var deleting by rememberSaveable { mutableStateOf(false) }
+    if (deleting) AlertDialog(onDismissRequest = { deleting = false },
+        title = { Text(stringResource(R.string.server_chat_delete_title)) },
+        text = { Text(stringResource(R.string.server_chat_delete_body)) },
+        confirmButton = { TextButton(onClick = { deleting = false; onDelete() }) {
+            Text(stringResource(R.string.direct_delete)) } },
+        dismissButton = { TextButton(onClick = { deleting = false }) { Text(stringResource(R.string.direct_cancel)) } })
+    Column(Modifier.fillMaxSize()) {
+        V1PageHeader(stringResource(R.string.server_chat_options), stringResource(R.string.chat_options_back), onBack,
+            Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp))
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text(entry.name, style = MaterialTheme.typography.headlineSmall)
+            entry.left?.let { Text(stringResource(it.note)) }
+            OutlinedButton(onClick = { deleting = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(stringResource(R.string.server_chat_delete))
+            }
+        }
+    }
+}
+
+private val V1GroupLeft.note get() =
+    if (this == V1GroupLeft.ENDED) R.string.group_left_ended_chat else R.string.group_left_chat
 
 /** Task 5: one group's conversation. Quick messages go to the group as text. */
 @Composable
@@ -133,8 +170,11 @@ internal fun V1GroupConversationScreen(
     onSend: (String) -> Boolean,
     /** D-285 item 10: the options button opens the Group tab; no group page of its own yet. */
     onOptions: () -> Unit = {},
+    /** I-583: deletes this chat; offered only once the device is no longer in the group. */
+    onDelete: () -> Unit = {},
 ) {
     val key = entry.key.key
+    val left = entry.left
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle, key) {
         val observer = LifecycleEventObserver { _, _ ->
@@ -159,6 +199,12 @@ internal fun V1GroupConversationScreen(
         // also one posted just as it opened (the clear runs again for each newer message).
         if (lifecycleState.isAtLeast(Lifecycle.State.RESUMED)) AndroidV1MessageNotifications(context).clear(entry.key)
     }
+    var options by rememberSaveable(key) { mutableStateOf(false) }
+    BackHandler(enabled = options && left != null) { options = false }
+    if (options && left != null) {
+        V1OldGroupChatOptions(entry, onDelete) { options = false }
+        return
+    }
     val historyScroll = rememberScrollState()
     var followNewest by remember { mutableStateOf(true) }
     LaunchedEffect(historyScroll) {
@@ -182,41 +228,42 @@ internal fun V1GroupConversationScreen(
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             V1BackArrowButton(stringResource(R.string.back_label_messages), onBack)  // Visual Batch 2 item 2.10
             Text(entry.name, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-            IconButton(onClick = onOptions) {
+            IconButton(onClick = { if (left != null) options = true else onOptions() }) {
                 Icon(V1ChatIcons.Info, contentDescription = V1ChatOptionsText.OPTIONS)
             }
         }
         Column(Modifier.weight(1f).fillMaxWidth().testTag(V1_CONVERSATION_HISTORY_TAG).verticalScroll(historyScroll)
             .padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(V1GroupChatRules.reachText(entry.administrator), style = MaterialTheme.typography.bodySmall,
+            if (left == null) Text(V1GroupChatRules.reachText(entry.administrator), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (messages.isEmpty()) Text("No messages yet. Write the first one below.", style = MaterialTheme.typography.bodyMedium)
+            if (messages.isEmpty() && left == null) Text("No messages yet. Write the first one below.", style = MaterialTheme.typography.bodyMedium)
             messages.forEach { V1GroupMessageBubble(it, entry, nowMillis()) }
             // D-377 part 3: texts from a member the device knows were sent but has not received yet.
-            chat.coming[entry.groupId]?.forEach { (tag, count) ->
+            chat.coming[entry.groupId]?.takeIf { left == null }?.forEach { (tag, count) ->
                 Text(pluralStringResource(R.plurals.group_texts_coming, count, count,
                     entry.senderName(tag)),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (chat.sending) Text("Sending to your device…", style = MaterialTheme.typography.bodySmall)
+            if (chat.sending && left == null) Text("Sending to your device…", style = MaterialTheme.typography.bodySmall)
             V1GroupChatRules.notice(chat, entry.groupId, sendRefused)?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
             // I-504: the texts still show; only keeping them fails.
             if (chat.notKept) Text(stringResource(R.string.group_chat_not_kept), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error)
-            V1SendPauseNotice(pause, enabled = canSend) { send(it) }
+            if (left == null) V1SendPauseNotice(pause, enabled = canSend) { send(it) }
             when {
+                left != null -> Text(stringResource(left.note), style = MaterialTheme.typography.bodySmall)
                 chat.available == false -> Text("This device's software can't send group messages.",
                     style = MaterialTheme.typography.bodySmall)
-                // I-158 / D-231: an ended group keeps its history; nothing more goes.
-                entry.group?.ended == true -> Text(GROUP_ENDED_CHAT, style = MaterialTheme.typography.bodySmall)
                 entry.group == null || entry.group.distrusted ->
                     Text("Connect to your device to send to this group.", style = MaterialTheme.typography.bodySmall)
             }
-            if (!templatesReadable) Text("MeshTrail couldn’t read your saved quick messages.",
+            if (!templatesReadable && left == null) Text("MeshTrail couldn’t read your saved quick messages.",
                 style = MaterialTheme.typography.bodySmall)
         }
+        // An old group's chat is for reading only (I-158 / D-231 for one that ended).
+        if (left != null) return@Column
         // Quick messages go to the group as ordinary text (statuses in groups come later).
         Row(Modifier.fillMaxWidth().testTag(V1_QUICK_MESSAGES_TAG).horizontalScroll(rememberScrollState())
             .padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

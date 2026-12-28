@@ -56,6 +56,11 @@ internal interface V1GroupNameStore {
     /** True when this phone's device created the group, false when it joined, null when unknown. */
     fun administrator(groupId: ULong): Boolean?
     fun save(groupId: ULong, name: String, administrator: Boolean): Boolean
+    /**
+     * I-583: the group's own name, as the device listed it. Until then the phone only had the invitation's label, which
+     * may be the name of the device that sent it, and an old chat went back to that once the group was gone.
+     */
+    fun keepName(groupId: ULong, name: String) {}
     /** I-542: the members as the device last listed them, to name senders while it is not connected. */
     fun members(groupId: ULong): List<V1BoardGroupMember> = emptyList()
     /** An empty list forgets them (the group was cleared). */
@@ -75,11 +80,15 @@ internal class AndroidV1GroupNames(context: Context) : V1GroupNameStore {
 
     override fun save(groupId: ULong, name: String, administrator: Boolean): Boolean {
         val clean = V1GroupNameRules.clean(name) ?: return false
-        return preferences.edit()
-            .putString("name-" + key(groupId), clean)
-            .putBoolean("admin-" + key(groupId), administrator)
-            .commit()
+        return named(groupId, clean).putBoolean("admin-" + key(groupId), administrator).commit()
     }
+
+    override fun keepName(groupId: ULong, name: String) {
+        val clean = V1GroupNameRules.clean(name) ?: return
+        if (clean != this.name(groupId)) named(groupId, clean).apply()
+    }
+
+    private fun named(groupId: ULong, clean: String) = preferences.edit().putString("name-" + key(groupId), clean)
 
     override fun members(groupId: ULong): List<V1BoardGroupMember> = runCatching {
         val rows = JSONArray(preferences.getString("members-" + key(groupId), null) ?: return emptyList())

@@ -191,8 +191,30 @@ class BleGroupRosterSessionTest {
         assertTrue(h.cleared.isEmpty(), "not before the device reads its place back free")
         (0..3).forEach(h::missing)
         assertEquals(listOf(removed.groupId), h.cleared)
+        assertTrue(h.chatsDeleted.isEmpty())
+        assertTrue(h.lists.last().isEmpty(), "the chats hear that the group is gone")
         assertTrue(h.session.state.groups.isEmpty() && h.session.state.canCreate)
         assertEquals("Cleared. Its place on this device is free for another group.", h.session.state.notice)
+    }
+
+    @Test
+    fun clearWithItsChatSaysSoOnlyOnceTheDeviceForgotTheGroup() {
+        // I-583: a Clear the device refuses must not take the chat.
+        val h = Harness()
+        fun removed(): V1BoardGroupSummary {
+            h.refresh()
+            h.roster(0, state = wire.DISTRUSTED)
+            (1..3).forEach(h::missing)
+            return h.session.state.groups.single()
+        }
+        assertTrue(h.session.submit(V1BoardGroupAction.Forget(removed(), deleteChat = true)))
+        h.deliver(wire.message(wire.FORGET_GROUP, status = 2))
+        assertTrue(h.chatsDeleted.isEmpty())
+        assertTrue(h.session.submit(V1BoardGroupAction.Forget(removed(), deleteChat = true)))
+        h.deliver(wire.message(wire.FORGET_GROUP) + wire.scope())
+        assertTrue(h.chatsDeleted.isEmpty())
+        (0..3).forEach(h::missing)
+        assertEquals(listOf(wire.GROUP_ID), h.chatsDeleted)
     }
 
     @Test
@@ -449,10 +471,7 @@ class BleGroupRosterSessionTest {
     /** I-505: a group made by another client shows under the name its signed roster carries. */
     @Test
     fun theGroupsSignedNameIsKept() {
-        val old = checkNotNull(io.github.nbjelanovic.otprotocol.GroupRosterWire.decode(wire.rosterBytes()))
-        val bytes = checkNotNull(io.github.nbjelanovic.otprotocol.GroupRosterWire.encode(
-            io.github.nbjelanovic.otprotocol.GroupRoster(old.groupId, old.version, old.previous, old.locationRule,
-                old.members, old.signature(), label = "Bench_C")))
+        val bytes = wire.namedRoster("Bench_C")
         val h = Harness()
         h.refresh()
         h.roster(0, bytes = bytes, scope = wire.scopeFor(bytes))
@@ -699,13 +718,16 @@ class BleGroupRosterSessionTest {
             send = { exchange, payload -> sent.add(Sent(exchange, payload)) },
             changed = {},
             asksAdministrator = asksAdministrator,
-            onCleared = { cleared += it },
-            onMembers = { id, members -> listed += id to members },
+            onCleared = { id, deleteChat -> cleared += id; if (deleteChat) chatsDeleted += id },
+            onListed = { groups -> lists += groups; groups.forEach { listed += it.groupId to it.members } },
         )
         /** I-542: the members handed on to name senders later. */
         val listed = mutableListOf<Pair<ULong, List<V1BoardGroupMember>>>()
         /** I-504: the groups whose texts are no longer kept. */
         val cleared = mutableListOf<ULong>()
+        /** I-583: the cleared groups whose chat goes too, and every whole list of groups. */
+        val chatsDeleted = mutableListOf<ULong>()
+        val lists = mutableListOf<List<V1BoardGroupSummary>>()
         private val read = mutableSetOf<List<Byte>>()
 
         fun expect(payload: ByteArray) = assertContentEquals(payload, last.payload)
@@ -784,6 +806,14 @@ internal object GroupRosterResponseFixture {
     fun endedRoster(): ByteArray = rosterBytes().also {
         it[16] = 2
         scope().copyInto(it, 17, 40)
+    }
+
+    /** I-505: the sample group with a [name] in its roster. */
+    fun namedRoster(name: String): ByteArray {
+        val old = checkNotNull(io.github.nbjelanovic.otprotocol.GroupRosterWire.decode(rosterBytes()))
+        return checkNotNull(io.github.nbjelanovic.otprotocol.GroupRosterWire.encode(
+            io.github.nbjelanovic.otprotocol.GroupRoster(old.groupId, old.version, old.previous, old.locationRule,
+                old.members, old.signature(), label = name)))
     }
 
     fun readRequest(slot: Int, offset: Int = 0, state: Int = ACTIVE, scope: ByteArray = scope()): ByteArray =

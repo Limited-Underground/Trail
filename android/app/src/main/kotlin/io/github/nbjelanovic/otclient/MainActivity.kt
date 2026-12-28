@@ -372,6 +372,7 @@ fun TrailApp(controller: TrailUiController, additionalTools: @Composable () -> U
             onSubmitText = controller::submitText,
             onBoardGroupAction = controller::submitBoardGroupAction,
             onSubmitGroupText = controller::submitGroupText,
+            onDeleteGroupChat = controller::deleteGroupChat,
             onDirectAction = controller::submitDirectAction,
             onServerChatAction = controller::submitServerChat,
             boardGroupLocationAuthority = controller::groupLocationAuthority,

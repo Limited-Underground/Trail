@@ -110,7 +110,8 @@ sealed interface V1BoardGroupAction {
      */
     data class Leave(val group: V1BoardGroupSummary) : V1BoardGroupAction
     /** I-199 / D-307: the device forgets a group already removed from it and frees its place. */
-    data class Forget(val group: V1BoardGroupSummary) : V1BoardGroupAction
+    /** [deleteChat] (I-583): once the device confirms it, the group's chat goes from this phone too. */
+    data class Forget(val group: V1BoardGroupSummary, val deleteChat: Boolean = false) : V1BoardGroupAction
     /** Admin board issues (or repeats) the live invite; [label] is what the joiner sees. */
     data class Invite(val group: V1BoardGroupSummary, val label: String) : V1BoardGroupAction
     /** I-159: reads each member's pair state after a roster read. Changes nothing on the device. */
