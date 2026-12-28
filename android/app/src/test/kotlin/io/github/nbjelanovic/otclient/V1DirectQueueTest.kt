@@ -167,36 +167,15 @@ class V1DirectQueueTest {
     // ---- Need assistance ----
 
     @Test
-    fun aMessageOnTheirDeviceCanBeDeletedAfterAMinuteWithoutTheirPhone() {
-        val one = write("one")
-        write("two")
-        goes()
-        pass(300_000)  // out of reach at first: the minute counts from when it reached their device
-        phase(one, CompanionDirectDelivery.DELIVERED)
-        assertFalse(m.delete(alice, one))
-        pass(DIRECT_NO_ANSWER_MILLIS - 1)
-        phase(one, CompanionDirectDelivery.DELIVERED)  // the same answer again starts nothing over
-        assertFalse(m.delete(alice, one))
-        assertEquals("Sending…", shown().first().second)
-        pass(1)
-        assertEquals("Sending…", shown().first().second, "the status stays")
-        assertTrue(m.delete(alice, one))
-        assertEquals("two", goes(), "the next one goes")
-        arrives(m.messages(alice).single().messageId)
-        assertFalse(m.queue(alice).waits, "Send is back")
-    }
-
-    @Test
-    fun afterAnAppRestartTheMinuteWithoutTheirPhoneStartsAgain() {
+    fun aMessageThatSaysSendingIsNeverDeletedHoweverLongItTakes() {
+        // It is going: only a queued or a failed one can be deleted.
         val one = write("one")
         goes()
         phase(one, CompanionDirectDelivery.DELIVERED)
-        pass(DIRECT_NO_ANSWER_MILLIS)
-        m = app(500u)
-        ready()
+        pass(3_600_000)
+        assertEquals("Sending\u2026", shown().single().second)
+        assertFalse(V1DirectChatRules.mayDelete(m.messages(alice).single(), V1DirectDeliveryText.SENDING))
         assertFalse(m.delete(alice, one))
-        pass(DIRECT_NO_ANSWER_MILLIS)
-        assertTrue(m.delete(alice, one))
     }
 
     /** Eight chats, each with a message that failed at the same moment. */

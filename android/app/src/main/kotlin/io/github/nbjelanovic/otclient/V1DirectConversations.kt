@@ -195,8 +195,6 @@ data class V1DirectMessage(
     val onPhone: Boolean = false,
     /** D-428: when it first went to the device, on the phone's clock (0: with [atMillis]). Not kept in the file. */
     val wentAtMillis: Long = 0L,
-    /** D-428: when it reached the other device, on the phone's clock; after an app restart, when the app started. */
-    val reachedAtMillis: Long = 0L,
 ) {
     /** Written here and not yet collected by the other phone: on its way or in the queue ([V1DirectQueue]). */
     val retrying: Boolean get() = outgoing && !gaveUp && delivery != CompanionDirectDelivery.COLLECTED
@@ -452,7 +450,6 @@ class V1DirectConversations(
                     m.delivery == null -> m.copy(delivery = CompanionDirectDelivery.FAILED, attempts = 0, nextAttemptMillis = now)
                     // The device had taken it: its answer is awaited from now (I-320).
                     m.delivery == CompanionDirectDelivery.QUEUED -> m.copy(takenAtMillis = now)
-                    m.delivery == CompanionDirectDelivery.DELIVERED -> m.copy(reachedAtMillis = wall)
                     else -> m
                 }
             }
@@ -483,9 +480,9 @@ class V1DirectConversations(
             val kept = V1DirectQueue.newest(messages[binding].orEmpty(), DIRECT_SAVED_MESSAGES)
                 // A-10: the elapsed-clock timers mean nothing after a phone restart; none is kept.
                 .map { if (it.takenAtMillis == 0L && it.heldSinceMillis == 0L && it.nextAttemptMillis == 0L &&
-                        it.sentElapsedMillis == 0L && it.wentAtMillis == 0L && it.reachedAtMillis == 0L) it
+                        it.sentElapsedMillis == 0L && it.wentAtMillis == 0L) it
                     else it.copy(takenAtMillis = 0L, heldSinceMillis = 0L, nextAttemptMillis = 0L, sentElapsedMillis = 0L,
-                        wentAtMillis = 0L, reachedAtMillis = 0L) }
+                        wentAtMillis = 0L) }
             val shown = seen[binding].orEmpty().toList()
             val receipts = collected[binding].orEmpty().toList()
             val cursor = cursors[binding]
@@ -657,13 +654,13 @@ class V1DirectConversations(
     }
 
     /**
-     * D-428: takes a queued message out, or the one on its way while it is failing or its receipt is late. One that went out before may have
+     * D-428: takes a queued message out, or the one on its way while it is failing. One that went out before may have
      * arrived all the same. False when it is being sent right now, arrived, or is gone.
      */
     fun delete(binding: CompanionDirectBinding, messageId: UInt): Boolean {
         val list = messages[binding] ?: return false
         val index = list.indexOfFirst { it.outgoing && it.messageId == messageId }
-        if (index < 0 || !V1DirectQueue.deletable(list, index, nowMillis())) return false
+        if (index < 0 || !V1DirectQueue.deletable(list, index)) return false
         list.removeAt(index)
         if (lastSend == binding to messageId) lastSend = null
         save()
@@ -1068,8 +1065,7 @@ class V1DirectConversations(
                         if (phase != before.delivery && (phase == CompanionDirectDelivery.DELIVERED ||
                                 phase == CompanionDirectDelivery.COLLECTED)) heard(conversation.binding)
                         if (before.delivery == CompanionDirectDelivery.DELIVERED) copyAnswered(conversation.binding, before, result.phase)
-                        list[index] = before.copy(delivery = phase, reachedAtMillis =
-                            if (phase == CompanionDirectDelivery.DELIVERED && before.delivery != phase) nowMillis() else before.reachedAtMillis,
+                        list[index] = before.copy(delivery = phase,
                             missedAck = before.missedAck || result.phase == CompanionDirectDelivery.FAILED ||
                                 result.phase == CompanionDirectDelivery.UNCONFIRMED)
                         // An acknowledgement, even a late one for an older message, shows the other device can be
@@ -1442,14 +1438,10 @@ internal object V1DirectQueue {
     fun editable(messages: List<V1DirectMessage>, index: Int) =
         messages[index].let { it.retrying && it.onPhone } && index != head(messages)
 
-    /** The other device has [m], and its phone has not collected it for a minute (or this phone's clock was changed). */
-    fun receiptLate(m: V1DirectMessage, now: Long): Boolean = m.retrying && m.delivery == CompanionDirectDelivery.DELIVERED &&
-        kotlin.math.abs(now - m.reachedAtMillis) >= DIRECT_NO_ANSWER_MILLIS
-
-    fun deletable(messages: List<V1DirectMessage>, index: Int, now: Long): Boolean {
+    fun deletable(messages: List<V1DirectMessage>, index: Int): Boolean {
         val m = messages[index]
         return m.retrying && (index != head(messages) || m.onPhone || m.delivery == CompanionDirectDelivery.FAILED ||
-            m.delivery == CompanionDirectDelivery.UNCONFIRMED || receiptLate(m, now))
+            m.delivery == CompanionDirectDelivery.UNCONFIRMED)
     }
 
     /** The newest [limit] messages; one still to arrive is never among those left out. */

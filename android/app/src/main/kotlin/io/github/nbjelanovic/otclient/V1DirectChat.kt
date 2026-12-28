@@ -215,11 +215,9 @@ internal object V1DirectChatRules {
         deviceOff: Boolean = false): String = delivery(message, startingAgain, queue, deviceOff).english
 
     /** D-428: a queued message may be deleted, and the one on its way while it says it failed and nothing is out. */
-    fun mayDelete(message: V1DirectMessage, shown: V1DirectDeliveryText, receiptLate: Boolean = false): Boolean = when (shown) {
+    fun mayDelete(message: V1DirectMessage, shown: V1DirectDeliveryText): Boolean = when (shown) {
         V1DirectDeliveryText.QUEUED, V1DirectDeliveryText.WILL_RETRY -> true
         V1DirectDeliveryText.RETRYING -> message.delivery != CompanionDirectDelivery.QUEUED
-        // On the other device, and its phone has not collected it for a minute ([V1DirectQueue.receiptLate]).
-        V1DirectDeliveryText.SENDING -> receiptLate && message.delivery == CompanionDirectDelivery.DELIVERED
         else -> false
     }
 
