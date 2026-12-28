@@ -103,7 +103,7 @@ void test_active_bench_profile() {
     const auto& config = mock::begin_settings;
     EXPECT(config.frequency_mhz == 925.1F && config.bandwidth_khz == 500.0F);
     EXPECT(config.sf == 7 && config.cr == 5 && config.sync_word == 0x12);
-    EXPECT(config.power_dbm == (kV43 ? -5 : kG3 ? 2 : -1) && config.preamble == 8);
+    EXPECT(config.power_dbm == (kV43 ? -5 : kG3 ? 2 : -2) && config.preamble == 8);
     EXPECT(config.tcxo_voltage == (kBuiltBoard == HeltecBoard::thinknode_g3 ? 3.0F : 1.8F) &&
            !config.use_regulator_ldo);
     EXPECT(mock::count("header") == 1 && mock::crc_bytes == 2 && !mock::ldro_enabled);
@@ -431,9 +431,9 @@ void test_board_selection() {
     // the owner bench, I-243); V4.2 its own setting only. Neither takes the other's.
     for (int dbm = -12; dbm <= 24; ++dbm) {
         EXPECT(tx_dbm_allowed(HeltecBoard::v4_3, dbm) == (dbm >= -9 && dbm <= -5));
-        EXPECT(tx_dbm_allowed(HeltecBoard::v4_2, dbm) == (dbm == -1));
+        EXPECT(tx_dbm_allowed(HeltecBoard::v4_2, dbm) == (dbm == -2));
     }
-    EXPECT(bench_tx_dbm(HeltecBoard::v4_3) == -5 && bench_tx_dbm(HeltecBoard::v4_2) == -1);
+    EXPECT(bench_tx_dbm(HeltecBoard::v4_3) == -5 && bench_tx_dbm(HeltecBoard::v4_2) == -2);
     EXPECT(opentrail::target::heltec_v4_bench::kV43TestedCapDbm == -5);
     // The radio runs only on the board the image is built for.
     EXPECT(radio_allowed(HeltecBoard::v4_3, BoardIdentity::heltec_v43));
