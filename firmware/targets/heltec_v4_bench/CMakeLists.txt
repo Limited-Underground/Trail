@@ -22,6 +22,10 @@ option(OPENTRAIL_GROUPS_NEARBY "Build groups nearby with request to join" OFF)
 # build and refused in V1 production until it is benched. The storage areas are
 # known to every build either way.
 option(OPENTRAIL_SERVER_DIRECT "Build direct messages with a group's server" OFF)
+# The gateway offers them only on a link whose server certificate it checked, and
+# there is no such link yet. This lifts it on the plain development link, for a
+# bench with made-up texts only: anyone on that network can read them.
+option(OPENTRAIL_SERVER_DIRECT_BENCH_LINK "Bench only: direct messages over the plain gateway link" OFF)
 # Board-pinned qualification builds keep their existing release-generation path.
 # A V1 tester build must use a qualified product radio and security composition.
 option(OPENTRAIL_V1_PRODUCTION "Request a MeshTrail V1 tester build" OFF)
@@ -36,7 +40,8 @@ if(OPENTRAIL_V1_PRODUCTION)
             OPENTRAIL_LORA_F6_PHONE_TEST
             OPENTRAIL_F12_CUT_TEST
             OPENTRAIL_GROUPS_NEARBY
-            OPENTRAIL_SERVER_DIRECT)
+            OPENTRAIL_SERVER_DIRECT
+            OPENTRAIL_SERVER_DIRECT_BENCH_LINK)
         if(${bench_switch})
             list(APPEND enabled_bench_switches "${bench_switch}")
         endif()
@@ -75,6 +80,9 @@ if(OPENTRAIL_GROUPS_NEARBY AND NOT OPENTRAIL_RADIO_RUNTIME)
 endif()
 if(OPENTRAIL_SERVER_DIRECT AND NOT OPENTRAIL_RADIO_RUNTIME)
     message(FATAL_ERROR "Direct messages with a server require the radio runtime (Link Test or the gateway build)")
+endif()
+if(OPENTRAIL_SERVER_DIRECT_BENCH_LINK AND NOT (OPENTRAIL_GATEWAY AND OPENTRAIL_SERVER_DIRECT))
+    message(FATAL_ERROR "OPENTRAIL_SERVER_DIRECT_BENCH_LINK requires OPENTRAIL_GATEWAY and OPENTRAIL_SERVER_DIRECT")
 endif()
 
 if(NOT OPENTRAIL_CONNECTION_DIAGNOSTICS AND NOT OPENTRAIL_DIAGNOSTIC_SENSOR_DISPLAY)

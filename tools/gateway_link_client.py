@@ -49,6 +49,9 @@ HELP = """Commands (GROUP: its number in the last list, its name or its id; MEMB
   send GROUP TEXT               a group text from the gateway
   delivery GROUP [NUMBER]       how far a text went (the last one sent; 0: the group's end)
   remove GROUP MEMBER           take a member out
+  dsend GROUP MEMBER TEXT       a private text to one member (made-up texts only: this link is not protected)
+  ddelivery | dcancel GROUP MEMBER [NUMBER]   how far a private text went | take a waiting one back
+  dstatus | dcheck GROUP MEMBER can it get private texts | ask its board again
   end GROUP | forget GROUP      end a group for everyone | clear an ended group from the board
   again                         send the last command again with the same id (must not run twice)
   raw NAME [FIELD=VALUE ...]    any command, unchecked, to see the board refuse it
@@ -245,6 +248,9 @@ class Desk:
         self.invite: Optional[str] = None
         self.last: Optional[dict] = None
         self.last_number: dict[str, str] = {}
+        # Private texts (direct.*): the welcome offers them; the present chat of each member.
+        self.direct = False
+        self.chats: dict[tuple[str, str], str] = {}
         self._seen: list[str] = []
         self._results: dict[str, dict] = {}
         self._changed = threading.Condition()
@@ -273,7 +279,8 @@ class Desk:
         if self.hello and self.hello.get('boot') != hello.get('boot'):
             self.say('the board restarted: it no longer remembers earlier commands')
         self.hello = hello
-        link.send_json({'type': 'welcome', 'server': 'MeshTrail gateway test client', 'protocol': 'dev-1'})
+        welcome = {'type': 'welcome', 'server': 'MeshTrail gateway test client', 'protocol': 'dev-1'}
+        link.send_json({**welcome, 'directMessages': True} if self.direct else welcome)
         if self.relay:
             self.relay.hello(hello)
         self.link = link
@@ -300,6 +307,12 @@ class Desk:
             return
         elif kind == 'event':
             if self._first(id_):
+                if str(message.get('event')).startswith('direct.'):
+                    rest = [f'{k} {message[k]}' for k in ('direct', 'number', 'state', 'reason') if k in message]
+                    self.say(f"event: {message.get('event')} {str(message.get('member'))[:8]}, "
+                             f"{self.group_name(message.get('group'))}, {', '.join(rest)}")
+                    link.send_json({'type': 'ack', 'id': id_})
+                    return
                 who = f" {message.get('name')} ({str(message.get('member'))[:8]})" if message.get('member') else ''
                 self.say(f"event: {message.get('event')}{who}, {self.group_name(message.get('group'))}, "
                          f"version {message.get('version')}")
@@ -315,6 +328,13 @@ class Desk:
             if self._first(id_):
                 self.say(f"text from {message.get('name')} in {self.group_name(message.get('group'))}: "
                          f"{message.get('text')}")
+        elif kind == 'direct_text':
+            # Never passed on to a server: this link is a bench link.
+            if self._first(id_):
+                self.say(f"PRIVATE text from {message.get('name')} in {self.group_name(message.get('group'))}, "
+                         f"number {message.get('number')}, missing {message.get('missing')}: {message.get('text')}")
+            link.send_json({'type': 'ack', 'id': id_})
+            return
         elif kind != 'hello':
             self.say(f'a message this client does not know: {kind}')
             return
@@ -385,6 +405,10 @@ class Desk:
             self.members[group] = result.get('members') or []
         elif command == 'group.send':
             self.last_number[group] = str(result.get('number'))
+        elif command == 'direct.send':
+            self.last_number[f"{group} {result.get('member')}"] = str(result.get('number'))
+        elif command == 'direct.status':
+            self.chats[group, str(result.get('member'))] = str(result.get('chat') or '')
         elif command == 'group.invite':
             self.invite = result.get('code')
 
@@ -474,6 +498,8 @@ def describe(command: str, result: Optional[dict], desk: Desk) -> str:
             if 'rssi' in m:
                 snr = f", SNR {m['snr']} dB" if 'snr' in m else ''
                 heard += f", signal {m['rssi']} dBm{snr} ({m.get('signalAgo')} s ago)"
+            if 'direct' in m:
+                heard += f", private texts: {m['direct']}"
             lines.append(f"  {m.get('name')} ({m['member'][:8]}): {m.get('role')}, {connected}{heard}")
         return '\n'.join(lines)
     if command == 'group.send':
@@ -481,6 +507,9 @@ def describe(command: str, result: Optional[dict], desk: Desk) -> str:
     if command == 'group.delivery':
         return (f"OK: delivered to {result.get('delivered')} of {result.get('total')}, failed {result.get('failed')}, "
                 f"not connected yet {result.get('noPair')}")
+    if command.startswith('direct.'):
+        return 'OK: ' + ', '.join(f'{k} {result[k]}' for k in ('direct', 'chat', 'number', 'state', 'reason', 'lastSent', 'waiting')
+                                  if k in result)
     if command == 'group.invite':
         return f"OK: invite for {desk.group_name(result.get('group'))}, {result.get('expiresIn')} s left"
     return f"OK: version {result['version']}" if 'version' in result else 'OK'
@@ -543,8 +572,29 @@ class Terminal:
             elif verb in ('send', 'remove', 'delivery') or rest:
                 raise LinkError(f'{verb} does not look like that; type help')
             self._run(f'group.{verb}', fields)
+        elif verb in ('dsend', 'ddelivery', 'dcancel', 'dstatus', 'dcheck') and len(args) > 1:
+            self._direct(verb[1:], desk.group_id(args[0]), args[1], args[2:])
         else:
             raise LinkError('unknown or incomplete; type help')
+
+    def _direct(self, verb: str, group: str, member: str, rest: list[str]) -> None:
+        desk = self.desk
+        fields = {'group': group, 'member': desk.member_key(group, member)}
+        if verb in ('status', 'check'):
+            if rest:
+                raise LinkError(f'd{verb} does not look like that; type help')
+        else:
+            chat = desk.chats.get((group, fields['member']))
+            if not chat:
+                raise LinkError('no chat with that member known; type dstatus first')
+            fields['chat'] = chat
+            if verb == 'send' and rest:
+                fields['text'] = ' '.join(rest)
+            elif verb != 'send' and len(rest) < 2:
+                fields['number'] = rest[0] if rest else desk.last_number.get(f"{group} {fields['member']}", '1')
+            else:
+                raise LinkError(f'd{verb} does not look like that; type help')
+        self._run(f'direct.{verb}', fields)
 
     def _run(self, command: str, fields: dict) -> None:
         result = self.desk.run(command, **fields)
@@ -594,6 +644,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument('--port', type=int, default=8090, help='where the board connects (its server_port)')
     parser.add_argument('--bind', default='0.0.0.0', help='the PC address to listen on')
     parser.add_argument('--server', help='pass positions and texts on to this MeshTrail Server, host or host:port')
+    parser.add_argument('--direct', action='store_true',
+                        help='offer private texts, for a bench image that takes them on this unprotected link')
     args = parser.parse_args(argv)
     lock = threading.Lock()
 
@@ -602,6 +654,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             print(f"{_dt.datetime.now().strftime('%H:%M:%S')} {text}", flush=True)
 
     desk = Desk(say)
+    desk.direct = args.direct
     if args.server:
         host, _, port = args.server.partition(':')
         desk.relay = Relay(host, int(port or 80), desk.answer, say)

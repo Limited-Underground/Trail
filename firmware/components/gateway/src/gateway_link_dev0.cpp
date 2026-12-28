@@ -28,13 +28,12 @@ void member_fields(Writer& w, std::string_view type, std::string_view id, const 
 
 constexpr char kBase64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-// The value of string field `name` in a flat JSON object: the bytes between
-// its quotes (no unescaping; ids and types never need it). False if absent.
-bool string_field(std::string_view json, std::string_view name, std::string_view& out) {
+// Where the value of field `name` starts in a flat JSON object, or npos.
+std::size_t value_at(std::string_view json, std::string_view name) {
     std::size_t from = 0;
     while (true) {
         const auto at = json.find(name, from);
-        if (at == std::string_view::npos) return false;
+        if (at == std::string_view::npos) return at;
         from = at + name.size();
         if (at == 0 || json[at - 1] != '"' || from >= json.size() || json[from] != '"') continue;
         auto i = from + 1;
@@ -42,23 +41,38 @@ bool string_field(std::string_view json, std::string_view name, std::string_view
         if (i >= json.size() || json[i] != ':') continue;
         ++i;
         while (i < json.size() && (json[i] == ' ' || json[i] == '\t' || json[i] == '\r' || json[i] == '\n')) ++i;
-        if (i >= json.size() || json[i] != '"') return false;
-        const auto start = i + 1;
-        auto end = start;
-        while (end < json.size() && json[end] != '"') {
-            if (json[end] == '\\') ++end;
-            ++end;
-        }
-        if (end >= json.size()) return false;
-        out = json.substr(start, end - start);
-        return true;
+        return i;
     }
+}
+
+// The value of string field `name`: the bytes between its quotes (no
+// unescaping; ids and types never need it). False if absent.
+bool string_field(std::string_view json, std::string_view name, std::string_view& out) {
+    const auto i = value_at(json, name);
+    if (i >= json.size() || json[i] != '"') return false;
+    const auto start = i + 1;
+    auto end = start;
+    while (end < json.size() && json[end] != '"') {
+        if (json[end] == '\\') ++end;
+        ++end;
+    }
+    if (end >= json.size()) return false;
+    out = json.substr(start, end - start);
+    return true;
+}
+
+// Exactly `true`, as the whole value.
+bool true_field(std::string_view json, std::string_view name) {
+    const auto i = value_at(json, name);
+    if (i >= json.size() || json.substr(i, 4) != "true") return false;
+    const auto end = json.find_first_not_of(" \t\r\n", i + 4);
+    return end != std::string_view::npos && (json[end] == ',' || json[end] == '}');
 }
 
 }  // namespace
 
 std::size_t encode_hello(char* out, std::size_t capacity, std::string_view gateway, std::string_view firmware,
-                         std::string_view boot, bool position_groups) {
+                         std::string_view boot, bool position_groups, bool direct_messages) {
     if (!name_valid(gateway)) return 0;
     Writer w(out, capacity);
     w.ch('{');
@@ -74,6 +88,7 @@ std::size_t encode_hello(char* out, std::size_t capacity, std::string_view gatew
         w.field("boot", boot);
     }
     if (position_groups) w.raw(",\"positionGroups\":true");
+    if (direct_messages) w.raw(",\"directMessages\":true");
     w.ch('}');
     return w.done();
 }
@@ -171,6 +186,7 @@ bool decode_server(const char* json, std::size_t size, ServerMessage& out) {
     }
     std::string_view protocol;
     out.dev1 = out.type == ServerType::welcome && string_field(text, "protocol", protocol) && protocol == "dev-1";
+    out.direct = out.dev1 && true_field(text, "directMessages");
     return true;
 }
 

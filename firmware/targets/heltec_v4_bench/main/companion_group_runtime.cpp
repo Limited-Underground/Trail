@@ -121,6 +121,9 @@ MemberAcceptedHandler g_accepted_handler = nullptr;
 void* g_accepted_context = nullptr;
 #if OPENTRAIL_GATEWAY
 void (*g_gateway_roster_handler)() = nullptr;
+#if OPENTRAIL_SERVER_DIRECT
+bool (*g_gateway_forget_check)(std::uint64_t group) = nullptr;
+#endif
 gateway::ServerAuthority* g_server_authority = nullptr;
 companion::ConfigurationGroupBackend* g_logged_backend = nullptr;
 #endif
@@ -457,7 +460,16 @@ public:
                                                 const companion::GroupConfigurationCommand& command,
                                                 std::uint64_t admitted_ms) noexcept override {
         const auto started_us = esp_timer_get_time();
+#if OPENTRAIL_GATEWAY && OPENTRAIL_SERVER_DIRECT
+        // Its members' private texts still have to reach the server.
+        const bool may = command.operation != companion::GroupConfigurationOperation::forget_group ||
+                         g_gateway_forget_check == nullptr || g_gateway_forget_check(command.scope.group_id);
+        const auto result = may ? owner_.execute(context, command, admitted_ms)
+                                : companion::GroupConfigurationResult{command.operation,
+                                                                      companion::GroupConfigurationStatus::refused};
+#else
         const auto result = owner_.execute(context, command, admitted_ms);
+#endif
         // I-550: a phone command holds the main loop, and with it the radio.
         if (const auto took_ms = (esp_timer_get_time() - started_us) / 1000; took_ms >= 200)
             ESP_LOGI("group_cmd", "slow op=%u ms=%lu", static_cast<unsigned>(command.operation),
@@ -495,6 +507,9 @@ companion::ConfigurationGroupBackend& companion_group_backend(
 #if OPENTRAIL_GATEWAY
 GatewayGroups companion_gateway_groups() { return {g_logged_backend, g_started_owner, g_server_authority}; }
 void register_gateway_roster_handler(void (*handler)()) { g_gateway_roster_handler = handler; }
+#if OPENTRAIL_SERVER_DIRECT
+void register_gateway_forget_check(bool (*check)(std::uint64_t group)) { g_gateway_forget_check = check; }
+#endif
 #endif
 
 companion::ConfigurationGroupOwner* companion_group_owner_started() { return g_started_owner; }

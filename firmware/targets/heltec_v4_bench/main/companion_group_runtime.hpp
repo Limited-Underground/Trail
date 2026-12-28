@@ -121,6 +121,10 @@ struct GatewayGroups {
 GatewayGroups companion_gateway_groups();
 // Told when a roster or a group's end was stored; it must only take note.
 void register_gateway_roster_handler(void (*handler)());
+#if OPENTRAIL_SERVER_DIRECT
+// False: Forget Group is refused, from the phone too.
+void register_gateway_forget_check(bool (*check)(std::uint64_t group));
+#endif
 #endif
 
 #if OPENTRAIL_RADIO_RUNTIME

@@ -1714,3 +1714,80 @@ Direct messages themselves, behind `OPENTRAIL_SERVER_DIRECT` (off by default).
 They need a bench before they are in any normal build.
 
 ### Later findings
+
+## W-016: Direct message commands on the gateway link, no hardware
+
+- date: 2026-12-27
+- stage: 3 (build), 4 (host tests)
+- author: Claude (session "TRL direct messages")
+- hardware: none
+- go-ahead: none needed (no hardware)
+- commits: ed2e8606, 6e9554be
+- pr: #730
+- issue: #100
+
+### Goal
+
+The gateway image takes the server's commands for private texts with one member
+(OT-0719), behind `OPENTRAIL_SERVER_DIRECT`.
+
+### Done
+
+1. Added the commands, the texts and events, and what waits for the server's
+   answer (`gateway_direct.cpp`) to the gateway image with the switch on.
+2. Added the bench switch `OPENTRAIL_SERVER_DIRECT_BENCH_LINK`. Without it the
+   gateway offers no private texts, because its link is not protected.
+3. Built five V4.3 images.
+
+### Commands
+
+In `D:\LimitedUnderground\Build\trl-direct`, with ESP-IDF v6.0.2 and
+`IDF_TARGET=esp32s3`; `$t` is the target's folder, `$o` that build folder,
+`fake.settings` the example settings file. Each image: this configure step with
+its options, then `ninja -C "$o\<name>" -j2 all`.
+
+    idf.py -C $t -B "$o\<name>" -DIDF_TARGET=esp32s3 "-DSDKCONFIG=$o\<name>.sdkconfig" <options> reconfigure
+
+    gw43d   -DOPENTRAIL_GATEWAY=ON -DOPENTRAIL_SERVER_DIRECT=ON -DOPENTRAIL_BOARD=heltec_v4_3 "-DOPENTRAIL_GATEWAY_SETTINGS=$o\fake.settings"
+    gwb43   as gw43d, and -DOPENTRAIL_SERVER_DIRECT_BENCH_LINK=ON
+    gwoff   -DOPENTRAIL_GATEWAY=ON -DOPENTRAIL_BOARD=heltec_v4_3 "-DOPENTRAIL_GATEWAY_SETTINGS=$o\fake.settings"
+    lt43d   -DOPENTRAIL_LORA_LINK_TEST=ON -DOPENTRAIL_SERVER_DIRECT=ON -DOPENTRAIL_BOARD=heltec_v4_3
+    lt43dn  as lt43d, and -DOPENTRAIL_GROUPS_NEARBY=ON
+
+### Results
+
+| Image | Exit | App size | Free in its partition |
+|---|---|---|---|
+| gw43d | 0 | 0x1ab000 | 66% |
+| gwb43 | 0 | 0x1ab010 | 66% |
+| gwoff | 0 | 0x1a4b80 | 67% |
+| lt43d | 0 | 0x12cbb0 | 76% |
+| lt43dn | 0 | 0x133fd0 | 76% |
+
+- The normal gateway image (gwoff) does not contain `direct_text` or
+  `direct.send`.
+- `heltec_v4_bench_target_tests` passes with 52 groups; the radio-off and
+  radio check target tests pass.
+- Internal RAM was not measured. No image was flashed.
+
+### Dead ends
+
+- The first build run failed: started from Git Bash, the ESP-IDF setup script
+  does not find its tools. It works from PowerShell.
+- gwb43 and gwoff were built twice. Tests that change the sources for a moment
+  ran during the first build, so its result was not trusted.
+
+### Decisions
+
+None.
+
+### Back-references
+
+- builds on: W-015 (the storage areas)
+
+### Next
+
+A bench with two boards and `tools/gateway_link_client.py --direct`, with
+made-up texts only. Note the free internal RAM of the gateway image.
+
+### Later findings

@@ -416,6 +416,10 @@ public:
     [[nodiscard]] ServerDirect* direct(std::uint64_t now_ms);
     [[nodiscard]] std::optional<ServerDirect::Chat> direct_with(std::uint64_t group,
                                                                 const identity::roster::PublicKey* member);
+    // Gateway: the chat of the `index`-th QR pair, when this board runs its group
+    // and the member is in it now.
+    [[nodiscard]] std::optional<ServerDirect::Chat> direct_member_at(std::size_t index);
+    static constexpr std::size_t kDirectPlaces = ServerDirect::kPlaces;
     // Clear: that group's private texts and state go. Nothing while the records
     // were not opened (nullopt): the caller erases them in storage itself.
     [[nodiscard]] std::optional<bool> forget_direct(std::uint64_t group);

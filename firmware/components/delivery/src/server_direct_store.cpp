@@ -366,13 +366,13 @@ const ServerDirectText* ServerDirectStore::next(std::uint32_t after) const {
     return best;
 }
 
-ServerDirectStore::Result ServerDirectStore::collect(std::uint32_t after) {
+ServerDirectStore::Result ServerDirectStore::drop(std::uint32_t from, std::uint32_t to) {
     if (!ready()) return Result::storage_failure;
-    if (after >= next_serial_) return Result::ok;  // never given out: it says nothing about these
+    if (to >= next_serial_) return Result::ok;  // never given out: it says nothing about these
     const auto highest = highest_serial();
     for (std::size_t i = 0; i < kTexts; ++i) {
         const auto& t = inbox_[i];
-        const bool taken = t.state == Text::State::waiting && t.serial <= after;
+        const bool taken = t.state == Text::State::waiting && t.serial >= from && t.serial <= to;
         const bool old_marker = t.state == Text::State::collected && t.serial != highest;
         if (!taken && !old_marker) continue;
         // The highest serial ever given out stays, without group or text.

@@ -33,6 +33,10 @@ void test_messages() {
     char buf[kMessageBytes];
     auto n = encode_hello(buf, sizeof buf, "TS gateway A", "meshtrail 0.1 \"dev\"");
     expect(text_of(buf, n) == R"({"type":"hello","gateway":"TS gateway A","firmware":"meshtrail 0.1 \"dev\""})", "hello");
+    n = encode_hello(buf, sizeof buf, "g", "f", "0000000a", true, true);
+    expect(text_of(buf, n).find(R"("positionGroups":true,"directMessages":true})") != std::string::npos, "hello offers them");
+    n = encode_hello(buf, sizeof buf, "g", "f", "0000000a", true);
+    expect(text_of(buf, n).find("directMessages") == std::string::npos, "or says nothing about them");
     expect(encode_hello(buf, sizeof buf, "", "x") == 0, "a gateway name is required");
     expect(encode_hello(buf, sizeof buf, std::string(33, 'g'), "") == 0, "gateway name at most 32 bytes");
     n = encode_hello(buf, sizeof buf, "g", std::string(80, 'f'));
@@ -102,6 +106,19 @@ void test_server_messages() {
     const std::string welcome = R"({"type":"welcome","server":"TS-002","protocol":"dev-0"})";
     expect(decode_server(welcome.data(), welcome.size(), m) && m.type == ServerType::welcome && m.id_size == 0,
            "welcome");
+    // Direct messages: only a dev-1 welcome that says exactly true.
+    const auto direct = [&](const std::string& rest) {
+        const std::string json = R"({"type":"welcome","server":"TS",)" + rest + "}";
+        expect(decode_server(json.data(), json.size(), m) && m.type == ServerType::welcome, "a welcome");
+        return m.direct;
+    };
+    expect(direct(R"("protocol":"dev-1","directMessages":true)") && direct(R"("directMessages" : true ,"protocol":"dev-1")"),
+           "the server takes direct messages");
+    for (const char* no : {R"("protocol":"dev-1")", R"("protocol":"dev-0","directMessages":true)", R"("directMessages":true)",
+                           R"("protocol":"dev-1","directMessages":false)", R"("protocol":"dev-1","directMessages":"true")",
+                           R"("protocol":"dev-1","directMessages":trueish)", R"("protocol":"dev-1","directMessages":1)",
+                           R"("protocol":"dev-1","note":"directMessages")"})
+        expect(!direct(no), no);
     const std::string ack = R"( {"type" : "ack", "id":"t-12"})";
     expect(decode_server(ack.data(), ack.size(), m) && m.type == ServerType::ack && m.id_view() == "t-12", "ack");
     const std::string error = R"({"type":"error","id":"p-3","code":"invalid_member"})";
