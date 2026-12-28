@@ -25,7 +25,7 @@ It is a build profile of the Heltec V4 bench target, like `OPENTRAIL_V1_PRODUCTI
 
 ## Step 1: the dev-0 link (built, not yet on a board)
 
-D-385 set the first link: Trail-Server's plain development link **dev-0**, JSON text frames over a WebSocket on the LAN (`ws://<server>/api/gateway/link`, port 80, no authentication; Trail-Server `docs/contracts/gateway-link-dev.md`). It carries decoded group texts and member positions only, so a real board can appear on the server's map. GWIP, with its own keys, replaces it later.
+D-385 set the first link: Trail-Server's plain development link **dev-0**, JSON text frames over a WebSocket on the LAN (`ws://<server>/api/gateway/link`, port 80, no authentication; Trail-Server `docs/contracts/gateway-link-dev.md`). [Step 3](#step-3-the-secure-link-ot-0722-built-not-yet-on-a-board) protects it. It carries decoded group texts and member positions only, so a real board can appear on the server's map. GWIP, with its own keys, replaces it later.
 
 What is built:
 - **Build flag** `OPENTRAIL_GATEWAY=ON` on the Heltec V4 bench target (V4.2 or V4.3). It turns on the radio runtime and Wi-Fi (`sdkconfig.gateway.defaults`, Wi-Fi and lwIP buffers in PSRAM where they can go). It refuses Link Test, the evaluations, the USB update path, V1 production and any release generation other than 0: a development build only.
@@ -59,7 +59,7 @@ What step 1 does not do yet:
 
 [Gateway link commands (dev-1)](GATEWAY_LINK_COMMANDS.md) is the contract. In the gateway image only:
 - **One group implementation.** `OwnerGroupPort` (`firmware/components/gateway`) turns each command into the operation a phone administrator uses today and gives it to the same group owner, on the same task and storage. `group.remove` uses the path a member's own Leave takes on the administrator's board (D-337). The keys stay on the board.
-- **In place of the phone's authority.** The owner accepts work only from a live, admitted phone. `ServerAuthority` stands in for it only while a server command runs; at any other time the phone's own rules apply unchanged. This is what G-1 has to replace: today the link has no sign-in, so whoever controls the server end administers the gateway's groups.
+- **In place of the phone's authority.** The owner accepts work only from a live, admitted phone. `ServerAuthority` stands in for it only while a server command runs; at any other time the phone's own rules apply unchanged. This is what G-1 has to replace: on the plain link there is no sign-in, so whoever controls the server end administers the gateway's groups.
 - **Two tasks.** The link task reads a command and puts it in a queue of four. The app task runs one per pass and hands back the result. The queue, the results and the remembered ids are in PSRAM.
 - **Events.** A stored roster is compared with the last one, and each difference goes to the outbox as `member.joined`, `member.left` or `group.ended`.
 - **Log.** Each command logs its kind, whether it went well, its time in ms, the app task's lowest free stack and `internal_minimum`. It never logs a name, a text, an invite or a key.
@@ -103,6 +103,69 @@ Devices: the gateway board (Heltec V4.3, gateway image), a phone with its own bo
 | 17 | PC, Phone | `invite` again (`busy` until the first invite is 3 minutes old), join again, then `end "Bench server"`. | The client shows `group.ended`; the phone shows the group ended. |
 | 18 | PC | `delivery "Bench server" 0`, then `forget "Bench server"` once it says 1 of 1. | `list` no longer shows the group. |
 | 19 | Gateway board | Read the serial log. | Every `internal_minimum` at least 16384, `spi_failed=0`, no panic. Note the longest `ms=`. |
+
+## Step 3: the secure link (OT-0722, built, not yet on a board)
+
+Built to the design in Trail-Server `docs/contracts/gateway-link-security-proposal.md`; its rules move to "The secure link" in `docs/contracts/gateway-link-dev.md` there. The link is TLS to the server's own certificate, and the board shows the server its own key. It is on only when the settings file has both lines; without them the plain link works as before.
+
+```
+server_cert=<PEM file with one or two certificates: current, and next>
+gateway_key=<64 hex characters>
+```
+
+- **The settings step** (`main/gateway_settings.cmake`) refuses:
+  - one line without the other;
+  - a key that is not 64 hex characters, or is the design's public example;
+  - a certificate file with a private key in it, also one labelled as a certificate, or with anything but one or two certificates.
+
+  A relative path starts at the folder of the settings file. No message shows the key or the path. The port is 8443 unless `server_port` says otherwise; take a `server_port=80` line out.
+- **The certificate check** (`gateway_tls.cpp`, on Mbed TLS): the server must show exactly one of the certificates in the settings, byte for byte, and prove it has the private key. One that is only signed by a trusted certificate is refused. The host name and the dates are not checked, and no server name is sent. The board speaks TLS 1.2; the server's port must allow it.
+- **What the link may carry** (`LinkGuard` in `gateway_secure_link.hpp`): with a certificate in the settings nothing is said or taken before the check, so the board never falls back to the plain link and takes no command over it. The key goes into `hello` only inside TLS. The link counts as secure when the certificate was checked and `welcome` came; no field from the server changes that.
+- **`key_refused`:** the board closes the link and waits 60 s before each new try, until the server takes the key. After any other loss it is 5 s, backing off to 60 s, as before.
+- **Private texts** are offered on a secure link in an image with `OPENTRAIL_SERVER_DIRECT=ON`, which stays off in normal images. `join.approve` stays `unsupported`.
+- **Memory:** the TLS buffers (about 20 KB), the certificates and the link task's larger stack (16 KB) are in PSRAM. Every gateway image now lets Mbed TLS allocate in PSRAM, also one without the two lines.
+- **Log line for the bench**, after each handshake, without secrets: `tls ok certificate=1 handshake_ms=… internal_lowest=… internal_minimum=… stack_free=…`. `internal_lowest` is the lowest free internal memory during that handshake, `internal_minimum` the lowest since the start, `stack_free` the link task's least free stack. `certificate` is 1 for the current one and 2 for the next. Another word instead of `ok` says why it failed: `certificate_refused`, `bad_settings`, `no_memory`, `timed_out` or `failed`.
+- **Who can read the key:** anyone with the image, the build folder or the board's flash. The answer is to withdraw it on the server.
+- **Host tests:** `gateway_tls_link_tests.py` runs the board's TLS and link code on a PC against a stand-in server, with certificates and keys made at run time and the Mbed TLS version of ESP-IDF 6.0.2.
+
+**Build figures** (ESP-IDF 6.0.2, made-up settings, `esp_idf_size`):
+
+| Image | App size | Free in its slot | Static internal RAM left |
+|---|---|---|---|
+| Heltec V4.3, plain link, before this change | 1,723,472 bytes | 67% | 120,272 bytes |
+| Heltec V4.3, plain link | 1,724,112 bytes | 67% | 120,272 bytes |
+| Heltec V4.3, secure link | 1,768,720 bytes | 66% | 120,176 bytes |
+| Heltec V4.3, secure link and private texts | 1,794,512 bytes | 65% | 113,680 bytes |
+| Heltec V4.2, secure link | 1,767,936 bytes | 66% | 120,176 bytes |
+| ThinkNode G3, plain link | 1,695,184 bytes | 59% | 231,198 bytes |
+| ThinkNode G3, secure link | 1,739,616 bytes | 58% | 231,102 bytes |
+
+TLS adds about 45 KB of flash. What a handshake takes at run time is only known from a board.
+
+### Bench table for the secure link
+
+Devices: the gateway board (Heltec V4 or ThinkNode G3), a second board with its phone, and the server with its TLS port. The previous image can be restored. The settings file stays outside the checkout; the built image holds the key, so it stays private.
+
+**Going back to a plain image:** once a gateway has connected with its key, the server refuses its name on the plain port (`not_allowed`), also after the key is withdrawn. To let a board with a plain image back in under the same name:
+
+1. While that gateway is not connected, open Gateways on the server's admin page, "Manage" on it, then "Remove from the list". This forgets its key, label, note and connection history.
+2. With "Ask me first" on, allow it again as a new gateway.
+
+Going back to the secure image later needs a new key, so a new build.
+
+| Step | Device | Action | Info |
+|---|---|---|---|
+| 1 | Server | Add a gateway. Save its key and the certificate for the settings file. | The server shows the key once. |
+| 2 | PC | Add `server_cert` and `gateway_key` to the settings file and take `server_port=80` out. Build. | The build says "secure link, 1 server certificate(s)". |
+| 3 | Gateway board | Flash and restart. Read the serial log. | `gateway started … secure=1`, `tls ok certificate=1 …`, `link open`, `link welcome … secure=1`. Note `handshake_ms`, `internal_lowest` and `stack_free`. |
+| 4 | Server, Phone | Bring the board to four groups. Then close the link from the server ("Reconnect"). | It comes back in about 5 s. **`internal_lowest` at least 16384** with four groups. No panic, `spi_failed=0`. |
+| 5 | Phone | Send a group text and share a position, before and after a reconnect. | Both arrive at the server once. |
+| 6 | Server | Send a group text and an invite from the admin screen. | They work over the secure link. |
+| 7 | Server | Withdraw the key. Wait three minutes. | "the server does not take this gateway's key", then one try every 60 s. |
+| 8 | Server, PC | Add the gateway again, build with the new key, flash. | As step 3. |
+| 9 | Server | Stop it for two minutes, start it. | The board retries (5 s to 60 s) and comes back. |
+| 10 | PC | Build with another certificate than the server's, flash. | `tls certificate_refused`. The board does not appear on the server, also not over the plain port. |
+| 11 | PC | Build with the right settings again, flash, leave it running for an hour. | One link, no reconnects, `internal_minimum` at least 16384. |
 
 ## The boundary: an internal queue at the companion-command level
 

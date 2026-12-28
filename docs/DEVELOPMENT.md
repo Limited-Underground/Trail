@@ -91,6 +91,11 @@ libsodium 1.0.22 archive and checksum inventory over HTTPS into its fresh
 ignored build directory. It verifies the archive, complete file inventory and
 source hashes before compiling; it does not depend on a retained ESP-IDF managed
 component cache. This test setup requires access to the official package host.
+The secure gateway link's tests (`tests/host/gateway_tls_link_tests.py`) likewise
+download the official Mbed TLS 4.1.0 release archive from GitHub (SHA-256
+`377a09cf8eb81b5fb2707045e5522d5489d3309fed5006c9874e60558fc81d10`) and build it
+in a temporary folder. `OPENTRAIL_MBEDTLS_CACHE` names an optional folder that
+keeps the archive.
 The Windows authority tests also require CurrentUser DPAPI to be available in
 the account running the matrix. See the
 [lifecycle validation record](testing/OT-194-POLICY-LIFECYCLE-2026-09-11.md).

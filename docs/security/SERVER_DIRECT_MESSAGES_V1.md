@@ -1,6 +1,6 @@
 # Direct messages between the server and one member
 
-Status: design, 2026-12-27 (OT-0708, D-426). The storage areas are in every build (OT-0712). The kinds, the kept records (OT-0713), the messenger part (OT-0714) the phone commands (OT-0715) and the gateway commands (OT-0719) exist behind the [build switch](#build-switch). There is no app screen and no server side yet, and no protected link, so nobody can use it. None of it ran on a board. It ships after bench testing and stays out of every normal build until then; the V1 scope does not change.
+Status: design, 2026-12-27 (OT-0708, D-426). The storage areas are in every build (OT-0712). The kinds, the kept records (OT-0713), the messenger part (OT-0714) the phone commands (OT-0715) and the gateway commands (OT-0719) exist behind the [build switch](#build-switch). The [protected link](../firmware/GATEWAY_BUILD_PROFILE.md#step-3-the-secure-link-ot-0722-built-not-yet-on-a-board) is built on the board side (OT-0722). None of it ran on a board. It ships after bench testing and stays out of every normal build until then; the V1 scope does not change.
 
 MeshTrail Server runs a group through its gateway board, which is the group's administrator. This adds private texts between that server and one member, both ways. The commands between the server and its board are in the [gateway contract](../firmware/GATEWAY_LINK_COMMANDS.md#direct-messages).
 
@@ -193,7 +193,7 @@ A phone paired with a **gateway** board does not get these: 29 to 33 are refused
 
 ## The link to the server
 
-The link used in development is plain and has no sign-in. Anyone on that network could read private texts and write as the server. So the gateway offers direct messages only on a link whose server certificate it has checked, the same rule as `join.approve`. It does not say it has the feature on a plain link, sends members no notice and answers the commands with `unsupported`. A bench image can lift this with its own switch, for tests with made-up texts only.
+The plain link used in development has no sign-in. Anyone on that network could read private texts and write as the server. So the gateway offers direct messages only on a link whose server certificate it has checked, the same rule as `join.approve`. It does not say it has the feature on a plain link, sends members no notice and answers the commands with `unsupported`. A bench image can lift this with its own switch, for tests with made-up texts only.
 
 The admin page needs its own protected connection as well, for the texts and for the invite: a changed invite page decides whose board a person joins. The board cannot see that; it is a condition for the server's release.
 
@@ -214,7 +214,7 @@ The attacker can hear everything, send anything, repeat old frames, run changed 
 | 9 | A listener learns who is written to | **Partly possible.** Frame headers name both boards in short form, and lengths show. Notice and answer have lengths of their own, so a listener can tell that a group has a server and which members answered. A frame to one member with none to the others looks like a private text. Content stays hidden. |
 | 10 | A member floods the gateway | At most 4 kept per member. Their airtime is the same as they can already use with group texts. |
 | 11 | A board is stolen | Uncollected texts and the pair's keys can be read out. See the comparison above. |
-| 12 | Someone on the server's network | Closed only by the protected link. See above. |
+| 12 | Someone on the server's network | Closed by the protected link, the only one that offers private texts. See above. |
 | 13 | A phone paired with the gateway board | Cannot read or send private texts. It can still administer the board. |
 | 14 | Names that imitate a server | The app draws the server mark from the notice, never from a name. |
 | 15 | A removed member keeps writing | The gateway checks its own roster at every text. |

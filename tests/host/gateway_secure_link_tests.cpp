@@ -82,6 +82,9 @@ void test_guard_with_certificate() {
            "nothing is left after the link");
     guard.opened(true);
     expect(!guard.secure(), "each link needs its own welcome");
+    guard.welcomed();
+    guard.opened(true);
+    expect(!guard.secure() && !guard.takes_commands(), "also when the last one was not reported closed");
     ++groups;
 }
 

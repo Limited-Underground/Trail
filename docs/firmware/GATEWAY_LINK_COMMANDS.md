@@ -10,7 +10,7 @@ The gateway board is the group's administrator. Its identity key signs every ros
 
 There is no single group key in MeshTrail: each two members share their own pair keys. So there is no key to hand to the server and none to change for everyone when a member goes (see `group.remove`).
 
-The link is as open as dev-0: plain, LAN only, no sign-in. With commands, whoever controls the server end can run the gateway's groups. Server ownership (G-1 in the build profile) and link security must be in place before this leaves development. Until then the server must not offer these commands to everyone who can open its public map.
+Without a server certificate in its settings the link is as open as dev-0: plain, LAN only, no sign-in. Whoever controls the server end can then run the gateway's groups. A gateway with a certificate speaks only TLS to that server and takes no command over the plain link ([secure link](GATEWAY_BUILD_PROFILE.md#step-3-the-secure-link-ot-0722-built-not-yet-on-a-board), built, not yet on a board). It must be in use, and server ownership (G-1 in the build profile) settled, before this leaves development. Until then the server must not offer these commands to everyone who can open its public map.
 
 ## Versions
 
@@ -137,7 +137,7 @@ The server answers `ack` with the same `id`, as for a `group_text`; the gateway 
 
 People nearby can find a group and ask to join it; its administrator compares a short code and approves or denies ([Groups nearby and request to join](../security/GROUPS_NEARBY_V1.md)). No gateway has this yet: it answers these commands with `unsupported` and sends none of these events.
 
-**Sign-in first.** The server must not offer any of these commands on a page that is open to everyone. It must not offer Approve until both this link and the admin page have sign-in. The gateway enforces its part: it answers `join.approve` with `unsupported` until the link is authenticated.
+**Sign-in first.** The server must not offer any of these commands on a page that is open to everyone. It must not offer Approve until both this link and the admin page have sign-in. The gateway enforces its part: it answers `join.approve` with `unsupported`. That stays so on the secure link until Approve itself is built.
 
 | `command` | Fields | Result fields when `ok` is true |
 |---|---|---|
@@ -166,7 +166,7 @@ People nearby can find a group and ask to join it; its administrator compares a 
 
 ## Direct messages
 
-Private texts between the server and one member of a group its gateway administers, both ways ([design](../security/SERVER_DIRECT_MESSAGES_V1.md)). Other members cannot read them. Everyone who can sign in to the admin page can. The board side is built and host-tested, not yet on a board (OT-0719). It is behind the build switch `OPENTRAIL_SERVER_DIRECT`, off in every normal image, and there is no protected link yet, so today a gateway answers these commands with `unsupported`.
+Private texts between the server and one member of a group its gateway administers, both ways ([design](../security/SERVER_DIRECT_MESSAGES_V1.md)). Other members cannot read them. Everyone who can sign in to the admin page can. The board side is built and host-tested, not yet on a board (OT-0719). It is behind the build switch `OPENTRAIL_SERVER_DIRECT`, off in every normal image, so today a gateway answers these commands with `unsupported`.
 
 **When it is available.** Both sides say so, each time they connect:
 

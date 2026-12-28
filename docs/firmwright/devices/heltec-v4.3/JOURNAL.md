@@ -1791,3 +1791,70 @@ A bench with two boards and `tools/gateway_link_client.py --direct`, with
 made-up texts only. Note the free internal RAM of the gateway image.
 
 ### Later findings
+
+## W-017: Secure gateway link, no hardware
+
+- date: 2026-12-28
+- stage: 3 (build), 4 (host tests)
+- author: Claude (session "TRL direct messages")
+- hardware: none
+- go-ahead: none needed (no hardware)
+- commits: f469d594
+
+### Goal
+
+The gateway image speaks TLS to the server's own certificate and shows the
+server its own key (OT-0722), when its settings file holds both. Part of
+Limited-Underground/Trail-Server#144.
+
+### Done
+
+1. Added the settings lines `server_cert` and `gateway_key`, the TLS code
+   (`gateway_tls.cpp`) and the rules of the link (`gateway_secure_link.hpp`).
+2. Moved Mbed TLS's allocations to PSRAM in every gateway image; the link
+   task's stack there grows from 6 KB to 16 KB when the link is secure.
+3. Built four V4.3 images with made-up settings, one of them from the main
+   branch before the change.
+
+### Commands
+
+In `firmware/targets/heltec_v4_bench`, ESP-IDF 6.0.2, for each image:
+
+    idf.py -B <folder> -DIDF_TARGET=esp32s3 -DSDKCONFIG=<file> -DOPENTRAIL_GATEWAY=ON -DOPENTRAIL_BOARD=heltec_v4_3 -DOPENTRAIL_GATEWAY_SETTINGS=<file> reconfigure
+    ninja -C <folder> -j4 all
+    python -m esp_idf_size <folder>/opentrail_heltec_v4_bench.map
+
+### Results
+
+| Image | Exit | App size | Free in its partition | Static internal RAM left |
+|---|---|---|---|---|
+| plain link, main 5fc91f52 | 0 | 0x1a4c50 | 67% | 120272 |
+| plain link | 0 | 0x1a4ed0 | 67% | 120272 |
+| secure link | 0 | 0x1afd10 | 66% | 120176 |
+| secure link, OPENTRAIL_SERVER_DIRECT=ON | 0 | 0x1b61d0 | 65% | 113680 |
+
+- The gateway key is not in the build logs. It is in the secure images, as
+  designed; those stay private.
+- Host tests pass; the numbers are in the OT-0722 progress record.
+- No handshake ran on a board, so its time and memory are unknown. No image
+  was flashed.
+
+### Dead ends
+
+- Certificate dates were first left to the build option that turns their check
+  off. The PC tests, where it is on, refused an old certificate; the code now
+  ignores the dates itself.
+
+### Decisions
+
+None.
+
+### Back-references
+
+- builds on: W-016 (private texts, which need this link)
+
+### Next
+
+The bench table for the secure link in `docs/firmware/GATEWAY_BUILD_PROFILE.md`.
+
+### Later findings
