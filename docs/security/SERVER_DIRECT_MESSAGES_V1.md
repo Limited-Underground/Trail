@@ -180,7 +180,7 @@ Group operations 29 to 33 with feature bit 21, in the frames of the other group 
 | 29 Server Chat State | For one group: is it run by a server, are private texts on, turned off here, can a text be sent now, the chat tag, how many wait, the last number sent |
 | 30 Turn On or Off | For one group |
 | 31 Send | Text to the group's server, under the chat tag the app shows. Answers with its number, or "stale" when the chat started anew |
-| 32 Read | Oldest received private text after a serial. The board drops the texts up to that serial: the phone has them |
+| 32 Read | Oldest received private text after a serial. The board drops the texts up to that serial: the phone has them. A serial goes with the boot value it was read with; after a restart it drops nothing and starts again with the oldest, which the app may have already. "Stale" for a serial it never gave out |
 | 33 Delivery | Waiting, delivered or failed with the reason, for one number. Also after the chat ended |
 
 When the answer to a send is lost, the app reads the last number sent: if it went up, the text was accepted. The board tells the server whether the connected app has the feature bit.

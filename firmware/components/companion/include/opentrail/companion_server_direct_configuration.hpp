@@ -11,8 +11,8 @@
 //   30 turn         group 8, on 1              group 8, on 1
 //   31 send         group 8, tag 4, size 1,    group 8, tag 4, number 4
 //                   text
-//   32 read         after serial 4             serial 4, group 8, tag 4, number 4, skipped 1,
-//                                              size 1, text
+//   32 read         boot 4, after serial 4     boot 4, serial 4, group 8, tag 4, number 4,
+//                                              skipped 1, size 1, text
 //   33 delivery     group 8, tag 4, number 4   group 8, tag 4, number 4, state 1, reason 1
 //
 // Any other status is the header alone. State flags: bit 0 a server runs this
@@ -20,7 +20,13 @@
 // bit 3 a text can be sent now. Tag: the chat it belongs to; a new one starts
 // a new chat with numbers from 1. A send names the tag the app shows, and gets
 // "stale" when there is a newer chat. A read takes every text up to that
-// serial as received by the phone and removes it from the board.
+// serial as received by the phone and removes it from the board. The serial
+// counts only with the boot value it came with: after a restart the board may
+// have lost its records and given the same serials to other texts. With another
+// boot value nothing is removed and the oldest text is the answer, which the
+// phone may have already (same group, tag, number and words). A first read has
+// both 0. "Stale" on a read: a serial this board did not give out in this
+// boot; read again with both 0.
 
 #include "opentrail/companion_configuration_codec.hpp"
 #include "opentrail/companion_device_name_owner.hpp"
@@ -57,6 +63,7 @@ struct ServerDirectCommand {
     std::uint64_t group{0};
     std::uint32_t tag{0};
     std::uint32_t number{0};
+    std::uint32_t boot{0};    // read: from the result `after` came in; 0 with after 0
     std::uint32_t after{0};
     bool on{false};
     ServerDirectWords text{};
@@ -70,6 +77,7 @@ struct ServerDirectResult {
     std::uint32_t number{0};  // state: the last number sent, 0 none
     bool server{false}, on{false}, turned_off{false}, can_send{false};
     std::uint8_t waiting{0};
+    std::uint32_t boot{0};    // read: this start of the board, never 0
     std::uint32_t serial{0};
     std::uint8_t skipped{0};  // numbers that did not arrive before this one
     ServerDirectWords text{};

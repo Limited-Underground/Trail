@@ -16,9 +16,10 @@ public:
     // gateway: the texts belong to the server; its phone gets none of this.
     explicit ServerDirectPhone(bool gateway) : gateway_(gateway) {}
 
-    // `messenger` is null while the board cannot start it.
+    // `messenger` is null while the board cannot start it. `boot`: a random
+    // value of this start of the board, not 0.
     [[nodiscard]] ServerDirectResult execute(GroupMemberMessenger* messenger, const ServerDirectCommand& command,
-                                             std::uint64_t now_ms);
+                                             std::uint32_t boot, std::uint64_t now_ms);
     // What the connected app said; kept until the board could save it.
     void app_shows(bool can) { app_ = can; }
     [[nodiscard]] bool pending() const { return app_.has_value(); }

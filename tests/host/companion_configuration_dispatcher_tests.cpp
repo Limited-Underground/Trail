@@ -795,12 +795,19 @@ void groups_nearby_have_their_own_backend() {
 // Private texts with a server (group operations 29 to 33), in the same way.
 struct ServerDirectBackend final : ConfigurationServerDirectBackend {
     unsigned executions{0};
-    bool wrong{false};
+    bool wrong{false}, reads_text{false};
     std::optional<bool> shows;
     ServerDirectResult execute(const DeviceNameContext&, const ServerDirectCommand& command) noexcept override {
         ++executions;
         ServerDirectResult out{command.operation, ServerDirectStatus::ok, wrong ? command.group + 1 : command.group, 5};
-        if (command.operation == ServerDirectOperation::read) out.status = ServerDirectStatus::missing;
+        if (command.operation == ServerDirectOperation::read) {
+            out.status = reads_text ? ServerDirectStatus::ok : ServerDirectStatus::missing;
+            out.group = 7;
+            out.boot = 0x5eed;
+            out.serial = 3;
+            out.number = 1;
+            out.text = {2, {'h', 'i'}};
+        }
         return out;
     }
     void app_shows(bool can) noexcept override { shows = can; }
@@ -843,6 +850,31 @@ void server_direct_has_its_own_backend() {
     direct.wrong = true;
     EXPECT(h.submit(ask(h, 3, Op::state)).code == Dispatch::accepted);
     EXPECT(h.owner.execute().code != Dispatch::responded);
+
+    // A text that was read reaches the phone, whatever serial it knew from an
+    // earlier start of the board. Within one start it must be a later one.
+    direct.wrong = false;
+    direct.reads_text = true;
+    std::uint32_t exchange = 4;
+    struct Read { std::uint32_t boot, after; bool answered; };
+    for (const auto& r : {Read{0, 0, true}, Read{0x5eed, 2, true}, Read{0x0b07, 50, true}, Read{0x0b07, 3, true},
+                          Read{0x5eed, 3, false}, Read{0x5eed, 50, false}}) {
+        Harness reader(kPublicProfileMinor, &groups);
+        reader.owner.set_server_direct(direct);
+        reader.ready();
+        auto frame = reader.frame(kConfigurationGroupCommandKind, exchange);
+        ServerDirectCommand command{Op::read};
+        command.boot = r.boot;
+        command.after = r.after;
+        const auto encoded = encode_server_direct_command(command, frame.payload.data(), frame.payload.size());
+        EXPECT(encoded.encoded());
+        frame.payload_bytes = static_cast<std::uint16_t>(encoded.encoded_bytes);
+        EXPECT(reader.submit(frame).code == Dispatch::accepted);
+        const auto result = reader.owner.execute();
+        EXPECT((result.code == Dispatch::responded) == r.answered);
+        if (r.answered) EXPECT(answered(result) == ServerDirectStatus::ok);
+    }
+    direct.reads_text = false;
 
     // What the app says about bit 21 at the start of its session.
     const auto say = [&](std::uint16_t step, std::uint64_t features) {

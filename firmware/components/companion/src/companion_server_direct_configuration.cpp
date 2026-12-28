@@ -25,8 +25,9 @@ bool text_valid(const ServerDirectWords& t) {
 
 bool command_body(ServerDirectCommand& c, Body& b) {
     if (c.operation == Op::read) {
+        b.number(c.boot);
         b.number(c.after);
-        return b.ok;
+        return b.ok && (c.after == 0 || c.boot != 0);
     }
     b.number(c.group);
     switch (c.operation) {
@@ -48,7 +49,10 @@ bool command_body(ServerDirectCommand& c, Body& b) {
 }
 
 bool result_body(ServerDirectResult& r, Body& b) {
-    if (r.operation == Op::read) b.number(r.serial);
+    if (r.operation == Op::read) {
+        b.number(r.boot);
+        b.number(r.serial);
+    }
     b.number(r.group);
     if (r.operation == Op::turn) {
         b.flag(r.on);
@@ -78,7 +82,7 @@ bool result_body(ServerDirectResult& r, Body& b) {
         b.number(r.number);
         b.number(r.skipped);
         b.name(r.text);
-        if (!b.ok || r.serial == 0 || r.number == 0 || !text_valid(r.text)) return false;
+        if (!b.ok || r.boot == 0 || r.serial == 0 || r.number == 0 || !text_valid(r.text)) return false;
         break;
     case Op::delivery:
         b.number(r.number);
@@ -149,7 +153,8 @@ bool server_direct_result_matches(const ServerDirectCommand& command, const Serv
     case Op::state: return result.group == command.group;
     case Op::turn: return result.group == command.group && result.on == command.on;
     case Op::send: return result.group == command.group && result.tag == command.tag;
-    case Op::read: return result.serial > command.after;
+    // A serial compares only with others of the same boot.
+    case Op::read: return result.boot != command.boot || result.serial > command.after;
     case Op::delivery:
         return result.group == command.group && result.tag == command.tag && result.number == command.number;
     }

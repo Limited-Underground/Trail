@@ -658,7 +658,7 @@ companion::GroupConfigurationResult BoardGroupMessagesRuntime::command(
 
 #if OPENTRAIL_SERVER_DIRECT
 companion::ServerDirectResult BoardGroupMessagesRuntime::direct_command(const companion::ServerDirectCommand& c) {
-    const auto result = direct_phone_.execute(begin() ? messenger_ : nullptr, c, now_ms_);
+    const auto result = direct_phone_.execute(begin() ? messenger_ : nullptr, c, boot_, now_ms_);
     using Op = companion::ServerDirectOperation;
     // The polled ones are not logged. Never a text.
     if (c.operation == Op::send || c.operation == Op::turn)

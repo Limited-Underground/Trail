@@ -2766,7 +2766,8 @@ void test_direct_phone() {
     using St = ServerDirectStatus;
     Served s(true, false);
     ServerDirectPhone phone{false};
-    const auto ask = [&](ServerDirectCommand c) { return phone.execute(s.b.messenger.get(), c, s.w.now); };
+    std::uint32_t boot = 0x1111;
+    const auto ask = [&](ServerDirectCommand c) { return phone.execute(s.b.messenger.get(), c, boot, s.w.now); };
     const auto command = [](Op op, std::uint32_t tag = 0, std::uint32_t number = 0) {
         ServerDirectCommand c{op, kGroup, tag, number};
         return c;
@@ -2777,7 +2778,7 @@ void test_direct_phone() {
         std::copy(words.begin(), words.end(), c.text.bytes.begin());
         return ask(c);
     };
-    expect(phone.execute(nullptr, command(Op::state), 1).status == St::unavailable, "no messenger yet");
+    expect(phone.execute(nullptr, command(Op::state), boot, 1).status == St::unavailable, "no messenger yet");
     expect(ask(command(Op::state)).status == St::missing, "no notice, no chat");
     s.w.run(1800);
     auto state = ask(command(Op::state));
@@ -2806,8 +2807,28 @@ void test_direct_phone() {
     expect(got.status == St::ok && got.group == kGroup && got.tag == state.tag && got.number == 1 && got.skipped == 0 &&
                std::string_view(reinterpret_cast<const char*>(got.text.bytes.data()), got.text.size) == "hello Bob",
            "the private text");
-    expect(ask(read).serial == got.serial, "again until collected");
+    expect(ask(read).serial == got.serial && got.boot == boot, "again until collected");
     expect(inbox_has(s.b, "for the group") && !inbox_has(s.b, "hello Bob"), "the group chat has only its own");
+    // A serial from another start of the board says nothing about these texts,
+    // also when it is one this board has given out: nothing leaves.
+    for (const std::uint32_t after : {got.serial, got.serial + 40}) {
+        read.boot = 0x2222;
+        read.after = after;
+        const auto answer = ask(read);
+        expect(answer.status == St::ok && answer.serial == got.serial && server_direct_result_matches(read, answer),
+               "the oldest, and the dispatcher lets it through");
+    }
+    read.boot = boot;
+    read.after = got.serial + 40;
+    expect(ask(read).status == St::stale && Served::got(s.b, "hello Bob") == 1, "never given out in this start");
+    // The board restarts: what it held is read again and then collected.
+    s.b.save();
+    s.b.restart();
+    s.w.run(20);
+    boot = 0x3333;
+    read.after = got.serial;
+    expect(ask(read).serial == got.serial && Served::got(s.b, "hello Bob") == 1, "read again after a restart");
+    read.boot = boot;
     read.after = got.serial;
     expect(ask(read).status == St::missing && Served::got(s.b, "hello Bob") == 0, "collected");
     // Four wait, a fifth does not.
@@ -2843,7 +2864,7 @@ void test_direct_phone() {
     // A phone at the gateway's board gets nothing.
     ServerDirectPhone at_gateway{true};
     for (const auto op : {Op::state, Op::turn, Op::send, Op::read, Op::delivery})
-        expect(at_gateway.execute(s.a.messenger.get(), command(op, state.tag, 1), s.w.now).status == St::refused,
+        expect(at_gateway.execute(s.a.messenger.get(), command(op, state.tag, 1), boot, s.w.now).status == St::refused,
                "refused at the gateway");
     std::fprintf(stderr, "  direct phone commands: ok\n");
 }

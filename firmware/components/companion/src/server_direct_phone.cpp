@@ -41,7 +41,7 @@ void ServerDirectPhone::service(GroupMemberMessenger* messenger, std::uint64_t n
 }
 
 ServerDirectResult ServerDirectPhone::execute(GroupMemberMessenger* messenger, const ServerDirectCommand& command,
-                                              std::uint64_t now_ms) {
+                                              std::uint32_t boot, std::uint64_t now_ms) {
     using Op = ServerDirectOperation;
     ServerDirectResult result{command.operation, ServerDirectStatus::refused};
     if (gateway_) return result;
@@ -52,11 +52,18 @@ ServerDirectResult ServerDirectPhone::execute(GroupMemberMessenger* messenger, c
     if (direct == nullptr) return result;
 
     if (command.operation == Op::read) {
+        if (boot == 0) return result;
+        const auto after = command.boot == boot ? command.after : 0;
+        if (after >= direct->store().next_serial()) {
+            result.status = ServerDirectStatus::stale;
+            return result;
+        }
         // The phone holds every text up to `after`; those leave the board.
-        if (!direct->collect(command.after)) return result;
-        const auto* text = direct->next_received(command.after);
+        if (!direct->collect(after)) return result;
+        const auto* text = direct->next_received(after);
         result.status = text ? ServerDirectStatus::ok : ServerDirectStatus::missing;
         if (!text) return result;
+        result.boot = boot;
         result.serial = text->serial;
         result.group = text->chat.group;
         result.tag = text->tag;
