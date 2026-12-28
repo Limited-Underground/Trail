@@ -2,7 +2,8 @@
              xmlns:v="using:MeshTrail.App.Views" xmlns:l="using:MeshTrail.App.Look"
              x:Class="MeshTrail.App.Views.DeviceView" x:DataType="v:DevicePage">
   <ScrollViewer>
-    <StackPanel>
+    <!-- The bar at the right needs its own room. -->
+    <StackPanel Margin="0,0,14,0">
       <StackPanel Orientation="Horizontal" Spacing="16" Margin="0,0,0,8">
         <TextBlock Classes="head" Text="Device state" />
         <ItemsControl ItemsSource="{Binding States}">
@@ -32,42 +33,44 @@
             <Button Classes="danger" Tag="forget" Content="Forget this device" />
           </StackPanel>
         </StackPanel>
-        <StackPanel Grid.Column="1" IsVisible="{Binding HasMore}">
-          <TextBlock Classes="head" Text="More readings" Margin="0,0,0,2" />
-          <ItemsControl ItemsSource="{Binding More}">
-            <ItemsControl.ItemTemplate>
-              <DataTemplate DataType="v:Fact">
-                <Grid ColumnDefinitions="340,*" Margin="0,1">
-                  <TextBlock Classes="quiet" Text="{Binding Name}" /><TextBlock Grid.Column="1" Text="{Binding Value}" TextTrimming="CharacterEllipsis" />
-                </Grid>
-              </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
-        </StackPanel>
-        <StackPanel Grid.Column="1" IsVisible="{Binding HasRecent}">
-          <TextBlock Classes="head" Text="Recent messages" />
-          <Grid ColumnDefinitions="88,264,*,56,60,60" Margin="0,1">
-            <TextBlock Classes="column" Text="TIME" />
-            <TextBlock Grid.Column="1" Classes="column" Text="STATUS" />
-            <TextBlock Grid.Column="2" Classes="column" Text="TO" />
-            <TextBlock Grid.Column="3" Classes="column number" Text="BYTES" />
-            <TextBlock Grid.Column="4" Classes="column number" Text="TRIES" />
-            <TextBlock Grid.Column="5" Classes="column number" Text="TOOK" />
-          </Grid>
-          <ItemsControl ItemsSource="{Binding Recent}">
-            <ItemsControl.ItemTemplate>
-              <DataTemplate DataType="v:Line">
-                <Grid ColumnDefinitions="88,264,*,56,60,60" Margin="0,1">
-                  <TextBlock Text="{Binding Time}" />
-                  <TextBlock Grid.Column="1" Classes.accent="{Binding Good}" Classes.bad="{Binding Trouble}" Classes.quiet="{Binding Pending}" Text="{Binding Status}" />
-                  <TextBlock Grid.Column="2" Text="{Binding From}" TextTrimming="CharacterEllipsis" />
-                  <TextBlock Grid.Column="3" Classes="number" Text="{Binding Bytes}" />
-                  <TextBlock Grid.Column="4" Classes="number" Text="{Binding Tries}" />
-                  <TextBlock Grid.Column="5" Classes="number" Text="{Binding Took}" />
-                </Grid>
-              </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
+        <StackPanel Grid.Column="1" Spacing="14">
+          <StackPanel IsVisible="{Binding HasRecent}">
+            <TextBlock Classes="head" Text="Recent messages" />
+            <Grid ColumnDefinitions="88,264,*,56,60,60" Margin="0,1">
+              <TextBlock Classes="column" Text="TIME" />
+              <TextBlock Grid.Column="1" Classes="column" Text="STATUS" />
+              <TextBlock Grid.Column="2" Classes="column" Text="TO" />
+              <TextBlock Grid.Column="3" Classes="column number" Text="BYTES" />
+              <TextBlock Grid.Column="4" Classes="column number" Text="TRIES" />
+              <TextBlock Grid.Column="5" Classes="column number" Text="TOOK" />
+            </Grid>
+            <ItemsControl ItemsSource="{Binding Recent}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate DataType="v:Line">
+                  <Grid ColumnDefinitions="88,264,*,56,60,60" Margin="0,1">
+                    <TextBlock Text="{Binding Time}" />
+                    <TextBlock Grid.Column="1" Classes.accent="{Binding Good}" Classes.quiet="{Binding !Good}" Text="{Binding Status}" />
+                    <TextBlock Grid.Column="2" Text="{Binding From}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Grid.Column="3" Classes="number" Text="{Binding Bytes}" />
+                    <TextBlock Grid.Column="4" Classes="number" Text="{Binding Tries}" />
+                    <TextBlock Grid.Column="5" Classes="number" Text="{Binding Took}" />
+                  </Grid>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+          <StackPanel IsVisible="{Binding HasMore}">
+            <TextBlock Classes="head" Text="More readings" Margin="0,0,0,2" />
+            <ItemsControl ItemsSource="{Binding More}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate DataType="v:Fact">
+                  <Grid ColumnDefinitions="340,*" Margin="0,1">
+                    <TextBlock Classes="quiet" Text="{Binding Name}" /><TextBlock Grid.Column="1" Text="{Binding Value}" TextTrimming="CharacterEllipsis" />
+                  </Grid>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
         </StackPanel>
       </Grid>
     </StackPanel>

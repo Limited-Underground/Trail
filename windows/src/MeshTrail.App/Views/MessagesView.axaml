@@ -6,75 +6,89 @@
         <TextBlock Classes="head" Text="Conversations" />
         <TextBlock Classes="quiet" Text="{Binding Places}" />
       </StackPanel>
-      <ListBox Grid.Row="1" ItemsSource="{Binding Conversations}" SelectedIndex="{Binding Selected, Mode=OneWay}">
-        <ListBox.ItemTemplate>
-          <DataTemplate DataType="v:Conversation">
-            <StackPanel>
-              <DockPanel HorizontalSpacing="8">
-                <TextBlock DockPanel.Dock="Right" Classes="quiet" Text="{Binding Time}" />
-                <TextBlock Classes="strong" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
-              </DockPanel>
-              <DockPanel HorizontalSpacing="8">
-                <TextBlock DockPanel.Dock="Right" Classes="head" Text="{Binding New}" IsVisible="{Binding HasUnread}" />
-                <TextBlock Classes="quiet" Text="{Binding Preview}" TextTrimming="CharacterEllipsis" />
-              </DockPanel>
-            </StackPanel>
-          </DataTemplate>
-        </ListBox.ItemTemplate>
-      </ListBox>
-      <Grid Grid.Row="2" ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="6" RowSpacing="6" Margin="0,8,0,0">
-        <Button HorizontalAlignment="Stretch" Content="Start a chat" />
-        <Button Grid.Column="1" HorizontalAlignment="Stretch" Content="Enter code" />
-        <Button Grid.Row="1" HorizontalAlignment="Stretch" Content="Join group" />
-        <Button Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch" Content="Create group" />
+      <ScrollViewer Grid.Row="1">
+        <ItemsControl ItemsSource="{Binding Conversations}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate DataType="v:Conversation">
+              <Button Classes="row" Classes.on="{Binding Chosen}" Tag="choose" AutomationProperties.Name="{Binding Name}">
+                <StackPanel>
+                  <DockPanel HorizontalSpacing="8">
+                    <TextBlock DockPanel.Dock="Right" Classes="quiet" Text="{Binding Time}" />
+                    <TextBlock Classes="strong" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                  </DockPanel>
+                  <DockPanel HorizontalSpacing="8">
+                    <TextBlock DockPanel.Dock="Right" Classes="head" Text="{Binding New}" IsVisible="{Binding HasUnread}" />
+                    <TextBlock Classes="quiet" Text="{Binding Preview}" TextTrimming="CharacterEllipsis" />
+                  </DockPanel>
+                </StackPanel>
+              </Button>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </ScrollViewer>
+      <Grid Grid.Row="2" ColumnDefinitions="*,*" ColumnSpacing="6" Margin="0,8,0,0">
+        <Button HorizontalAlignment="Stretch" Tag="start-chat" Content="Start a chat" />
+        <Button Grid.Column="1" HorizontalAlignment="Stretch" Tag="enter-code" Content="Enter code" />
       </Grid>
     </Grid>
-    <Grid Grid.Column="1" RowDefinitions="Auto,Auto,Auto,*,Auto">
+    <StackPanel Grid.Column="1" Spacing="6" IsVisible="{Binding !HasChat}">
+      <TextBlock Classes="head" Text="No chats yet" />
+      <TextBlock Classes="said" Text="To talk to someone, one of you chooses Start a chat and the other chooses Enter code and types the six digits." />
+      <TextBlock Classes="said quiet" Text="Keep both devices close until the chat opens." />
+    </StackPanel>
+    <Grid Grid.Column="1" RowDefinitions="Auto,Auto,Auto,*,Auto,Auto" IsVisible="{Binding HasChat}">
       <DockPanel>
-        <Button DockPanel.Dock="Right" Content="{Binding OptionsLabel}" VerticalAlignment="Top" />
-        <StackPanel Orientation="Horizontal" Spacing="14" VerticalAlignment="Center">
+        <Button DockPanel.Dock="Right" Tag="options" Content="Chat options" VerticalAlignment="Top" />
+        <DockPanel HorizontalSpacing="14" VerticalAlignment="Center">
           <TextBlock Classes="head" Text="{Binding Title}" /><TextBlock Classes="quiet" Text="{Binding Subtitle}" TextTrimming="CharacterEllipsis" />
-        </StackPanel>
+        </DockPanel>
       </DockPanel>
       <ItemsControl Grid.Row="1" ItemsSource="{Binding Cards}" Margin="0,6,0,8">
         <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" ColumnSpacing="10" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
       </ItemsControl>
-      <Grid Grid.Row="2" ColumnDefinitions="86,70,*,46,276" Margin="0,0,0,2">
+      <Grid Grid.Row="2" ColumnDefinitions="86,70,*,56,276" Margin="0,0,10,2">
         <TextBlock Classes="column" Text="TIME" />
         <TextBlock Grid.Column="1" Classes="column" Text="FROM" />
         <TextBlock Grid.Column="2" Classes="column" Text="MESSAGE" />
         <TextBlock Grid.Column="3" Classes="column number" Text="TOOK" />
         <TextBlock Grid.Column="4" Classes="column" Text="STATUS" Margin="14,0,0,0" />
       </Grid>
-      <ScrollViewer Grid.Row="3">
-        <ItemsControl ItemsSource="{Binding Lines}">
+      <TextBlock Grid.Row="3" Classes="quiet" Text="No messages yet. Write the first one below." IsVisible="{Binding NoLines}" />
+      <ScrollViewer Name="Scroll" Grid.Row="3">
+        <ItemsControl ItemsSource="{Binding Lines}" Margin="0,0,10,0">
           <ItemsControl.ItemTemplate>
             <DataTemplate DataType="v:Line">
-              <Grid ColumnDefinitions="86,70,*,46,276" Margin="0,1">
-                <TextBlock Classes="quiet" Text="{Binding Time}" LineHeight="21" />
-                <TextBlock Grid.Column="1" Classes="strong" Classes.accent="{Binding !Mine}" Text="{Binding From}" LineHeight="21" TextTrimming="CharacterEllipsis" />
-                <TextBlock Grid.Column="2" Classes="said" Text="{Binding Text}" />
-                <TextBlock Grid.Column="3" Classes="quiet number" Text="{Binding Took}" LineHeight="21" />
-                <StackPanel Grid.Column="4" Margin="14,0,0,0">
-                  <TextBlock Classes.accent="{Binding Good}" Classes.bad="{Binding Trouble}" Classes.quiet="{Binding Pending}"
-                             Text="{Binding Status}" LineHeight="21" TextWrapping="Wrap" />
-                  <StackPanel Orientation="Horizontal" Spacing="18" IsVisible="{Binding CanDelete}">
-                    <Button Classes="word" Content="Edit" IsVisible="{Binding CanEdit}" />
-                    <Button Classes="word" Content="Delete" />
+              <StackPanel>
+                <TextBlock Classes="head" Text="{Binding Day}" IsVisible="{Binding HasDay}" Margin="0,6,0,2" />
+                <Grid ColumnDefinitions="86,70,*,56,276" Margin="0,1">
+                  <TextBlock Classes="quiet" Text="{Binding Time}" LineHeight="21" />
+                  <TextBlock Grid.Column="1" Classes="strong" Classes.accent="{Binding !Mine}" Text="{Binding From}" LineHeight="21" TextTrimming="CharacterEllipsis" />
+                  <TextBlock Grid.Column="2" Classes="said" Text="{Binding Text}" />
+                  <TextBlock Grid.Column="3" Classes="quiet number" Text="{Binding Took}" LineHeight="21" />
+                  <StackPanel Grid.Column="4" Margin="14,0,0,0">
+                    <TextBlock Classes.accent="{Binding Good}" Classes.quiet="{Binding !Good}" Text="{Binding Status}" LineHeight="21" TextWrapping="Wrap" />
+                    <StackPanel Orientation="Horizontal" Spacing="18" IsVisible="{Binding CanDelete}">
+                      <Button Classes="word" Tag="edit" Content="Edit" IsVisible="{Binding CanEdit}" />
+                      <Button Classes="word" Tag="delete" Content="Delete" />
+                    </StackPanel>
                   </StackPanel>
-                </StackPanel>
-              </Grid>
+                </Grid>
+              </StackPanel>
             </DataTemplate>
           </ItemsControl.ItemTemplate>
         </ItemsControl>
       </ScrollViewer>
-      <Grid Grid.Row="4" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12" Margin="0,8,0,0">
-        <TextBox Name="Write" Text="{Binding Draft, Mode=OneWay}" AutomationProperties.Name="Message" />
+      <TextBlock Grid.Row="4" Classes="said" Classes.head="{Binding Editing}" Text="{Binding Note}" IsVisible="{Binding HasNote}" Margin="0,6,0,0"
+                 AutomationProperties.LiveSetting="Polite" />
+      <Grid Grid.Row="5" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="12" Margin="0,8,0,0">
+        <TextBox Name="Write" Text="{Binding Draft.Text}" AutomationProperties.Name="Message" />
         <!-- Avalonia's own hint is drawn at half strength, too faint to read. -->
         <TextBlock Classes="quiet" Text="Message" Margin="10,0" VerticalAlignment="Center" IsHitTestVisible="False"
                    IsVisible="{Binding #Write.Text, Converter={x:Static StringConverters.IsNullOrEmpty}}" />
         <TextBlock Grid.Column="1" Classes="quiet" Text="{Binding Counter}" VerticalAlignment="Center" />
-        <Button Grid.Column="2" Classes="main" Content="{Binding SendLabel}" MinWidth="84" VerticalAlignment="Stretch" VerticalContentAlignment="Center" />
+        <Button Grid.Column="2" Tag="cancel" Content="Cancel" IsVisible="{Binding Editing}" />
+        <Button Grid.Column="3" Classes="main" Tag="send" Content="{Binding SendLabel}" IsEnabled="{Binding CanSend}" MinWidth="84"
+                VerticalAlignment="Stretch" VerticalContentAlignment="Center" />
       </Grid>
     </Grid>
   </Grid>
