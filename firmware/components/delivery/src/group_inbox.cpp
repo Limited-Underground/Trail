@@ -17,6 +17,11 @@ std::uint64_t checksum(GroupContent content, const std::uint8_t* body, std::size
     return h;
 }
 
+std::uint64_t urgent_sum() {
+    return checksum(GroupContent::text, reinterpret_cast<const std::uint8_t*>(kGroupUrgentText.data()),
+                    kGroupUrgentText.size());
+}
+
 std::size_t popcount(std::uint32_t v) {
     std::size_t n = 0;
     for (; v != 0; v &= v - 1) ++n;
@@ -24,6 +29,12 @@ std::size_t popcount(std::uint32_t v) {
 }
 
 }  // namespace
+
+bool group_text_urgent(const std::uint8_t* body, std::size_t size) {
+    return body != nullptr && size == kGroupUrgentText.size() &&
+           std::equal(kGroupUrgentText.begin(), kGroupUrgentText.end(), body,
+                      [](char a, std::uint8_t b) { return static_cast<std::uint8_t>(a) == b; });
+}
 
 // ------------------------------------------------------------------ GroupInbox
 
@@ -66,6 +77,7 @@ void GroupInbox::observe(Window& window, GroupContent content, const DecodedGrou
                          GroupReceiveResult& result) {
     const std::uint32_t number = frame.header.message_number;
     const std::uint64_t sum = checksum(content, frame.body, frame.body_size);
+    const bool urgent = content == GroupContent::text && group_text_urgent(frame.body, frame.body_size);
     if (window.first == 0) {
         window.first = number;
         window.highest = number;
@@ -75,7 +87,11 @@ void GroupInbox::observe(Window& window, GroupContent content, const DecodedGrou
     }
     if (number > window.highest) {
         const std::uint32_t shift = number - window.highest;
-        result.missing_before = shift - 1;
+        result.skipped = shift > 1;
+        // The last number told now: all before a regular text; for an urgent
+        // one, those its arrival puts out of the window.
+        const std::uint32_t last = !urgent ? number - 1 : number > kGroupInboxWindow ? number - kGroupInboxWindow : 0;
+        result.missing_before = count_untold(window, last) + (last > window.highest ? last - window.highest : 0);
         if (shift >= kGroupInboxWindow) {
             window.seen = 0;
             window.sums = {};
@@ -99,9 +115,25 @@ void GroupInbox::observe(Window& window, GroupContent content, const DecodedGrou
         result.outcome = window.sums[back] == sum ? GroupReceive::duplicate : GroupReceive::conflict;
         return;
     }
+    if (!urgent) result.missing_before = count_untold(window, number - 1);
     window.seen |= bit;
     window.sums[back] = sum;
     if (number < window.first) window.first = number;
+}
+
+std::uint32_t GroupInbox::count_untold(const Window& window, std::uint32_t last) {
+    if (window.first == 0) return 0;
+    const std::uint32_t span = std::min(kGroupInboxWindow, window.highest - window.first + 1);
+    const std::uint64_t urgent = urgent_sum();
+    std::uint32_t n = 0;
+    for (std::uint32_t i = 0; i < span; ++i) {
+        if ((window.seen & (1U << i)) != 0) {
+            if (window.sums[i] != urgent) break;  // a regular text told about everything before it
+        } else if (window.highest - i <= last) {
+            ++n;
+        }
+    }
+    return n;
 }
 
 std::uint32_t GroupInbox::count_missing(const Window& window) {

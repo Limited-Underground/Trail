@@ -476,7 +476,9 @@ UTF-8, 1 to 80 bytes.
 
 Senders keep delivery state per member ("delivered to 4 of 5") for up to 24
 sent texts, 8 per group. When a new text needs room, the oldest one whose
-recipients all answered is dropped first, otherwise the oldest. A member removed from the roster stops counting. There is
+recipients all answered is dropped first, otherwise the oldest. "Need assistance" goes before older texts and gives its place
+only to another one ([GROUP_DELIVERY_V1.md](GROUP_DELIVERY_V1.md#need-assistance-goes-first-d-481-ot-0732)).
+A member removed from the roster stops counting. There is
 no relaying.
 
 **Delivery (D-377, [GROUP_DELIVERY_V1.md](GROUP_DELIVERY_V1.md)).** A receiving

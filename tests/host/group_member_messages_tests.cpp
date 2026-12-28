@@ -3287,6 +3287,239 @@ void test_direct_gateway_forget() {
 }
 #endif
 
+// ---- D-481 (I-564): "Need assistance" goes first ----
+
+constexpr const char* kUrgent = "Need assistance";
+
+// Admin A with kept sent texts and member B with kept received ones, their
+// roster and one text ("start") through. B is out of reach until back().
+struct UrgentPair {
+    Board a, b;
+    World w;
+    UrgentPair() : a(61), b(62), w{{&a, &b}} {
+        a.port->admin = true;
+        a.port->hold(make_roster(2, {a.key, b.key}));
+        a.keep_sent = a.port->keep_sent = true;
+        b.keep_texts = b.port->keep_texts = true;
+        pair_up(a, b, random_digest());
+        w.run(40);
+        expect(say(a, "start", w.now).number == 1, "first text");
+        w.run(40);
+        expect(inbox_has(b, "start"), "first text arrived");
+        w.apart = true;
+    }
+    std::uint32_t write(std::string_view text) {
+        const auto sent = say(a, text, w.now);
+        expect(sent.status == Messenger::Status::ok, "text taken");
+        w.run(5);
+        return sent.number;
+    }
+    void restart(Board& board) {
+        board.save();
+        board.restart();
+    }
+    // The rounds in flight end unanswered before B is in reach again.
+    void back() {
+        w.run(300);
+        w.apart = false;
+    }
+    void lose(std::uint32_t number) {  // A no longer keeps it
+        w.run(300);
+        delivery::GroupKeptOutbox out{a.kv};
+        expect(out.load() == delivery::GroupKeptOutboxError::none, "outbox readable");
+        for (std::size_t i = 0; i < delivery::GroupKeptOutbox::kSlots; ++i)
+            if (out.used(i) && out.entry(i).number == number)
+                expect(out.erase(i) == delivery::GroupKeptOutboxError::none, "text forgotten");
+        restart(a);
+    }
+    void until_arrived(std::uint32_t number) {
+        for (unsigned i = 0; i < 2000; ++i) {
+            for (const auto& [n, missing] : arrived())
+                if (n == number) return;
+            w.step();
+        }
+        expect(false, "text arrived");
+    }
+    // What B's phone reads: number and "earlier messages missing", in order.
+    std::vector<std::pair<unsigned, unsigned>> arrived() {
+        std::vector<std::pair<unsigned, unsigned>> out;
+        Messenger::Inbound in{};
+        std::uint32_t after = 0;
+        b.messenger->collect_inbound(0);
+        while (b.messenger->next_inbound(after, in)) {
+            out.emplace_back(in.number, in.missing_before);
+            expect(!in.conflict, "no conflict");
+            after = in.serial;
+        }
+        return out;
+    }
+};
+using Arrived = std::vector<std::pair<unsigned, unsigned>>;
+
+// It passes three older texts; all four arrive once and none says a text is
+// missing. The same after a restart of either board, and nothing is asked for.
+void test_urgent_goes_first() {
+    for (const int restarts : {0, 1, 2}) {
+        UrgentPair p;
+        p.write("two");
+        p.write("three");
+        p.write("four");
+        p.write(kUrgent);
+        if (restarts == 1) p.restart(p.a);  // the sender, with all four waiting
+        p.back();
+        if (restarts == 1) expect(say(p.a, "six", p.w.now).status == Messenger::Status::ok, "one more");
+        p.until_arrived(5);
+        expect(p.arrived().size() == 2, "the urgent text came before the older ones");
+        expect(p.b.messenger->coming(kGroup, p.a.key) == std::optional<std::uint32_t>{3}, "three still coming");
+        if (restarts == 2) p.restart(p.b);  // the receiver, between the urgent text and the older ones
+        p.w.run(600);
+        Arrived wanted{{1, 0}, {5, 0}, {2, 0}, {3, 0}, {4, 0}};
+        if (restarts == 1) wanted.emplace_back(6, 0);
+        expect(p.arrived() == wanted, "each once, urgent first, no false count");
+        expect(p.b.messenger->coming(kGroup, p.a.key) == std::optional<std::uint32_t>{0}, "nothing more coming");
+        if (restarts != 2) expect(p.b.messenger->counters().wants_sent == 0, "nothing asked for");
+        const auto d = p.a.messenger->delivery(kGroup, 5);
+        expect(d && d->delivered == 1 && d->failed == 0, "delivered");
+    }
+    std::fprintf(stderr, "  D-481 urgent goes first: ok\n");
+}
+
+// A regular text is really lost: the next regular one tells it, with an
+// urgent text after it, before it, or both; also when B restarts in between.
+void test_urgent_and_a_lost_text() {
+    for (const bool restart : {false, true}) {
+        {   // lost, urgent, then a regular text
+            UrgentPair p;
+            const auto lost = p.write("lost");
+            p.write(kUrgent);
+            p.write("next");
+            p.lose(lost);
+            p.back();
+            expect(say(p.a, "last", p.w.now).number == 5, "one more");
+            p.until_arrived(3);
+            if (restart) p.restart(p.b);
+            p.w.run(600);
+            expect(p.arrived() == Arrived{{1, 0}, {3, 0}, {4, 1}, {5, 0}}, "the next regular text tells one, once");
+        }
+        {   // urgent, lost, then a regular text
+            UrgentPair p;
+            p.write(kUrgent);
+            const auto lost = p.write("lost");
+            p.write("next");
+            p.lose(lost);
+            p.back();
+            expect(say(p.a, "last", p.w.now).number == 5, "one more");
+            p.until_arrived(2);
+            if (restart) p.restart(p.b);
+            p.w.run(600);
+            expect(p.arrived() == Arrived{{1, 0}, {2, 0}, {4, 1}, {5, 0}}, "told by the next regular text");
+        }
+    }
+    {   // No regular text follows: the loss is not told on any text, and it stops counting as coming.
+        UrgentPair p;
+        const auto lost = p.write("lost");
+        p.write(kUrgent);
+        p.lose(lost);
+        p.back();
+        p.until_arrived(3);
+        expect(p.b.messenger->coming(kGroup, p.a.key) == std::optional<std::uint32_t>{1}, "counts as coming at first");
+        p.w.run(static_cast<unsigned>(Messenger::kPassedTextsMs / 100) - 100);
+        expect(p.b.messenger->counters().wants_sent == 0, "not asked for yet");
+        p.w.run(300);
+        expect(p.b.messenger->counters().wants_sent == 1 && p.b.messenger->counters().gone_received == 1 &&
+                   p.b.messenger->coming(kGroup, p.a.key) == std::optional<std::uint32_t>{0},
+               "asked once, answered gone, no longer coming");
+        expect(p.arrived() == Arrived{{1, 0}, {3, 0}}, "no text tells it");
+    }
+    std::fprintf(stderr, "  D-481 a lost text beside an urgent one: ok\n");
+}
+
+// B misses more than a window of texts. The kept ones arrive, urgent first,
+// and the numbers told add up to those that never come.
+void test_urgent_after_a_long_absence() {
+    for (const unsigned at : {5U, 44U}) {  // the urgent text's number: an old one, or the newest but one
+        UrgentPair p;
+        for (unsigned n = 2; n <= 45; ++n) p.write(n == at ? std::string(kUrgent) : "text " + std::to_string(n));
+        p.back();
+        expect(say(p.a, "text 46", p.w.now).number == 46, "one more");
+        p.w.run(3000);
+        const auto got = p.arrived();
+        expect(got.size() == 9 && got[1].first == at, "eight kept texts arrived, urgent first");
+        unsigned told = 0;
+        for (const auto& [number, missing] : got) told += missing;
+        expect(told == 46 - 9, "every lost text is told once");
+        if (at == 5) expect(got[1].second == 0 && got[2] == std::pair<unsigned, unsigned>(40, 37), "by the next regular");
+        // Number 44 puts 2 to 12 out of the window: they can never be shown, so it tells them itself.
+        if (at == 44) expect(got[1].second == 11 && got[2] == std::pair<unsigned, unsigned>(39, 26), "in two parts");
+        for (std::size_t i = 3; i < got.size(); ++i) expect(got[i].second == 0, "and not again");
+    }
+    std::fprintf(stderr, "  D-481 more than a window missed: ok\n");
+}
+
+// The receiver takes nothing older than its window, so an urgent text waits
+// for an older one it would leave that far behind. (The kept record gets the
+// far number here: the board itself rarely comes to it.)
+void test_urgent_stays_within_the_window() {
+    for (const std::uint32_t far : {33U, 34U}) {
+        UrgentPair p;
+        p.write("two");
+        p.write(kUrgent);
+        p.w.run(300);
+        {
+            delivery::GroupKeptOutbox out{p.a.kv};
+            expect(out.load() == delivery::GroupKeptOutboxError::none, "outbox readable");
+            for (std::size_t i = 0; i < delivery::GroupKeptOutbox::kSlots; ++i) {
+                if (!out.used(i) || out.entry(i).number != 3) continue;
+                auto e = out.entry(i);
+                e.number = far;
+                e.plain[14] = static_cast<std::uint8_t>(far);
+                expect(out.save(i, e) == delivery::GroupKeptOutboxError::none, "number changed");
+            }
+        }
+        p.restart(p.a);
+        p.back();
+        p.until_arrived(2);
+        p.until_arrived(far);
+        const auto got = p.arrived();
+        expect(got.size() == 3 && got[far == 33 ? 1 : 2].first == far, "both arrive: urgent first only within the window");
+    }
+    std::fprintf(stderr, "  D-481 urgent stays within the window: ok\n");
+}
+
+// Eight urgent texts wait: a regular one finds no place, nothing kept is
+// lost and no number is used; a new urgent one takes the oldest one's place.
+void test_urgent_places_full() {
+    UrgentPair p;
+    p.write("regular");
+    for (std::size_t i = 0; i < Messenger::kSentPerGroup - 1; ++i) p.write(kUrgent);
+    // Numbers 2 (regular) and 3 to 9 (urgent) wait. A regular text takes the regular one's place.
+    expect(p.write("regular too") == 10 && !p.a.messenger->delivery(kGroup, 2), "regular pushes out regular");
+    expect(p.write(kUrgent) == 11 && !p.a.messenger->delivery(kGroup, 10) && p.a.messenger->delivery(kGroup, 3),
+           "urgent pushes out the regular one first");
+    const auto evicted = p.a.messenger->counters().texts_evicted;
+    const auto refused = say(p.a, "no place", p.w.now);
+    expect(refused.status == Messenger::Status::uncertain && refused.number == 0 &&
+               p.a.messenger->counters().texts_no_place == 1 && p.a.messenger->counters().texts_evicted == evicted,
+           "a regular text is not taken");
+    for (std::uint32_t n : {3, 4, 5, 6, 7, 8, 9, 11})
+        expect(p.a.messenger->delivery(kGroup, n).has_value(), "every urgent text is kept");
+    p.restart(p.a);
+    p.w.step();
+    expect(say(p.a, "no place", p.w.now).status == Messenger::Status::uncertain, "nor after a restart");
+    expect(p.write(kUrgent) == 12 && !p.a.messenger->delivery(kGroup, 3) && p.a.messenger->delivery(kGroup, 4),
+           "the oldest urgent one makes room, and the refused texts used no number");
+    p.back();
+    expect(say(p.a, kUrgent, p.w.now).number == 13, "one more");
+    p.w.run(2000);
+    // 5 to 9 and 11 to 13 arrived. Answered ones make room again.
+    expect(p.arrived().size() == 9, "all kept texts arrived");
+    expect(say(p.a, "room again", p.w.now).number == 14, "a regular text goes again");
+    p.w.run(100);
+    // 2, 3, 4 and 10 never came.
+    expect(p.arrived().back() == std::pair<unsigned, unsigned>(14, 4), "and tells the four that were pushed out");
+    std::fprintf(stderr, "  D-481 all places urgent: ok\n");
+}
+
 int main() {
     test_new_member_takes_a_removed_members_place();
     test_lanes();
@@ -3311,6 +3544,11 @@ int main() {
     test_timed_tries_several_members();
     test_gap_check_want_and_gone();
     test_gap_check_ask_limits();
+    test_urgent_goes_first();
+    test_urgent_and_a_lost_text();
+    test_urgent_after_a_long_absence();
+    test_urgent_stays_within_the_window();
+    test_urgent_places_full();
     test_roster_update_first();
     test_end_group_reaches_the_member();
     test_ended_progress_record();
@@ -3351,6 +3589,6 @@ int main() {
     test_direct_gateway_forget();
     std::printf("PASS 11 direct message groups over real pairs\n");
 #endif
-    std::printf("PASS 49 F8 member message groups\n");
+    std::printf("PASS 54 F8 member message groups\n");
     return 0;
 }

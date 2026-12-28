@@ -69,12 +69,12 @@ So an acknowledged text could be lost. The same probably happened to "gA from A"
   - for each recipient (at most 5), its pair position, the first 8 bytes of its public key, and its state: waiting, delivered or failed;
   - the text's order and its age in board running time.
 - Bounds (D-377, owner-confirmed): **24 kept texts** on the board, at most **8 per group**, for **24 hours of board running time**. The board has no reliable clock while off, so time it is switched off does not count. The age is saved with each change, so time since the last change before a power cut is not counted either.
-- When a group already has 8, or the board 24, the oldest text whose recipients all answered goes first, otherwise the oldest; that eviction is counted (`texts_evicted`). A copy of the evicted text already in flight on a pair still finishes its own retries.
+- When a group already has 8, or the board 24, the oldest text whose recipients all answered goes first, otherwise the oldest regular one ([urgent texts](#need-assistance-goes-first-d-481-ot-0732) stay); that eviction is counted (`texts_evicted`). A copy of the evicted text already in flight on a pair still finishes its own retries.
 
 **Sending**
 - A text is stored before its first copy goes. A text the board cannot store is not sent (the phone gets "uncertain" and may try again). A restart reads the kept texts back, and each waiting one goes once.
-- A text round a member leaves unanswered (the pair channel's own retries ran out) no longer marks it failed. That member's texts wait until it is heard again: any authentic frame or ACK from it (`heard_at`). Then its waiting texts go again, oldest first, one in flight per pair, as before. A new text to that member is one more try at once.
-- **Timed tries (I-533, OT-0676).** A member that is near but has nothing to send is never heard, so waiting for that alone could take hours. The oldest waiting text therefore also goes again on a timer:
+- A text round a member leaves unanswered (the pair channel's own retries ran out) no longer marks it failed. That member's texts wait until it is heard again: any authentic frame or ACK from it (`heard_at`). Then its waiting texts go again, an urgent one first, then oldest first, one in flight per pair, as before. A new text to that member is one more try at once.
+- **Timed tries (I-533, OT-0676).** A member that is near but has nothing to send is never heard, so waiting for that alone could take hours. The first waiting text therefore also goes again on a timer:
   - 1, 2 and 5 minutes after each unanswered round, then every 10 minutes, or every 30 minutes once the member has been silent for 10 minutes (the D-313 rate for positions);
   - one text per round, at most 4 frames in about 20 s. Its ACK counts as hearing the member, and the other waiting texts follow;
   - one timed round at a time on the whole board, and none for 30 s after an unanswered one. So silent members use at most one of the three open links;
@@ -106,6 +106,28 @@ So an acknowledged text could be lost. The same probably happened to "gA from A"
 - A member with no pair counts 0.
 
 **Counters:** `wants_sent`, `wants_received`, `resent_on_want`, `gone_sent`, `gone_received`.
+
+## Need assistance goes first (D-481, OT-0732)
+
+A group text that is exactly "Need assistance" is urgent. The board reads this from the text itself, also from kept texts after a restart, so no record and no link changed. The app's alert uses the same words. A person who types exactly these words gets the same treatment.
+
+**Sending**
+- To each member who misses texts, a waiting urgent text goes before the older ones; several go oldest first. A frame already in flight finishes first.
+- It passes an older text only while that text is less than 32 numbers behind it. A receiver never shows a text further back, so such an older text goes first.
+
+**Keeping**
+- When a group has 8 texts, or the board 24, the oldest answered text makes room first, then the oldest regular one.
+- An urgent text somebody still misses makes room only for another urgent text, the oldest first.
+- When only such texts are left, a regular text is not taken: the phone gets "uncertain" ("Not sent. Try again."), as for a text the board cannot store. It uses no number, so it leaves no gap. The counter is `texts_no_place`.
+
+**Receiving**
+- The window takes numbers in any order, so every passed text is still shown once. Texts are shown in the order they arrive.
+- An urgent text does not count the texts it passed as missing. The next regular text counts the numbers before it that no regular text told about yet. Otherwise a sender goes oldest first, so those numbers are not coming any more.
+- Numbers that an urgent text puts 32 or more behind can never be shown. It tells those itself.
+- **A lost text with no later regular text is not told on any message.** It counts as "still coming" until the sender answers "gone".
+- The passed texts follow within seconds, so the receiver asks for missing numbers only 2 minutes after an urgent text, or as soon as a regular text shows that some are lost.
+
+**Older firmware on the receiving board:** every text is still shown once, but the urgent text says "3 earlier messages from this person didn't arrive." for the texts it passed, and that line stays. The board also asks for those numbers at once.
 
 ## Relaying later
 

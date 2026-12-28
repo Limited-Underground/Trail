@@ -315,6 +315,9 @@ public:
     // within kSilentMs; "gone" answers waiting to go per pair.
     static constexpr std::size_t kAsks = 8;
     static constexpr std::uint64_t kAskIntervalMs = 600000;
+    // D-481: the texts an urgent one passed follow it within seconds; numbers
+    // still missing after this long are asked for.
+    static constexpr std::uint64_t kPassedTextsMs = 120000;
     static constexpr std::size_t kGoneQueue = 4;
     // I-314: a member's pair keys of an ended group go once nothing has come
     // from the admin on that pair for this long after the end was seen (an
@@ -362,6 +365,7 @@ public:
         // member is heard or its next timed try, I-533), texts given up (24 h) and evicted, and kept texts
         // read back after a restart.
         std::uint32_t text_waits{0}, texts_expired{0}, texts_evicted{0}, texts_restored{0};
+        std::uint32_t texts_no_place{0};  // D-481: only urgent texts still waiting were kept
         // D-377 part 3: "want" asks sent and taken, texts sent again for one,
         // and "gone" answers sent and taken.
         std::uint32_t wants_sent{0}, wants_received{0}, resent_on_want{0}, gone_sent{0}, gone_received{0};
@@ -559,6 +563,7 @@ private:
         };
         std::array<Ask, kAsks> asks{};
         bool gaps_dirty{true};
+        std::uint64_t asks_wait_until{0};  // D-481: an urgent text passed others that follow
         // Sending: numbers it asked for that this board no longer keeps.
         std::array<std::uint32_t, kGoneQueue> gone_queue{};
         // I-158 review: a roster this silent member did not take waits until
@@ -596,6 +601,7 @@ private:
         std::uint8_t no_pair{0};
         std::uint8_t size{0};
         std::uint32_t order{0};
+        bool urgent{false};  // D-481: read from its words, also after a restart
         std::array<std::uint8_t, group_member_wire::kTextPlaintext> plain{};
         // D-377 part 2: which pair (and peer) each recipient bit is, so a
         // kept text read back after a restart reaches the same members only;
@@ -662,7 +668,7 @@ private:
     [[nodiscard]] bool pin_current(const Pair& state, std::uint64_t now_ms);
     [[nodiscard]] Sent* sent_for(std::uint64_t group, std::uint32_t number);
     [[nodiscard]] const Sent* sent_for(std::uint64_t group, std::uint32_t number) const;
-    [[nodiscard]] std::size_t claim_sent(std::uint64_t group);
+    [[nodiscard]] std::size_t claim_sent(std::uint64_t group, bool urgent) const;
     // D-377 part 2: the kept sent texts (loaded once, after a restart too).
     [[nodiscard]] delivery::GroupKeptOutbox* kept_outbox();
     [[nodiscard]] delivery::GroupEndedProgress* ended_progress();

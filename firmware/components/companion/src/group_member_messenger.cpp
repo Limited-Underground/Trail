@@ -742,9 +742,13 @@ bool GroupMemberMessenger::take_text(std::size_t pair, protocol::v1::View plain)
     const auto outcome = result.disposition->outcome;
     // D-377 part 3: the window changed; its missing numbers are read again
     // before the next ask.
-    if (result.disposition->missing_before > 0 ||
+    if (result.disposition->skipped || result.disposition->missing_before > 0 ||
         std::any_of(state.asks.begin(), state.asks.end(), [](const Pair::Ask& a) { return a.number != 0; }))
         pairs_[pair].gaps_dirty = true;
+    // D-481: the texts an urgent one passed follow it by themselves; they are
+    // asked for only once a regular text shows some are lost, or after a while.
+    if (result.disposition->missing_before > 0) pairs_[pair].asks_wait_until = 0;
+    else if (result.disposition->skipped) pairs_[pair].asks_wait_until = now_ms_ + kPassedTextsMs;
     // Already shown, too old or not for this roster: acknowledged, not shown.
     if (outcome != delivery::GroupReceive::shown && outcome != delivery::GroupReceive::conflict) return true;
     delivery::DecodedGroupFrame frame{};
@@ -1177,6 +1181,7 @@ GroupMemberMessenger::Sent* GroupMemberMessenger::text_due(std::size_t pair) {
     auto& state = pairs_[pair];
     const auto bit = bit_of(pair);
     Sent* text = nullptr;
+    Sent* urgent = nullptr;
     // D-377 part 2: texts to a member that left one unanswered wait until it
     // is heard again, or for its next timed try (I-533).
     if (state.texts_held && !texts_unheard(state)) state.texts_held = false;
@@ -1194,7 +1199,11 @@ GroupMemberMessenger::Sent* GroupMemberMessenger::text_due(std::size_t pair) {
                 same = std::equal(sent.peers[r].begin(), sent.peers[r].end(), state.peer.begin());
         if (!same) continue;
         if (!text || sent.order < text->order) text = &sent;
+        if (sent.urgent && (!urgent || sent.order < urgent->order)) urgent = &sent;
     }
+    // D-481: an urgent text goes before the older ones, but not so far ahead
+    // that the receiver would take the oldest of them as too old to show.
+    if (urgent && urgent->number - text->number < delivery::kGroupInboxWindow) return urgent;
     return text;
 }
 
@@ -1223,7 +1232,7 @@ void GroupMemberMessenger::pump(std::size_t pair, std::uint64_t now_ms) {
     // D-377 part 3: then "gone" answers and asks for missing numbers.
     if (state.gaps_dirty && held) check_gaps(pair);
     const auto since = [&](std::uint64_t at) { return now_ms >= at ? now_ms - at : 0; };
-    const bool can_ask = state.heard && since(state.heard_at) < kSilentMs;
+    const bool can_ask = state.heard && since(state.heard_at) < kSilentMs && now_ms >= state.asks_wait_until;
     const bool ask_due =
         can_ask && std::any_of(state.asks.begin(), state.asks.end(), [&](const Pair::Ask& a) {
             return a.number != 0 && !a.gone && (a.asked_at == 0 || since(a.asked_at) >= kAskIntervalMs);
@@ -1421,10 +1430,12 @@ std::optional<std::uint32_t> GroupMemberMessenger::next_number(std::uint64_t gro
     return next.number;
 }
 
-std::size_t GroupMemberMessenger::claim_sent(std::uint64_t group) {
+std::size_t GroupMemberMessenger::claim_sent(std::uint64_t group, bool urgent) const {
     // D-377 part 2: at most kSentPerGroup texts of one group, so one busy
     // group cannot push out the others'. When full, the oldest text whose
-    // recipients all answered goes first, otherwise the oldest.
+    // recipients all answered goes first, otherwise the oldest regular one.
+    // D-481: an urgent text somebody still misses makes room only for another
+    // urgent one; a regular text then finds no place (kSent).
     const auto in_group = static_cast<std::size_t>(
         std::count_if(sent_.begin(), sent_.end(), [&](const Sent& s) { return s.used && s.group == group; }));
     const bool group_full = in_group >= kSentPerGroup;
@@ -1432,16 +1443,19 @@ std::size_t GroupMemberMessenger::claim_sent(std::uint64_t group) {
         auto free = std::find_if(sent_.begin(), sent_.end(), [](const Sent& s) { return !s.used; });
         if (free != sent_.end()) return static_cast<std::size_t>(free - sent_.begin());
     }
-    std::size_t oldest_complete = kSent, oldest = kSent;
+    std::size_t oldest_complete = kSent, oldest = kSent, oldest_urgent = kSent;
     for (std::size_t i = 0; i < sent_.size(); ++i) {
         const auto& s = sent_[i];
         if (!s.used || (group_full && s.group != group)) continue;
         const bool complete = (s.recipients & ~(s.delivered | s.failed)) == 0;
         if (complete && (oldest_complete == kSent || s.order < sent_[oldest_complete].order)) oldest_complete = i;
-        if (oldest == kSent || s.order < sent_[oldest].order) oldest = i;
+        if (complete) continue;
+        auto& waiting = s.urgent ? oldest_urgent : oldest;
+        if (waiting == kSent || s.order < sent_[waiting].order) waiting = i;
     }
-    const auto index = oldest_complete != kSent ? oldest_complete : oldest;
-    return index < kSent ? index : 0;
+    if (oldest_complete != kSent) return oldest_complete;
+    if (oldest != kSent) return oldest;
+    return urgent ? oldest_urgent : kSent;
 }
 
 delivery::GroupKeptOutbox* GroupMemberMessenger::kept_outbox() {
@@ -1484,8 +1498,10 @@ void GroupMemberMessenger::restore_sent(std::uint64_t now_ms) {
         std::copy_n(e.plain.begin(), e.size, s.plain.begin());
         delivery::DecodedGroupFrame frame{};
         if (e.size > 1 && delivery::decode_group_frame(delivery::GroupContent::text, s.plain.data() + 1, e.size - 1U,
-                                                       frame) == delivery::GroupFrameError::none)
+                                                       frame) == delivery::GroupFrameError::none) {
             s.version = frame.header.roster_version;
+            s.urgent = delivery::group_text_urgent(frame.body, frame.body_size);
+        }
         s.count = e.count;
         for (std::size_t r = 0; r < e.count; ++r) {
             const auto& who = e.recipients[r];
@@ -1655,6 +1671,16 @@ GroupMemberMessenger::SendResult GroupMemberMessenger::send_text(std::uint64_t g
     if (!listed(view, local_) || view.ended) return {Status::refused};
     roster::GroupName name{};
     if (!group_name(group, view, name)) return {Status::uncertain};
+    // D-377 part 2: with kept storage, the text is stored before its first
+    // copy goes; a text the board cannot store is not sent.
+    if (port_.outbox_storage() && !sent_restored_) restore_sent(now_ms);
+    const bool urgent = delivery::group_text_urgent(text, size);
+    const auto index = claim_sent(group, urgent);
+    if (index >= kSent) {
+        // Refused before it takes a number, so it leaves no gap.
+        ++counters_.texts_no_place;
+        return {Status::uncertain};
+    }
     const auto number = next_number(group, name);
     if (!number) return {Status::uncertain};
 
@@ -1662,6 +1688,7 @@ GroupMemberMessenger::SendResult GroupMemberMessenger::send_text(std::uint64_t g
     staged.used = true;
     staged.group = group;
     staged.number = *number;
+    staged.urgent = urgent;
     staged.version = view.version;
     staged.order = ++sent_clock_;
     staged.plain[0] = wire::kText;
@@ -1683,7 +1710,7 @@ GroupMemberMessenger::SendResult GroupMemberMessenger::send_text(std::uint64_t g
             const auto position = static_cast<std::size_t>(found - pairs_.begin());
             staged.recipients |= bit_of(position);
             // A new text is one more try to a member its earlier texts wait
-            // for (they go first, oldest first), and starts its timed tries
+            // for (they go first: an urgent one, then oldest first), and starts its timed tries
             // from the first wait again (I-533).
             found->texts_held = false;
             found->text_tries = 0;
@@ -1693,10 +1720,6 @@ GroupMemberMessenger::SendResult GroupMemberMessenger::send_text(std::uint64_t g
         }
     }
     staged.kept_at = now_ms;
-    // D-377 part 2: with kept storage, the text is stored before its first
-    // copy goes; a text the board cannot store is not sent.
-    if (port_.outbox_storage() && !sent_restored_) restore_sent(now_ms);
-    const auto index = claim_sent(group);
     const auto replaced = sent_[index];
     sent_[index] = staged;
     if (port_.outbox_storage()) {
