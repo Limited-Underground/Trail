@@ -31,6 +31,7 @@ internal fun V1HomeScreen(
     onSubmitText: (V1QuickStatusRecipient, String) -> Boolean = { _, _ -> false },
     onBoardGroupAction: (V1BoardGroupAction) -> Boolean = { false },
     onSubmitGroupText: (ULong, String) -> Boolean = { _, _ -> false },
+    onDeleteGroupChat: (ULong) -> Boolean = { false },
     onDirectAction: (V1DirectAction) -> Boolean = { false },
     onServerChatAction: (V1ServerChatAction) -> Boolean = { false },
     boardGroupLocationAuthority: ((V1BoardGroupSummary) -> V1GroupLocationAuthority?)? = null,
@@ -132,6 +133,7 @@ internal fun V1HomeScreen(
                 seenThrough = seenThrough, onSeen = markSeen, openRequest = openConversationRequest,
                 openTarget = openConversationTarget, groupChat = groupChat,
                 groups = bluetooth?.groupRoster ?: V1BoardGroupState(), onSubmitGroupText = onSubmitGroupText,
+                onDeleteGroupChat = onDeleteGroupChat,
                 directChat = directChat, onDirectAction = onDirectAction, connected = connected,
                 serverChat = serverChat, onServerChatAction = onServerChatAction,
                 directLocationAuthority = directLocationAuthority,
@@ -158,6 +160,8 @@ internal fun V1HomeScreen(
                 onOpenChat = if (groupChat.available == true) { group ->
                     openConversation(V1ConversationKey.Group(group.groupId))
                 } else null,
+                // I-583: Clear offers to delete the group's chat when this phone has one.
+                hasChat = { group -> groupChat.messages.any { it.groupId == group } },
                 // Visual Batch 2 item 2.9 (D-349 Q4): a member's page opens their chat, or else their contact page.
                 directChats = directChat.chats,
                 onOpenDirectChat = { key -> openConversation(key) },

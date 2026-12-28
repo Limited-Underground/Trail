@@ -128,6 +128,72 @@ class V1GroupChatUiTest {
         assertEquals(emptyList<V1BoardGroupMember>(), AndroidV1GroupNames(app).members(GROUP))
     }
 
+    /** I-583: a group this device is no longer in, seen with and without a connection. */
+    @Test fun anOldGroupsChatIsOnlyForReadingAndIsDeletedAfterAQuestion() {
+        val chat = androidx.compose.runtime.mutableStateOf(V1GroupChatState(available = true,
+            messages = listOf(incoming, mine), left = mapOf(GROUP to V1GroupLeft.GONE)))
+        val state = androidx.compose.runtime.mutableStateOf(groups.copy(groups = emptyList()))
+        val deleted = mutableListOf<ULong>()
+        var groupTab = 0
+        ui.setContent {
+            CompositionLocalProvider(LocalV1GroupNames provides names) {
+                MaterialTheme {
+                    V1MessagesScreen("Device connected", {}, groupChat = chat.value, groups = state.value,
+                        onOpenGroupTab = { groupTab++ },
+                        onDeleteGroupChat = { deleted += it; chat.value = V1GroupChatState(available = true); true })
+                }
+            }
+        }
+        ui.onNodeWithText("No longer in this group").assertExists()
+        ui.onNodeWithText("Crew").performClick()
+        val note = "You are no longer in this group. You can still read its messages here."
+        fun reading(words: String) {
+            ui.onNodeWithText("Crew").assertExists()
+            ui.onNodeWithText("Late 8").assertExists()
+            ui.onNodeWithText(words).assertExists()
+            listOf("Message", "Send", "Customize", "Connect to your device to send to this group.",
+                V1GroupChatRules.reachText(true)).forEach { ui.onNodeWithText(it).assertDoesNotExist() }
+            ui.onNodeWithContentDescription("Send: Need assistance").assertDoesNotExist()
+        }
+        reading(note)
+        ui.runOnIdle { state.value = V1BoardGroupState() }
+        reading(note)
+        // An ended group, still on the device or not.
+        val ended = "This group has ended. You can still read its messages here."
+        ui.runOnIdle { chat.value = chat.value.copy(left = mapOf(GROUP to V1GroupLeft.ENDED)) }
+        reading(ended)
+        ui.runOnIdle { state.value = groups.copy(groups = listOf(group.copy(ended = true))); chat.value = chat.value.copy(left = emptyMap()) }
+        reading(ended)
+
+        ui.onNodeWithContentDescription("Chat options").performClick()
+        ui.onNodeWithText("Delete chat").performClick()
+        ui.onNodeWithText("Delete this chat?").assertExists()
+        ui.onNodeWithText("Cancel").performClick()
+        assertTrue(deleted.isEmpty())
+        ui.onNodeWithText("Delete chat").performClick()
+        ui.onNodeWithText("Delete").performClick()
+        ui.waitForIdle()
+        assertEquals(listOf(GROUP), deleted)
+        assertEquals(0, groupTab)
+        // Back on the list; the ended group without messages is not there any more.
+        ui.onNodeWithText("Messages").assertExists()
+        ui.onNodeWithText("Crew").assertDoesNotExist()
+    }
+
+    /** I-583: the group's own name is kept on the phone, and nothing else about the group changes with it. */
+    @Test fun theGroupsOwnNameReplacesTheInvitationsLabel() {
+        check(app.getSharedPreferences("v1-group-names", 0).edit().clear().commit())
+        val kept = AndroidV1GroupNames(app)
+        kept.save(GROUP, "Bench gateway", administrator = false)
+        kept.keepName(GROUP, "Home")
+        kept.keepName(GROUP, "")
+        assertEquals("Home", AndroidV1GroupNames(app).name(GROUP))
+        assertEquals(false, AndroidV1GroupNames(app).administrator(GROUP))
+        kept.keepName(OTHER_GROUP, "Ridge")
+        assertEquals("Ridge", AndroidV1GroupNames(app).name(OTHER_GROUP))
+        assertEquals("the device is still asked who runs it", null, AndroidV1GroupNames(app).administrator(OTHER_GROUP))
+    }
+
     @Test fun sendingFromTheBoxAndFromAQuickMessage() {
         val sent = mutableListOf<Pair<ULong, String>>()
         messages(V1GroupChatState(available = true), sent)

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-28 (D-192, I-583 old group chats). Needs a native speaker's review before release. -->
+<resources>
+    <string name="group_left_row">Više niste u ovoj grupi</string>
+    <string name="group_left_chat">Više niste u ovoj grupi. I dalje ovdje možete čitati njezine poruke.</string>
+    <string name="group_left_ended_chat">Ova je grupa završena. I dalje ovdje možete čitati njezine poruke.</string>
+    <string name="group_clear_delete_chat">Izbriši i razgovor ove grupe s ovog telefona</string>
+</resources>

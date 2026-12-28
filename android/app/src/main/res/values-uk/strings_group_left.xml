@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-28 (D-192, I-583 old group chats). Needs a native speaker's review before release. -->
+<resources>
+    <string name="group_left_row">Ви більше не в цій групі</string>
+    <string name="group_left_chat">Ви більше не в цій групі. Її повідомлення все ще можна читати тут.</string>
+    <string name="group_left_ended_chat">Цю групу завершено. Її повідомлення все ще можна читати тут.</string>
+    <string name="group_clear_delete_chat">Також видалити чат цієї групи з цього телефону</string>
+</resources>

@@ -38,10 +38,10 @@ internal class BleGroupRosterSession(
     private val now: () -> Long = System::currentTimeMillis,
     /** I-501: the device can say whether it administers this group, and the phone has no record of its own. */
     private val asksAdministrator: (ULong) -> Boolean = { false },
-    /** I-504: the device confirmed that it forgot this group (Clear). */
-    private val onCleared: (ULong) -> Unit = {},
-    /** I-542: a group's members as the device just listed them. */
-    private val onMembers: (ULong, List<V1BoardGroupMember>) -> Unit = { _, _ -> },
+    /** I-504: the device confirmed that it forgot this group (Clear); I-583: true when its chat goes too. */
+    private val onCleared: (ULong, Boolean) -> Unit = { _, _ -> },
+    /** I-542, I-583: every group the device holds, as it just listed them. */
+    private val onListed: (List<V1BoardGroupSummary>) -> Unit = {},
     /** I-511: something more urgent waits for the lane; a read of all groups lets it go between two places. */
     private val lanePressed: () -> Boolean = { false },
 ) {
@@ -221,7 +221,7 @@ internal class BleGroupRosterSession(
         return when (action) {
             is V1BoardGroupAction.StopTrust -> current(action.group)?.let { V1BoardGroupAction.StopTrust(it) }
             is V1BoardGroupAction.Leave -> current(action.group)?.let { V1BoardGroupAction.Leave(it) }
-            is V1BoardGroupAction.Forget -> current(action.group)?.let { V1BoardGroupAction.Forget(it) }
+            is V1BoardGroupAction.Forget -> current(action.group)?.let { action.copy(group = it) }
             is V1BoardGroupAction.EndGroup -> current(action.group)?.let { V1BoardGroupAction.EndGroup(it) }
             is V1BoardGroupAction.Invite -> current(action.group)?.let { action.copy(group = it) }
             else -> null
@@ -784,7 +784,7 @@ internal class BleGroupRosterSession(
             if (shown?.summary == summary) shown else Group(group.scope, summary)
         }
         rosters.keys.retainAll(confirmed.map { it.scope }.toSet())
-        confirmed.forEach { onMembers(it.summary.groupId, it.summary.members) }
+        onListed(confirmed.map { it.summary })
         clearTransaction()
         val administers = state.administers.filterKeys { id -> confirmed.any { it.summary.groupId == id } }
         state = state.copy(canCreate = confirmed.size < CompanionGroupConfigurationCodec.SLOT_COUNT,
@@ -823,7 +823,7 @@ internal class BleGroupRosterSession(
             is V1BoardGroupAction.Forget -> {
                 // I-199: the device read back no group under that scope: its place is free.
                 if (match != null) return fail()
-                onCleared(action.group.groupId)
+                onCleared(action.group.groupId, action.deleteChat)
                 "Cleared. Its place on this device is free for another group."
             }
             is V1BoardGroupAction.Invite -> {
@@ -839,7 +839,7 @@ internal class BleGroupRosterSession(
         }
         confirmed = discovered.toList()
         rosters.keys.retainAll(confirmed.map { it.scope }.toSet())
-        confirmed.forEach { onMembers(it.summary.groupId, it.summary.members) }
+        onListed(confirmed.map { it.summary })
         val startsJoin = intent is V1BoardGroupAction.Join
         if (startsJoin) joinNotice = message
         val invite = issued.takeIf { intent is V1BoardGroupAction.Invite }

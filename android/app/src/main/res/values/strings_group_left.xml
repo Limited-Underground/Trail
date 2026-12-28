@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- I-583: the chat of a group this device is no longer in. -->
+<resources>
+    <string name="group_left_row">No longer in this group</string>
+    <string name="group_left_chat">You are no longer in this group. You can still read its messages here.</string>
+    <string name="group_left_ended_chat">This group has ended. You can still read its messages here.</string>
+    <string name="group_clear_delete_chat">Also delete this group\'s chat from this phone</string>
+</resources>

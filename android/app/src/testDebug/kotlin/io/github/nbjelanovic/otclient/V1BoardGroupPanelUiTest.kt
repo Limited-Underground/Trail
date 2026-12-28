@@ -61,6 +61,7 @@ class V1BoardGroupPanelUiTest {
         locations: GroupLocationSnapshot? = null,
         authority: ((V1BoardGroupSummary) -> V1GroupLocationAuthority?)? = null,
         endProgressSupported: Boolean = false,
+        hasChat: Boolean = false,
     ) {
         ui.setContent {
             val tabs = rememberSaveableStateHolder()
@@ -72,7 +73,7 @@ class V1BoardGroupPanelUiTest {
                 MaterialTheme {
                     V1BoardGroupPanel(state.value, connected, actions::add, authority, locations,
                         onOpenChat = if (chatReady.value) { group -> openedChats += group.groupId } else null,
-                        endProgressSupported = endProgressSupported)
+                        endProgressSupported = endProgressSupported, hasChat = { hasChat })
                 }
             } }
         }
@@ -275,9 +276,31 @@ class V1BoardGroupPanelUiTest {
         }
         ui.onNodeWithText("Clear").performScrollTo().performClick()
         ui.onNodeWithText(GROUP_CLEAR_TEXT).assertExists()
+        ui.onNodeWithText(CLEAR_CHAT).assertDoesNotExist()
         ui.onNode(hasText("Clear") and hasAnyAncestor(isDialog())).performClick()
         ui.runOnIdle {
             assertEquals(listOf<V1BoardGroupAction>(V1BoardGroupAction.Forget(group)),
+                actions.filterIsInstance<V1BoardGroupAction.Forget>())
+        }
+    }
+
+    @Test fun clearOffersToDeleteTheGroupsChatToo() {
+        // I-583: off at first, and off again after Cancel.
+        names.save(GROUP, "Crew", administrator = false)
+        val group = sampleRoster().copy(distrusted = true)
+        val actions = mutableListOf<V1BoardGroupAction>()
+        show(mutableStateOf(readState(group)), actions, hasChat = true)
+        openGroup("Crew")
+        ui.onNodeWithText("Clear").performScrollTo().performClick()
+        ui.onNodeWithText(CLEAR_CHAT).performClick()
+        ui.onNodeWithText("Cancel").performClick()
+        repeat(2) { chosen ->
+            ui.onNodeWithText("Clear").performScrollTo().performClick()
+            if (chosen == 1) ui.onNodeWithText(CLEAR_CHAT).performClick()
+            ui.onNode(hasText("Clear") and hasAnyAncestor(isDialog())).performClick()
+        }
+        ui.runOnIdle {
+            assertEquals(listOf(V1BoardGroupAction.Forget(group), V1BoardGroupAction.Forget(group, deleteChat = true)),
                 actions.filterIsInstance<V1BoardGroupAction.Forget>())
         }
     }
@@ -831,6 +854,7 @@ class V1BoardGroupPanelUiTest {
         V1BoardGroupState(supported = true, available = true, busy = busy, groups = listOf(roster))
 
     private companion object {
+        const val CLEAR_CHAT = "Also delete this group's chat from this phone"
         const val GROUP = 0x107uL
     }
 }

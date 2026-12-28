@@ -165,6 +165,8 @@ class TrailConnectedDeviceService : Service() {
                 groupAdministratorKnown = { groupNames.administrator(it) != null },
                 // I-542: the group chat names senders while the device is not connected too.
                 groupMembersRead = groupNames::keepMembers,
+                // I-583: an old group's chat keeps the group's own name.
+                groupNameRead = groupNames::keepName,
                 // D-426: chats with a group's server, in a build that has them.
                 serverChatStore = V1ServerChatStore.process.takeIf { BuildConfig.SERVER_DIRECT },
             ).apply {
@@ -191,6 +193,8 @@ class TrailConnectedDeviceService : Service() {
                 V1DirectChatStore.process.model.attach(AndroidV1DirectChatStorage(applicationContext))
                 // I-504: group conversations are kept across an app restart too.
                 V1PhoneStores.openGroups(V1GroupChatStore.process, applicationContext)
+                // I-583: a deleted chat leaves no notification that would open it.
+                V1GroupChatStore.process.deletedChat = { group -> notifications.clear(V1ConversationKey.Group(group)) }
                 if (BuildConfig.SERVER_DIRECT) V1ServerChatStore.process.attach(AndroidV1ServerChatStorage(applicationContext))
                 // I-331: a group message turned away is logged by the check's name (never its text).
                 V1GroupChatStore.process.sendRefused = operationLog::recordGroupSendRefused
@@ -473,6 +477,10 @@ class TrailConnectedDeviceService : Service() {
         override fun submitGroupText(groupId: ULong, text: String): Boolean {
             assertMainThread()
             return attached?.submitGroupText(groupId, text) == true
+        }
+        override fun deleteGroupChat(groupId: ULong): Boolean {
+            assertMainThread()
+            return attached?.deleteGroupChat(groupId) == true
         }
         override fun submitDirectAction(action: V1DirectAction): Boolean {
             assertMainThread()

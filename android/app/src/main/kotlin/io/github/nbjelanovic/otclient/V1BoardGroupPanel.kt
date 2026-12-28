@@ -16,11 +16,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -73,6 +75,8 @@ internal fun V1BoardGroupPanel(
     onOpenContact: ((String) -> Unit)? = null,
     /** I-158: the device can say how far an ended group's end went (feature bit 15); otherwise no count is asked. */
     endProgressSupported: Boolean = false,
+    /** I-583: this phone has messages of the group, so Clear offers to delete its chat too. */
+    hasChat: (ULong) -> Boolean = { false },
     confirmationContent: @Composable () -> Unit = {},
 ) {
     val canRead = connected && !state.busy
@@ -508,18 +512,31 @@ internal fun V1BoardGroupPanel(
         )
     }
     clearing?.takeIf { group -> canChange && !group.active }?.let { group ->
+        var deleteChat by rememberSaveable(group.groupId.toLong()) { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { clearingKey = null },
             title = { Text("Clear ${nameOf(group)}?") },
             // #485 review: an ended group this device ran is still being told to members not reached yet.
             text = {
-                V1DialogText(if (group.ended && known[group.groupId]?.administrator == true) GROUP_CLEAR_ENDED_TEXT
-                             else GROUP_CLEAR_TEXT)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.weight(1f, fill = false)) {
+                        V1DialogText(if (group.ended && known[group.groupId]?.administrator == true) GROUP_CLEAR_ENDED_TEXT
+                                     else GROUP_CLEAR_TEXT)
+                    }
+                    // I-583: the chat stays, for reading, unless the person says so. The whole row is the box.
+                    if (hasChat(group.groupId)) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .toggleable(deleteChat, role = Role.Checkbox) { deleteChat = it },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Checkbox(checked = deleteChat, onCheckedChange = null)
+                        Text(stringResource(R.string.group_clear_delete_chat), Modifier.weight(1f))
+                    }
+                }
             },
             confirmButton = {
                 TextButton(onClick = {
                     clearingKey = null
-                    send(V1BoardGroupAction.Forget(group))
+                    send(V1BoardGroupAction.Forget(group, deleteChat && hasChat(group.groupId)))
                 }) { Text("Clear") }
             },
             dismissButton = { TextButton(onClick = { clearingKey = null }) { Text("Cancel") } },
@@ -555,8 +572,6 @@ internal const val GROUP_ENDED_NOTICE = "Group ended. Each member's device is to
 internal const val GROUP_ENDED_BY_YOU = "You ended this group. Members' devices are told when they reach yours. " +
     "Clear it when you no longer need it."
 internal const val GROUP_ENDED_BY_ADMIN = "The administrator ended this group."
-/** In the group's chat once it has ended. */
-internal const val GROUP_ENDED_CHAT = "The administrator ended this group. Nothing more can be sent."
 
 private class V1GroupNameEntry(val name: String?, val administrator: Boolean?)
 

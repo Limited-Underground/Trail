@@ -79,6 +79,8 @@ internal class BleConfigurationSession(
     private val groupAdministratorKnown: (ULong) -> Boolean = { true },
     /** I-542: a group's members as the device just listed them; empty once the group is cleared. */
     private val groupMembersRead: (ULong, List<V1BoardGroupMember>) -> Unit = { _, _ -> },
+    /** I-583: a group's own name, from the roster the device just listed. */
+    private val groupNameRead: (ULong, String) -> Unit = { _, _ -> },
     /** D-426: the chats with group servers, kept by the runtime across reconnects; null in a build without them. */
     private val serverChat: V1ServerChatStore? = null,
     private val onServerReceived: (ULong, V1ServerMessage) -> Unit = { _, _ -> },
@@ -131,8 +133,18 @@ internal class BleConfigurationSession(
             compatibility != null && compatibility.verdict != V1CompatibilityVerdict.CHECKING &&
                 compatibility.has(CompanionFeature.GROUP_ADMIN) && !groupAdministratorKnown(group)
         },
-        onCleared = { groupChat?.groupCleared(it); groupMembersRead(it, emptyList()) },
-        onMembers = groupMembersRead,
+        onCleared = { id, deleteChat ->
+            groupChat?.groupCleared(id, deleteChat)
+            // I-583: a chat that stays still names its senders.
+            if (groupChat?.messages?.any { it.groupId == id } != true) groupMembersRead(id, emptyList())
+        },
+        onListed = { listed ->
+            groupChat?.groupsListed(listed)
+            listed.forEach {
+                groupMembersRead(it.groupId, it.members)
+                groupNameRead(it.groupId, it.name)
+            }
+        },
         lanePressed = { directGoesFirst(false) },
     ) else null
 

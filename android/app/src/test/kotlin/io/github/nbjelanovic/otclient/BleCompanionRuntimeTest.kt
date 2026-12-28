@@ -4198,6 +4198,64 @@ class BleCompanionRuntimeTest {
     }
 
     @Test
+    fun aGroupGoneFromTheDeviceLeavesAnOldChatWithItsOwnNameThatCanBeDeleted() {
+        // I-583 (2026-12-28, Galaxy S24): after leaving, the chat took the invitation's label (the name of the
+        // device that sent it), looked usable and could not be deleted.
+        val wire = GroupRosterResponseFixture
+        val names = object : V1GroupNameStore {
+            var kept: String? = "Bench gateway"
+            var members = emptyList<V1BoardGroupMember>()
+            override fun name(groupId: ULong) = kept
+            override fun administrator(groupId: ULong) = false
+            override fun save(groupId: ULong, name: String, administrator: Boolean) = false
+            override fun keepName(groupId: ULong, name: String) { kept = V1GroupNameRules.clean(name) ?: return }
+            override fun members(groupId: ULong) = members
+            override fun keepMembers(groupId: ULong, members: List<V1BoardGroupMember>) { this.members = members }
+        }
+        val f = ConfigurationFixture(profile = 5, withSessionOwner = true, groupChat = {}, groupNames = names)
+        f.name(); f.clock()
+        val owner = assertNotNull(f.owner)
+        val roster = wire.namedRoster("Home")
+        var held = true
+        var served: UInt? = null
+        fun runFor(millis: Long) = repeat((millis / 250).toInt()) {
+            f.scheduler.advanceBy(250)
+            val frame = f.last()
+            if (frame.kind != CompanionGroupConfigurationCodec.REQUEST_KIND || served == frame.exchangeId) return@repeat
+            served = frame.exchangeId
+            val payload = frame.payload
+            f.respond(0x8f, when (val op = payload[5].toInt()) {
+                wire.DISCOVER -> wire.message(wire.DISCOVER)
+                wire.READ_ROSTER -> if (payload[8].toInt() != 0 || !held) wire.message(wire.READ_ROSTER, wire.MISSING)
+                    else wire.rosterResult(0, (payload[10].toInt() and 0xff) or (payload[11].toInt() and 0xff shl 8),
+                        bytes = roster, scope = wire.scopeFor(roster))
+                11 -> if (readAfter(payload) == 0) groupText(boot = 7, serial = 1, group = wire.GROUP_ID, text = "At the ford")
+                    else byteArrayOf(0x4f, 0x54, 0x47, 0x43, 1, 11, 5, 0)
+                else -> wire.message(op, wire.MISSING)
+            })
+        }
+        runFor(20_000)
+        val group = owner.state.groupRoster.groups.single()
+        assertEquals("Home", V1GroupNameRules.shown(group, wire.GROUP_ID, names))
+        assertTrue(owner.state.groupChat.left.isEmpty())
+        assertFalse(owner.deleteGroupChat(wire.GROUP_ID), "a group in use keeps its chat")
+
+        held = false
+        runFor(30_000)
+        assertTrue(owner.state.groupRoster.groups.isEmpty())
+        assertEquals(mapOf(wire.GROUP_ID to V1GroupLeft.GONE), owner.state.groupChat.left)
+        assertEquals("Home", V1GroupNameRules.shown(null, wire.GROUP_ID, names))
+        assertTrue(names.members.isNotEmpty(), "an old chat still names its senders")
+
+        assertTrue(owner.deleteGroupChat(wire.GROUP_ID))
+        assertTrue(owner.state.groupChat.messages.isEmpty(), "gone at once")
+        assertTrue(names.members.isEmpty())
+        runFor(20_000)
+        assertTrue(owner.state.groupChat.messages.isEmpty())
+        owner.close()
+    }
+
+    @Test
     fun aGroupThatEndsOnTheBoardShowsAsEndedWithinSecondsAndNothingIsTapped() {
         // I-551 (2026-12-26 bench): the board knew; the open page showed the group as live until Refresh.
         val wire = GroupRosterResponseFixture
@@ -5903,6 +5961,7 @@ class BleCompanionRuntimeTest {
         private val answerCompatibility: Boolean = true,
         groupAdministratorKnown: (ULong) -> Boolean = { true },
         serverStore: V1ServerChatStore? = null,
+        groupNames: V1GroupNameStore? = null,
         appSide: io.github.nbjelanovic.otprotocol.CompanionCompatibilitySide = V1ServerDirect.appSide) {
         val facade=TestBluetoothFacade(returningOwnerScanSupported=true,enforceOperationGate=true)
         val scheduler=TestRuntimeScheduler()
@@ -5922,7 +5981,9 @@ class BleCompanionRuntimeTest {
                 if(!packetAdmission) null else proofTransform(BlePacketAuthority(query.lease,query.callbackGeneration,
                     query.nonce,query.peer,21u,22u,99u,100000L))
             }, benchTextRecord=benchTextRecord, directChatStore=directStore, groupChatStore=groupStore,
-            groupAdministratorKnown=groupAdministratorKnown, serverChatStore=serverStore, appSide=appSide).also { runtime -> outboxStorage?.let { runtime.attachTextOutbox(it, onReceived) }
+            groupAdministratorKnown=groupAdministratorKnown, serverChatStore=serverStore, appSide=appSide,
+            groupMembersRead={ id, members -> groupNames?.keepMembers(id, members) },
+            groupNameRead={ id, name -> groupNames?.keepName(id, name) }).also { runtime -> outboxStorage?.let { runtime.attachTextOutbox(it, onReceived) }
                 groupChat?.let { runtime.attachGroupChat(it) }
                 directChat?.let { runtime.attachDirectChat(it) }
                 phoneSource?.let { runtime.attachPhoneLocation(it, onPhoneGpsWanted) } }
