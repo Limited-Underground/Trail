@@ -26,7 +26,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 
 def git(folder: Path, *arguments: str) -> str:
-    return subprocess.run(["git", "-C", str(folder), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+    return subprocess.run(["git", "-C", str(folder), "-c", "user.name=t", "-c", "user.email=version-test",
                            "-c", "commit.gpgsign=false", *arguments],
                           check=True, capture_output=True, text=True).stdout.strip()
 
