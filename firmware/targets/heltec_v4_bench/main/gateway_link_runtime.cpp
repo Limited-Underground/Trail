@@ -32,10 +32,12 @@
 #endif
 #include "opentrail/gateway_group_port.hpp"
 #include "opentrail/gateway_link_dev0.hpp"
+#include "opentrail/gateway_secure_link.hpp"
+#include "opentrail/gateway_tls.hpp"
 #include "opentrail/group_member_messenger.hpp"
 // Generated at configure time from the build's local settings file (never in
 // the repository): OPENTRAIL_GATEWAY_WIFI_SSID, _WIFI_PASSWORD, _SERVER_HOST,
-// _SERVER_PORT, _NAME.
+// _SERVER_PORT, _NAME, and for the secure link _SECURE, _SERVER_CERT and _KEY.
 #include "gateway_settings.h"
 
 namespace opentrail::target::heltec_v4_bench {
@@ -44,8 +46,12 @@ namespace {
 namespace gw = opentrail::gateway;
 constexpr const char* kTag = "gateway";
 constexpr const char* kPath = "/api/gateway/link";
-// The contract: reconnect after 5 s, backing off to 60 s.
-constexpr std::uint32_t kFirstBackoffMs = 5000, kLongestBackoffMs = 60000;
+// The settings hold a server certificate (D-465): the link is TLS, and nothing
+// is said or taken without it.
+constexpr bool kSecure = OPENTRAIL_GATEWAY_SECURE != 0;
+constexpr std::uint32_t kHandshakeLimitMs = 15000;
+// Checking a certificate needs more stack than the plain link (in PSRAM).
+constexpr std::uint32_t kLinkStackBytes = kSecure ? 16384 : 6144;
 constexpr std::uint64_t kPositionScanMs = 5000;
 constexpr std::size_t kReceiveBytes = 1024;
 constexpr std::size_t kFrameBytes = gw::kResultBytes + 14;
@@ -55,9 +61,9 @@ constexpr std::uint64_t kRosterRetryMs = 5000;
 constexpr std::uint64_t kNameWaitMs = 12000;
 
 #if OPENTRAIL_SERVER_DIRECT
-// Private texts need a link whose server certificate was checked. There is no
-// such link yet, so only a bench image offers them, for made-up texts.
-constexpr bool kDirectOffered = OPENTRAIL_SERVER_DIRECT_BENCH_LINK != 0;
+// Private texts need a link whose server certificate was checked. Only a bench
+// image offers them on any other link, for made-up texts.
+constexpr bool kDirectOnAnyLink = OPENTRAIL_SERVER_DIRECT_BENCH_LINK != 0;
 #endif
 
 std::atomic<bool> g_have_ip{false};
@@ -102,6 +108,11 @@ struct CommandState {
 #endif
 };
 CommandState* g_commands = nullptr;
+// Link task only: what this link may carry, and its TLS (in PSRAM).
+gw::LinkGuard g_guard{kSecure};
+#if OPENTRAIL_GATEWAY_SECURE
+gw::TlsStream* g_tls = nullptr;
+#endif
 std::atomic<std::uint32_t> g_commands_run{0};
 std::atomic<std::uint32_t> g_sent{0}, g_acked{0}, g_errors{0}, g_links{0};
 
@@ -121,25 +132,50 @@ void on_wifi(void*, esp_event_base_t base, std::int32_t id, void*) {
     }
 }
 
-bool send_all(int sock, const std::uint8_t* data, std::size_t size) {
-    while (size) {
-        const auto n = send(sock, data, size, 0);
-        if (n <= 0) return false;
-        data += n;
-        size -= static_cast<std::size_t>(n);
+// The server's TCP connection.
+class SocketStream final : public gw::LinkStream {
+public:
+    explicit SocketStream(int sock) : sock_(sock) {}
+    SocketStream(const SocketStream&) = delete;
+    SocketStream& operator=(const SocketStream&) = delete;
+    ~SocketStream() {
+        shutdown(sock_, SHUT_RDWR);
+        ::close(sock_);
     }
-    return true;
-}
+    // receive() waits this long before it says kNothingYet.
+    void wait_at_most(std::uint32_t ms) {
+        const timeval limit{static_cast<time_t>(ms / 1000), static_cast<suseconds_t>(ms % 1000 * 1000)};
+        setsockopt(sock_, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
+    }
+    bool send(const std::uint8_t* data, std::size_t size) override {
+        while (size) {
+            const auto n = ::send(sock_, data, size, 0);
+            if (n <= 0) return false;
+            data += n;
+            size -= static_cast<std::size_t>(n);
+        }
+        return true;
+    }
+    int receive(std::uint8_t* out, std::size_t capacity) override {
+        const auto n = recv(sock_, out, capacity, 0);
+        if (n >= 0) return static_cast<int>(n);
+        return errno == EAGAIN || errno == EWOULDBLOCK ? kNothingYet : kFailed;
+    }
 
-bool send_frame(int sock, std::uint8_t opcode, const std::uint8_t* payload, std::size_t size) {
+private:
+    const int sock_;
+};
+
+bool send_frame(gw::LinkStream& link, std::uint8_t opcode, const std::uint8_t* payload, std::size_t size) {
     auto& frame = g_commands->frame;
     std::array<std::uint8_t, 4> mask{};
     esp_fill_random(mask.data(), mask.size());
     const auto n = gw::websocket_frame(frame.data(), frame.size(), opcode, payload, size, mask);
-    return n != 0 && send_all(sock, frame.data(), n);
+    return n != 0 && link.send(frame.data(), n);
 }
 
-int open_link() {
+// The TCP connection to the server, or -1.
+int connect_server() {
     addrinfo hints{};
     hints.ai_family = AF_INET;
     hints.ai_socktype = SOCK_STREAM;
@@ -161,33 +197,46 @@ int open_link() {
         close(sock);
         return -1;
     }
-    std::array<std::uint8_t, 16> key{};
-    esp_fill_random(key.data(), key.size());
-    std::array<char, 256> request{};
-    const auto size = gw::websocket_request(request.data(), request.size(), OPENTRAIL_GATEWAY_SERVER_HOST,
-                                            OPENTRAIL_GATEWAY_SERVER_PORT, kPath, key);
-    std::array<char, 1024> head{};
-    std::size_t got = 0;
-    if (size == 0 || !send_all(sock, reinterpret_cast<const std::uint8_t*>(request.data()), size)) {
-        close(sock);
-        return -1;
-    }
-    // Read the response head one byte at a time, so no frame byte after it is
-    // taken here.
-    while (got < head.size() && !(got >= 4 && std::memcmp(head.data() + got - 4, "\r\n\r\n", 4) == 0)) {
-        if (recv(sock, head.data() + got, 1, 0) != 1) break;
-        ++got;
-    }
-    if (!gw::websocket_accepted(head.data(), got)) {
-        ESP_LOGW(kTag, "link refused by the server");
-        close(sock);
-        return -1;
-    }
     return sock;
 }
 
+#if OPENTRAIL_GATEWAY_SECURE
+// TLS over the open connection, with the server's certificate checked. The log
+// line is for the bench: `internal_lowest` is the lowest free internal memory
+// during this handshake, `stack_free` the link task's least free stack so far.
+bool check_server(SocketStream& socket) {
+    static constexpr char kCertificates[] = OPENTRAIL_GATEWAY_SERVER_CERT;
+    const bool watching = heap_caps_monitor_local_minimum_free_size_start() == ESP_OK;
+    const auto started = now_ms();
+    const auto result = g_tls->open(socket, kCertificates, sizeof kCertificates, &now_ms, kHandshakeLimitMs);
+    const auto took = now_ms() - started;
+    const auto lowest = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
+    if (watching) heap_caps_monitor_local_minimum_free_size_stop();
+    using Open = gw::TlsStream::Open;
+    const char* const said = result == Open::ok                    ? "ok"
+                             : result == Open::certificate_refused ? "certificate_refused"
+                             : result == Open::bad_settings        ? "bad_settings"
+                             : result == Open::no_memory           ? "no_memory"
+                             : result == Open::timed_out           ? "timed_out"
+                                                                   : "failed";
+    ESP_LOGI(kTag, "tls %s certificate=%d handshake_ms=%u internal_lowest=%u internal_minimum=%u stack_free=%u", said,
+             g_tls->certificate(), static_cast<unsigned>(took), static_cast<unsigned>(lowest),
+             static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)),
+             static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
+    return result == Open::ok;
+}
+#endif
+
+bool open_websocket(gw::LinkStream& link) {
+    std::array<std::uint8_t, 16> key{};
+    esp_fill_random(key.data(), key.size());
+    if (gw::open_websocket(link, OPENTRAIL_GATEWAY_SERVER_HOST, OPENTRAIL_GATEWAY_SERVER_PORT, kPath, key)) return true;
+    ESP_LOGW(kTag, "link refused by the server");
+    return false;
+}
+
 // A server command waits for the app task; false when the link failed.
-bool take_command(int sock, const char* json, std::size_t size) {
+bool take_command(gw::LinkStream& link, const char* json, std::size_t size) {
     auto& command = g_commands->incoming;
     if (!gw::decode_command(json, size, command)) {
         ESP_LOGW(kTag, "command not readable bytes=%u", static_cast<unsigned>(size));
@@ -195,36 +244,44 @@ bool take_command(int sock, const char* json, std::size_t size) {
     }
     auto offer = gw::CommandQueue::Offer::busy;
     if (xSemaphoreTake(g_lock, portMAX_DELAY) == pdTRUE) {
-        // g_welcomed is of this link; g_server_dev1 is of the last welcome.
-        offer = g_commands->waiting.offer(command, g_welcomed.load() && g_server_dev1.load());
+        // The guard is of this link; g_server_dev1 is of the last welcome.
+        offer = g_commands->waiting.offer(command, g_guard.takes_commands() && g_server_dev1.load());
         xSemaphoreGive(g_lock);
     }
     if (offer == gw::CommandQueue::Offer::ignored) ESP_LOGW(kTag, "command ignored: no dev-1 welcome");
     if (offer != gw::CommandQueue::Offer::busy) return true;
     std::array<char, 160> busy{};
     const auto n = gw::encode_failure(busy.data(), busy.size(), command.id_view(), gw::Code::busy);
-    return n != 0 && send_frame(sock, gw::kOpText, reinterpret_cast<const std::uint8_t*>(busy.data()), n);
+    return n != 0 && send_frame(link, gw::kOpText, reinterpret_cast<const std::uint8_t*>(busy.data()), n);
 }
 
-// False when the link failed.
-bool handle_text(int sock, const char* json, std::size_t size) {
+// False when the link failed or must close.
+bool handle_text(gw::LinkStream& link, const char* json, std::size_t size) {
     gw::ServerMessage message{};
     if (!gw::decode_server(json, size, message)) return true;
     switch (message.type) {
     case gw::ServerType::welcome:
+        g_guard.welcomed();
         g_server_dev1.store(message.dev1);
 #if OPENTRAIL_SERVER_DIRECT
-        g_direct_link.store(kDirectOffered && message.direct);
-        g_direct_word.store(kDirectOffered && message.direct ? DirectWord::on : DirectWord::off);
+        g_direct_link.store((g_guard.secure() || kDirectOnAnyLink) && message.direct);
+        g_direct_word.store(g_direct_link.load() ? DirectWord::on : DirectWord::off);
 #endif
         g_welcomed.store(true);
         g_welcome_new.store(true);
-        ESP_LOGI(kTag, "link welcome protocol=%s", message.dev1 ? "dev-1" : "dev-0");
+        ESP_LOGI(kTag, "link welcome protocol=%s secure=%d", message.dev1 ? "dev-1" : "dev-0",
+                 g_guard.secure() ? 1 : 0);
         break;
     case gw::ServerType::command:
-        return take_command(sock, json, size);
+        return take_command(link, json, size);
     case gw::ServerType::ack:
     case gw::ServerType::error:
+        if (message.key_refused) {
+            g_errors.fetch_add(1);
+            g_guard.key_refused();
+            ESP_LOGW(kTag, "the server does not take this gateway's key");
+            return false;
+        }
         // An error names a message the server will never take (it checks the
         // same fields every time): it leaves the outbox like an ack.
         if (message.type == gw::ServerType::error) {
@@ -249,24 +306,24 @@ bool handle_text(int sock, const char* json, std::size_t size) {
 
 // One open link: hello, then send what is due and read what comes, until
 // either side closes it or it fails.
-void run_link(int sock) {
+void run_link(gw::LinkStream& link, SocketStream& socket) {
+    if (!g_guard.may_talk()) return;
     std::array<char, gw::kMessageBytes> hello{};
     char boot[9];
     std::snprintf(boot, sizeof boot, "%08lx", static_cast<unsigned long>(g_boot_tag));
 #if OPENTRAIL_SERVER_DIRECT
-    constexpr bool direct = kDirectOffered;
+    const bool direct = g_guard.certificate_checked() || kDirectOnAnyLink;
 #else
     constexpr bool direct = false;
 #endif
     const auto size = gw::encode_hello(hello.data(), hello.size(), OPENTRAIL_GATEWAY_NAME, "meshtrail-gateway dev-1", boot,
-                                       true, direct);
-    if (size == 0 || !send_frame(sock, gw::kOpText, reinterpret_cast<const std::uint8_t*>(hello.data()), size)) return;
+                                       true, direct, g_guard.key_for_hello(OPENTRAIL_GATEWAY_KEY));
+    if (size == 0 || !send_frame(link, gw::kOpText, reinterpret_cast<const std::uint8_t*>(hello.data()), size)) return;
     g_links.fetch_add(1);
     std::uint64_t last_sent = now_ms();  // our last JSON message (WebSocket pongs do not count)
     std::array<std::uint8_t, kReceiveBytes> in{};
     std::size_t have = 0;
-    timeval poll{0, 200000};
-    setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &poll, sizeof poll);
+    socket.wait_at_most(200);
     while (g_have_ip.load()) {
         // Send at most one due message per pass, once the server welcomed us.
         if (g_welcomed.load() && xSemaphoreTake(g_lock, pdMS_TO_TICKS(50)) == pdTRUE) {
@@ -285,7 +342,7 @@ void run_link(int sock) {
 #endif
             xSemaphoreGive(g_lock);
             if (json_size) {
-                if (!send_frame(sock, gw::kOpText, reinterpret_cast<const std::uint8_t*>(json.data()), json_size))
+                if (!send_frame(link, gw::kOpText, reinterpret_cast<const std::uint8_t*>(json.data()), json_size))
                     return;
                 g_sent.fetch_add(1);
                 last_sent = now_ms();
@@ -298,7 +355,7 @@ void run_link(int sock) {
                 xSemaphoreGive(g_lock);
             }
             if (result_size) {
-                if (!send_frame(sock, gw::kOpText,
+                if (!send_frame(link, gw::kOpText,
                                 reinterpret_cast<const std::uint8_t*>(g_commands->sending.data()), result_size))
                     return;
                 last_sent = now_ms();
@@ -308,16 +365,13 @@ void run_link(int sock) {
             std::array<char, 32> ping{};
             const auto ping_size = gw::encode_ping(ping.data(), ping.size());
             if (ping_size == 0 ||
-                !send_frame(sock, gw::kOpText, reinterpret_cast<const std::uint8_t*>(ping.data()), ping_size))
+                !send_frame(link, gw::kOpText, reinterpret_cast<const std::uint8_t*>(ping.data()), ping_size))
                 return;
             last_sent = now_ms();
         }
-        const auto n = recv(sock, in.data() + have, in.size() - have, 0);
-        if (n == 0) return;  // closed
-        if (n < 0) {
-            if (errno == EAGAIN || errno == EWOULDBLOCK) continue;
-            return;
-        }
+        const auto n = link.receive(in.data() + have, in.size() - have);
+        if (n == gw::LinkStream::kNothingYet) continue;
+        if (n <= 0) return;  // closed or failed
         have += static_cast<std::size_t>(n);
         while (true) {
             gw::FrameHeader header{};
@@ -327,10 +381,10 @@ void run_link(int sock) {
             const auto* payload = in.data() + header.header_bytes;
             const auto length = static_cast<std::size_t>(header.length);
             if (header.opcode == gw::kOpClose) return;
-            if (header.opcode == gw::kOpPing && !send_frame(sock, gw::kOpPong, payload, length)) return;
+            if (header.opcode == gw::kOpPing && !send_frame(link, gw::kOpPong, payload, length)) return;
             // The server's answers are small single frames.
             if (header.opcode == gw::kOpText && header.fin &&
-                !handle_text(sock, reinterpret_cast<const char*>(payload), length))
+                !handle_text(link, reinterpret_cast<const char*>(payload), length))
                 return;
             const auto used = header.header_bytes + length;
             std::memmove(in.data(), in.data() + used, have - used);
@@ -339,24 +393,41 @@ void run_link(int sock) {
     }
 }
 
+// One try: connect, check the server when there is a certificate for it, and
+// serve the link until it ends.
+void serve_server() {
+    const int sock = connect_server();
+    if (sock < 0) return;
+    SocketStream socket{sock};
+#if OPENTRAIL_GATEWAY_SECURE
+    if (!check_server(socket)) return;
+    gw::LinkStream& link = *g_tls;
+    const bool certificate_checked = g_tls->certificate_checked();
+#else
+    gw::LinkStream& link = socket;
+    constexpr bool certificate_checked = false;
+#endif
+    if (open_websocket(link)) {
+        g_guard.opened(certificate_checked);
+        ESP_LOGI(kTag, "link open %s:%u", OPENTRAIL_GATEWAY_SERVER_HOST,
+                 static_cast<unsigned>(OPENTRAIL_GATEWAY_SERVER_PORT));
+        run_link(link, socket);
+        ESP_LOGW(kTag, "link closed sent=%u acked=%u errors=%u", static_cast<unsigned>(g_sent.load()),
+                 static_cast<unsigned>(g_acked.load()), static_cast<unsigned>(g_errors.load()));
+    }
+#if OPENTRAIL_GATEWAY_SECURE
+    g_tls->close();
+#endif
+}
+
 void link_task(void*) {
-    std::uint32_t backoff = kFirstBackoffMs;
     while (true) {
         if (!g_have_ip.load()) {
             vTaskDelay(pdMS_TO_TICKS(500));
             continue;
         }
-        const int sock = open_link();
-        if (sock >= 0) {
-            ESP_LOGI(kTag, "link open %s:%u", OPENTRAIL_GATEWAY_SERVER_HOST,
-                     static_cast<unsigned>(OPENTRAIL_GATEWAY_SERVER_PORT));
-            backoff = kFirstBackoffMs;
-            run_link(sock);
-            shutdown(sock, SHUT_RDWR);
-            close(sock);
-            ESP_LOGW(kTag, "link closed sent=%u acked=%u errors=%u", static_cast<unsigned>(g_sent.load()),
-                     static_cast<unsigned>(g_acked.load()), static_cast<unsigned>(g_errors.load()));
-        }
+        serve_server();
+        const auto wait = g_guard.closed();
         g_welcomed.store(false);
 #if OPENTRAIL_SERVER_DIRECT
         g_direct_link.store(false);
@@ -371,8 +442,7 @@ void link_task(void*) {
             g_commands->result_size = 0;
             xSemaphoreGive(g_lock);
         }
-        vTaskDelay(pdMS_TO_TICKS(backoff));
-        backoff = std::min(kLongestBackoffMs, backoff * 2);
+        vTaskDelay(pdMS_TO_TICKS(wait));
     }
 }
 
@@ -620,6 +690,14 @@ void start_gateway_link() {
     g_outbox = new (outbox) gw::Outbox();
     g_commands = new (commands) CommandState();
     register_gateway_roster_handler([] { g_rosters_changed = true; });
+#if OPENTRAIL_GATEWAY_SECURE
+    void* tls = heap_caps_calloc(1, sizeof(gw::TlsStream), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!tls) {
+        ESP_LOGE(kTag, "tls allocation failed");
+        return;
+    }
+    g_tls = new (tls) gw::TlsStream();
+#endif
     g_lock = xSemaphoreCreateMutexStatic(&g_lock_control);
     g_boot_tag = esp_random();
 #if OPENTRAIL_SERVER_DIRECT
@@ -660,12 +738,12 @@ void start_gateway_link() {
     std::memset(&config, 0, sizeof config);
     // Its stack is in PSRAM too: the link task only uses the network, never
     // flash, so it never runs while the flash cache is off.
-    if (xTaskCreateWithCaps(&link_task, "gw_link", 6144, nullptr, 4, nullptr, MALLOC_CAP_SPIRAM) != pdPASS) {
+    if (xTaskCreateWithCaps(&link_task, "gw_link", kLinkStackBytes, nullptr, 4, nullptr, MALLOC_CAP_SPIRAM) != pdPASS) {
         ESP_LOGE(kTag, "link task failed");
         return;
     }
-    ESP_LOGI(kTag, "gateway started name=%s server=%s:%u", OPENTRAIL_GATEWAY_NAME, OPENTRAIL_GATEWAY_SERVER_HOST,
-             static_cast<unsigned>(OPENTRAIL_GATEWAY_SERVER_PORT));
+    ESP_LOGI(kTag, "gateway started name=%s server=%s:%u secure=%d", OPENTRAIL_GATEWAY_NAME,
+             OPENTRAIL_GATEWAY_SERVER_HOST, static_cast<unsigned>(OPENTRAIL_GATEWAY_SERVER_PORT), kSecure ? 1 : 0);
     log_heap("after_wifi");
 }
 

@@ -1177,6 +1177,14 @@ $builds = @(
         )
     },
     @{
+        Name = 'secure gateway link: what a link may carry, the key and the waits (D-465)'
+        Output = Join-Path $buildDirectory 'gateway_secure_link_tests.exe'
+        Sources = @(
+            (Join-Path $projectRoot 'firmware\components\gateway\src\gateway_link_dev0.cpp'),
+            (Join-Path $projectRoot 'tests\host\gateway_secure_link_tests.cpp')
+        )
+    },
+    @{
         Name = 'gateway link commands dev-1: decoding, results, repeats and events (D-374)'
         Output = Join-Path $buildDirectory 'gateway_commands_tests.exe'
         Sources = @(
@@ -3019,6 +3027,12 @@ if ($LASTEXITCODE -ne 0) {
 & $python.Source -X utf8 -B (Join-Path $projectRoot 'tests\host\gateway_link_client_tests.py')
 if ($LASTEXITCODE -ne 0) {
     throw 'Gateway link test client tests failed.'
+}
+
+# D-465: the board's TLS code against a stand-in server; builds the pinned Mbed TLS.
+& $python.Source -X utf8 -B (Join-Path $projectRoot 'tests\host\gateway_tls_link_tests.py')
+if ($LASTEXITCODE -ne 0) {
+    throw 'Secure gateway link tests failed.'
 }
 
 & $python.Source (Join-Path $projectRoot 'tests\host\ot147_heltec_v4_live_status_authority_tests.py')

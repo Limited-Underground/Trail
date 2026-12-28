@@ -12,6 +12,10 @@ bool id_valid(std::string_view id) {
     return !id.empty() && id.size() <= kIdBytes &&
            std::all_of(id.begin(), id.end(), [](char c) { return c > 0x20 && c < 0x7f && c != '"' && c != '\\'; });
 }
+bool key_valid(std::string_view key) {
+    return key.size() == 64 &&
+           std::all_of(key.begin(), key.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
+}
 bool name_valid(std::string_view name) { return !name.empty() && name.size() <= kNameBytes; }
 
 void member_fields(Writer& w, std::string_view type, std::string_view id, const MemberKey& member,
@@ -72,8 +76,8 @@ bool true_field(std::string_view json, std::string_view name) {
 }  // namespace
 
 std::size_t encode_hello(char* out, std::size_t capacity, std::string_view gateway, std::string_view firmware,
-                         std::string_view boot, bool position_groups, bool direct_messages) {
-    if (!name_valid(gateway)) return 0;
+                         std::string_view boot, bool position_groups, bool direct_messages, std::string_view key) {
+    if (!name_valid(gateway) || !(key.empty() || key_valid(key))) return 0;
     Writer w(out, capacity);
     w.ch('{');
     w.field("type", "hello");
@@ -89,6 +93,10 @@ std::size_t encode_hello(char* out, std::size_t capacity, std::string_view gatew
     }
     if (position_groups) w.raw(",\"positionGroups\":true");
     if (direct_messages) w.raw(",\"directMessages\":true");
+    if (!key.empty()) {
+        w.ch(',');
+        w.field("key", key);
+    }
     w.ch('}');
     return w.done();
 }
@@ -187,6 +195,9 @@ bool decode_server(const char* json, std::size_t size, ServerMessage& out) {
     std::string_view protocol;
     out.dev1 = out.type == ServerType::welcome && string_field(text, "protocol", protocol) && protocol == "dev-1";
     out.direct = out.dev1 && true_field(text, "directMessages");
+    std::string_view code;
+    out.key_refused = out.type == ServerType::error && out.id_size == 0 && string_field(text, "code", code) &&
+                      code == "key_refused";
     return true;
 }
 

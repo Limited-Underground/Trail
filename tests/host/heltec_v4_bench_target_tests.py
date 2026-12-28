@@ -350,7 +350,8 @@ def admitted_target_sources(cmake: str) -> list[str]:
     require(set(re.findall(pattern, ordinary[gateway_start:gateway_end])) ==
             {"gateway_link_runtime.cpp", "${OPENTRAIL_COMPONENT_ROOT}/gateway/src/gateway_link_dev0.cpp",
              "${OPENTRAIL_COMPONENT_ROOT}/gateway/src/gateway_commands.cpp",
-             "${OPENTRAIL_COMPONENT_ROOT}/gateway/src/gateway_group_port.cpp"} and
+             "${OPENTRAIL_COMPONENT_ROOT}/gateway/src/gateway_group_port.cpp",
+             "${OPENTRAIL_COMPONENT_ROOT}/gateway/src/gateway_tls.cpp"} and
             "list(APPEND OPENTRAIL_GATEWAY_SOURCES" in ordinary[gateway_start:gateway_end] and
             ordinary.count("${OPENTRAIL_GATEWAY_SOURCES}") == 1,
             "the gateway link sources must stay exact and gateway build only")
@@ -4469,6 +4470,34 @@ def test_groups_nearby_switch() -> None:
             "factory reset must erase the discoverable choice in every build")
 
 
+def test_secure_gateway_link() -> None:
+    # D-465: with a server certificate in the settings the link is TLS and
+    # nothing else, and no log line holds the key, the certificate or Wi-Fi.
+    link = (TARGET / "main/gateway_link_runtime.cpp").read_text(encoding="utf-8")
+    logged = re.findall(r"ESP_LOG[EWID]\((?:[^;\"]|\"[^\"]*\")*;", link)
+    require(len(logged) == link.count("ESP_LOG") and not any(
+        secret in line for line in logged
+        for secret in ("_KEY", "_CERT", "_WIFI_", "kCertificates", "hello", "ssid", "password")),
+            "no log line may hold the key, the certificate or the Wi-Fi values")
+    require(link.count("OPENTRAIL_GATEWAY_KEY") == 1 and "g_guard.key_for_hello(OPENTRAIL_GATEWAY_KEY)" in link and
+            link.count("OPENTRAIL_GATEWAY_SERVER_CERT") == 1, "the key goes out only as the link's rules say")
+    serve = link[link.index("void serve_server() {"):link.index("void link_task(void*) {")]
+    require("#if OPENTRAIL_GATEWAY_SECURE\n    if (!check_server(socket)) return;\n"
+            "    gw::LinkStream& link = *g_tls;\n"
+            "    const bool certificate_checked = g_tls->certificate_checked();\n#else\n" in serve and
+            serve.index("check_server") < serve.index("open_websocket(link)") <
+            serve.index("g_guard.opened(certificate_checked);") < serve.index("run_link(link, socket);") and
+            "gw::LinkGuard g_guard{kSecure};" in link and
+            "constexpr bool kSecure = OPENTRAIL_GATEWAY_SECURE != 0;" in link,
+            "with a certificate there is no way around the check")
+    run = link[link.index("void run_link("):link.index("void serve_server() {")]
+    require("if (!g_guard.may_talk()) return;" in run and "g_guard.takes_commands() && g_server_dev1.load()" in link and
+            "const auto wait = g_guard.closed();" in link, "the link follows its rules")
+    defaults = (TARGET / "sdkconfig.gateway.defaults").read_text(encoding="utf-8")
+    require("CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y" in defaults and "TLS1_3" not in defaults,
+            "the TLS buffers must stay out of the radio's internal RAM")
+
+
 def test_server_direct_switch() -> None:
     # OT-0713: direct messages with a server are not in V1. Off by default,
     # refused in a V1 production build (test_v1_production_radio_runtime).
@@ -4479,16 +4508,18 @@ def test_server_direct_switch() -> None:
     require("if(OPENTRAIL_SERVER_DIRECT AND NOT OPENTRAIL_RADIO_RUNTIME)" in cmake and
             "OPENTRAIL_SERVER_DIRECT=$<BOOL:${OPENTRAIL_SERVER_DIRECT}>" in component,
             "direct messages need the radio runtime and one define for the whole target")
-    # OT-0719: the gateway link is not protected yet, so only a bench image
-    # offers them there.
+    # OT-0719, OT-0722: the gateway offers them only after it checked the
+    # server's certificate; only a bench image offers them on any other link.
     require(bool(re.search(r'option\(OPENTRAIL_SERVER_DIRECT_BENCH_LINK "[^"]+" OFF\)', cmake)) and
             "if(OPENTRAIL_SERVER_DIRECT_BENCH_LINK AND NOT (OPENTRAIL_GATEWAY AND OPENTRAIL_SERVER_DIRECT))" in cmake and
             "OPENTRAIL_SERVER_DIRECT_BENCH_LINK=$<BOOL:${OPENTRAIL_SERVER_DIRECT_BENCH_LINK}>" in component,
             "private texts over the plain link must be a default-off bench switch")
     link = (TARGET / "main/gateway_link_runtime.cpp").read_text(encoding="utf-8")
-    require("constexpr bool kDirectOffered = OPENTRAIL_SERVER_DIRECT_BENCH_LINK != 0;" in link and
-            link.count("kDirectOffered && message.direct") == 2 and
-            "g_direct_link.load() ? g_commands->direct.due" in link and "constexpr bool direct = kDirectOffered;" in link,
+    require("constexpr bool kDirectOnAnyLink = OPENTRAIL_SERVER_DIRECT_BENCH_LINK != 0;" in link and
+            link.count("kDirectOnAnyLink") == 3 and
+            "g_direct_link.store((g_guard.secure() || kDirectOnAnyLink) && message.direct);" in link and
+            "g_direct_link.load() ? g_commands->direct.due" in link and
+            "const bool direct = g_guard.certificate_checked() || kDirectOnAnyLink;" in link,
             "nothing private may go over a link that does not offer it")
     groups = (TARGET / "main/companion_group_runtime.cpp").read_text(encoding="utf-8")
     require("g_gateway_forget_check(command.scope.group_id)" in groups and "register_gateway_forget_check(" in link,
@@ -4931,7 +4962,8 @@ def test_efuse_rehearsal_build() -> None:
 
 
 def main() -> int:
-    tests = (test_contract, test_groups_nearby_switch, test_server_direct_switch, test_lora_link_test_filter, test_executed_oled_startup_flash_plan,
+    tests = (test_contract, test_groups_nearby_switch, test_server_direct_switch, test_secure_gateway_link,
+             test_lora_link_test_filter, test_executed_oled_startup_flash_plan,
              test_physical_flash_plan, test_recovery_partition_layout,
              test_protected_storage_candidate_plan,
              test_authorization_nvs_backend_surface,

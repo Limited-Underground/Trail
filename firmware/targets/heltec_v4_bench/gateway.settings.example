@@ -7,6 +7,12 @@ wifi_password=example-password
 server_host=ts-002.lan
 server_port=80
 name=Bench gateway
+# The secure link (D-465): both lines or neither. With them the board speaks
+# only TLS, only to the server that holds this certificate. Take the server_port
+# line above out then: the TLS port is 8443. server_cert is a PEM file with one or two certificates
+# (current, and next), written with forward slashes; never a private key.
+# server_cert=C:/path/outside/the/checkout/server-cert.pem
+# gateway_key=<64 hex characters, shown once by the server's admin screen>
 # ThinkNode G3 only: the region stored at its first start; us915 is the only
 # value. Without this line the G3 never transmits.
 # region=us915

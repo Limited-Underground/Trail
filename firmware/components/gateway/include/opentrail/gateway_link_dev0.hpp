@@ -4,9 +4,9 @@
 // messages a gateway board sends to Trail-Server over a LAN WebSocket, the
 // server answers it reads, the WebSocket framing, and the outbox of messages
 // waiting for the server's ack. Contract: Trail-Server
-// docs/contracts/gateway-link-dev.md. Plain and LAN-only on purpose; no keys,
-// frames or storage ever go over this link, only decoded group texts and
-// member positions this board already shows its phone.
+// docs/contracts/gateway-link-dev.md. No group key, radio frame or storage
+// ever goes over this link, only decoded group texts and member positions this
+// board already shows its phone. gateway_secure_link.hpp protects it (D-465).
 //
 // Everything here is host-testable: no sockets, no clock, no allocation.
 
@@ -31,9 +31,12 @@ using MemberKey = std::array<std::uint8_t, 32>;
 // dev-1 (gateway_commands.hpp); a dev-0 server ignores both fields. With
 // `position_groups` it says that its positions name their group (D-414). With
 // `direct_messages` it offers private texts with single members on this link.
+// `key` is the gateway's own key, 64 lowercase hex characters, only ever given
+// inside TLS (LinkGuard::key_for_hello); empty: none.
 [[nodiscard]] std::size_t encode_hello(char* out, std::size_t capacity, std::string_view gateway,
                                        std::string_view firmware, std::string_view boot = {},
-                                       bool position_groups = false, bool direct_messages = false);
+                                       bool position_groups = false, bool direct_messages = false,
+                                       std::string_view key = {});
 [[nodiscard]] std::size_t encode_ping(char* out, std::size_t capacity);
 // The contract: `ping` whenever nothing else was sent for 30 s. The server
 // closes a link silent for 90 s; WebSocket-level pings and pongs do not count.
@@ -70,6 +73,7 @@ struct ServerMessage {
     std::size_t id_size{0};
     bool dev1{false};  // a welcome that said protocol dev-1
     bool direct{false};  // and that the server takes direct messages
+    bool key_refused{false};  // an error about the link itself: our key is not taken
     [[nodiscard]] std::string_view id_view() const { return {id.data(), id_size}; }
 };
 // Reads "type" and "id" from one server object. False when it is not an
