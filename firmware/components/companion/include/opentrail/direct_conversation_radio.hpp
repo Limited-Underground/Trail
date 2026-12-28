@@ -133,6 +133,9 @@ public:
     static constexpr std::uint64_t kAskedHeardMs = 30000;
     // After a refused open or a failed rekey, the conversation rests this long.
     static constexpr std::uint64_t kSlotRestMs = 60000;
+    // I-511: after unanswered attempts a chat whose text waits on this board
+    // rests only this long: its contact may be back in reach any moment.
+    static constexpr std::uint64_t kHeldRestMs = 1000;
     // Unanswered attempts before another accepted conversation gets the radio.
     static constexpr unsigned kAttemptsBeforeRotate = 2;
     // A peer's START for another conversation switches at most this often.
@@ -150,7 +153,9 @@ public:
     static constexpr std::uint64_t kStartAnswerMs = 3000;
     // I-511: a chat with texts or receipts waiting takes the radio from an
     // idle one; one that then hears nothing is tried again this much later.
-    static constexpr std::uint64_t kWaitingRetryMs = 60000;
+    // Each turn lasts at least kChatDwellMs, so a board starts at most four
+    // key changes a minute (each is a flash write), however many chats wait.
+    static constexpr std::uint64_t kWaitingRetryMs = 15000;
     // I-511: a chat that never had keys cannot take a text yet; it gets the
     // radio from an idle one too, at most this often.
     static constexpr std::uint64_t kFirstKeysRetryMs = 600000;

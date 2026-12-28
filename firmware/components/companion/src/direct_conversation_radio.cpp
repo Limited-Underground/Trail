@@ -1182,7 +1182,12 @@ void DirectConversationRadio::service(bool allowed, bool may_send) {
                 other = other || (slot != live_->slot &&
                                   owner_->entry(slot).state == DirectEntryState::accepted);
             if (other) {
+                const auto slot = live_->slot;
+                const bool text_waits = std::any_of(held_.begin(), held_.end(), [&](const Held& h) {
+                    return h.used && h.slot == slot && h.binding == live_->binding;
+                });
                 rest_live(now);
+                if (text_waits) rest_until_[slot] = now + kHeldRestMs;
                 may_send_ = false;
                 return;
             }

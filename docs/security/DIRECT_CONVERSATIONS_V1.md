@@ -116,6 +116,7 @@ When two boards meet again after a while apart, one may have finished a key chan
 - Texts that waited on the board go before the contact secret, and before the name too once the other board is known to have the keys.
 - A board has one chat on the radio at a time. After it asks for new keys, it gives the radio to no other waiting chat for 3 seconds, so the answer is heard. If another contact's board asks in that time, that contact still gets the radio: it is certainly in reach.
 - Once new keys arrive, no other chat takes the radio until they are in use.
+- A chat that waits for the radio and hears nothing is tried again after 15 seconds. A chat whose text waits on the board rests 1 second after unanswered tries; a chat with no text waiting rests 60 seconds. A turn lasts at least 15 seconds, so a board starts at most about four key changes a minute.
 
 ## End chat while someone shares location (I-538)
 
