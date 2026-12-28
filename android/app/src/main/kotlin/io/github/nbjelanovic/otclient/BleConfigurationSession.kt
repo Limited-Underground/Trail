@@ -79,6 +79,10 @@ internal class BleConfigurationSession(
     private val groupAdministratorKnown: (ULong) -> Boolean = { true },
     /** I-542: a group's members as the device just listed them; empty once the group is cleared. */
     private val groupMembersRead: (ULong, List<V1BoardGroupMember>) -> Unit = { _, _ -> },
+    /** D-426: the chats with group servers, kept by the runtime across reconnects; null in a build without them. */
+    private val serverChat: V1ServerChatStore? = null,
+    /** What this app says about itself in the version check. */
+    private val appSide: CompanionCompatibilitySide = V1ServerDirect.appSide,
 ) {
     private val names = V1NameTransaction(V1NameAuthoritySource {
         V1NameAuthority(if(isCurrent()) V1NamePhase.READY else V1NamePhase.DISCONNECTED,context)
@@ -177,6 +181,28 @@ internal class BleConfigurationSession(
     var groupMessagesWaiting = false
         private set
 
+    private val serverChats: BleServerChatSession? = if (groups != null && serverChat != null) BleServerChatSession(
+        store = serverChat,
+        isCurrent = isCurrent,
+        allocate = allocate,
+        send = { exchange, payload -> transmit(CompanionGroupConfigurationCodec.REQUEST_KIND, exchange, payload) },
+        changed = { update(state.copy(busy = busy)) },
+        enabled = {
+            state.compatibility?.let {
+                it.verdict != V1CompatibilityVerdict.CHECKING && it.has(CompanionFeature.SERVER_DIRECT)
+            } == true
+        },
+        groups = {
+            boardGroupState().takeIf { it.available && !it.busy }?.groups?.filter { it.active }?.map { it.groupId }
+        },
+    ) else null
+
+    /** D-426: the device can be asked about chats with group servers. */
+    val serverChatsPollable: Boolean get() = !closed && serverChats?.pollable == true
+    val serverChatsWaiting: Boolean get() = !closed && serverChats?.waiting == true
+    fun serverChatsTick() { if (!closed) serverChats?.tick() }
+    fun pollServerChats(): Boolean = !closed && !busy && serverChats?.next() == true
+
     // I-212: the members' positions the board received, read while a group shares location.
     private val groupLocations: BleGroupLocationSession? = if (groups != null) BleGroupLocationSession(
         isCurrent = isCurrent,
@@ -201,7 +227,7 @@ internal class BleConfigurationSession(
 
     val busy: Boolean get() = compatibilityExchange != null || namePending != null || timeExchange != null || regionPending != null ||
         publicPending != null || groups?.laneBusy == true || locationPending != null || groupMessages?.busy == true ||
-            groupLocations?.busy == true || direct?.busy == true
+            groupLocations?.busy == true || direct?.busy == true || serverChats?.busy == true
 
     fun groupChatState(): V1GroupChatState = groupMessages?.state() ?: V1GroupChatState(available = groupChat?.available,
         notice = groupChat?.notice, noticeGroup = groupChat?.noticeGroup,
@@ -401,7 +427,7 @@ internal class BleConfigurationSession(
      */
     fun checkCompatibility(): Boolean {
         if (closed || !isCurrent() || busy || minorVersion != CompanionPublicProfileCodec.PROFILE) return false
-        val payload = CompanionCompatibilityCodec.encodeRequest() ?: return false
+        val payload = CompanionCompatibilityCodec.encodeRequest(appSide) ?: return false
         val exchange = allocate() ?: return false
         if (!isCurrent()) return false
         compatibilityExchange = exchange
@@ -414,7 +440,7 @@ internal class BleConfigurationSession(
 
     private fun finishCompatibility(reply: CompanionCompatibilityReply?) {
         compatibilityExchange = null
-        found(V1DeviceCompatibility.from(reply))
+        found(V1DeviceCompatibility.from(reply, appSide))
     }
 
     private fun found(compatibility: V1DeviceCompatibility) {
@@ -428,6 +454,7 @@ internal class BleConfigurationSession(
      */
     private fun dropWaitingForUpdate() {
         groupMessages?.dropWaiting(V1GroupSendGuard.UPDATE_NEEDED)
+        serverChats?.dropWaiting()
         groups?.dropWaiting(GROUP_ACTION_UPDATE_NEEDED)
         direct?.dropWaiting(V1DirectChatRules.ACTION_UPDATE_NEEDED)
         failWaitingWrite()
@@ -476,6 +503,7 @@ internal class BleConfigurationSession(
             ?: direct?.takeIf { it.pendingExchange == exchange }?.pendingFeature
             ?: when {
                 groupLocations?.pendingExchange == exchange -> CompanionFeature.GROUP_LOCATIONS
+                serverChats?.pendingExchange == exchange -> CompanionFeature.SERVER_DIRECT
                 regionPending?.exchange == exchange -> CompanionFeature.REGION_CONFIGURATION
                 publicPending?.exchange == exchange -> CompanionFeature.PUBLIC_PROFILE_NAME
                 else -> null
@@ -725,7 +753,7 @@ internal class BleConfigurationSession(
             // D-352: a device that no longer serves this app answers any other command with the version check's
             // reply (app_update_needed) instead of that command's result.
             if (pendingExchange() != frame.exchangeId || reply.status != CompanionCompatibilityStatus.APP_UPDATE_NEEDED) return false
-            update(state.copy(compatibility = V1DeviceCompatibility.from(reply)))
+            update(state.copy(compatibility = V1DeviceCompatibility.from(reply, appSide)))
             lost(frame.exchangeId)
             dropWaitingForUpdate()
             return true
@@ -748,6 +776,7 @@ internal class BleConfigurationSession(
                 return groupMessages.receive(frame.exchangeId,
                     CompanionGroupConfigurationCodec.decodeResult(frame.payload)) { groupMessagesWaiting = it }
             }
+            if (serverChats?.pendingExchange == frame.exchangeId) return serverChats.receive(frame.exchangeId, frame.payload)
             if (groupLocations?.pendingExchange == frame.exchangeId) {
                 val taken = groupLocations.receive(frame.exchangeId,
                     CompanionGroupConfigurationCodec.decodeResult(frame.payload)) { groupLocationsWaiting = it }
@@ -872,6 +901,10 @@ internal class BleConfigurationSession(
             direct.lost(exchange)
             return
         }
+        if (serverChats?.pendingExchange == exchange) {
+            serverChats.lost(exchange)
+            return
+        }
         if(publicPending?.exchange==exchange) { publicPending=null;uncertainPublic();return }
         if(regionPending?.exchange==exchange) { regionPending=null;uncertainRegion();return }
         if(namePending?.exchangeId==exchange) {
@@ -883,13 +916,14 @@ internal class BleConfigurationSession(
     }
     fun pendingExchange(): UInt? = compatibilityExchange ?: namePending?.exchangeId ?: timeExchange ?: regionPending?.exchange ?:
         publicPending?.exchange ?: groups?.pendingExchange ?: locationPending?.exchange ?: groupMessages?.pendingExchange ?:
-        groupLocations?.pendingExchange ?: direct?.pendingExchange
+        groupLocations?.pendingExchange ?: direct?.pendingExchange ?: serverChats?.pendingExchange
     fun close() {
         closed = true
         groups?.close()
         groupMessages?.close()
         groupLocations?.close()
         direct?.close()
+        serverChats?.close()
         val pending = locationPending
         locationPending = null
         write=null;failedWrite=null

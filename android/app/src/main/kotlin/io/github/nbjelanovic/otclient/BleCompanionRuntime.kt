@@ -565,6 +565,9 @@ class BleCompanionRuntime(
     private val groupAdministratorKnown: (ULong) -> Boolean = { true },
     /** I-542: a group's members as the device just listed them; empty once the group is cleared. */
     private val groupMembersRead: (ULong, List<V1BoardGroupMember>) -> Unit = { _, _ -> },
+    /** D-426: the chats with group servers; null in a build without them. */
+    private val serverChatStore: V1ServerChatStore? = null,
+    private val appSide: io.github.nbjelanovic.otprotocol.CompanionCompatibilitySide = V1ServerDirect.appSide,
 ) : AutoCloseable {
     private val benchTextPins = F7BenchPins.decode(benchTextRecord)
     private val benchQuickStatus = benchTextPins?.quickStatus == true
@@ -851,13 +854,14 @@ class BleCompanionRuntime(
     private fun scheduleGroupChat() {
         if (!groupChatEnabled || groupChatTimer != null || closed || state !is BleRuntimeState.Ready) return
         val session = configurationSession ?: return
-        if (!session.groupChatPollable && !automaticGroupReadPending) return
+        if (!session.groupChatPollable && !session.serverChatsPollable && !automaticGroupReadPending) return
         val callbackGeneration = generation
         groupChatTimer = scheduler.schedule(GROUP_CHAT_POLL_MILLIS) {
             requireOwnerThread()
             groupChatTimer = null
             if (accepts(callbackGeneration) && configurationSession === session && state is BleRuntimeState.Ready) {
                 groupChatDue = true
+                session.serverChatsTick()
                 groupJoinTicks = if (session.groupJoinRunning) groupJoinTicks + 1 else 0
                 if (++groupChatTicks % GROUP_LOCATION_POLL_TICKS == 0) groupLocationDue = true
                 if (groupChatTicks % GROUP_CHECK_TICKS == 0) groupCheckDue = true
@@ -3207,7 +3211,7 @@ class BleCompanionRuntime(
         if (session.busy || (!locationCommands.ready() && !locationStaysOn.due(session.locationKeys()) &&
                 !session.groupSendWaiting && !session.groupActionWaiting && !session.settingsWriteWaiting &&
                 !automaticNameReadPending && !automaticTimeSyncPending &&
-                !automaticGroupReadPending && !groupChatDue && !session.groupMessagesWaiting &&
+                !automaticGroupReadPending && !groupChatDue && !session.groupMessagesWaiting && !session.serverChatsWaiting &&
                 !session.groupReadHeld && !session.groupRereadDue && !(groupCheckDue && !joinGoesFirst(session)) && !(directChatEnabled && session.directGoesFirst(false)) &&
                 !(session.groupLocationsPollable && !joinGoesFirst(session) && (groupLocationDue || session.groupLocationsWaiting)) &&
                 !(directChatEnabled && (directChatDue || session.directWaiting)))) {
@@ -3257,6 +3261,8 @@ class BleCompanionRuntime(
                     }
                     session.groupRereadDue -> if (!session.rereadGroups() && !session.busy) continue
                     groupChatDue || session.groupMessagesWaiting -> { groupChatDue=false;session.pollGroupMessages() }
+                    // D-426: texts with a group's server, after the group's own.
+                    session.serverChatsWaiting -> if (!session.pollServerChats() && !session.busy) continue
                     session.groupLocationsPollable && !joinGoesFirst(session) && (groupLocationDue || session.groupLocationsWaiting) -> {
                         groupLocationDue=false;session.pollGroupLocations()
                     }
@@ -3320,6 +3326,8 @@ class BleCompanionRuntime(
             onDirectReceived = { chat, message -> onDirectChatReceived(chat, message) },
             groupAdministratorKnown = groupAdministratorKnown,
             groupMembersRead = groupMembersRead,
+            serverChat = serverChatStore.takeIf { groupChatEnabled },
+            appSide = appSide,
             sendImmediateLocation = { bytes ->
                 info.minorVersion == CompanionPublicProfileCodec.PROFILE &&
                     gattLease?.writeImmediateCommandWithResponse(bytes) == true
