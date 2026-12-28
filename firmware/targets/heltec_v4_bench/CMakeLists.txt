@@ -276,7 +276,24 @@ if(OPENTRAIL_RADIO_RUNTIME)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
         "${OPENTRAIL_RADIO_GENERATOR}" "${OPENTRAIL_ROOT}/tools/radiolib_busy_source.py")
 endif()
+# I-536: Windows starts no command over 32,767 characters, and the include folders
+# and path mappings of about 140 components came close to that. Ninja now passes
+# them in a file. The options, their order and the compiled code stay the same.
+if(CMAKE_HOST_WIN32)
+    set(CMAKE_NINJA_FORCE_RESPONSE_FILE ON)
+endif()
 project(opentrail_heltec_v4_bench)
+# Stops with a clear message before a command comes close to the limit again.
+if(CMAKE_HOST_WIN32 AND CMAKE_GENERATOR STREQUAL "Ninja")
+    add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/command_length.ok"
+        COMMAND "${OPENTRAIL_PYTHON}" -B "${OPENTRAIL_ROOT}/tools/check_command_length.py"
+            --ninja "${CMAKE_MAKE_PROGRAM}" --build "${CMAKE_BINARY_DIR}" --stamp "${CMAKE_BINARY_DIR}/command_length.ok"
+        DEPENDS "${CMAKE_BINARY_DIR}/build.ninja" "${OPENTRAIL_ROOT}/tools/check_command_length.py"
+        COMMENT "Checking the length of the compile commands" VERBATIM)
+    add_custom_target(opentrail_command_length DEPENDS "${CMAKE_BINARY_DIR}/command_length.ok")
+    idf_component_get_property(OPENTRAIL_MAIN_LIB main COMPONENT_LIB)
+    add_dependencies(${OPENTRAIL_MAIN_LIB} opentrail_command_length)
+endif()
 if(OPENTRAIL_RADIO_RUNTIME)
     execute_process(COMMAND "${OPENTRAIL_RADIO_PYTHON}" "${OPENTRAIL_RADIO_GENERATOR}"
         --core-source "${OPENTRAIL_RADIO_CORE}" --config-source "${OPENTRAIL_RADIO_CONFIG}"

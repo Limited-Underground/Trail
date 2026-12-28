@@ -133,6 +133,7 @@ $fastStructuralTests = @(
     @{ File = 'heltec_v4_ble_stack_config_tests.py'; Failure = 'Heltec V4 BLE stack configuration admission tests failed.' },
     @{ File = 'gateway_settings_tests.py'; Failure = 'Gateway settings tests failed.' },
     @{ File = 'part_version_tests.py'; Failure = 'Version number tests failed.' },
+    @{ File = 'command_length_tests.py'; Failure = 'Compile command length tests failed.' },
     @{ File = 'heltec_v4_factory_reset_storage_tests.py'; Failure = 'Heltec V4 factory-reset storage admission tests failed.' },
     @{ File = 'factory_reset_state_partition_tests.py'; Failure = 'Factory-reset state partition tests (each board, its own partition table) failed.' },
     @{ File = 'enrollment_identity_nvs_tests.py'; Failure = 'Identity NVS and factory-reset behavioral tests failed.' },
