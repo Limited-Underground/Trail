@@ -4343,6 +4343,7 @@ class BleCompanionRuntimeTest {
         val words = "Welcome".encodeToByteArray()
         val group = wire.groupIdBytes()
         var answered = f.gatt.commands.size - 1 // the group list is asked for already
+        var off = false
         repeat(60) { turn ->
             f.scheduler.advanceBy(GROUP_CHAT_POLL_MILLIS / 4)
             // What the chat screen asks for goes through the same lane.
@@ -4365,8 +4366,8 @@ class BleCompanionRuntimeTest {
                     wire.DISCOVER -> f.respond(0x8f, wire.message(asked))
                     wire.READ_ROSTER -> f.respond(0x8f, wire.rosterAnswer(payload))
                     29 -> if (unsupported) f.gatt.emit(BleGattEvent.CommandNotSupported)
-                        else f.respond(0x8f, wire.message(29) + group + byteArrayOf(9, 0, 0, 0, 11, 0, 0, 0, 0, 0))
-                    30 -> f.respond(0x8f, wire.message(30) + group + 0)
+                        else f.respond(0x8f, wire.message(29) + group + byteArrayOf(9, 0, 0, 0, if (off) 7 else 11, 0, 0, 0, 0, 0))
+                    30 -> { off = true; f.respond(0x8f, wire.message(30) + group + 0) }
                     31 -> f.respond(0x8f, wire.message(31) + group + byteArrayOf(9, 0, 0, 0, 1, 0, 0, 0))
                     32 -> f.respond(0x8f, if (payload[12].toInt() != 0) wire.message(32, 5)
                         else wire.message(32) + byteArrayOf(7, 0, 0, 0, 1, 0, 0, 0) + group +
