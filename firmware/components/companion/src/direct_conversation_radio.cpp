@@ -177,7 +177,7 @@ bool DirectConversationRadio::open(std::size_t slot, const DirectBinding& bindin
     next_start_ms_ = 0;
     rekey_scopes_[slot] = RekeyScope{binding, rekey_->packet_owner()};
     since_ms_ = port_.now_ms();
-    keys_ready_ = false;
+    start_left_ms_.reset();
     return true;
 }
 
@@ -374,8 +374,9 @@ bool DirectConversationRadio::may_switch(std::uint64_t now) const {
     // A START nobody has answered gives way; an answered handshake, a text, a
     // receipt or a name in flight does not.
     if (busy() && !only_unanswered_start()) return false;
-    // New keys whose lanes are still being saved, one step per pass.
-    if (keys_ready_ && !text_) return false;
+    // New keys whose lanes are still being saved, one step per pass. Asked of
+    // the rekey itself: the last frame can bring the keys between two passes.
+    if (rekey_ && rekey_->active_generation() != 0 && !text_) return false;
     return !text_ || now < since_ms_ || now - since_ms_ >= kChatDwellMs;
 }
 
@@ -515,8 +516,11 @@ void DirectConversationRadio::launch_dropped() {
 bool DirectConversationRadio::launch_allowed() {
     const auto now = port_.now_ms();
     if (!allowed_ || !live_) return false;
-    if (queued_ == Queued::rekey)
-        return rekey_ && rekey_->frame_eligible(queued_copy_) && now <= queued_latest_ms_;
+    if (queued_ == Queued::rekey) {
+        if (!rekey_ || !rekey_->frame_eligible(queued_copy_) || now > queued_latest_ms_) return false;
+        if (queued_copy_.size > 5 && queued_copy_.bytes[5] == 1) start_left_ms_ = now;
+        return true;
+    }
     if (queued_ == Queued::text) {
         if (!text_) return false;
         // Stop wins at the last moment too: a position queued before the
@@ -1103,7 +1107,9 @@ void DirectConversationRadio::service(bool allowed, bool may_send) {
     // I-511 (range walk 2026-12-23): texts for one chat waited without end
     // while an idle chat with someone else held the radio: the other board
     // still held keys it thought good and so sent no START.
-    if (live_ && now >= since_ms_ && now - since_ms_ >= kChatDwellMs && may_switch(now)) {
+    // Nor right after its START, whose answer may be on its way.
+    const bool awaits_answer = start_left_ms_ && now - *start_left_ms_ < kStartAnswerMs;
+    if (live_ && now >= since_ms_ && now - since_ms_ >= kChatDwellMs && !awaits_answer && may_switch(now)) {
         if (const auto waiting = waiting_slot(now)) {
             const bool keyed = owner_->held_generation(owner_->entry(*waiting).binding) != 0;
             waiting_next_ms_[*waiting] = now + (keyed ? kWaitingRetryMs : kFirstKeysRetryMs);
@@ -1152,7 +1158,6 @@ void DirectConversationRadio::service(bool allowed, bool may_send) {
     }
 
     const bool ready = rekey_->ready();
-    keys_ready_ = ready;
     if (ready) {
         if (!renew_) attempts_ = 0;
         ensure_text(now);

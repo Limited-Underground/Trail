@@ -1164,9 +1164,6 @@ struct Air {
             CHECK((air_version.family == opentrail::protocol::air::Family::f5_rekey ||
                    air_version.family == opentrail::protocol::air::Family::pair_packet) && !air_version.newer());
             const bool gone = !to || lost(from_a, frame);
-            if (getenv("AIRLOG")) std::fprintf(stderr, "%8.1f %c %s%u size %u%s\n", sa.now / 1000.0, from_a ? 'X' : 'Y',
-                start_offer(frame) || std::memcmp(frame.data(), "OTF5", 4) == 0 ? "K" : "p",
-                std::memcmp(frame.data(), "OTF5", 4) == 0 ? frame[5] : frame[3], (unsigned)frame.size(), gone ? " LOST" : "");
             if (!gone) {
                 if (latency_ms == 0) (void)to->on_receive(frame.data(), frame.size());
                 else flying.push_back(InFlight{sa.now + latency_ms, from_a, frame});
@@ -3172,7 +3169,6 @@ Return back_in_reach(Chat& chat, Air& air, std::uint32_t first_id, const std::fu
     }
     CHECK(!done[0] && !done[1] && !done[2]);
     air.out_of_reach = false;
-    if (getenv("AIRLOG")) std::fprintf(stderr, "%8.1f CONTACT\n", air.sa.now / 1000.0);
     contact();
     Return result{};
     auto last = generation(chat.owner_x, *chat.binding_x);
@@ -3183,8 +3179,6 @@ Return back_in_reach(Chat& chat, Air& air, std::uint32_t first_id, const std::fu
         if (spent % 1000 == 0) phones();
         if (spent < 90000 && spent % 4000 == 0) chat.radio_x.asked_again(chat.binding_x->peer, chat.sx.now);
         const auto gen = generation(chat.owner_x, *chat.binding_x);
-        if (getenv("AIRLOG")) { static std::uint64_t gx=0, gy=0; const auto nx=generation(chat.owner_x,*chat.binding_x), ny=generation(chat.owner_y,*chat.binding_y);
-            if (nx!=gx||ny!=gy) { gx=nx; gy=ny; std::fprintf(stderr,"%8.1f   gen X %llu Y %llu done %d%d%d\n", air.sa.now/1000.0,(unsigned long long)nx,(unsigned long long)ny,done[0],done[1],done[2]); } }
         if (gen && gen != last) {
             last = gen;
             ++result.sessions;
@@ -3631,6 +3625,45 @@ struct Trio {
     std::uint32_t noise{12345};
     struct InFlight { std::uint64_t due; std::size_t from; Packet frame; };
     std::vector<InFlight> flying{};
+    // What each board's radio did when it left a chat: by its own choice right
+    // after that chat's START, before an answer could come (early), or with new
+    // keys not in use yet (unused_keys).
+    struct Watch {
+        std::optional<std::size_t> live{};
+        std::optional<std::uint64_t> start_ms{};
+        std::optional<unsigned> claims_at_last_frame{};
+        bool handshake{false};
+    };
+    std::array<Watch, 3> watched{};
+    unsigned early{0}, unused_keys{0};
+    static unsigned rekey_kind(const Packet& frame) {
+        return frame.size() > 5 && std::memcmp(frame.data(), "OTF5", 4) == 0 ? frame[5] : 0U;
+    }
+    // A handshake frame this board sent, or took.
+    void saw_frame(std::size_t i, const Packet& frame, bool sent) {
+        const auto kind = rekey_kind(frame);
+        if (kind == 0) return;
+        auto& w = watched[i];
+        if (kind == 7) {
+            if (w.handshake) w.claims_at_last_frame = hubs[i]->port.claims;
+            w.handshake = false;
+        } else if (kind <= 4) {  // later kinds are also repeated after the keys are in use
+            w.handshake = true;
+        }
+        if (sent && kind == 1) w.start_ms = hubs[i]->port.now;
+        else w.start_ms.reset();
+    }
+    void watch(std::size_t i, bool own_choice) {
+        auto& w = watched[i];
+        const auto live = hubs[i]->radio.live_slot();
+        if (live == w.live) return;
+        if (w.live) {
+            if (own_choice && w.start_ms && hubs[i]->port.now - *w.start_ms < DirectConversationRadio::kStartAnswerMs) ++early;
+            if (w.claims_at_last_frame && *w.claims_at_last_frame == hubs[i]->port.claims) ++unused_keys;
+        }
+        w = Watch{};
+        w.live = live;
+    }
     bool lost() {
         noise = noise * 1103515245U + 12345U;
         return (noise >> 16) % 100 < loss_percent;
@@ -3643,12 +3676,17 @@ struct Trio {
             const auto in = flying[i];
             flying.erase(flying.begin() + static_cast<std::ptrdiff_t>(i));
             for (std::size_t to = 0; to < 3; ++to)
-                if (to != in.from && in_range[to] && in_range[in.from] && !lost())
-                    (void)hubs[to]->radio.on_receive(in.frame.data(), in.frame.size());
+                if (to != in.from && in_range[to] && in_range[in.from] && !lost()) {
+                    const bool taken = hubs[to]->radio.on_receive(in.frame.data(), in.frame.size());
+                    watch(to, false);
+                    // Boards answer true for any offer; the later kinds only when it was theirs.
+                    if (taken && rekey_kind(in.frame) > 2) saw_frame(to, in.frame, false);
+                }
         }
         for (std::size_t i = 0; i < 3; ++i) {
             auto& h = *hubs[i];
             h.radio.service(!h.pairing_now, !h.queue.queued);
+            watch(i, true);
             h.phone();
             if (!h.queue.queued) continue;
             const auto frame = *h.queue.queued;
@@ -3656,7 +3694,10 @@ struct Trio {
             h.queue.queued.reset();
             if (!go) h.radio.launch_dropped();
             h.radio.queue_drained();
-            if (go) flying.push_back({now + 400, i, frame});
+            if (go) {
+                saw_frame(i, frame, true);
+                flying.push_back({now + 400, i, frame});
+            }
         }
     }
     void run(std::uint64_t ms) { for (std::uint64_t t = 0; t < ms; t += 200) tick(); }
@@ -3735,6 +3776,23 @@ void radio_three_boards_after_a_walk() {
     const auto live = a->radio.live_slot();
     (void)a->radio.on_receive(stranger.data(), stranger.size());
     CHECK(a->port.opens == opens && a->radio.live_slot() == live && live);
+
+    f5_test::active_case = "I-511: the radio stays for a START's answer and for new keys";
+    air.early = air.unused_keys = 0;
+    // Texts for both chats of every board, so each radio always has another
+    // chat that wants it. (Ids stay below 128: they are the texts' bytes.)
+    for (std::uint32_t round = 0; round < 11; ++round) {
+        air.in_range = {true, round % 3 == 1, round % 3 == 2};
+        a->text(0, 60 + round * 6); a->text(1, 61 + round * 6);
+        b->text(0, 62 + round * 6); b->text(1, 63 + round * 6);
+        c->text(0, 64 + round * 6); c->text(1, 65 + round * 6);
+        air.run(150000 + round * 7000);
+        air.in_range = {true, true, true};
+        CHECK(air.until_delivered(600000) <= 600000);
+    }
+    std::fprintf(stderr, "I-511 radio left too early: %u after a START, %u with unused new keys\n", air.early,
+                 air.unused_keys);
+    CHECK(air.early == 0 && air.unused_keys == 0);
 }
 
 }  // namespace direct_text_test

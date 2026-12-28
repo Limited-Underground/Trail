@@ -143,6 +143,11 @@ public:
     // just became ready keeps the radio this long, so its name, contact
     // secret, receipts and waiting texts go before another chat takes it.
     static constexpr std::uint64_t kChatDwellMs = 15000;
+    // I-511: after a START left, this board gives the radio to no other
+    // waiting chat for this long, so the other board's answer finds it here.
+    // Another contact's START still takes it: that board is heard now, and it
+    // is not known whether the one asked here is in range.
+    static constexpr std::uint64_t kStartAnswerMs = 3000;
     // I-511: a chat with texts or receipts waiting takes the radio from an
     // idle one; one that then hears nothing is tried again this much later.
     static constexpr std::uint64_t kWaitingRetryMs = 60000;
@@ -542,7 +547,6 @@ private:
     std::array<std::optional<RekeyScope>, DirectConversationOwner::kConversations> rekey_scopes_{};
     // I-511: when the live chat got the radio, then when its text session began.
     std::uint64_t since_ms_{0}, next_asked_ms_{0};
-    bool keys_ready_{false};  // as the last pass saw them
     std::array<std::uint64_t, DirectConversationOwner::kConversations> waiting_next_ms_{};
     std::optional<security_evaluation::F5PairingTrustView> trust_;
     // I-396: step timing (see take_step_times).
@@ -572,6 +576,7 @@ private:
     // sixth frame, sent because the other board already uses the new keys.
     unsigned accepted_offers_{0}, repeat_answers_{0}, packet_asks_{0}, attempts_{0};
     std::uint64_t next_packet_ask_ms_{0};
+    std::optional<std::uint64_t> start_left_ms_{};  // when this chat's last START left
     // I-511: the last handshake frame taken was the seventh, so the other board
     // has the new keys; and whether that, or a packet, showed it for the keys
     // in use.
