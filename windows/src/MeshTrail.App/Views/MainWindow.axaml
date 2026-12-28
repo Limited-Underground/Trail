@@ -63,7 +63,7 @@
     <DataTemplate DataType="v:YourCodeDialog">
       <StackPanel Spacing="14">
         <TextBlock Classes="title" Text="Your code" />
-        <TextBlock Classes="said" Text="Ask the other person to tap Enter code on their phone and type this code." />
+        <TextBlock Classes="said" Text="Ask the other person to choose Enter code and type this code." />
         <Border Background="{DynamicResource Ground}" CornerRadius="5" Padding="0,18">
           <TextBlock Classes="accent" FontSize="46" FontWeight="Bold" HorizontalAlignment="Center" Text="{Binding Code}" />
         </Border>

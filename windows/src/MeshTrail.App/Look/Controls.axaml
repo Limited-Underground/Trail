@@ -54,6 +54,12 @@
     <Setter Property="Background" Value="Transparent" /><Setter Property="BorderBrush" Value="{DynamicResource Bad}" />
     <Setter Property="Foreground" Value="{DynamicResource Bad}" />
   </Style>
+  <!-- A small action inside a table: words only. -->
+  <Style Selector="Button.word">
+    <Setter Property="Background" Value="Transparent" /><Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Foreground" Value="{DynamicResource Accent}" /><Setter Property="FontWeight" Value="Bold" />
+    <Setter Property="Padding" Value="0,3" />
+  </Style>
   <Style Selector="TextBox">
     <Setter Property="Background" Value="{DynamicResource Ground}" /><Setter Property="Foreground" Value="{DynamicResource Text}" />
     <Setter Property="BorderBrush" Value="{DynamicResource Edge}" /><Setter Property="CornerRadius" Value="5" />

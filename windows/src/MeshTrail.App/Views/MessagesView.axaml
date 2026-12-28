@@ -32,7 +32,7 @@
         <Button Grid.Column="1" Classes="act" Content="{Binding OptionsLabel}" VerticalAlignment="Top" />
       </Grid>
       <Border Grid.Row="1" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Margin="0,16,0,4" Padding="10,0,10,6">
-        <Grid ColumnDefinitions="78,100,*,190">
+        <Grid ColumnDefinitions="92,100,*,190">
           <TextBlock Classes="column" Text="TIME" />
           <TextBlock Grid.Column="1" Classes="column" Text="FROM" />
           <TextBlock Grid.Column="2" Classes="column" Text="MESSAGE" />
@@ -43,12 +43,18 @@
         <ItemsControl ItemsSource="{Binding Lines}">
           <ItemsControl.ItemTemplate>
             <DataTemplate DataType="v:Line">
-              <Grid ColumnDefinitions="78,100,*,190" Margin="10,7">
+              <Grid ColumnDefinitions="92,100,*,190" Margin="10,7">
                 <TextBlock Classes="quiet" Text="{Binding Time}" Margin="0,2,0,0" />
                 <TextBlock Grid.Column="1" Classes.accent="{Binding !Mine}" FontWeight="Bold" Text="{Binding From}" Margin="0,2,8,0" TextTrimming="CharacterEllipsis" />
                 <TextBlock Grid.Column="2" Classes="said" Text="{Binding Text}" Margin="0,0,16,0" />
-                <TextBlock Grid.Column="3" Classes.accent="{Binding Good}" Classes.bad="{Binding Trouble}" Classes.quiet="{Binding Pending}"
-                           Text="{Binding Status}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                <StackPanel Grid.Column="3" Margin="0,2,0,0" Spacing="4">
+                  <TextBlock Classes.accent="{Binding Good}" Classes.bad="{Binding Trouble}" Classes.quiet="{Binding Pending}"
+                             Text="{Binding Status}" TextWrapping="Wrap" />
+                  <StackPanel Orientation="Horizontal" Spacing="18" IsVisible="{Binding CanDelete}">
+                    <Button Classes="word" Content="Edit" IsVisible="{Binding CanEdit}" />
+                    <Button Classes="word" Content="Delete" />
+                  </StackPanel>
+                </StackPanel>
               </Grid>
             </DataTemplate>
           </ItemsControl.ItemTemplate>
@@ -57,7 +63,7 @@
       <Grid Grid.Row="3" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12" Margin="0,12,0,0">
         <TextBox Text="{Binding Draft, Mode=OneWay}" PlaceholderText="Message" FontFamily="{StaticResource Body}" FontSize="16" />
         <TextBlock Grid.Column="1" Classes="quiet" FontSize="13" Text="{Binding Counter}" VerticalAlignment="Center" />
-        <Button Grid.Column="2" Classes="main" Content="Send" MinWidth="86" VerticalAlignment="Stretch" VerticalContentAlignment="Center" />
+        <Button Grid.Column="2" Classes="main" Content="{Binding SendLabel}" MinWidth="86" VerticalAlignment="Stretch" VerticalContentAlignment="Center" />
       </Grid>
     </Grid>
   </Grid>
