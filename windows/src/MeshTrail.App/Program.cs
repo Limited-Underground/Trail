@@ -6,25 +6,25 @@ namespace MeshTrail.App;
 
 internal static class Program
 {
-    private static EventWaitHandle? again;
+    /// <summary>Longer than closing the link to a board takes.</summary>
+    private static readonly TimeSpan Closing = TimeSpan.FromSeconds(30);
+    private static OnlyOne? one;
 
-    /// <summary>One window per person: a board talks to one app at a time. A second start brings the first window forward.</summary>
     [STAThread]
     public static int Main(string[] args)
     {
-        again = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\LimitedUnderground.MeshTrail", out var first);
-        if (!first)
-        {
-            again.Set();
-            return 0;
-        }
-        return AppBuilder.Configure<App>().UsePlatformDetect().StartWithClassicDesktopLifetime(args);
+        one = OnlyOne.Start("LimitedUnderground.MeshTrail", Closing);
+        if (one is null) return 0;
+        using (one) return AppBuilder.Configure<App>().UsePlatformDetect().StartWithClassicDesktopLifetime(args);
     }
 
-    public static void WhenOpenedAgain(Window window) =>
-        ThreadPool.RegisterWaitForSingleObject(again!, (_, _) => Dispatcher.UIThread.Post(() =>
+    public static void WhenOpenedAgain(Window window)
+    {
+        window.Closing += (_, _) => one!.Closing();
+        one!.Listen(() => Dispatcher.UIThread.Post(() =>
         {
             if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;
             window.Activate();
-        }), null, Timeout.Infinite, executeOnlyOnce: false);
+        }));
+    }
 }

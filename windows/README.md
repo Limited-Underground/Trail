@@ -32,11 +32,12 @@ Every action has a button. The bottom line lists the shortcuts of the open page,
 and numbers do nothing while someone types in a box.
 
 - Setup goes on where it stopped: the device itself says whether its name or radio region is still missing.
-- The app saves one name for the device and for other people. A new device stays not discoverable by people nearby; a
-  choice made earlier on the device is kept.
+- The app saves one name for the device and for other people. A new device stays not discoverable by people nearby,
+  because this app has no people nearby yet; the Android app asks, with the switch on. A choice made earlier on the device
+  is kept.
 - The Device page reads the device every 3 seconds while it is open, else every 30, as the Android app does. The bars are
   the last 20 minutes; they start empty and are not saved.
-- One window per person. A second start brings the first window forward.
+- One window per person. A second start brings the first window forward, or waits for it when it is just closing.
 - Forgetting a device removes it and the pairing from this computer. The device keeps its owner until it is reset.
 
 ## Private chats and contacts
