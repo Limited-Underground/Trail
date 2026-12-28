@@ -53,6 +53,7 @@ Status status_of(Messenger::Status status) {
     case Messenger::Status::ok: return Status::ok;
     case Messenger::Status::refused: return Status::refused;
     case Messenger::Status::missing: return Status::missing;
+    case Messenger::Status::not_taken: return Status::stale;  // I-564: the phone may send it again
     case Messenger::Status::uncertain: return Status::uncertain;
     case Messenger::Status::unavailable: break;
     }

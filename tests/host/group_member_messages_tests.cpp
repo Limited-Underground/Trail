@@ -129,8 +129,9 @@ public:
         return !lose_local;
     }
     bool fingerprint(const roster::PublicKey& key, roster::Fingerprint& out) override {
-        return crypto_hash_sha256(out.data(), key.data(), key.size()) == 0;
+        return key != lose_name && crypto_hash_sha256(out.data(), key.data(), key.size()) == 0;
     }
+    roster::PublicKey lose_name{};  // its fingerprint cannot be read
     bool hide_pairs{false};  // D-377 part 3 test: the kept pairs read as absent
     bool pair_at(std::size_t g, std::size_t p, std::uint64_t& group, persistence::GroupQrPairKeys::Entry& out) override {
         if (hide_pairs || unreadable) return false;
@@ -3498,14 +3499,14 @@ void test_urgent_places_full() {
            "urgent pushes out the regular one first");
     const auto evicted = p.a.messenger->counters().texts_evicted;
     const auto refused = say(p.a, "no place", p.w.now);
-    expect(refused.status == Messenger::Status::uncertain && refused.number == 0 &&
+    expect(refused.status == Messenger::Status::not_taken && refused.number == 0 &&
                p.a.messenger->counters().texts_no_place == 1 && p.a.messenger->counters().texts_evicted == evicted,
            "a regular text is not taken");
     for (std::uint32_t n : {3, 4, 5, 6, 7, 8, 9, 11})
         expect(p.a.messenger->delivery(kGroup, n).has_value(), "every urgent text is kept");
     p.restart(p.a);
     p.w.step();
-    expect(say(p.a, "no place", p.w.now).status == Messenger::Status::uncertain, "nor after a restart");
+    expect(say(p.a, "no place", p.w.now).status == Messenger::Status::not_taken, "nor after a restart");
     expect(p.write(kUrgent) == 12 && !p.a.messenger->delivery(kGroup, 3) && p.a.messenger->delivery(kGroup, 4),
            "the oldest urgent one makes room, and the refused texts used no number");
     p.back();
@@ -3518,6 +3519,61 @@ void test_urgent_places_full() {
     // 2, 3, 4 and 10 never came.
     expect(p.arrived().back() == std::pair<unsigned, unsigned>(14, 4), "and tells the four that were pushed out");
     std::fprintf(stderr, "  D-481 all places urgent: ok\n");
+}
+
+// I-564: what a phone may send again. "not_taken" is never sent later, also
+// after a restart; "uncertain" may be. (No place: test_urgent_places_full.)
+void test_send_answers() {
+    const auto outbox = [](UrgentPair& p) { return p.a.kv.count("ot_group_out"); };
+    // The board starts again and B is in reach: does "x" arrive?
+    const auto comes = [](UrgentPair& p) {
+        p.restart(p.a);
+        p.back();
+        p.w.run(600);
+        return inbox_has(p.b, "x");
+    };
+    {   // The group's name cannot be read.
+        UrgentPair p;
+        p.restart(p.b);
+        const auto kept = outbox(p);
+        const auto writes = p.b.kv.writes;
+        p.b.port->lose_name = p.a.key;
+        expect(say(p.b, "x", p.w.now).status == Messenger::Status::not_taken && p.b.kv.writes == writes,
+               "no name: not taken, nothing written");
+        p.b.port->lose_name = {};
+        expect(say(p.b, "y", p.w.now).number == 1 && outbox(p) == kept, "and no number used");
+    }
+    {   // No number: the write fails.
+        UrgentPair p;
+        const auto kept = outbox(p);
+        p.a.kv.fail_after_writes = p.a.kv.writes;
+        expect(say(p.a, "x", p.w.now).status == Messenger::Status::not_taken && outbox(p) == kept,
+               "no number: not taken, nothing kept");
+        p.a.kv.fail_after_writes = ~0U;
+        expect(say(p.a, "y", p.w.now).number == 2, "and no number used");
+        expect(!comes(p) && inbox_has(p.b, "y"), "it never comes");
+    }
+    {   // No number: the write lands but its answer is lost. The number is
+        // skipped, the text still never goes.
+        UrgentPair p;
+        const auto kept = outbox(p);
+        p.a.kv.lose_commit_answer = "ot_group_num";
+        expect(say(p.a, "x", p.w.now).status == Messenger::Status::not_taken && outbox(p) == kept,
+               "number answer lost: not taken, nothing kept");
+        p.a.kv.lose_commit_answer.clear();
+        expect(say(p.a, "y", p.w.now).number == 3, "the number is skipped");
+        expect(!comes(p) && inbox_has(p.b, "y"), "it never comes either");
+    }
+    {   // Storing the text lands but its answer is lost: it goes after a restart.
+        UrgentPair p;
+        const auto kept = outbox(p);
+        p.a.kv.lose_commit_answer = "ot_group_out";
+        expect(say(p.a, "x", p.w.now).status == Messenger::Status::uncertain && outbox(p) == kept + 1,
+               "text answer lost: uncertain, and it is kept");
+        p.a.kv.lose_commit_answer.clear();
+        expect(comes(p), "so it can still come");
+    }
+    std::fprintf(stderr, "  I-564 what each answer means: ok\n");
 }
 
 int main() {
@@ -3549,6 +3605,7 @@ int main() {
     test_urgent_after_a_long_absence();
     test_urgent_stays_within_the_window();
     test_urgent_places_full();
+    test_send_answers();
     test_roster_update_first();
     test_end_group_reaches_the_member();
     test_ended_progress_record();
@@ -3589,6 +3646,6 @@ int main() {
     test_direct_gateway_forget();
     std::printf("PASS 11 direct message groups over real pairs\n");
 #endif
-    std::printf("PASS 54 F8 member message groups\n");
+    std::printf("PASS 55 F8 member message groups\n");
     return 0;
 }

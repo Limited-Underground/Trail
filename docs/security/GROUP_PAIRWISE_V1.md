@@ -1198,6 +1198,11 @@ Operation 9 is kept for I-158.
 - Send Group Text returns `missing` for a group this board holds no roster
   for (a joiner before the roster arrives), `refused` for bad UTF-8 or a
   board not on the roster.
+- Send Group Text returns `stale` for a text the board surely did not take:
+  the group's name cannot be read, no message number, or no place because all
+  are held by urgent texts. It is not kept and never goes later, so it may be
+  sent again. `uncertain` means only that storing it failed after a possible
+  write: a restart may still send it, so do not resend it unasked (I-564).
 - Ordinary builds answer `unavailable`.
 - The sender is matched to a member by the first 8 bytes of its key, from the
   roster the phone reads with Read Roster.

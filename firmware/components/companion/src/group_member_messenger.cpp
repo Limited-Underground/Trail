@@ -1670,7 +1670,7 @@ GroupMemberMessenger::SendResult GroupMemberMessenger::send_text(std::uint64_t g
     if (!cached_view(group, view)) return {Status::missing};
     if (!listed(view, local_) || view.ended) return {Status::refused};
     roster::GroupName name{};
-    if (!group_name(group, view, name)) return {Status::uncertain};
+    if (!group_name(group, view, name)) return {Status::not_taken};
     // D-377 part 2: with kept storage, the text is stored before its first
     // copy goes; a text the board cannot store is not sent.
     if (port_.outbox_storage() && !sent_restored_) restore_sent(now_ms);
@@ -1679,10 +1679,10 @@ GroupMemberMessenger::SendResult GroupMemberMessenger::send_text(std::uint64_t g
     if (index >= kSent) {
         // Refused before it takes a number, so it leaves no gap.
         ++counters_.texts_no_place;
-        return {Status::uncertain};
+        return {Status::not_taken};
     }
     const auto number = next_number(group, name);
-    if (!number) return {Status::uncertain};
+    if (!number) return {Status::not_taken};
 
     Sent staged{};
     staged.used = true;

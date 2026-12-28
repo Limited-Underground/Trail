@@ -329,7 +329,10 @@ public:
     static constexpr std::uint32_t kStalePinMs = location::v1::kSharedStalePinMs;
     static constexpr std::uint32_t kRemovePinMs = location::v1::kSharedRemovePinMs;
 
-    enum class Status : std::uint8_t { ok, unavailable, refused, missing, uncertain };
+    // not_taken: surely not kept and never sent, so it may be sent again.
+    // uncertain: storing it failed after a possible write, so a restart may
+    // still find and send it.
+    enum class Status : std::uint8_t { ok, unavailable, refused, missing, not_taken, uncertain };
     struct SendResult {
         Status status{Status::unavailable};
         std::uint32_t number{0};

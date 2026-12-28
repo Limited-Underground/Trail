@@ -72,7 +72,7 @@ So an acknowledged text could be lost. The same probably happened to "gA from A"
 - When a group already has 8, or the board 24, the oldest text whose recipients all answered goes first, otherwise the oldest regular one ([urgent texts](#need-assistance-goes-first-d-481-ot-0732) stay); that eviction is counted (`texts_evicted`). A copy of the evicted text already in flight on a pair still finishes its own retries.
 
 **Sending**
-- A text is stored before its first copy goes. A text the board cannot store is not sent (the phone gets "uncertain" and may try again). A restart reads the kept texts back, and each waiting one goes once.
+- A text is stored before its first copy goes. A text the board cannot store is not sent now. The phone gets "uncertain", because the store may still hold it and a restart would then send it ([answers](GROUP_PAIRWISE_V1.md)). A restart reads the kept texts back, and each waiting one goes once.
 - A text round a member leaves unanswered (the pair channel's own retries ran out) no longer marks it failed. That member's texts wait until it is heard again: any authentic frame or ACK from it (`heard_at`). Then its waiting texts go again, an urgent one first, then oldest first, one in flight per pair, as before. A new text to that member is one more try at once.
 - **Timed tries (I-533, OT-0676).** A member that is near but has nothing to send is never heard, so waiting for that alone could take hours. The first waiting text therefore also goes again on a timer:
   - 1, 2 and 5 minutes after each unanswered round, then every 10 minutes, or every 30 minutes once the member has been silent for 10 minutes (the D-313 rate for positions);
@@ -118,7 +118,7 @@ A group text that is exactly "Need assistance" is urgent. The board reads this f
 **Keeping**
 - When a group has 8 texts, or the board 24, the oldest answered text makes room first, then the oldest regular one.
 - An urgent text somebody still misses makes room only for another urgent text, the oldest first.
-- When only such texts are left, a regular text is not taken: the phone gets "uncertain" ("Not sent. Try again."), as for a text the board cannot store. It uses no number, so it leaves no gap. The counter is `texts_no_place`.
+- When only such texts are left, a regular text is not taken: the phone gets "stale": not taken, it may be sent again. It uses no number, so it leaves no gap. The counter is `texts_no_place`.
 
 **Receiving**
 - The window takes numbers in any order, so every passed text is still shown once. Texts are shown in the order they arrive.
