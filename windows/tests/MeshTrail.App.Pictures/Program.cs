@@ -4,9 +4,13 @@ using Avalonia.Media.Imaging;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using MeshTrail.App;
+using MeshTrail.App.Tests;
 using MeshTrail.App.Views;
+using MeshTrail.Core.Protocol;
+using MeshTrail.Core.Tests;
 
 // Draws the real screens with made-up people, without opening a window: Pictures <folder>.
+// The pictures named "now" come from the running app with a made-up board; the others show the pages with sample values.
 var folder = Directory.CreateDirectory(args.Length == 1 ? args[0] : throw new ArgumentException("Give a folder.")).FullName;
 AppBuilder.Configure<App>().UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
 
@@ -158,9 +162,68 @@ foreach (var look in new[] { ThemeVariant.Dark, ThemeVariant.Light })
         var window = new MainWindow { DataContext = model };
         window.Show();
         Dispatcher.UIThread.RunJobs();
-        using var frame = window.CaptureRenderedFrame() ?? throw new InvalidOperationException("No picture.");
-        frame.Save(Path.Combine(folder, $"{name}-{look.Key.ToString()!.ToLowerInvariant()}.png"), PngBitmapEncoderOptions.Default);
+        Save(window, name, look);
         window.Close();
     }
+    Running(look);
 }
-Console.WriteLine($"{pictures.Length * 2} pictures in {folder}");
+Console.WriteLine($"{Directory.GetFiles(folder, "*.png").Length} pictures in {folder}");
+
+void Save(MainWindow window, string name, ThemeVariant look)
+{
+    using var frame = window.CaptureRenderedFrame() ?? throw new InvalidOperationException("No picture.");
+    frame.Save(Path.Combine(folder, $"{name}-{look.Key.ToString()!.ToLowerInvariant()}.png"), PngBitmapEncoderOptions.Default);
+}
+
+// From an empty list to a device that is set up, through the app itself.
+void Running(ThemeVariant look)
+{
+    using var computer = new FakeComputer { Light = look == ThemeVariant.Light };
+    (computer.Board.Name, computer.Board.NameRevision, computer.Board.Others) = ("", 0, new PublicProfile(SettingKind.Current, 0, "", true));
+    computer.Board.Measured = () => FakeBoard.AllParameters();
+    var main = new Main(computer, new MemoryLog());
+    var window = new MainWindow(main);
+    window.Show();
+    main.Start();
+    Until(() => main.Shell.Page is SetupPage { Devices.Count: 2 });
+    Save(window, "now-1-find", look);
+    main.Do("pick", ((SetupPage)main.Shell.Page).Devices[0]);
+    Until(() => main.Shell.Page is SetupPage { AskDigits: true });
+    ((SetupPage)main.Shell.Page).Digits.Text = FakeComputer.Digits;
+    main.Do("pair");
+    Until(() => main.Shell.Page is SetupPage { Step: SetupStep.Name });
+    ((SetupPage)main.Shell.Page).Name.Text = "Nina";
+    Until(() => main.Shell.Typing);
+    Save(window, "now-2-name", look);
+    main.Do("save-name");
+    Until(() => main.Shell.Page is SetupPage { Step: SetupStep.Region, Saving: false });
+    Save(window, "now-3-region", look);
+    main.Do("save-region");
+    Until(() => main.Shell.Page is LaterPage && main.Shell.Board.Length > 0);
+    Save(window, "now-4-messages", look);
+    main.Do("page3");
+    Until(() => main.Shell.Page is DevicePage);
+    Save(window, "now-5-device", look);
+    foreach (var (action, name) in new[] { ("change-name", "now-6-change-name"), ("forget", "now-7-forget"), ("help", "now-8-help") })
+    {
+        main.Do(action);
+        Until(() => main.Shell.HasDialog);
+        Save(window, name, look);
+        main.Do("cancel");
+    }
+    var closing = main.DisposeAsync().AsTask();
+    Until(() => closing.IsCompleted);
+    window.Close();
+}
+
+void Until(Func<bool> done)
+{
+    for (var i = 0; !done(); i++)
+    {
+        if (i > 4000) throw new TimeoutException("The app did not get there.");
+        Dispatcher.UIThread.RunJobs();
+        Thread.Sleep(5);
+    }
+    Thread.Sleep(20);
+    Dispatcher.UIThread.RunJobs();
+}

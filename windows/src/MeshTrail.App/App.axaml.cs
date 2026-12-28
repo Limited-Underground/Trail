@@ -12,7 +12,14 @@ public sealed class App : Application
     public override void OnFrameworkInitializationCompleted()
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
-            desktop.MainWindow = new MainWindow { DataContext = new ShellModel(new SetupPage([], 0, [], [], null, "")) };
+        {
+            var folder = WindowsComputer.DefaultFolder;
+            var main = new Main(new WindowsComputer(folder), new FileLog(folder));
+            var window = new MainWindow(main);
+            desktop.MainWindow = window;
+            Program.WhenOpenedAgain(window);
+            main.Start();
+        }
         base.OnFrameworkInitializationCompleted();
     }
 }

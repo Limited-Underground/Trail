@@ -28,11 +28,23 @@
           </ItemsControl>
           <ItemsControl ItemsSource="{Binding Facts}" />
           <StackPanel Orientation="Horizontal" Spacing="8">
-            <Button Content="Change name" />
-            <Button Classes="danger" Content="Forget this device" />
+            <Button Tag="change-name" Content="Change name" />
+            <Button Classes="danger" Tag="forget" Content="Forget this device" />
           </StackPanel>
         </StackPanel>
-        <StackPanel Grid.Column="1">
+        <StackPanel Grid.Column="1" IsVisible="{Binding HasMore}">
+          <TextBlock Classes="head" Text="More readings" Margin="0,0,0,2" />
+          <ItemsControl ItemsSource="{Binding More}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate DataType="v:Fact">
+                <Grid ColumnDefinitions="340,*" Margin="0,1">
+                  <TextBlock Classes="quiet" Text="{Binding Name}" /><TextBlock Grid.Column="1" Text="{Binding Value}" TextTrimming="CharacterEllipsis" />
+                </Grid>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+        <StackPanel Grid.Column="1" IsVisible="{Binding HasRecent}">
           <TextBlock Classes="head" Text="Recent messages" />
           <Grid ColumnDefinitions="88,264,*,56,60,60" Margin="0,1">
             <TextBlock Classes="column" Text="TIME" />

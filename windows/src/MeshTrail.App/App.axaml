@@ -43,7 +43,13 @@
     </ResourceDictionary>
   </Application.Resources>
   <Application.Styles>
-    <FluentTheme />
+    <FluentTheme>
+      <!-- Focus, selection and choices in MeshTrail's green, not in Windows' own colour. -->
+      <FluentTheme.Palettes>
+        <ColorPaletteResources x:Key="Dark" Accent="#65E3BC" />
+        <ColorPaletteResources x:Key="Light" Accent="#00684C" />
+      </FluentTheme.Palettes>
+    </FluentTheme>
     <StyleInclude Source="/Look/Controls.axaml" />
   </Application.Styles>
 </Application>

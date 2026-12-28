@@ -13,6 +13,8 @@
     <!-- The Android app's Mono font (SIL Open Font License). Its file holds every weight and Avalonia shows only the
          thinnest, so Fonts/ has the regular and bold weights cut from it (fonttools 4.60.1, wght 400 and 700). -->
     <AvaloniaResource Include="Fonts/*.ttf" />
+    <!-- The font's licence travels with the app. -->
+    <None Include="../../../android/app/src/main/assets/licenses/OFL-AtkinsonHyperlegibleMono.txt" Link="licenses/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <PackageReference Include="Avalonia" />
     <PackageReference Include="Avalonia.Desktop" />
     <PackageReference Include="Avalonia.Themes.Fluent" />

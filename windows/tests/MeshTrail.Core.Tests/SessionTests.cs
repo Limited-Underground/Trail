@@ -97,6 +97,25 @@ public class SessionTests
     }
 
     [Fact]
+    public async Task One_name_is_saved_for_others_and_for_the_device()
+    {
+        await using var session = Session();
+        await session.ConnectAsync();
+        board.Others = new PublicProfile(SettingKind.Current, 0, "", true); // nothing saved yet
+        await session.SetPersonNameAsync("Nina");
+        Assert.Equal(("Nina", "Nina", false), (board.Name, board.Others.Name, board.Others.Visible));
+        board.Others = board.Others with { Visible = true };
+        await session.SetPersonNameAsync("Nina K");
+        Assert.Equal(("Nina K", "Nina K", true), (board.Name, board.Others.Name, board.Others.Visible));
+        var before = board.Sent.Count;
+        Assert.Equal(BoardProblem.NotSaved, await Problem(session.SetPersonNameAsync(new string('a', 33))));
+        Assert.Equal(before, board.Sent.Count); // too long for one of the two: neither is written
+        board.Override = f => f.Kind == FrameKind.NameRequest && f.Payload[5] == 2 ? new DeviceName(SettingKind.Rejected, Reason: 2).Encode() : null;
+        var half = await Assert.ThrowsAsync<BoardException>(() => session.SetPersonNameAsync("Creek"));
+        Assert.StartsWith("Only half saved", half.Message);
+    }
+
+    [Fact]
     public async Task A_board_with_another_owner_is_not_asked_twice()
     {
         board.ClaimAnswer = ClaimOutcome.Denied;

@@ -1,5 +1,8 @@
 <Solution>
   <Project Path="src/MeshTrail.Core/MeshTrail.Core.csproj" />
   <Project Path="src/MeshTrail.Platform/MeshTrail.Platform.csproj" />
+  <Project Path="src/MeshTrail.App/MeshTrail.App.csproj" />
   <Project Path="tests/MeshTrail.Core.Tests/MeshTrail.Core.Tests.csproj" />
+  <Project Path="tests/MeshTrail.App.Tests/MeshTrail.App.Tests.csproj" />
+  <Project Path="tests/MeshTrail.App.Pictures/MeshTrail.App.Pictures.csproj" />
 </Solution>

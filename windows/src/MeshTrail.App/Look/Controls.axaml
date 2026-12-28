@@ -45,6 +45,18 @@
   <Style Selector="Button.danger">
     <Setter Property="BorderBrush" Value="{DynamicResource Bad}" /><Setter Property="Foreground" Value="{DynamicResource Bad}" />
   </Style>
+  <Style Selector="Button:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Chosen}" /><Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+    <Setter Property="Foreground" Value="{DynamicResource Text}" />
+  </Style>
+  <Style Selector="Button.main:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Accent}" /><Setter Property="BorderBrush" Value="{DynamicResource Text}" />
+    <Setter Property="Foreground" Value="{DynamicResource OnAccent}" />
+  </Style>
+  <Style Selector="Button:disabled /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" /><Setter Property="BorderBrush" Value="{DynamicResource Track}" />
+    <Setter Property="Foreground" Value="{DynamicResource Quiet}" />
+  </Style>
   <!-- A small action inside a table: words only. -->
   <Style Selector="Button.word"><Setter Property="BorderThickness" Value="0" /><Setter Property="Padding" Value="0" /></Style>
   <Style Selector="Button.tab">
@@ -56,6 +68,7 @@
     <Setter Property="Background" Value="{DynamicResource Ground}" /><Setter Property="Foreground" Value="{DynamicResource Text}" />
     <Setter Property="BorderBrush" Value="{DynamicResource Edge}" /><Setter Property="CornerRadius" Value="3" />
     <Setter Property="Padding" Value="9,5" /><Setter Property="MinHeight" Value="30" />
+    <Setter Property="SelectionBrush" Value="{DynamicResource Chosen}" /><Setter Property="SelectionForegroundBrush" Value="{DynamicResource Text}" />
   </Style>
   <Style Selector="ListBox"><Setter Property="Background" Value="Transparent" /><Setter Property="Padding" Value="0" /></Style>
   <Style Selector="ListBoxItem">
