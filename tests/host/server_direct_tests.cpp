@@ -710,6 +710,77 @@ void each_end() {
     EXPECT(!w.m.d->holds_received(7));
 }
 
+// The person turns private texts off and on again on their own board.
+void turned_off() {
+    g_case = "turned off";
+    World w;
+    w.open();
+    const auto tag = w.m.state().tag;
+    EXPECT(w.m.d->info(w.m.place.chat)->can_send && !w.m.d->info(w.m.place.chat)->off);
+    const auto theirs = w.g.say("not wanted", w.now), mine = w.m.say("never mind", w.now);
+    const auto on_its_way = w.g.d->next(3, w.g.place, w.now);
+    EXPECT(w.m.d->turn(w.m.place.chat, true) == Status::ok);
+    // At once, before the server knows.
+    EXPECT(w.m.text(mine)->state == TextState::failed && w.m.text(mine)->reason == Reason::off);
+    EXPECT(!w.m.d->admit(3, w.m.place, on_its_way->plain.data(), on_its_way->size, w.now));
+    EXPECT(w.m.say("x", w.now).status == Status::refused && w.m.d->info(w.m.place.chat)->off &&
+           !w.m.d->info(w.m.place.chat)->can_send);
+    // It is said through lost confirmations and a restart.
+    w.apart = true;
+    w.run(kMinute);
+    w.m.start(w.now);
+    EXPECT(w.m.state().turned_off && w.g.state().answer == AnswerState::ready);
+    w.apart = false;
+    w.g.place.heard_at = w.m.place.heard_at = w.now;
+    w.run(15 * kMinute);
+    EXPECT(w.g.state().answer == AnswerState::off && w.g.text(theirs)->reason == Reason::off);
+    EXPECT(w.g.say("x", w.now).status == Status::refused && w.m.shown.empty() && w.g.shown.empty());
+    EXPECT(w.g.d->info(w.g.place.chat)->answer == AnswerState::off);
+    // Quiet then, and kept over the day's notice and a new chat tag.
+    const auto rounds = w.rounds;
+    w.run(20 * kHour, kMinute);
+    EXPECT(w.rounds == rounds);
+    w.g.kv.flash.erase("ot_group_dst/s03");
+    w.g.start(w.now);
+    w.run(kHour, kMinute);
+    EXPECT(w.g.state().tag != tag && w.m.state().tag == w.g.state().tag && w.m.state().turned_off &&
+           w.g.state().answer == AnswerState::off);
+    // A failed save changes nothing.
+    w.m.kv.cut_at = 1;
+    EXPECT(w.m.d->turn(w.m.place.chat, false) == Status::uncertain);
+    w.m.start(w.now);
+    EXPECT(w.m.state().turned_off);
+    EXPECT(w.m.d->turn(w.m.place.chat, false) == Status::ok && w.m.d->turn(w.m.place.chat, false) == Status::ok);
+    works(w, 5 * kMinute, "on again");
+    // Changed back while the first word was on its way: the last one counts.
+    EXPECT(w.m.d->turn(w.m.place.chat, true) == Status::ok);
+    const auto word = w.m.d->next(3, w.m.place, w.now);
+    w.m.d->started(3);
+    EXPECT(word && w.m.d->turn(w.m.place.chat, false) == Status::ok);
+    EXPECT(w.g.d->admit(3, w.g.place, word->plain.data(), word->size, w.now));
+    w.m.d->finished(3, w.now, true, w.now);
+    works(w, 5 * kMinute, "back at once");
+    // Said unheard for a while, then changed: at once, not after the next wait.
+    w.apart = true;
+    EXPECT(w.m.d->turn(w.m.place.chat, true) == Status::ok);
+    w.run(3 * kMinute);
+    EXPECT(!w.m.d->next(3, w.m.place, w.now));
+    EXPECT(w.m.d->turn(w.m.place.chat, false) == Status::ok && w.m.d->next(3, w.m.place, w.now));
+    w.apart = false;
+    works(w, 5 * kMinute, "heard again");
+    // Only while the board holds a roster that names the server.
+    w.m.place.standing = Standing::unknown;
+    w.sync();
+    EXPECT(w.m.d->turn(w.m.place.chat, true) == Status::missing && !w.m.state().turned_off);
+    w.m.place.standing = Standing::present;
+    w.sync();
+    // Only the member's own board, and only while there is a chat.
+    EXPECT(w.g.d->turn(w.g.place.chat, true) == Status::refused);
+    w.m.place.standing = Standing::removed;
+    w.sync();
+    EXPECT(w.m.d->turn(w.m.place.chat, true) == Status::missing);
+}
+
 void the_server_goes_away() {
     g_case = "server off";
     World w;
@@ -1034,7 +1105,7 @@ void any_order() {
             for (unsigned n = 1; n <= 4; ++n)
                 if (draw(100) < loss) w.faults[w.rounds + n] = draw(2) ? Air::frame_lost : Air::answer_lost;
             auto& side = draw(2) ? w.g : w.m;
-            switch (draw(12)) {
+            switch (draw(13)) {
             case 0: (void)w.g.d->set_server(!w.g.d->store().board().server_on); break;
             case 1: (void)w.m.d->set_app(!w.m.d->store().board().app_can); break;
             case 2: side.start(w.now); break;
@@ -1052,6 +1123,7 @@ void any_order() {
                 if (sent.status == Status::ok) list.push_back({text, sent});
                 break;
             }
+            case 8: (void)w.m.d->turn(w.m.place.chat, draw(2) != 0); break;
             default: break;
             }
             w.revive();
@@ -1061,6 +1133,8 @@ void any_order() {
         w.apart = false;
         w.g.kv.cut_at = w.m.kv.cut_at = 0;
         EXPECT(w.g.d->set_server(true) && w.m.d->set_app(true));
+        w.sync();
+        (void)w.m.d->turn(w.m.place.chat, false);
         w.g.place.heard_at = w.m.place.heard_at = w.now;
         w.run(30 * kMinute, 10000);
         works(w, 5 * kMinute, "at last");
@@ -1277,6 +1351,7 @@ int main() {
     what_does_not_fit();
     said_again_when_it_changed();
     each_end();
+    turned_off();
     the_server_goes_away();
     a_member_that_was_away();
     changed_and_back();
@@ -1289,5 +1364,5 @@ int main() {
     no_room();
     many_members();
     a_day_through_restarts();
-    std::puts("PASS 20 direct message rule groups");
+    std::puts("PASS 21 direct message rule groups");
 }

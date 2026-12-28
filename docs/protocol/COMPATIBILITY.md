@@ -71,14 +71,14 @@ The firmware advertises a bit only when its build serves that feature. The radio
 | 18 | groups nearby (OT-0658), group operations 20 to 28; no normal build has it |
 | 19 | location after End chat: chat operations 30 and 31 and the chat state "ended" (I-538) |
 | 20 | chat by code: the boards prove the code; chat statuses 9 to 11 (I-539) |
-| 21 | direct messages with a server, group operations 29 to 33; no build has it yet |
+| 21 | private texts with a group's server (OT-0715), group operations 29 to 33; no normal build has it |
 | 22 | an urgent chat text goes first: chat operation 32 (I-563) |
 
 Bits 23–63 are free. A new feature takes the next free bit, in this table, in the same pull request as its code.
 
 Bit 18 is kept for groups nearby. Only a development build with `OPENTRAIL_GROUPS_NEARBY` advertises it; a normal build leaves it out until the feature is in it.
 
-Bit 21 is kept for [direct messages with a server](../security/SERVER_DIRECT_MESSAGES_V1.md). No build advertises it yet.
+Bit 21 is kept for private texts with a server in the same way (`OPENTRAIL_SERVER_DIRECT`). A gateway build never advertises it: there the texts belong to the server. The board also looks at the app's bit: with an app that does not advertise it, the server is told that this member's app cannot show private texts.
 
 For bit 19 the board also looks at the app's bits: an app that does not advertise it never sees the state "ended" (it reads such a chat as an open one), see [End chat while someone shares location](../security/DIRECT_CONVERSATIONS_V1.md#end-chat-while-someone-shares-location-i-538).
 

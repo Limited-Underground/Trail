@@ -417,6 +417,14 @@ def run(output, cached_component=None, part="all"):
             direct_includes = [*base, *f5_includes, f5_components / "identity/include", f5_components / "location/include"]
             suite("server_direct_tests", [*direct_sources, ROOT / "tests/host/server_direct_tests.cpp"],
                   direct_includes, (), " direct message rule groups")
+            # OT-0715: the phone commands and their shared vectors.
+            direct_sources += [f5_components / "companion/src/server_direct_phone.cpp",
+                               f5_components / "companion/src/companion_server_direct_configuration.cpp"]
+            suite("companion_server_direct_vectors_tests",
+                  [f5_components / "companion/src/companion_server_direct_configuration.cpp",
+                   f5_components / "delivery/src/group_frame.cpp",
+                   ROOT / "tests/host/companion_server_direct_vectors_tests.cpp"], direct_includes, (),
+                  " server direct vectors", arguments=(ROOT / "tests/fixtures/companion_server_direct_v1.tsv",))
             for name, sources, marker in (
                     ("group_member_messages_tests", messages_sources, " direct message groups over real pairs"),
                     ("group_introduced_pairs_tests", introduced_sources, " direct message group over introduced pairs")):

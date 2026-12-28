@@ -330,7 +330,9 @@ def admitted_target_sources(cmake: str) -> list[str]:
     require(set(re.findall(pattern, ordinary[direct_start:direct_end])) ==
             {"${OPENTRAIL_COMPONENT_ROOT}/delivery/src/server_direct_wire.cpp",
              "${OPENTRAIL_COMPONENT_ROOT}/delivery/src/server_direct_store.cpp",
-             "${OPENTRAIL_COMPONENT_ROOT}/companion/src/server_direct.cpp"} and
+             "${OPENTRAIL_COMPONENT_ROOT}/companion/src/server_direct.cpp",
+             "${OPENTRAIL_COMPONENT_ROOT}/companion/src/server_direct_phone.cpp",
+             "${OPENTRAIL_COMPONENT_ROOT}/companion/src/companion_server_direct_configuration.cpp"} and
             "list(APPEND OPENTRAIL_LORA_SOURCES" in ordinary[direct_start:direct_end],
             "the direct message sources must stay exact and behind their switch")
     ordinary = ordinary[:direct_start] + ordinary[direct_end:]

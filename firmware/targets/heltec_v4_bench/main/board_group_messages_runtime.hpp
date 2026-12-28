@@ -27,6 +27,9 @@
 #include "opentrail/companion_group_configuration.hpp"
 #include "opentrail/group_introduced_pairs.hpp"
 #include "opentrail/group_member_messenger.hpp"
+#if OPENTRAIL_SERVER_DIRECT
+#include "opentrail/server_direct_phone.hpp"
+#endif
 #include "opentrail/secure_random.hpp"
 #include "pairing_nvs_storage.hpp"
 
@@ -87,6 +90,11 @@ public:
     // record could not be confirmed gone.
     [[nodiscard]] bool forget_records(const identity::roster::GroupName& group,
                                       const identity::roster::Fingerprint& local, bool numbers);
+#if OPENTRAIL_SERVER_DIRECT
+    // Group operations 29 to 33, and what the connected app can show.
+    [[nodiscard]] companion::ServerDirectResult direct_command(const companion::ServerDirectCommand&);
+    void app_shows_direct(bool can) { direct_phone_.app_shows(can); }
+#endif
     // Gateway build (D-374): the messenger for the gateway link, which reads
     // and collects texts and positions in the phone's place. App task only,
     // as for phone commands; null when the runtime cannot start.
@@ -213,6 +221,7 @@ private:
     GroupNvsStorage direct_inbox_{GroupNvsStorage::Store::direct_inbox};
     GroupNvsStorage direct_outbox_{GroupNvsStorage::Store::direct_outbox};
     GroupNvsStorage direct_state_{GroupNvsStorage::Store::direct_state};
+    companion::ServerDirectPhone direct_phone_{OPENTRAIL_GATEWAY != 0};
 #endif
     PairStorage pairs_;
     PairSigner signer_;
@@ -244,5 +253,10 @@ private:
     bool may_send_{false}, queued_{false}, closed_{false};
     bool pairs_readable_{true};  // I-518: as last logged
 };
+
+#if OPENTRAIL_SERVER_DIRECT
+// The phone's private texts with a server, answered by the one runtime above.
+companion::ConfigurationServerDirectBackend& companion_server_direct_backend();
+#endif
 
 }  // namespace opentrail::target::heltec_v4_bench

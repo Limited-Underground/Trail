@@ -31,6 +31,10 @@ using Messenger = companion::GroupMemberMessenger;
 using Introducer = companion::GroupIntroducedPairs;
 using Status = companion::GroupConfigurationStatus;
 using KvError = persistence::PersistentKvBackendError;
+#if OPENTRAIL_SERVER_DIRECT
+// The board's one runtime, for the phone commands' backend below.
+BoardGroupMessagesRuntime* g_direct_runtime = nullptr;
+#endif
 
 companion::GroupPairState pair_state_of(companion::IntroducedPairState state) {
     switch (state) {
@@ -57,7 +61,11 @@ Status status_of(Messenger::Status status) {
 }  // namespace
 
 BoardGroupMessagesRuntime::BoardGroupMessagesRuntime(HeltecV4Lora& radio, security::SecureRandomSource& random)
-    : radio_(radio), random_(random), air_(*this) {}
+    : radio_(radio), random_(random), air_(*this) {
+#if OPENTRAIL_SERVER_DIRECT
+    g_direct_runtime = this;
+#endif
+}
 
 radio::SendResult BoardGroupMessagesRuntime::Air::send(radio::ByteView frame, std::uint64_t now_ms) {
     auto& owner = owner_;
@@ -506,6 +514,9 @@ void BoardGroupMessagesRuntime::service(std::uint64_t now_ms, bool may_send) {
         Timed timed(*this, Step::messenger);
         messenger_->service(now_ms);
     }
+#if OPENTRAIL_SERVER_DIRECT
+    direct_phone_.service(messenger_, now_ms);
+#endif
     in_service_ = false;
     for (std::size_t i = 0; i < kSteps; ++i) step_most_[i] = std::max(step_most_[i], step_pass_[i]);
     may_send_ = false;
@@ -644,6 +655,34 @@ companion::GroupConfigurationResult BoardGroupMessagesRuntime::command(
     }
     return result;
 }
+
+#if OPENTRAIL_SERVER_DIRECT
+companion::ServerDirectResult BoardGroupMessagesRuntime::direct_command(const companion::ServerDirectCommand& c) {
+    const auto result = direct_phone_.execute(begin() ? messenger_ : nullptr, c, boot_, now_ms_);
+    using Op = companion::ServerDirectOperation;
+    // The polled ones are not logged. Never a text.
+    if (c.operation == Op::send || c.operation == Op::turn)
+        ESP_LOGI(kTag, "server direct op=%u status=%u number=%lu", static_cast<unsigned>(c.operation),
+                 static_cast<unsigned>(result.status), static_cast<unsigned long>(result.number));
+    return result;
+}
+
+companion::ConfigurationServerDirectBackend& companion_server_direct_backend() {
+    class Backend final : public companion::ConfigurationServerDirectBackend {
+    public:
+        companion::ServerDirectResult execute(const companion::DeviceNameContext&,
+                                              const companion::ServerDirectCommand& command) noexcept override {
+            if (g_direct_runtime == nullptr) return {command.operation, companion::ServerDirectStatus::unavailable};
+            return g_direct_runtime->direct_command(command);
+        }
+        void app_shows(bool can) noexcept override {
+            if (g_direct_runtime != nullptr) g_direct_runtime->app_shows_direct(can);
+        }
+    };
+    static Backend backend;
+    return backend;
+}
+#endif
 
 // I-159 (OTGC 15): every other member of the group, in roster order, and
 // whether this board has a pair with it now.

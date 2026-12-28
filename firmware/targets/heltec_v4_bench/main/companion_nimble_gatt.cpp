@@ -11,6 +11,9 @@
 #if OPENTRAIL_GROUPS_NEARBY
 #include "board_group_nearby_runtime.hpp"
 #endif
+#if OPENTRAIL_SERVER_DIRECT
+#include "board_group_messages_runtime.hpp"
+#endif
 #if OPENTRAIL_RADIO_RUNTIME
 #include "board_direct_runtime.hpp"
 #endif
@@ -1451,6 +1454,9 @@ bool initialize_companion_configuration(DeviceNamePersistence& storage, Configur
 #if OPENTRAIL_GROUPS_NEARBY
     dispatcher.set_group_nearby(
         ::opentrail::target::heltec_v4_bench::companion_group_nearby_backend(g_configuration_source));
+#endif
+#if OPENTRAIL_SERVER_DIRECT
+    dispatcher.set_server_direct(::opentrail::target::heltec_v4_bench::companion_server_direct_backend());
 #endif
     g_configuration_dispatcher = &dispatcher;
     g_configuration_storage = &storage;

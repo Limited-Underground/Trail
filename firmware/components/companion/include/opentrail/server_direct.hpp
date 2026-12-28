@@ -115,6 +115,12 @@ public:
     // The server or the phone has a finished text's result.
     [[nodiscard]] bool reported(const Chat& chat, std::uint32_t tag, std::uint32_t number);
     [[nodiscard]] Status cancel(const Chat& chat, std::uint32_t tag, std::uint32_t number);
+    // A member's board: the text of that group and tag, also after the chat
+    // ended and its pair is gone.
+    [[nodiscard]] const Text* sent_in(std::uint64_t group, std::uint32_t tag, std::uint32_t number) const;
+    // Member: the person turns private texts from this server off, or on. The
+    // server's board is told; waiting texts end.
+    [[nodiscard]] Status turn(const Chat& chat, bool off);
     // Gateway: ask that member's board again.
     [[nodiscard]] Status check(const Chat& chat, std::uint64_t now_ms);
 
@@ -123,6 +129,8 @@ public:
         bool server{false};  // member: told that a server runs this group
         bool on{false};      // gateway: a server is on; member: told so
         AnswerState answer{AnswerState::unknown};  // gateway: the member's word
+        bool off{false};       // member: turned off by the person
+        bool can_send{false};  // send() would take a text, if there is room
         std::uint32_t last_sent{0};
         std::uint8_t waiting{0};
     };
@@ -202,6 +210,7 @@ private:
     void end_round(std::size_t index, bool confirmed, std::uint8_t kind, std::uint64_t now_ms);
     [[nodiscard]] std::size_t find_sent(const Chat& chat, std::uint32_t tag, std::uint32_t number) const;
     [[nodiscard]] std::size_t find_state(const Chat& chat) const;
+    [[nodiscard]] bool open(const State& state) const;
     [[nodiscard]] std::size_t waiting_to(const Chat& chat) const;
     [[nodiscard]] std::uint32_t age(std::size_t sent_index, std::uint64_t now_ms) const;
 
