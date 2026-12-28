@@ -3636,6 +3636,9 @@ struct Trio {
     };
     std::array<Watch, 3> watched{};
     unsigned early{0}, unused_keys{0};
+    // Key changes each board started: its START frames, copies not counted.
+    std::array<unsigned, 3> new_starts{};
+    std::array<Packet, 3> last_start{};
     static unsigned rekey_kind(const Packet& frame) {
         return frame.size() > 5 && std::memcmp(frame.data(), "OTF5", 4) == 0 ? frame[5] : 0U;
     }
@@ -3650,8 +3653,13 @@ struct Trio {
         } else if (kind <= 4) {  // later kinds are also repeated after the keys are in use
             w.handshake = true;
         }
-        if (sent && kind == 1) w.start_ms = hubs[i]->port.now;
-        else w.start_ms.reset();
+        if (sent && kind == 1) {
+            w.start_ms = hubs[i]->port.now;
+            if (frame != last_start[i]) ++new_starts[i];
+            last_start[i] = frame;
+        } else {
+            w.start_ms.reset();
+        }
     }
     void watch(std::size_t i, bool own_choice) {
         auto& w = watched[i];
@@ -3801,6 +3809,48 @@ namespace direct_text_test {
 
 // D-287: what each phone reads (OTDC 6), through the board's real OTDC backend
 // and the wire codec both ways, as the app receives it. Nullopt: no name.
+// I-511: board A holds texts for contacts who are away. When B comes back its
+// text goes soon, whichever chat had the radio, and the tries stay few.
+void radio_held_text_after_a_while_away() {
+    f5_test::active_case = "I-511: a held text goes soon after its contact is back";
+    fake::reset();
+    auto ab = std::make_unique<Chat>(1, 81, 1);
+    auto cb = std::make_unique<Chat>(5, 81, 11);
+    auto ca = std::make_unique<Chat>(5, 1, 21);
+    auto a = std::make_unique<Hub>(ab->x, std::array{&ab->px, &ca->py}, std::array{*ab->binding_x, *ca->binding_y}, 41);
+    auto b = std::make_unique<Hub>(ab->y, std::array{&ab->py, &cb->py}, std::array{*ab->binding_y, *cb->binding_y}, 42);
+    auto c = std::make_unique<Hub>(cb->x, std::array{&cb->px, &ca->px}, std::array{*cb->binding_x, *ca->binding_x}, 43);
+    Trio air{{a.get(), b.get(), c.get()}};
+    a->text(0, 1); a->text(1, 2); b->text(0, 3); b->text(1, 4); c->text(0, 5); c->text(1, 6);
+    CHECK(air.until_delivered(600000) <= 600000);
+    std::uint32_t id = 10;
+    // One text for B while the chat with C is idle, then texts for both.
+    for (const bool both : {false, true}) {
+        std::uint64_t worst = 0;
+        for (unsigned round = 0; round < 16; ++round) {
+            air.in_range = {true, true, true};
+            CHECK(air.until_delivered(600000) <= 600000);
+            air.run(60000);
+            air.in_range = {true, false, false};
+            a->text(0, id++);
+            const auto text = a->texts.size() - 1;
+            if (both) a->text(1, id++);
+            const auto from = air.new_starts[0];
+            constexpr std::uint64_t kAwayMs = 400000;
+            air.run(kAwayMs + round * 13000);
+            CHECK(!a->texts[text].done);
+            CHECK((air.new_starts[0] - from) * 60000 <= 4 * (kAwayMs + round * 13000) + 2 * 60000);
+            const auto back = a->port.now;
+            air.in_range[1] = true;
+            while (!a->texts[text].done && a->port.now - back < 600000) air.tick();
+            worst = std::max(worst, a->port.now - back);
+        }
+        std::fprintf(stderr, "I-511 held text, %s: worst %llu ms after the contact is back\n",
+                     both ? "both contacts away" : "one text", static_cast<unsigned long long>(worst));
+        CHECK(worst <= (both ? 35000U : 45000U));
+    }
+}
+
 // I-511 (bench 2026-12-25): a chat started again waited 35 s, because the
 // other chat of that board got the radio first. The board does not know that a
 // text waits: without keys it is still in the phone.
@@ -4313,6 +4363,11 @@ int main(int argc, char** argv) {
     if (argc == 2 && std::strcmp(argv[1], "three-boards") == 0) {
         direct_text_test::radio_three_boards_after_a_walk();
         std::cout << "PASS 1 direct protected text groups (three-boards)\n";
+        return 0;
+    }
+    if (argc == 2 && std::strcmp(argv[1], "held-text-back") == 0) {
+        direct_text_test::radio_held_text_after_a_while_away();
+        std::cout << "PASS 1 direct protected text groups (held-text-back)\n";
         return 0;
     }
     if (argc == 2 && std::strcmp(argv[1], "paired-first") == 0) {
