@@ -675,10 +675,11 @@ class GuiApp:
         if self.member.update_needed:
             return
         self._rounds += 1
-        if self.member.connections != self._seen_connections or self._rounds % READ_AGAIN_ROUNDS == 0 or \
-                any(not c.ready for c in self.direct.chats):
+        if self.member.connections != self._seen_connections or self._rounds % READ_AGAIN_ROUNDS == 0:
             self._seen_connections = self.member.connections
             await self.groups.refresh()
+            await self.direct.refresh()
+        elif any(not c.ready for c in self.direct.chats):
             await self.direct.refresh()
         if self.groups.pending is not None and (self._task is None or self._task.done()):
             joined = await self.groups.settle_join()
