@@ -1800,6 +1800,7 @@ made-up texts only. Note the free internal RAM of the gateway image.
 - hardware: none
 - go-ahead: none needed (no hardware)
 - commits: f469d594
+- pr: #733
 
 ### Goal
 
