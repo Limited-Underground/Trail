@@ -1,6 +1,6 @@
 # Direct messages between the server and one member
 
-Status: design, 2026-12-27 (OT-0708, D-426). Nothing here is built. It ships after bench testing and stays out of every normal build until then; the V1 scope does not change.
+Status: design, 2026-12-27 (OT-0708, D-426). Only the storage areas in every build exist (OT-0712); nothing writes to them yet. It ships after bench testing and stays out of every normal build until then; the V1 scope does not change.
 
 MeshTrail Server runs a group through its gateway board, which is the group's administrator. This adds private texts between that server and one member, both ways. The commands between the server and its board are in the [gateway contract](../firmware/GATEWAY_LINK_COMMANDS.md#direct-messages-planned-not-built).
 
@@ -83,6 +83,7 @@ The roster cannot carry the mark: today's boards refuse a roster with a flag the
 - From then on names, keys and sizes are fixed.
 - The areas are created at the first real use, not at start.
 - A test starts a build without the feature on storage written by one with it.
+- The fixed names, keys, sizes and bytes are in `firmware/components/delivery/include/opentrail/server_direct_areas.hpp`.
 
 No version number or protocol step is raised. The app and the board use a new feature bit (21, the next free one).
 
@@ -152,9 +153,9 @@ Blocking the gateway's key as a contact does not apply: it is never a contact.
 |---|---|---:|
 | Received private texts not yet collected | 16 | 129 |
 | Sent private texts | 16 | 129 |
-| State per administrator pair (join, tag, numbers, digest, notice, answer, off) | 20 | 121 |
-| What the last connected app could do and the last "on" or "off", at the same record size | 1 | 6 |
-| **Total, with three namespaces** | | **385** |
+| State per administrator pair (join, tag, numbers, digest, notice, answer, off) | 20 | 120 |
+| What the last connected app could do and the last "on" or "off", at the same record size, and the namespace | 1 | 7 |
+| **Total** | | **385** |
 
 - The storage plan rises from 14,470 to about 14,855 of 16,128 entries. No existing record changes. The records must stay within 160, 160 and 96 bytes, and each area has one record size, because the storage check allows only one.
 - **Limits:** at most 4 texts waiting per member and direction. A send beyond that, or with every place waiting, is refused with "full". A waiting text is never pushed out by a newer one; it can be cancelled. The oldest finished one makes room, once the server or the phone has its result, or after 24 hours on a member's board: a newly installed app does not know which numbers to ask for.

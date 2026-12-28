@@ -13,6 +13,7 @@
 #include "opentrail/group_qr_pair_keys.hpp"
 #include "opentrail/group_qr_receipts.hpp"
 #include "opentrail/persistent_storage.hpp"
+#include "opentrail/server_direct_areas.hpp"
 
 namespace opentrail::target::heltec_v4_bench::board_storage_budget {
 
@@ -117,8 +118,19 @@ static_assert(kGroupInboxEntries == 129);
 inline constexpr std::size_t kGroupOutboxEntries =
     delivery::GroupKeptOutbox::kSlots * blob_entries(delivery::GroupKeptOutbox::kRecordBytes) + 1;
 static_assert(kGroupOutboxEntries == 217);
+// OT-0712: the areas of direct messages between a server's board and one
+// member, in every build (server_direct_areas.hpp): three namespaces.
+inline constexpr std::size_t kServerDirectInboxEntries =
+    delivery::kServerDirectInbox.records * blob_entries(delivery::kServerDirectInbox.record_bytes);
+inline constexpr std::size_t kServerDirectOutboxEntries =
+    delivery::kServerDirectOutbox.records * blob_entries(delivery::kServerDirectOutbox.record_bytes);
+inline constexpr std::size_t kServerDirectStateEntries =
+    delivery::kServerDirectState.records * blob_entries(delivery::kServerDirectState.record_bytes);
+inline constexpr std::size_t kServerDirectEntries =
+    kServerDirectInboxEntries + kServerDirectOutboxEntries + kServerDirectStateEntries + 3;
+static_assert(kServerDirectEntries == 385);
 inline constexpr std::size_t kMessagingEntries = kQrLaneNamespaceEntries + kGroupNumberEntries +
-    kGroupReceiveEntries + kGroupInboxEntries + kGroupOutboxEntries;
+    kGroupReceiveEntries + kGroupInboxEntries + kGroupOutboxEntries + kServerDirectEntries;
 inline constexpr std::size_t kStagingEntries = 512;
 inline constexpr std::size_t kResidentEntries = kActiveEntries - kFormatSealEntries + kGroupPairEntries +
     kQrPairEntries + kDirectEntries + kMessagingEntries;
@@ -127,13 +139,14 @@ inline constexpr std::size_t kPlanningEntries = kResidentEntries + kReceiptEntri
 static_assert(kPairingTupleCount == 899 && kPairingEntries == 4'495);
 // I-158: roster format 2 records (1,123 bytes) add 5 entries per group, 20 in all.
 static_assert(kJoinClaimEntries == 19 && kActiveEntries == 4'727);
-static_assert(kMessagingEntries == 997);
+static_assert(kMessagingEntries == 1'382);
 // I-159: introduced pair records in two namespaces (+1) and the QR pair keys
 // and lanes counted on their own (+985): +986.
 // #546 review: the pair key stage record: +26.
 static_assert(kQrPairEntries == 1'011);
 // D-377 (I-465): the kept received texts: +129. D-377 part 2: the kept sent texts: +217.
-static_assert(kResidentEntries == 13'598 && kPlanningEntries == 14'470);
+// OT-0712: the direct message areas: +385.
+static_assert(kResidentEntries == 13'983 && kPlanningEntries == 14'855);
 static_assert(kFormatSealEntries <= kStagingEntries && kPlanningEntries < kLimit);
 
 // used and available are validated native partition statistics. A replacement

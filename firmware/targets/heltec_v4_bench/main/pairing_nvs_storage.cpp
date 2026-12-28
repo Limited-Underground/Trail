@@ -25,6 +25,7 @@
 #include "opentrail/group_qr_receipts.hpp"
 #include "opentrail/group_kept_inbox.hpp"
 #include "opentrail/group_kept_outbox.hpp"
+#include "opentrail/server_direct_areas.hpp"
 
 namespace opentrail::target::heltec_v4_bench {
 namespace {
@@ -36,7 +37,10 @@ constexpr std::size_t kPairRecordScope = 10, kPairLaneScope = 11;
 // D-377 (I-465): received group texts kept until the phone collects them.
 constexpr std::size_t kInboxScope = 12;
 // D-377 part 2: sent group texts kept until every recipient confirmed them.
-constexpr std::size_t kOutboxScope = 13, kScopeCount = 14;
+constexpr std::size_t kOutboxScope = 13;
+// OT-0712: direct messages with a server; the order of kServerDirectAreas.
+constexpr std::size_t kServerDirectScope = 14, kServerDirectScopes = 3;
+constexpr std::size_t kScopeCount = kServerDirectScope + kServerDirectScopes;
 constexpr auto& kPartition = PairingNvsStorage::kPartition;
 using Catalog = persistence::GroupPairIndex;
 using Roster = identity::roster::DurableGroupRoster;
@@ -92,6 +96,10 @@ constexpr std::array<Scope, kScopeCount> kScopes{{
     {persistence::kGroupPairLanesNamespace, PairRecords::kLaneRecordBytes, budget::kIntroducedLaneEntries},
     {delivery::GroupKeptInbox::kNamespace, delivery::GroupKeptInbox::kRecordBytes, budget::kGroupInboxEntries - 1},
     {delivery::GroupKeptOutbox::kNamespace, delivery::GroupKeptOutbox::kRecordBytes, budget::kGroupOutboxEntries - 1},
+    {delivery::kServerDirectInbox.name, delivery::kServerDirectInbox.record_bytes, budget::kServerDirectInboxEntries},
+    {delivery::kServerDirectOutbox.name, delivery::kServerDirectOutbox.record_bytes,
+        budget::kServerDirectOutboxEntries},
+    {delivery::kServerDirectState.name, delivery::kServerDirectState.record_bytes, budget::kServerDirectStateEntries},
 }};
 
 // A roster record written by an image before I-158 (OTR1) is smaller. It is
@@ -127,9 +135,13 @@ constexpr std::size_t kStagedPairKeyIndex = kPairLaneKeyBase + Catalog::kMaximum
 constexpr std::size_t kInboxKeyBase = kStagedPairKeyIndex + 1;
 // D-377 part 2: the kept sent texts o00 to o23, after them.
 constexpr std::size_t kOutboxKeyBase = kInboxKeyBase + delivery::GroupKeptInbox::kSlots;
-constexpr std::size_t kGroupKeys = kOutboxKeyBase + delivery::GroupKeptOutbox::kSlots;
+// OT-0712: the direct message records, area after area, last.
+constexpr std::size_t kServerDirectKeyBase = kOutboxKeyBase + delivery::GroupKeptOutbox::kSlots;
+constexpr std::size_t kGroupKeys = kServerDirectKeyBase + delivery::kServerDirectInbox.records +
+    delivery::kServerDirectOutbox.records + delivery::kServerDirectState.records;
+static_assert(sizeof(delivery::kServerDirectAreas) / sizeof(delivery::kServerDirectAreas[0]) == kServerDirectScopes);
 // I-199: 8 sender number records and 40 receive histories (were 4 and 20).
-static_assert(kQrLaneKeys == 80 && kGroupKeys == 280);
+static_assert(kQrLaneKeys == 80 && kGroupKeys == 333);
 std::array<bool, kGroupKeys> g_group_records{};
 std::size_t g_mount_users = 0;
 bool g_reset_retired = false;
@@ -337,7 +349,7 @@ bool pairing_key_valid(const pairing_key::Key& key) {
 // The group stores a Forget or Clear may erase one record of (I-199, I-160).
 constexpr bool erasable(std::size_t scope) {
     return scope == kRosterScope || scope == kNumberScope || scope == kReceiveScope || scope == kInboxScope ||
-           scope == kOutboxScope;
+           scope == kOutboxScope || scope >= kServerDirectScope;
 }
 
 std::size_t group_record_slot(std::size_t scope, const char* key) {
@@ -386,6 +398,14 @@ std::size_t group_record_slot(std::size_t scope, const char* key) {
         if (tens > 9 || ones > 9) return kGroupKeys;
         const auto n = tens * 10 + ones;
         return n < delivery::GroupKeptOutbox::kSlots ? kOutboxKeyBase + n : kGroupKeys;
+    }
+    if (scope >= kServerDirectScope && scope < kScopeCount) {
+        auto base = kServerDirectKeyBase;
+        for (auto before = kServerDirectScope; before < scope; ++before)
+            base += delivery::kServerDirectAreas[before - kServerDirectScope]->records;
+        const auto& area = *delivery::kServerDirectAreas[scope - kServerDirectScope];
+        const auto index = delivery::server_direct_key_index(area, key);
+        return index < area.records ? base + index : kGroupKeys;
     }
     if (scope == kPairRecordScope || scope == kPairLaneScope) {
         // p<two digits> (GroupPairIndex slot), and l<lane> for a lane.
@@ -630,6 +650,9 @@ std::size_t group_scope(GroupNvsStorage::Store store) {
     case GroupNvsStorage::Store::pair_lanes: return kPairLaneScope;
     case GroupNvsStorage::Store::inbox: return kInboxScope;
     case GroupNvsStorage::Store::outbox: return kOutboxScope;
+    case GroupNvsStorage::Store::direct_inbox: return kServerDirectScope;
+    case GroupNvsStorage::Store::direct_outbox: return kServerDirectScope + 1;
+    case GroupNvsStorage::Store::direct_state: return kServerDirectScope + 2;
     }
     return kScopeCount;
 }

@@ -324,6 +324,15 @@ def admitted_target_sources(cmake: str) -> list[str]:
             "list(APPEND OPENTRAIL_LORA_SOURCES" in ordinary[nearby_start:nearby_end],
             "the groups nearby sources must stay exact and behind their switch")
     ordinary = ordinary[:nearby_start] + ordinary[nearby_end:]
+    # OT-0713: direct messages with a server the same way.
+    direct_start = ordinary.index("if(OPENTRAIL_RADIO_RUNTIME AND OPENTRAIL_SERVER_DIRECT)")
+    direct_end = ordinary.index("endif()", direct_start) + len("endif()")
+    require(set(re.findall(pattern, ordinary[direct_start:direct_end])) ==
+            {"${OPENTRAIL_COMPONENT_ROOT}/delivery/src/server_direct_wire.cpp",
+             "${OPENTRAIL_COMPONENT_ROOT}/delivery/src/server_direct_store.cpp"} and
+            "list(APPEND OPENTRAIL_LORA_SOURCES" in ordinary[direct_start:direct_end],
+            "the direct message sources must stay exact and behind their switch")
+    ordinary = ordinary[:direct_start] + ordinary[direct_end:]
     # F12 B12: the power-cut hold adds exactly two sources, only to a Link Test image.
     cut_start = ordinary.index("if(OPENTRAIL_LORA_LINK_TEST AND OPENTRAIL_F12_CUT_TEST)")
     cut_end = ordinary.index("endif()", cut_start) + len("endif()")
@@ -362,6 +371,8 @@ def admitted_target_sources(cmake: str) -> list[str]:
             "evaluation source set must remain exact and opt-in")
     group_sources = {
         "pairing_nvs_storage.cpp",
+        # OT-0712: the direct message areas, known to every build.
+        "${OPENTRAIL_COMPONENT_ROOT}/delivery/src/server_direct_areas.cpp",
         "companion_group_runtime.cpp",
         "heltec_group_roster_identity.cpp",
         "${OPENTRAIL_COMPONENT_ROOT}/companion/src/companion_group_owner.cpp",
@@ -379,7 +390,7 @@ def admitted_target_sources(cmake: str) -> list[str]:
     # D-371: + heltec_board_check.cpp (V4.3 radio hold and the board check, every build).
     # A11 step 3: + usb_update_runtime.cpp and the shared usb_update.cpp (USB update builds).
     # I-515: + first_enrollment_identity.cpp (every build).
-    require(len(ordinary_tokens) == 73 and len(set(ordinary_tokens)) == 73 and
+    require(len(ordinary_tokens) == 74 and len(set(ordinary_tokens)) == 74 and
             "first_enrollment_identity.cpp" in ordinary_tokens and
             "heltec_board_check.cpp" in ordinary_tokens and
             group_sources.issubset(ordinary_tokens) and
@@ -1565,7 +1576,7 @@ def test_protected_root_key_roster_adapter_surface() -> None:
             path = TARGET / "main" / token
         require(path.is_file(), f"linked source is missing: {token}")
         other_linked_sources.append(path)
-    require(len(other_linked_sources) == 79,  # D-371: + heltec_board_check.cpp; A11 step 3: + 2; I-515: + 1
+    require(len(other_linked_sources) == 80,  # D-371: + heltec_board_check.cpp; A11 step 3: + 2; I-515: + 1; OT-0712: + 1
             "non-injection gate must scan every other linked source")
     runtime_sources = "\n".join(
         path.read_text(encoding="utf-8") for path in other_linked_sources)
@@ -1640,7 +1651,7 @@ def test_protected_root_configuration_security_adapter_surface() -> None:
             path = TARGET / "main" / token
         require(path.is_file(), f"linked source is missing: {token}")
         other_linked_sources.append(path)
-    require(len(other_linked_sources) == 79,  # D-371: + heltec_board_check.cpp; A11 step 3: + 2; I-515: + 1
+    require(len(other_linked_sources) == 80,  # D-371: + heltec_board_check.cpp; A11 step 3: + 2; I-515: + 1; OT-0712: + 1
             "configuration/security gate must scan every other linked source")
     runtime_sources = "\n".join(
         path.read_text(encoding="utf-8") for path in other_linked_sources)
@@ -2638,8 +2649,8 @@ def test_application_surface() -> None:
     ):
         require(required in cmake,
                 f"target must link accepted companion surface: {required}")
-    require(len(admitted_target_sources(cmake)) == 80,  # D-371: + heltec_board_check.cpp; A11 step 3: + 2; I-515: + 1
-            "target must admit 73 ordinary and seven evaluation source units")
+    require(len(admitted_target_sources(cmake)) == 81,  # D-371: + heltec_board_check.cpp; A11 step 3: + 2; I-515: + 1
+            "target must admit 74 ordinary and seven evaluation source units")
     require("REQUIRES" in cmake and all(
         dependency in cmake for dependency in (
             "bt", "bootloader_support", "efuse", "esp_partition", "esp_security",
@@ -4448,6 +4459,18 @@ def test_groups_nearby_switch() -> None:
             "factory reset must erase the discoverable choice in every build")
 
 
+def test_server_direct_switch() -> None:
+    # OT-0713: direct messages with a server are not in V1. Off by default,
+    # refused in a V1 production build (test_v1_production_radio_runtime).
+    cmake = (TARGET / "CMakeLists.txt").read_text(encoding="utf-8")
+    component = MAIN_CMAKE.read_text(encoding="utf-8")
+    require(bool(re.search(r'option\(OPENTRAIL_SERVER_DIRECT "[^"]+" OFF\)', cmake)),
+            "direct messages must be a default-off build switch")
+    require("if(OPENTRAIL_SERVER_DIRECT AND NOT OPENTRAIL_RADIO_RUNTIME)" in cmake and
+            "OPENTRAIL_SERVER_DIRECT=$<BOOL:${OPENTRAIL_SERVER_DIRECT}>" in component,
+            "direct messages need the radio runtime and one define for the whole target")
+
+
 def test_v1_production_radio_runtime() -> None:
     # A11 step 1 (D-372): OPENTRAIL_V1_PRODUCTION builds the radio, chats,
     # groups and pairing without Link Test; the #301 guard still refuses every
@@ -4461,7 +4484,8 @@ def test_v1_production_radio_runtime() -> None:
     require(switches is not None and set(switches[1].split()) == {
         "OPENTRAIL_CONNECTION_DIAGNOSTICS", "OPENTRAIL_CONFIRMATION_EVALUATION",
         "OPENTRAIL_LORA_LINK_TEST", "OPENTRAIL_LORA_F7_TEXT_TEST", "OPENTRAIL_LORA_F7_PHONE_TEST",
-        "OPENTRAIL_LORA_F6_PHONE_TEST", "OPENTRAIL_F12_CUT_TEST", "OPENTRAIL_GROUPS_NEARBY"},
+        "OPENTRAIL_LORA_F6_PHONE_TEST", "OPENTRAIL_F12_CUT_TEST", "OPENTRAIL_GROUPS_NEARBY",
+        "OPENTRAIL_SERVER_DIRECT"},
             "V1 production must refuse every bench switch")
     require('MeshTrail V1 production rejects enabled bench switches' in cmake,
             "the refusal must name the enabled bench switches")
@@ -4883,7 +4907,7 @@ def test_efuse_rehearsal_build() -> None:
 
 
 def main() -> int:
-    tests = (test_contract, test_groups_nearby_switch, test_lora_link_test_filter, test_executed_oled_startup_flash_plan,
+    tests = (test_contract, test_groups_nearby_switch, test_server_direct_switch, test_lora_link_test_filter, test_executed_oled_startup_flash_plan,
              test_physical_flash_plan, test_recovery_partition_layout,
              test_protected_storage_candidate_plan,
              test_authorization_nvs_backend_surface,
