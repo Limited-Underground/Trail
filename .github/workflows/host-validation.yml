@@ -61,6 +61,14 @@ jobs:
           path: ${{ runner.temp }}/libsodium-cache
           key: libsodium-1.0.22-865ea3aba354b16be4c7051da48b63247a395f30d1e0537269b253918aa78c5f-5e3983c5496a3cffba3d013c70991b18cda6c345655fff883fb0e14dfa09e582
 
+      # Bytes are used only if they equal the pin (tests/host/mbedtls_host.py).
+      - name: Restore the pinned Mbed TLS download
+        if: ${{ matrix.shard == 'Python' }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/mbedtls-cache
+          key: mbedtls-4.1.0-377a09cf8eb81b5fb2707045e5522d5489d3309fed5006c9874e60558fc81d10
+
       - name: Verify adopted authenticated messaging composition
         if: ${{ matrix.shard == 'Native' }}
         shell: pwsh
@@ -75,6 +83,7 @@ jobs:
         env:
           OPENTRAIL_MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
           OPENTRAIL_LIBSODIUM_CACHE: ${{ runner.temp }}/libsodium-cache
+          OPENTRAIL_MBEDTLS_CACHE: ${{ runner.temp }}/mbedtls-cache
           HOST_SHARD: ${{ matrix.shard }}
         run: .\tools\Test-Host.ps1 -SkipSecurityOperators -Shard $env:HOST_SHARD
 
