@@ -322,6 +322,12 @@ ConfigurationDispatchResult ConfigurationDispatcher::execute() {
         app_ = app;
         app_context_ = request_context_;
         app_known_ = true;
+#if OPENTRAIL_SERVER_DIRECT
+        // The server hears whether this member's app shows private texts. An
+        // app outside the window cannot send them.
+        if (server_direct_ != nullptr)
+            server_direct_->app_shows(app_in_window() && (app.app_features & feature_bit(Feature::server_direct)) != 0);
+#endif
         return compatibility_answer(request, response,
             compatibility_status(app.app_step, app.oldest_device_step, kProtocolStep, oldest_app_step_));
     }
@@ -374,6 +380,25 @@ ConfigurationDispatchResult ConfigurationDispatcher::execute() {
             }
             response.kind = kConfigurationGroupResultKind;
             const auto written = encode_group_nearby_result(answer, response.payload.data(), response.payload.size());
+            if (!written.encoded()) return finish(nullptr);
+            response.payload_bytes = static_cast<std::uint16_t>(written.encoded_bytes);
+            return finish(&response);
+        }
+#endif
+#if OPENTRAIL_SERVER_DIRECT
+        if (is_server_direct_payload(request.payload.data(), request.payload_bytes)) {
+            const auto direct = decode_server_direct_command(request.payload.data(), request.payload_bytes);
+            if (!direct.decoded()) return finish(nullptr);
+            ServerDirectResult answer{direct.value.operation, ServerDirectStatus::unavailable};
+            if (server_direct_ != nullptr) {
+                if (!refresh() || !ready_ || authority_.context != request_context_ ||
+                    authority_.now_ms < request_admitted_ms_ ||
+                    authority_.now_ms - request_admitted_ms_ >= 5000) return finish(nullptr);
+                answer = server_direct_->execute(request_context_, direct.value);
+                if (!server_direct_result_matches(direct.value, answer)) return finish(nullptr);
+            }
+            response.kind = kConfigurationGroupResultKind;
+            const auto written = encode_server_direct_result(answer, response.payload.data(), response.payload.size());
             if (!written.encoded()) return finish(nullptr);
             response.payload_bytes = static_cast<std::uint16_t>(written.encoded_bytes);
             return finish(&response);
@@ -517,6 +542,10 @@ ConfigurationDispatchResult ConfigurationDispatcher::execute() {
 }
 bool ConfigurationDispatcher::held_text_read(const ConfigurationFrame& request) const {
     if (request.kind == kConfigurationGroupCommandKind) {
+#if OPENTRAIL_SERVER_DIRECT
+        if (is_server_direct_payload(request.payload.data(), request.payload_bytes))
+            return request.payload[5] == static_cast<std::uint8_t>(ServerDirectOperation::read);
+#endif
         const auto command = decode_group_configuration_command(request.payload.data(), request.payload_bytes);
         return command.decoded() && command.value.operation == GroupConfigurationOperation::read_group_messages;
     }

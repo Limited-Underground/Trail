@@ -7,6 +7,9 @@
 #if OPENTRAIL_GROUPS_NEARBY
 #include "opentrail/companion_group_nearby_configuration.hpp"
 #endif
+#if OPENTRAIL_SERVER_DIRECT
+#include "opentrail/companion_server_direct_configuration.hpp"
+#endif
 #include "opentrail/companion_direct_configuration.hpp"
 #include "opentrail/companion_location_codec.hpp"
 #include "opentrail/companion_region_owner.hpp"
@@ -129,6 +132,10 @@ public:
     // the first session; without it they answer unavailable.
     void set_group_nearby(ConfigurationGroupNearbyBackend& backend) { group_nearby_ = &backend; }
 #endif
+#if OPENTRAIL_SERVER_DIRECT
+    // Group operations 29 to 33 (private texts with a server), in the same way.
+    void set_server_direct(ConfigurationServerDirectBackend& backend) { server_direct_ = &backend; }
+#endif
     // D-353: the app's compatibility for the current session, if it said it.
     [[nodiscard]] bool app_compatibility(CompatibilityRequest& out) const {
         if (!app_known_ || !(app_context_ == authority_.context)) return false;
@@ -165,6 +172,9 @@ private:
     ConfigurationDirectBackend* direct_;
 #if OPENTRAIL_GROUPS_NEARBY
     ConfigurationGroupNearbyBackend* group_nearby_{nullptr};
+#endif
+#if OPENTRAIL_SERVER_DIRECT
+    ConfigurationServerDirectBackend* server_direct_{nullptr};
 #endif
     NameSource name_source_;
     TimeSource time_source_;

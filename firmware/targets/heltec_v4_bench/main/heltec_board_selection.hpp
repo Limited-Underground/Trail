@@ -36,8 +36,12 @@ namespace opentrail::target::heltec_v4_bench {
 // SX1262 SetTxParams settings in dBm, before the board's front end, on the
 // D-135 bench profile (925.1 MHz, 500 kHz) that both boards use.
 //
-// V4.2 (GC1109): the setting of the F5 R1 driver, unchanged.
-inline constexpr std::int8_t kV42BenchTxDbm = 2;
+// V4.2 (GC1109, about 30 dB of gain behind a 17 dB pad): -2, where the F5 R1
+// driver had 2. Since I-554 every frame leaves with the front end working. Setting
+// 2 is then about 13 to 15 dBm at the connector, above the 0.0155 W (11.9 dBm)
+// of the DTS grant; -2 is about 9 to 11 dBm. Both are estimates from Heltec's
+// formula and the schematic; conducted power is still to be measured.
+inline constexpr std::int8_t kV42BenchTxDbm = -2;
 // V4.3 (KCT8103L, about +13 dB, no transmit bypass): the CAP is the highest
 // SX1262 setting that passed board C's output check on 2026-12-09 (settings
 // -9 to -5 dBm, board B receiving; Portfolio HELTEC-V4.3 log, 2026-12-09 row;

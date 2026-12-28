@@ -112,7 +112,10 @@ endif()
 if(OPENTRAIL_RADIO_RUNTIME AND OPENTRAIL_SERVER_DIRECT)
     list(APPEND OPENTRAIL_LORA_SOURCES
         "${OPENTRAIL_COMPONENT_ROOT}/delivery/src/server_direct_wire.cpp"
-        "${OPENTRAIL_COMPONENT_ROOT}/delivery/src/server_direct_store.cpp")
+        "${OPENTRAIL_COMPONENT_ROOT}/delivery/src/server_direct_store.cpp"
+        "${OPENTRAIL_COMPONENT_ROOT}/companion/src/server_direct.cpp"
+        "${OPENTRAIL_COMPONENT_ROOT}/companion/src/server_direct_phone.cpp"
+        "${OPENTRAIL_COMPONENT_ROOT}/companion/src/companion_server_direct_configuration.cpp")
 endif()
 # F12 B12 power-cut hold: a Link Test bench image only (the top-level CMakeLists
 # refuses it without Link Test and in a V1 production build).

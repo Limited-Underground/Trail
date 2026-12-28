@@ -791,6 +791,118 @@ void groups_nearby_have_their_own_backend() {
 }
 #endif
 
+#if OPENTRAIL_SERVER_DIRECT
+// Private texts with a server (group operations 29 to 33), in the same way.
+struct ServerDirectBackend final : ConfigurationServerDirectBackend {
+    unsigned executions{0};
+    bool wrong{false}, reads_text{false};
+    std::optional<bool> shows;
+    ServerDirectResult execute(const DeviceNameContext&, const ServerDirectCommand& command) noexcept override {
+        ++executions;
+        ServerDirectResult out{command.operation, ServerDirectStatus::ok, wrong ? command.group + 1 : command.group, 5};
+        if (command.operation == ServerDirectOperation::read) {
+            out.status = reads_text ? ServerDirectStatus::ok : ServerDirectStatus::missing;
+            out.group = 7;
+            out.boot = 0x5eed;
+            out.serial = 3;
+            out.number = 1;
+            out.text = {2, {'h', 'i'}};
+        }
+        return out;
+    }
+    void app_shows(bool can) noexcept override { shows = can; }
+};
+void server_direct_has_its_own_backend() {
+    const auto ask = [](Harness& h, std::uint32_t exchange, ServerDirectOperation operation) {
+        auto frame = h.frame(kConfigurationGroupCommandKind, exchange);
+        ServerDirectCommand command{operation, 7};
+        const auto encoded = encode_server_direct_command(command, frame.payload.data(), frame.payload.size());
+        EXPECT(encoded.encoded());
+        frame.payload_bytes = static_cast<std::uint16_t>(encoded.encoded_bytes);
+        return frame;
+    };
+    const auto answered = [](const ConfigurationDispatchResult& result) {
+        EXPECT(result.code == Dispatch::responded || result.code == Dispatch::replayed);
+        const auto frame = response(result, kPublicProfileMinor);
+        EXPECT(frame.kind == kConfigurationGroupResultKind);
+        const auto decoded = decode_server_direct_result(frame.payload.data(), frame.payload_bytes);
+        EXPECT(decoded.decoded());
+        return decoded.value.status;
+    };
+    using Op = ServerDirectOperation;
+    Harness absent(kPublicProfileMinor);
+    absent.ready();
+    EXPECT(absent.submit(ask(absent, 2, Op::state)).code == Dispatch::accepted);
+    EXPECT(answered(absent.owner.execute()) == ServerDirectStatus::unavailable);
+
+    GroupBackend groups;
+    ServerDirectBackend direct;
+    Harness h(kPublicProfileMinor, &groups);
+    h.owner.set_server_direct(direct);
+    EXPECT(h.submit(ask(h, 2, Op::state)).code == Dispatch::unauthorized);
+    h.ready();
+    const auto state = ask(h, 2, Op::state);
+    EXPECT(h.submit(state).code == Dispatch::accepted && direct.executions == 0);
+    EXPECT(answered(h.owner.execute()) == ServerDirectStatus::ok && direct.executions == 1 && groups.executions == 0);
+    // Repeated after a lost answer: the kept answer. A send is not done twice.
+    const auto again = h.submit(state);
+    EXPECT(again.code == Dispatch::replayed && answered(again) == ServerDirectStatus::ok && direct.executions == 1);
+    direct.wrong = true;
+    EXPECT(h.submit(ask(h, 3, Op::state)).code == Dispatch::accepted);
+    EXPECT(h.owner.execute().code != Dispatch::responded);
+
+    // A text that was read reaches the phone, whatever serial it knew from an
+    // earlier start of the board. Within one start it must be a later one.
+    direct.wrong = false;
+    direct.reads_text = true;
+    std::uint32_t exchange = 4;
+    struct Read { std::uint32_t boot, after; bool answered; };
+    for (const auto& r : {Read{0, 0, true}, Read{0x5eed, 2, true}, Read{0x0b07, 50, true}, Read{0x0b07, 3, true},
+                          Read{0x5eed, 3, false}, Read{0x5eed, 50, false}}) {
+        Harness reader(kPublicProfileMinor, &groups);
+        reader.owner.set_server_direct(direct);
+        reader.ready();
+        auto frame = reader.frame(kConfigurationGroupCommandKind, exchange);
+        ServerDirectCommand command{Op::read};
+        command.boot = r.boot;
+        command.after = r.after;
+        const auto encoded = encode_server_direct_command(command, frame.payload.data(), frame.payload.size());
+        EXPECT(encoded.encoded());
+        frame.payload_bytes = static_cast<std::uint16_t>(encoded.encoded_bytes);
+        EXPECT(reader.submit(frame).code == Dispatch::accepted);
+        const auto result = reader.owner.execute();
+        EXPECT((result.code == Dispatch::responded) == r.answered);
+        if (r.answered) EXPECT(answered(result) == ServerDirectStatus::ok);
+    }
+    direct.reads_text = false;
+
+    // What the app says about bit 21 at the start of its session.
+    const auto say = [&](std::uint16_t step, std::uint64_t features) {
+        Harness phone(kPublicProfileMinor);
+        phone.owner.set_compatibility(kKnownFeatures, 2);
+        phone.owner.set_server_direct(direct);
+        phone.ready();
+        auto frame = phone.frame(kConfigurationCompatibilityKind, 2);
+        frame.payload_bytes = static_cast<std::uint16_t>(
+            encode_compatibility_request({step, 1, features}, frame.payload.data(), frame.payload.size()));
+        direct.shows.reset();
+        EXPECT(phone.submit(frame).code == Dispatch::accepted && phone.owner.execute().code == Dispatch::responded);
+        // An app too old for this board still collects what the board holds.
+        for (const auto op : {Op::state, Op::read}) {
+            direct.executions = 0;
+            direct.wrong = false;
+            EXPECT(phone.submit(ask(phone, op == Op::state ? 3 : 4, op)).code == Dispatch::accepted);
+            (void)phone.owner.execute();
+            EXPECT(direct.executions == (step >= 2 || op == Op::read ? 1U : 0U));
+        }
+        EXPECT(direct.shows.has_value());
+        return *direct.shows;
+    };
+    const auto bit = feature_bit(Feature::server_direct);
+    EXPECT(say(2, bit) && !say(2, ~bit) && !say(1, bit));
+}
+#endif
+
 // F8 member messages: answers must name the same group and number, or a text
 // after the phone's last serial; any other answer is dropped.
 void group_member_message_results_correlate() {
@@ -1942,6 +2054,9 @@ int main(){compatibility_exchange_and_window();selected_command_entry_tells_busy
     parameters_read_requires_confirmed_same_session_continuation();group_roster_readback_requires_canonical_fragment();group_roster_readback_correlates_position_scope_and_lease();unknown_operation_decodes_as_envelope_only();group_backend_availability_is_protected();group_question_prepares_for_the_phone_only();
 #if OPENTRAIL_GROUPS_NEARBY
     groups_nearby_have_their_own_backend();
+#endif
+#if OPENTRAIL_SERVER_DIRECT
+    server_direct_has_its_own_backend();
 #endif
     group_member_message_results_correlate();group_locations_codec_and_correlation();group_codec_requires_canonical_version_and_length();group_mutations_correlate_and_replay_once();group_execution_respects_expiry_and_disconnect();direct_backend_absence_is_reported_after_ready();direct_results_correlate_and_replay_once();direct_execution_respects_expiry_and_disconnect();selected_command_gate_admits_direct_chats();chat_and_location_requests_are_wiped();pairing_read_requires_selected_v0_ready_and_matching_response();public_profile_dispatch_composition();protected_snapshot_phone_ready();selected_enrollment_requires_exact_ready_lane();ready_capacity_and_exact_fence();shared_challenge_slot_and_replay();deadline_and_queue_consumption();ambiguity_reconciliation_and_authority_loss();lifecycle_and_malformed_snapshot();challenge_expiry_and_disconnect_clock();exhausted_exchange_and_postcommit_deadline();actual_target_lane_composes_with_dispatcher();region_versions_lane_and_catalog();region_uncertainty_lifecycle_and_queue();
     if(failures) return 1;

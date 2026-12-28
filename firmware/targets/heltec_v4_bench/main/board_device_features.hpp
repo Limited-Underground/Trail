@@ -15,7 +15,16 @@ namespace opentrail::target::heltec_v4_bench {
 // only by a build with the switch.
 inline constexpr std::uint64_t kGroupsNearbyFeature = companion::feature_bit(companion::Feature::groups_nearby);
 
-inline constexpr std::uint64_t kBoardDeviceFeatures =
+// Private texts with a group's server (group operations 29 to 33, bit 21) are
+// not in V1 either. A gateway's phone does not get them.
+inline constexpr std::uint64_t kServerDirectFeature =
+#if OPENTRAIL_SERVER_DIRECT && !OPENTRAIL_GATEWAY
+    companion::feature_bit(companion::Feature::server_direct);
+#else
+    0;
+#endif
+
+inline constexpr std::uint64_t kBoardDeviceFeatures = kServerDirectFeature |
 #if OPENTRAIL_GROUPS_NEARBY
     companion::kRadioFeatures | kGroupsNearbyFeature;
 #elif OPENTRAIL_RADIO_RUNTIME

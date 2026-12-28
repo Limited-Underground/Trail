@@ -73,6 +73,7 @@ struct ServerDirectState {
     bool used{false};           // administrator: a text was confirmed or taken under the tag
     bool turned_off{false};     // member: by the person
     bool new_record{false};     // member: made anew for this tag, no text taken, not told yet
+    bool misfit{false};         // member: a text did not fit this tag, so none is taken under it any more
 };
 
 // What holds for the whole board.

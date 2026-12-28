@@ -27,6 +27,9 @@
 #include "opentrail/companion_group_configuration.hpp"
 #include "opentrail/group_introduced_pairs.hpp"
 #include "opentrail/group_member_messenger.hpp"
+#if OPENTRAIL_SERVER_DIRECT
+#include "opentrail/server_direct_phone.hpp"
+#endif
 #include "opentrail/secure_random.hpp"
 #include "pairing_nvs_storage.hpp"
 
@@ -87,6 +90,11 @@ public:
     // record could not be confirmed gone.
     [[nodiscard]] bool forget_records(const identity::roster::GroupName& group,
                                       const identity::roster::Fingerprint& local, bool numbers);
+#if OPENTRAIL_SERVER_DIRECT
+    // Group operations 29 to 33, and what the connected app can show.
+    [[nodiscard]] companion::ServerDirectResult direct_command(const companion::ServerDirectCommand&);
+    void app_shows_direct(bool can) { direct_phone_.app_shows(can); }
+#endif
     // Gateway build (D-374): the messenger for the gateway link, which reads
     // and collects texts and positions in the phone's place. App task only,
     // as for phone commands; null when the runtime cannot start.
@@ -167,6 +175,12 @@ private:
     // D-377 part 2: sent texts kept until every recipient confirmed them.
     persistence::PersistentKvBackend* outbox_storage() override { return &outbox_; }
     persistence::PersistentKvBackend* ended_storage() override { return &ended_; }
+#if OPENTRAIL_SERVER_DIRECT
+    // Private texts with the group's server; only the gateway build may be the
+    // server's board.
+    bool direct_parts(DirectParts& out) override;
+    bool direct_random(std::uint8_t* out, std::size_t size) override { return random(out, size); }
+#endif
     location::v1::Share position(std::uint64_t group, std::uint64_t now_ms) override;
     bool introduced_at(std::size_t index, bool lanes, companion::GroupIntroducedPairs::Link& out) override;
     // D-337 (I-425): member Leave.
@@ -203,6 +217,12 @@ private:
     GroupNvsStorage receive_{GroupNvsStorage::Store::receive};
     GroupNvsStorage inbox_{GroupNvsStorage::Store::inbox};
     GroupNvsStorage outbox_{GroupNvsStorage::Store::outbox};
+#if OPENTRAIL_SERVER_DIRECT
+    GroupNvsStorage direct_inbox_{GroupNvsStorage::Store::direct_inbox};
+    GroupNvsStorage direct_outbox_{GroupNvsStorage::Store::direct_outbox};
+    GroupNvsStorage direct_state_{GroupNvsStorage::Store::direct_state};
+    companion::ServerDirectPhone direct_phone_{OPENTRAIL_GATEWAY != 0};
+#endif
     PairStorage pairs_;
     PairSigner signer_;
     persistence::PersistentKvBackend* rosters_{nullptr};
@@ -233,5 +253,10 @@ private:
     bool may_send_{false}, queued_{false}, closed_{false};
     bool pairs_readable_{true};  // I-518: as last logged
 };
+
+#if OPENTRAIL_SERVER_DIRECT
+// The phone's private texts with a server, answered by the one runtime above.
+companion::ConfigurationServerDirectBackend& companion_server_direct_backend();
+#endif
 
 }  // namespace opentrail::target::heltec_v4_bench

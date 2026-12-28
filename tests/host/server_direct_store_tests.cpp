@@ -124,7 +124,8 @@ bool same(const ServerDirectState& a, const ServerDirectState& b) {
            a.last_digest == b.last_digest && a.from_serial == b.from_serial && a.administrator == b.administrator && a.notice_known == b.notice_known &&
            a.notice_server == b.notice_server && a.notice_on == b.notice_on && a.notice_no_room == b.notice_no_room &&
            a.maybe_on == b.maybe_on && a.answer == b.answer && a.ever_answered == b.ever_answered &&
-           a.used == b.used && a.turned_off == b.turned_off && a.new_record == b.new_record;
+           a.used == b.used && a.turned_off == b.turned_off && a.new_record == b.new_record &&
+           a.misfit == b.misfit;
 }
 
 // ---- The kinds ----
@@ -153,6 +154,8 @@ void kinds() {
     EXPECT(wire::encode(wire::Answer{wire::AnswerState::no_room, true, 0x11223344}, plain.data(), plain.size()) == 8);
     const std::vector<std::uint8_t> answer{12, 1, 4, 1, 0x11, 0x22, 0x33, 0x44};
     EXPECT(std::equal(answer.begin(), answer.end(), plain.begin()));
+    EXPECT(wire::encode(wire::Answer{wire::AnswerState::ready, false, 0x11223344, true}, plain.data(), plain.size()) == 8);
+    EXPECT(plain[3] == 2);
     const std::uint8_t hi[] = {'h', 'i'};
     EXPECT(wire::encode(wire::Text{0x11223344, 258, hi, 2}, plain.data(), plain.size()) == 13);
     const std::vector<std::uint8_t> text{13, 1, 0x11, 0x22, 0x33, 0x44, 0, 0, 1, 2, 2, 'h', 'i'};
@@ -174,18 +177,20 @@ void kinds() {
         EXPECT(wire::decode(a.data(), a.size(), state) == (flags >= 1 && flags <= 4));
         a = answer;
         a[3] = static_cast<std::uint8_t>(flags);
-        EXPECT(wire::decode(a.data(), a.size(), state) == (flags < 2));
+        EXPECT(wire::decode(a.data(), a.size(), state) == (flags < 4));
+        if (flags < 4) EXPECT(state.new_record == ((flags & 1) != 0) && state.misfit == ((flags & 2) != 0));
     }
     // Tag 0 only from a member whose record is damaged; number 0 never.
     wire::Notice no{};
     wire::Answer an{};
     wire::Text te{};
     const std::vector<std::uint8_t> no_tag{11, 1, 3, 0, 0, 0, 0}, damaged{12, 1, 1, 1, 0, 0, 0, 0},
-        no_record{12, 1, 1, 0, 0, 0, 0, 0}, text_no_tag{13, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 'a'},
+        no_record{12, 1, 1, 0, 0, 0, 0, 0}, misfit_no_tag{12, 1, 1, 3, 0, 0, 0, 0}, text_no_tag{13, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 'a'},
         text_no_number{13, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1, 'a'}, bad_utf8{13, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0xff},
         empty{13, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0}, short_size{13, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 'a', 'b'};
     EXPECT(!wire::decode(no_tag.data(), no_tag.size(), no) && wire::decode(damaged.data(), damaged.size(), an));
     EXPECT(!wire::decode(no_record.data(), no_record.size(), an));
+    EXPECT(!wire::decode(misfit_no_tag.data(), misfit_no_tag.size(), an));
     for (const auto* bad : {&text_no_tag, &text_no_number, &bad_utf8, &empty, &short_size})
         EXPECT(!wire::decode(bad->data(), bad->size(), te));
     std::vector<std::uint8_t> most(81, 'x');
@@ -247,11 +252,11 @@ void records_come_back() {
 
 void every_flag_is_its_own() {
     Kv kv;
-    constexpr std::array<bool ServerDirectState::*, 10> flags{
+    constexpr std::array<bool ServerDirectState::*, 11> flags{
         &ServerDirectState::administrator, &ServerDirectState::notice_known,  &ServerDirectState::notice_server,
         &ServerDirectState::notice_on,     &ServerDirectState::notice_no_room, &ServerDirectState::maybe_on,
         &ServerDirectState::ever_answered, &ServerDirectState::used,          &ServerDirectState::turned_off,
-        &ServerDirectState::new_record};
+        &ServerDirectState::new_record,    &ServerDirectState::misfit};
     for (const auto flag : flags) {
         Store s{kv, kv, kv};
         EXPECT(s.load());
@@ -324,7 +329,7 @@ void forgets_a_group() {
         EXPECT(words_of(*s.next(0)) == "ben in" && s.next(1) == nullptr);
         EXPECT(s.sent(0).state == TextState::empty && words_of(s.sent(1)) == "ben out");
         auto next = text_of(ben, 2, "later");
-        EXPECT(s.keep(next) == Result::ok && next.serial == 3);  // 2 was given out
+        EXPECT(s.keep(next) == Result::ok && next.serial == state_of(ben).from_serial);  // never behind a kept record
         EXPECT(!s.forget_group(0));
     };
     Kv plain;

@@ -5,6 +5,9 @@
 #if OPENTRAIL_GROUPS_NEARBY
 #include "opentrail/companion_group_nearby_configuration.hpp"
 #endif
+#if OPENTRAIL_SERVER_DIRECT
+#include "opentrail/companion_server_direct_configuration.hpp"
+#endif
 #include "opentrail/companion_direct_configuration.hpp"
 #include "opentrail/companion_location_codec.hpp"
 #include "opentrail/companion_device_name_codec.hpp"
@@ -102,6 +105,11 @@ bool frame_valid(const ConfigurationFrame& f) {
             return f.minor_version == kPublicProfileMinor &&
                 decode_group_nearby_command(f.payload.data(), f.payload_bytes).decoded();
 #endif
+#if OPENTRAIL_SERVER_DIRECT
+        if (is_server_direct_payload(f.payload.data(), f.payload_bytes))
+            return f.minor_version == kPublicProfileMinor &&
+                decode_server_direct_command(f.payload.data(), f.payload_bytes).decoded();
+#endif
         return f.minor_version == kPublicProfileMinor &&
             decode_group_configuration_command(f.payload.data(), f.payload_bytes).decoded();
     case kConfigurationDirectCommandKind:
@@ -115,6 +123,11 @@ bool frame_valid(const ConfigurationFrame& f) {
         if (is_group_nearby_payload(f.payload.data(), f.payload_bytes))
             return f.minor_version == kPublicProfileMinor &&
                 decode_group_nearby_result(f.payload.data(), f.payload_bytes).decoded();
+#endif
+#if OPENTRAIL_SERVER_DIRECT
+        if (is_server_direct_payload(f.payload.data(), f.payload_bytes))
+            return f.minor_version == kPublicProfileMinor &&
+                decode_server_direct_result(f.payload.data(), f.payload_bytes).decoded();
 #endif
         return f.minor_version == kPublicProfileMinor &&
             decode_group_configuration_result(f.payload.data(), f.payload_bytes).decoded();

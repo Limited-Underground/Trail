@@ -41,6 +41,7 @@ struct Answer {
     AnswerState state{AnswerState::unknown};
     bool new_record{false};
     std::uint32_t tag{0};  // 0 only with new_record: the record is damaged
+    bool misfit{false};    // a text did not fit this tag: nothing more is taken under it
 };
 
 struct Text {
