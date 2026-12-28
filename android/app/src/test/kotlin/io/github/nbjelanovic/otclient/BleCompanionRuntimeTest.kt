@@ -4384,6 +4384,13 @@ class BleCompanionRuntimeTest {
         val asked = f.gatt.commands.mapNotNull(::op)
         assertTrue(asked.count { it == 11 } > 5, "group texts are still read: $asked")
         f.owner?.close()
+        // Without a connection the choice is kept for the next one, and nothing can be sent.
+        if (store?.chat(wire.GROUP_ID)?.turnedOff == true) {
+            assertTrue(f.runtime.submitServerChat(V1ServerChatAction.Turn(wire.GROUP_ID, true)))
+            assertTrue(assertNotNull(store.chat(wire.GROUP_ID)).turnDue)
+            assertFalse(f.runtime.submitServerChat(V1ServerChatAction.Send(wire.GROUP_ID, "Too late")))
+            assertTrue(f.runtime.submitServerChat(V1ServerChatAction.Turn(wire.GROUP_ID, false)))
+        }
         return asked
     }
 
