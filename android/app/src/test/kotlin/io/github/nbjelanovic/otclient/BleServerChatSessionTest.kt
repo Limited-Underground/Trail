@@ -345,7 +345,10 @@ class BleServerChatSessionTest {
         phone.session.refresh(GROUP)
         assertTrue(phone.session.next())
         assertTrue(phone.session.sendText(GROUP, "Waits its turn", laneFree = false))
+        var before: V1ServerTextState? = null
+        phone.board.instead = { if (it is Send) before = phone.last.state; null }
         phone.settle()
+        assertEquals(V1ServerTextState.SENDING, before)
         assertEquals(V1ServerTextState.WAITING, phone.last.state)
         assertEquals(listOf("Waits its turn"), phone.board.sent)
     }
