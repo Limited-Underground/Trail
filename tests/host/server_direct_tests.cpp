@@ -183,8 +183,10 @@ struct World {
         for (auto* s : {&g, &m})
             if (s->kv.dead) s->start(now);
     }
-    // One round from one side, with its four tries, as the pair's link does.
-    bool round(Side& from, Side& to) {
+    bool crossing{false};                     // the other side's round falls between the tries
+    // One round from one side, with its four tries, as the pair's link does: a
+    // frame that is not confirmed is sent again, byte for byte.
+    bool round(Side& from, Side& to, bool between = false) {
         const auto out = from.d->next(3, from.place, now);
         if (from.kv.dead) revive();
         if (!out) return false;
@@ -196,11 +198,20 @@ struct World {
         bool confirmed = false;
         if (air != Air::frame_lost) {
             to.place.heard_at = now;
-            confirmed = !(old_member && !to.gateway) && to.d->admit(3, to.place, out->plain.data(), out->size, now) &&
-                        !to.kv.dead && air == Air::through;
+            for (int copy = 1; copy <= 4 && !confirmed; ++copy) {
+                if (copy > 1) {
+                    now += 5000;
+                    if (crossing && !between && copy == 3) round(to, from, true);
+                }
+                if (from.kv.dead) break;
+                if (to.kv.dead) to.start(now);
+                confirmed = !(old_member && !to.gateway) &&
+                            to.d->admit(3, to.place, out->plain.data(), out->size, now) && !to.kv.dead &&
+                            air == Air::through;
+            }
             if (confirmed) from.place.heard_at = now;
         }
-        now += confirmed ? 1000 : 20000;
+        now += confirmed ? 1000 : air == Air::frame_lost ? 20000 : 5000;
         const auto heard = from.place.heard_at;
         from.d->finished(3, heard, confirmed, now);
         revive();
@@ -456,6 +467,45 @@ void records_that_disagree() {
             }
 }
 
+// The gateway's storage is put back, so a number it used comes again with other
+// words. The link sends that frame four times, and the member's answer can fall
+// between two of them: a text that was refused once is never taken after it.
+void a_refused_text_comes_again() {
+    for (const bool first : {false, true})  // put back to before the first text under the tag
+        for (const bool crossing : {false, true})
+            for (unsigned lost = 0; lost <= 6; ++lost)
+                for (const auto air : {Air::frame_lost, Air::answer_lost}) {
+                    g_case = std::string("refused again") + (first ? " first" : "") + (crossing ? " crossing" : "") +
+                             " lost " + std::to_string(lost) + (air == Air::frame_lost ? " frame" : " answer");
+                    World w;
+                    w.crossing = crossing;
+                    w.open();
+                    if (!first) {
+                        (void)w.g.say("a0", w.now);
+                        w.run(kMinute);
+                    }
+                    const auto before = w.g.kv.flash;
+                    (void)w.g.say("a1", w.now);
+                    (void)w.g.say("a2", w.now);
+                    w.run(kMinute);
+                    EXPECT(w.m.times("a1") == 1 && w.m.times("a2") == 1);
+                    w.g.kv.flash = before;
+                    w.g.start(w.now);
+                    if (lost) w.faults[w.rounds + lost] = air;
+                    const auto again = w.g.say("other words", w.now);
+                    EXPECT(again.status == Status::ok);
+                    w.run(kHour, 5000);
+                    const auto* text = w.g.text(again);
+                    EXPECT(text && text->state == TextState::failed && text->reason == Reason::restarted);
+                    EXPECT(w.m.times("other words") == 0 && w.g.d->counters().new_tags == 1);
+                    // Sent again it is seen once.
+                    works(w, kMinute, "after");
+                    const auto once_more = w.g.say("other words", w.now);
+                    w.run(5 * kMinute);
+                    EXPECT(w.g.text(once_more)->state == TextState::delivered && w.m.times("other words") == 1);
+                }
+}
+
 // "Does not fit", frame by frame.
 void what_does_not_fit() {
     const auto text = [](std::uint32_t tag, std::uint32_t number, const std::string& words) {
@@ -495,18 +545,43 @@ void what_does_not_fit() {
             if (gateway) {
                 EXPECT(t.state().tag != first && t.state().last_in == 0 && t.state().answer == AnswerState::unknown);
             } else {
-                EXPECT(t.state().tag == first && t.state().new_record && t.state().last_in == 0);
+                EXPECT(t.state().tag == first && t.state().misfit);
+                EXPECT(t.d->next(3, t.place, x.now));  // said at once
                 // Said until confirmed, through a restart.
                 t.start(x.now);
-                EXPECT(t.state().new_record && t.state().last_in == 0);
+                EXPECT(t.state().misfit);
                 const auto out = t.d->next(3, t.place, x.now);
                 wire::Answer answer{};
-                EXPECT(out && wire::decode(out->plain.data(), out->size, answer) && answer.new_record &&
-                       answer.tag == first);
+                EXPECT(out && wire::decode(out->plain.data(), out->size, answer) && answer.misfit &&
+                       !answer.new_record && answer.tag == first);
+                // Nothing more under this tag, confirmed or not; a text asks
+                // for the word again, and the same notice changes nothing.
+                t.d->started(3);
+                t.d->finished(3, x.now, true, x.now);
+                EXPECT(!give(x, t, text(first, 9, "nine")) && !give(x, t, text(first, 3, "three")));
+                x.now += 2 * kMinute;
+                EXPECT(t.d->next(3, t.place, x.now));
+                std::vector<std::uint8_t> same(wire::kNoticePlaintext);
+                EXPECT(wire::encode(wire::Notice{true, true, false, first}, same.data(), same.size()) == same.size());
+                EXPECT(give(x, t, same) && t.state().misfit && !give(x, t, text(first, 9, "nine")));
+                EXPECT(t.d->store().waiting_from(t.place.chat) == 1);
             }
             x.collecting = true;
             works(x, 10 * kMinute, "fits again");
         }
+    }
+    // "Did not fit" makes a new tag also when this board knows of no text under
+    // the present one; said again about the old tag it changes nothing.
+    {
+        g_case = "misfit answer";
+        World w;
+        w.open();
+        std::vector<std::uint8_t> frame(wire::kAnswerPlaintext);
+        const auto tag = w.g.state().tag;
+        EXPECT(wire::encode(wire::Answer{AnswerState::ready, false, tag, true}, frame.data(), frame.size()) == frame.size());
+        EXPECT(!w.g.state().used && give(w, w.g, frame) && w.g.state().tag != tag);
+        const auto next = w.g.state().tag;
+        EXPECT(!give(w, w.g, frame) && w.g.state().tag == next && w.g.d->counters().new_tags == 2);
     }
     // "My record is new" makes a new tag only after a text went under this one.
     g_case = "new record";
@@ -545,15 +620,16 @@ void said_again_when_it_changed() {
     const auto take = [&](Side& s, const std::vector<std::uint8_t>& f) {
         return s.d->admit(3, s.place, f.data(), f.size(), w.now);
     };
-    EXPECT(take(w.m, text(tag, 5)) && !take(w.m, text(tag, 4)) && w.m.state().new_record);
+    w.now += 2 * kMinute;
+    EXPECT(take(w.m, text(tag, 5)) && !take(w.m, text(tag ^ 1, 6)));  // asked: an ordinary answer is due
     auto out = w.m.d->next(3, w.m.place, w.now);
-    EXPECT(out && out->kind == wire::kAnswer);
+    wire::Answer answer{};
+    EXPECT(out && wire::decode(out->plain.data(), out->size, answer) && !answer.misfit);
     w.m.d->started(3);
-    EXPECT(take(w.m, text(tag, 5)) && !take(w.m, text(tag, 3)));  // anew once more
+    EXPECT(!take(w.m, text(tag, 4)) && w.m.state().misfit);
     w.m.d->finished(3, w.now, true, w.now);
-    EXPECT(w.m.state().new_record);
     out = w.m.d->next(3, w.m.place, w.now);
-    EXPECT(out && out->kind == wire::kAnswer);
+    EXPECT(out && wire::decode(out->plain.data(), out->size, answer) && answer.misfit);
 
     g_case = "notice overtaken";
     World x;
@@ -951,6 +1027,7 @@ void any_order() {
             return state % below;
         };
         World w;
+        w.crossing = seed % 2 == 0;
         const auto loss = draw(60);
         std::vector<Said> a, b;
         for (int i = 0; i < 120; ++i) {
@@ -1196,6 +1273,7 @@ int main() {
     every_loss();
     every_cut();
     records_that_disagree();
+    a_refused_text_comes_again();
     what_does_not_fit();
     said_again_when_it_changed();
     each_end();
@@ -1211,5 +1289,5 @@ int main() {
     no_room();
     many_members();
     a_day_through_restarts();
-    std::puts("PASS 19 direct message rule groups");
+    std::puts("PASS 20 direct message rule groups");
 }

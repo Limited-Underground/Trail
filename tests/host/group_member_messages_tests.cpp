@@ -88,6 +88,7 @@ public:
     std::vector<std::uint8_t> roster_bytes;
     unsigned offers{0};
     bool refuse_offers{false};
+    bool lose_view{false};
 
     void hold(const roster::Roster& r) {
         roster_bytes.assign(roster::kMaximumRosterBytes, 0);
@@ -143,10 +144,11 @@ public:
     }
     bool owns_group(std::uint64_t group) override {
         ++owns_calls;
-        return admin && group == kGroup;
+        return admin && !lose_owner && group == kGroup;
     }
+    bool lose_owner{false};  // the group records cannot be read now
     bool view(std::uint64_t group, companion::GroupMemberView& out) override {
-        if (!held || group != kGroup) return false;
+        if (!held || lose_view || group != kGroup) return false;
         roster::Roster r{};
         if (roster::decode(roster_bytes.data(), roster_bytes.size(), r) != roster::FormatError::none) return false;
         out = {};
@@ -2724,6 +2726,36 @@ void test_direct_gives_way() {
     std::fprintf(stderr, "  direct gives way: ok\n");
 }
 
+// Whether this board administers the group is read from flash, and "no" is also
+// the answer when that read fails. It must not end a chat.
+void test_direct_owner_not_read() {
+    for (const bool roster_too : {false, true}) {
+        Served s;
+        const auto first = s.say_to(s.b, "first");
+        s.w.run(100);
+        expect(Served::got(s.b, "first") == 1, "the chat is in use");
+        s.w.apart = true;
+        const auto waiting = s.say_to(s.b, "still waiting");
+        const auto chat = s.chat(s.b, true);
+        expect(waiting.status == DirectStatus::ok && waiting.tag == first.tag, "a text waits");
+        s.a.port->lose_owner = true;
+        s.a.port->lose_view = roster_too;
+        s.a.messenger->invalidate();
+        s.w.run(60);
+        s.a.port->lose_owner = s.a.port->lose_view = false;
+        s.a.messenger->invalidate();
+        s.w.run(5);
+        const auto* text = s.a.messenger->direct(s.w.now)->sent(chat, waiting.tag, waiting.number);
+        expect(text && text->state == delivery::ServerDirectText::State::waiting, "it still waits");
+        const auto info = s.a.messenger->direct(s.w.now)->info(chat);
+        expect(info && info->tag == first.tag, "the same chat");
+        s.w.apart = false;
+        s.w.run(3000);
+        expect(Served::got(s.b, "still waiting") == 1, "and arrives");
+    }
+    std::fprintf(stderr, "  direct with the owner not read: ok\n");
+}
+
 void test_direct_ends() {
     using Reason = delivery::ServerDirectText::Reason;
     // Removed, and not told: the keys are there, the roster decides (row 15).
@@ -2888,7 +2920,8 @@ int main() {
     test_direct_older_member();
     test_direct_gives_way();
     test_direct_ends();
-    std::printf("PASS 5 direct message groups over real pairs\n");
+    test_direct_owner_not_read();
+    std::printf("PASS 6 direct message groups over real pairs\n");
 #endif
     std::printf("PASS 49 F8 member message groups\n");
     return 0;

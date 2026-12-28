@@ -191,6 +191,9 @@ ServerDirect::Place GroupMemberMessenger::direct_place(std::size_t pair) {
     }
     GroupMemberView view{};
     if (!cached_view(state.group, view)) return place;
+    // "Not mine" is also the answer when that record could not be read. The
+    // roster naming this board says it is: change nothing until both agree.
+    if (!state.local_is_admin && view.admin == local_) return place;
     if (view.ended) place.standing = ServerDirect::Standing::ended;
     else if (!listed(view, local_) || !listed(view, state.peer) ||
              view.admin != (state.local_is_admin ? local_ : state.peer))

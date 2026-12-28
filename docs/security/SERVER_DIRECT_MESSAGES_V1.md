@@ -48,7 +48,7 @@ New content kinds inside the pair's protected frames. The kind is the first byte
 | Kind | Name | From | Content after the kind byte |
 |---:|---|---|---|
 | 11 | Server notice | administrator to member | version 1, flags (1), chat tag (4). Flags: bit 0 "this administrator is a server", bit 1 "private texts are on", bit 2 "no room now" |
-| 12 | Member answer | member to administrator | version 1, state (1), flags (1), chat tag (4). State: 1 ready, 2 turned off by the person, 3 the phone's app cannot show them, 4 no room now. Flag bit 0: "my record is new" (below) |
+| 12 | Member answer | member to administrator | version 1, state (1), flags (1), chat tag (4). State: 1 ready, 2 turned off by the person, 3 the phone's app cannot show them, 4 no room now. Flag bit 0: "my record is new"; bit 1: "a text did not fit" (both below) |
 | 13 | Private text | both | version 1, chat tag (4), number (4), size (1), text (1 to 80 bytes, UTF-8) |
 | 14 | Kept free for the request between two members ([below](#private-chat-between-two-members)) | | |
 
@@ -100,7 +100,8 @@ No version number or protocol step is raised. The app and the board use a new fe
   - the member answers "my record is new" for the present tag, although a text was confirmed or taken under it;
   - a text under the present tag does not fit (below).
 - **Only the present tag can lead to a new one.** A text or answer under another tag is not confirmed and changes nothing, except that the present notice is due. Otherwise a member that has not heard of the new tag yet would cause the next one, without end.
-- **"My record is new"** means the member's board made its record for this tag anew and has taken no text since. It is saved with the record until the answer that carries it is confirmed. A member's board that gets a text that does not fit starts its record anew and answers so. One that finds its record damaged answers with tag 0 and this flag, and the gateway replies with the notice. An answer with tag 0 is never confirmed; the notice ends it.
+- **"My record is new"** means the member's board made its record for this tag anew and has taken no text since. It is saved with the record until the answer that carries it is confirmed. A member's board that finds its record damaged answers with tag 0 and this flag, and the gateway replies with the notice. An answer with tag 0 is never confirmed; the notice ends it.
+- **"A text did not fit":** a member's board that gets such a text takes nothing more under that tag, whatever the number, until a notice brings another tag. It saves that first and then answers with this flag. The gateway makes a new tag for it every time, also when its own record knows of no text under the present one. The link sends an unconfirmed frame again, byte for byte, and the answer can arrive between two copies: with a record started anew under the same tag, a text refused once would be taken the second time.
 - **A record started anew forgets the numbers of old texts.** Received texts still waiting for the app stay readable, but only texts taken after the new start count for the last number.
 - **A notice that a member's frame asked for** goes at most once a minute after the last confirmed one.
 - **The person's "turned off"** is lost with a damaged record. The app keeps it too and sets it again.
@@ -221,6 +222,8 @@ An independent review of the first version of this design on 2026-12-27 found no
 A second look at the corrections found no way in either. It found that two boards could keep making new chat tags or wait for each other for a day. The rules on the tag, on when a notice goes and on "no room" are its result. They have to be proven by tests that lose every kind of confirmation and cut the power at every save.
 
 A third review, of these rules as code (OT-0714), ran them with random losses, restarts and power cuts. With intact records it found no false "delivered", no text shown twice and none lost without a result. It found faults that are corrected, each with a test: a member away when first asked stayed without a chat for a day, a value that changed back after a lost confirmation left the boards disagreeing for as long, one member could take every round from the others, and clearing a group after a storage fault could use a number twice. What remains: when the gateway's storage is put back to before a text and the same words are sent again, they are reported as delivered and not shown a second time.
+
+A fourth review repeated refused frames, as the link does. It found that a member's board took such a text the second time, and that one failed read of who administers the group ended the chats on the gateway. Both are corrected, each with a test. "Not the administrator" now counts only when the roster agrees.
 
 **Needs attention in the build**
 

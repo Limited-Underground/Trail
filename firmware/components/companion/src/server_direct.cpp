@@ -207,8 +207,10 @@ void ServerDirect::sync(const Places& places, std::uint64_t now_ms) {
         }
         const bool over = !place.used || place.standing == Standing::removed || place.standing == Standing::ended;
         const auto slot = store_.state_slot(i);
+        // Who administers counts only with a roster to compare it with.
         const bool other = slot == Slot::kept && (store_.state(i).chat != place.chat ||
-                                                  store_.state(i).administrator != place.administrator);
+                                                  (place.standing == Standing::present &&
+                                                   store_.state(i).administrator != place.administrator));
         if (slot != Slot::empty && (over || other) && store_.erase_state(i) != Result::ok) {
             ++counters_.storage_errors;
             return;
@@ -367,7 +369,7 @@ std::optional<ServerDirect::Out> ServerDirect::next(std::size_t index, const Pla
     } else if (!place.administrator && answer_due(index, now_ms)) {
         flight.kind = wire::kAnswer;
         flight.answer = {wanted_answer(index), !have || store_.state(index).new_record,
-                         have ? store_.state(index).tag : 0};
+                         have ? store_.state(index).tag : 0, have && store_.state(index).misfit};
         flight.tag = flight.answer.tag;
         out.size = wire::encode(flight.answer, out.plain.data(), out.plain.size());
     } else if (const auto i = text_due(index, now_ms); i != kNone) {
@@ -557,7 +559,9 @@ bool ServerDirect::take_answer(std::size_t index, const Place& place, const Answ
         ask(index);
         return false;
     }
-    if (answer.new_record && used(state)) return new_chat(index, place.chat, true);
+    // After a text that did not fit, always: this record may not know that the
+    // tag was used, and the member takes nothing more under it.
+    if (answer.misfit || (answer.new_record && used(state))) return new_chat(index, place.chat, true);
     // The wait of an unconfirmed round stays: it is brought forward like after
     // any other word from that member, so answers alone cannot order rounds.
     work_[index].misses = 0;
@@ -591,6 +595,10 @@ bool ServerDirect::take_text(std::size_t index, const Place& place, const wire::
             return false;
         }
     }
+    if (state.misfit) {
+        ask(index);
+        return false;
+    }
     const auto digest = digest_of(text.text, text.size);
     if (text.number == state.last_in && digest == state.last_digest) {
         ++counters_.repeated;
@@ -603,10 +611,9 @@ bool ServerDirect::take_text(std::size_t index, const Place& place, const wire::
             (void)new_chat(index, place.chat, true);
             return false;
         }
-        state.last_in = 0;
-        state.last_digest = {};
-        state.new_record = true;
-        state.from_serial = store_.next_serial();
+        // The link sends the same frame again, and the answer may arrive before
+        // or after that: so nothing under this tag, until a notice brings another.
+        state.misfit = true;
         state.answer = AnswerState::unknown;
         if (save(index, state)) ++work.word;
         return false;

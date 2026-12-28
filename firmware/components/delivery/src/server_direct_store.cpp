@@ -120,9 +120,10 @@ void decode_text(const std::uint8_t* fields, Text& t) {
     r.bytes(t.text);
 }
 
-constexpr std::array<bool State::*, 10> kStateFlags{
+constexpr std::array<bool State::*, 11> kStateFlags{
     &State::administrator, &State::notice_known,  &State::notice_server, &State::notice_on, &State::notice_no_room,
-    &State::maybe_on,      &State::ever_answered, &State::used,          &State::turned_off, &State::new_record};
+    &State::maybe_on,      &State::ever_answered, &State::used,          &State::turned_off, &State::new_record,
+    &State::misfit};
 
 void encode_state(const State& s, std::uint8_t* fields) {
     Writer w{fields};
