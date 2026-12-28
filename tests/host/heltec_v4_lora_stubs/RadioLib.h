@@ -64,6 +64,7 @@ inline std::array<int, 3> hal_pins{};
 inline std::array<std::uint32_t, 4> module_pins{};
 inline std::uint32_t table_first_pin = 0;
 inline std::array<int, 3> table_first_levels{};  // idle, rx, tx
+inline std::array<std::array<int, 3>, 3> table_levels{};  // idle, rx, tx: the first three pins
 // Every GPIO write in order (pin, level), and the chip mode the KCT8103L CTX
 // pin met at each write (V4.3 front-end rules).
 struct GpioWrite { int pin; int level; Mode chip; };
@@ -115,6 +116,9 @@ public:
     void setRfSwitchTable(const std::uint32_t* pins, const RfSwitchMode_t* modes) {
         radio_mock::table_first_pin = pins[0];
         for (unsigned i = 0; i < 3; ++i) radio_mock::table_first_levels[i] = modes[i].values[0];
+        for (unsigned i = 0; i < 3; ++i)
+            for (unsigned pin = 0; pin < 3; ++pin)
+                radio_mock::table_levels[i][pin] = static_cast<int>(modes[i].values[pin]);
         (void)radio_mock::op("table");
     }
     std::int16_t SPIreadStream(std::uint16_t command, std::uint8_t* data, std::size_t size,

@@ -10,6 +10,7 @@
 // front-end sequence.
 // D-396: also built for the ThinkNode G3; every shared group runs there too.
 
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <cstring>
@@ -40,7 +41,8 @@ constexpr BoardIdentity kOwnBoard = kV43 ? BoardIdentity::heltec_v43 : BoardIden
 // G3 builds: the memory check (8 MB flash, 8 MB PSRAM) found a G3.
 constexpr bool kOwnMemory = kG3;
 // V4.3: Vfem and CSD settle 1 ms each when the front end comes on.
-constexpr std::int64_t kStartSettleUs = kV43 ? 2'000 : 0;
+// V4.2: 2 ms from Vfem to CSD, then 100 ms before the first frame (I-554).
+constexpr std::int64_t kStartSettleUs = kV43 ? 2'000 : kG3 ? 0 : 102'000;
 int failures = 0;
 #define EXPECT(condition)                                                  \
     do {                                                                   \
@@ -101,7 +103,7 @@ void test_active_bench_profile() {
     const auto& config = mock::begin_settings;
     EXPECT(config.frequency_mhz == 925.1F && config.bandwidth_khz == 500.0F);
     EXPECT(config.sf == 7 && config.cr == 5 && config.sync_word == 0x12);
-    EXPECT(config.power_dbm == (kV43 ? -5 : 2) && config.preamble == 8);
+    EXPECT(config.power_dbm == (kV43 ? -5 : kG3 ? 2 : -2) && config.preamble == 8);
     EXPECT(config.tcxo_voltage == (kBuiltBoard == HeltecBoard::thinknode_g3 ? 3.0F : 1.8F) &&
            !config.use_regulator_ldo);
     EXPECT(mock::count("header") == 1 && mock::crc_bytes == 2 && !mock::ldro_enabled);
@@ -429,9 +431,9 @@ void test_board_selection() {
     // the owner bench, I-243); V4.2 its own setting only. Neither takes the other's.
     for (int dbm = -12; dbm <= 24; ++dbm) {
         EXPECT(tx_dbm_allowed(HeltecBoard::v4_3, dbm) == (dbm >= -9 && dbm <= -5));
-        EXPECT(tx_dbm_allowed(HeltecBoard::v4_2, dbm) == (dbm == 2));
+        EXPECT(tx_dbm_allowed(HeltecBoard::v4_2, dbm) == (dbm == -2));
     }
-    EXPECT(bench_tx_dbm(HeltecBoard::v4_3) == -5 && bench_tx_dbm(HeltecBoard::v4_2) == 2);
+    EXPECT(bench_tx_dbm(HeltecBoard::v4_3) == -5 && bench_tx_dbm(HeltecBoard::v4_2) == -2);
     EXPECT(opentrail::target::heltec_v4_bench::kV43TestedCapDbm == -5);
     // The radio runs only on the board the image is built for.
     EXPECT(radio_allowed(HeltecBoard::v4_3, BoardIdentity::heltec_v43));
@@ -508,11 +510,31 @@ void test_g3_pins_and_switch() {
     for (const auto& w : mock::gpio_writes) EXPECT(w.pin == 45);
 }
 
-// V4.2: the GC1109 table on GPIO 7, 2, 46, as before; GPIO 5 never written.
+// V4.2: the GC1109 on GPIO 7, 2, 46; GPIO 5 never written. I-554: supply, then
+// CSD, then 100 ms before the receiver starts; supply and CSD stay on in
+// standby, receive and transmit; stop() switches all three off.
 void test_v42_front_end() {
     mock::reset(); HeltecV4Lora d{g_random}; begin(d);
-    EXPECT(mock::count("table") == 1);
-    for (const auto& w : mock::gpio_writes) EXPECT(w.pin == 7 || w.pin == 2 || w.pin == 46);
+    EXPECT(mock::count("table") == 1 && mock::table_first_pin == 7);
+    // Standby, receive, transmit.
+    EXPECT((mock::table_levels[0] == std::array<int, 3>{1, 1, 0}));
+    EXPECT((mock::table_levels[1] == std::array<int, 3>{1, 1, 0}));
+    EXPECT((mock::table_levels[2] == std::array<int, 3>{1, 1, 1}));
+    using Write = std::pair<int, int>;
+    std::vector<Write> writes;
+    for (const auto& w : mock::gpio_writes) writes.emplace_back(w.pin, w.level);
+    EXPECT((writes == std::vector<Write>{{7, 0}, {2, 0}, {46, 0}, {7, 1}, {2, 1}}));
+    const auto supply_wait = std::find(mock::calls.begin(), mock::calls.end(), "delay_2000");
+    const auto ready_wait = std::find(supply_wait, mock::calls.end(), "delay_100000");
+    const auto table = std::find(ready_wait, mock::calls.end(), "table");
+    EXPECT(std::find(table, mock::calls.end(), "start_rx") != mock::calls.end());
+    // A whole send and receive switches nothing off.
+    queue(d); poll(d, 100);
+    mock::irq = RADIOLIB_SX126X_IRQ_TX_DONE;
+    poll(d, 400);
+    EXPECT(d.counters().tx_completed == 1 && mock::gpio_writes.size() == writes.size());
+    d.stop();
+    EXPECT(mock::gpio[7] == 0 && mock::gpio[2] == 0 && mock::gpio[46] == 0);
 }
 
 // ---------------------------------------------------------------------------
