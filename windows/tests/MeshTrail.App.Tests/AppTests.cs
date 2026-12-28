@@ -57,8 +57,15 @@ public sealed partial class AppTests
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
         }
 
-        public string Text => string.Join(" | ", window.GetVisualDescendants().OfType<TextBlock>()
-            .Where(t => t.IsEffectivelyVisible).Select(t => t.Inlines is { Count: > 0 } i ? i.Text : t.Text));
+        public string Text
+        {
+            get
+            {
+                window.UpdateLayout(); // as before each drawing: new rows have no controls until then
+                return string.Join(" | ", window.GetVisualDescendants().OfType<TextBlock>()
+                    .Where(t => t.IsEffectivelyVisible).Select(t => t.Inlines is { Count: > 0 } i ? i.Text : t.Text));
+            }
+        }
 
         public void Press(PhysicalKey key, RawInputModifiers with = RawInputModifiers.None)
         {
