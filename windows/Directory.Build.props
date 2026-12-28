@@ -1,0 +1,26 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Deterministic>true</Deterministic>
+    <NeutralLanguage>en</NeutralLanguage>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <RestoreLockedMode Condition="'$(CI)' == 'true'">true</RestoreLockedMode>
+    <!-- The Windows interface package that MeshTrail.Platform compiles against. -->
+    <WindowsSdkPackageVersion>10.0.19041.57</WindowsSdkPackageVersion>
+    <UseArtifactsOutput>true</UseArtifactsOutput>
+    <ArtifactsPath>$(MSBuildThisFileDirectory)artifacts</ArtifactsPath>
+    <Authors>Limited Underground</Authors>
+    <Product>MeshTrail</Product>
+    <!-- versions.json at the top of the repository is the only place the number is set (OT-0724). -->
+    <MeshTrailVersionsText>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)../versions.json'))</MeshTrailVersionsText>
+    <MeshTrailNumber>$([System.Text.RegularExpressions.Regex]::Match($(MeshTrailVersionsText), '"windows_app"\s*:\s*"([0-9]+\.[0-9]+\.[0-9]+)"').Groups[1].Value)</MeshTrailNumber>
+    <!-- dev, test, demo, or release for no label. -->
+    <MeshTrailStatus Condition="'$(MeshTrailStatus)' == ''">dev</MeshTrailStatus>
+    <VersionPrefix>$(MeshTrailNumber)</VersionPrefix>
+    <VersionSuffix Condition="'$(MeshTrailStatus)' != 'release'">$(MeshTrailStatus)</VersionSuffix>
+  </PropertyGroup>
+</Project>

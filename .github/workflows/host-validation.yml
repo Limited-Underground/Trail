@@ -216,10 +216,34 @@ jobs:
             echo "::warning title=Android download cache incomplete::An exact cache hit still downloaded files; raise the cache key version (I-329)."
           fi
 
+  windows-app:
+    name: Windows app build and tests
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          global-json-file: windows/global.json
+
+      # The lock files name every package version; a restore that differs fails.
+      # No Bluetooth: the tests use a fake board.
+      - name: Build and test
+        shell: pwsh
+        working-directory: windows
+        run: |
+          dotnet restore MeshTrail.Windows.slnx --locked-mode
+          if ($LASTEXITCODE -ne 0) { throw "Windows app restore failed." }
+          dotnet test MeshTrail.Windows.slnx --no-restore --configuration Release
+          if ($LASTEXITCODE -ne 0) { throw "Windows app tests failed." }
+
   host-tests:
     name: Windows host matrix
     if: ${{ always() }}
-    needs: [core-tests, security-operators, android-v1test, android-unit]
+    needs: [core-tests, security-operators, android-v1test, android-unit, windows-app]
     runs-on: windows-2025
     timeout-minutes: 5
     steps:
@@ -230,7 +254,8 @@ jobs:
           OPERATORS_RESULT: ${{ needs.security-operators.result }}
           ANDROID_RESULT: ${{ needs.android-v1test.result }}
           ANDROID_UNIT_RESULT: ${{ needs.android-unit.result }}
+          WINDOWS_APP_RESULT: ${{ needs.windows-app.result }}
         run: |
-          if ($env:CORE_RESULT -ne 'success' -or $env:OPERATORS_RESULT -ne 'success' -or $env:ANDROID_RESULT -ne 'success' -or $env:ANDROID_UNIT_RESULT -ne 'success') {
-            throw "Host validation incomplete: core=$env:CORE_RESULT operators=$env:OPERATORS_RESULT android-v1test=$env:ANDROID_RESULT android-unit=$env:ANDROID_UNIT_RESULT"
+          if ($env:CORE_RESULT -ne 'success' -or $env:OPERATORS_RESULT -ne 'success' -or $env:ANDROID_RESULT -ne 'success' -or $env:ANDROID_UNIT_RESULT -ne 'success' -or $env:WINDOWS_APP_RESULT -ne 'success') {
+            throw "Host validation incomplete: core=$env:CORE_RESULT operators=$env:OPERATORS_RESULT android-v1test=$env:ANDROID_RESULT android-unit=$env:ANDROID_UNIT_RESULT windows-app=$env:WINDOWS_APP_RESULT"
           }

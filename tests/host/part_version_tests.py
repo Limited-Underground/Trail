@@ -50,14 +50,15 @@ class Numbers(unittest.TestCase):
     def test_every_board_the_build_accepts_has_a_number(self) -> None:
         cmake = (TARGET / "CMakeLists.txt").read_text(encoding="utf-8")
         boards = re.search(r"set_property\(CACHE OPENTRAIL_BOARD PROPERTY STRINGS ([^)]+)\)", cmake)[1].split()
-        self.assertEqual(set(VERSIONS), {"firmware", "gateway", "pc_tool"})
+        self.assertEqual(set(VERSIONS), {"firmware", "gateway", "pc_tool", "windows_app"})
         self.assertEqual(sorted(VERSIONS["gateway"]), sorted(boards))
         # The G3 builds as a gateway only (checked by the build below).
         self.assertEqual(sorted(VERSIONS["firmware"]), sorted(set(boards) - {"thinknode_g3"}))
         self.assertIsNone(configure("OPENTRAIL_BOARD=thinknode_g3")[0])
 
     def test_format(self) -> None:
-        for number in (*VERSIONS["firmware"].values(), *VERSIONS["gateway"].values(), VERSIONS["pc_tool"]):
+        for number in (*VERSIONS["firmware"].values(), *VERSIONS["gateway"].values(), VERSIONS["pc_tool"],
+                       VERSIONS["windows_app"]):
             self.assertRegex(number, f"^{NUMBER}$")
 
     def test_pc_tool(self) -> None:
