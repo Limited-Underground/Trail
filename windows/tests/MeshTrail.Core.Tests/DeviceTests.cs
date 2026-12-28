@@ -56,6 +56,9 @@ public class DeviceTests
             Assert.Equal("Creek camp", Assert.Single(boards.Load()).Name);
             File.WriteAllBytes(path, [1, 2, 3]);
             Assert.Throws<InvalidDataException>(() => boards.Load());
+            boards.SetAside();
+            Assert.Empty(boards.Load());
+            Assert.True(File.Exists(path + ".unreadable"));
         }
         finally
         {

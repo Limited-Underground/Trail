@@ -40,6 +40,9 @@ public sealed class SavedBoards(string path)
 
     public void Forget(BoardAddress address) => Write([.. Load().Where(b => b.Address != address.Value)]);
 
+    /// <summary>Keeps a list that can't be read under another name, so a device can be set up again.</summary>
+    public void SetAside() => File.Move(path, path + ".unreadable", overwrite: true);
+
     private void Write(SavedBoard[] boards)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);

@@ -1,0 +1,81 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:v="using:MeshTrail.App.Views" x:Class="MeshTrail.App.Views.MessagesView" x:DataType="v:MessagesPage">
+  <Grid ColumnDefinitions="290,*" ColumnSpacing="20">
+    <Grid RowDefinitions="Auto,*,Auto">
+      <StackPanel Margin="0,0,0,4">
+        <TextBlock Classes="head" Text="Conversations" />
+        <TextBlock Classes="quiet" Text="{Binding Places}" />
+      </StackPanel>
+      <ListBox Grid.Row="1" ItemsSource="{Binding Conversations}" SelectedIndex="{Binding Selected, Mode=OneWay}">
+        <ListBox.ItemTemplate>
+          <DataTemplate DataType="v:Conversation">
+            <StackPanel>
+              <DockPanel HorizontalSpacing="8">
+                <TextBlock DockPanel.Dock="Right" Classes="quiet" Text="{Binding Time}" />
+                <TextBlock Classes="strong" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+              </DockPanel>
+              <DockPanel HorizontalSpacing="8">
+                <TextBlock DockPanel.Dock="Right" Classes="head" Text="{Binding New}" IsVisible="{Binding HasUnread}" />
+                <TextBlock Classes="quiet" Text="{Binding Preview}" TextTrimming="CharacterEllipsis" />
+              </DockPanel>
+            </StackPanel>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+      <Grid Grid.Row="2" ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="6" RowSpacing="6" Margin="0,8,0,0">
+        <Button HorizontalAlignment="Stretch" Content="Start a chat" />
+        <Button Grid.Column="1" HorizontalAlignment="Stretch" Content="Enter code" />
+        <Button Grid.Row="1" HorizontalAlignment="Stretch" Content="Join group" />
+        <Button Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch" Content="Create group" />
+      </Grid>
+    </Grid>
+    <Grid Grid.Column="1" RowDefinitions="Auto,Auto,Auto,*,Auto">
+      <DockPanel>
+        <Button DockPanel.Dock="Right" Content="{Binding OptionsLabel}" VerticalAlignment="Top" />
+        <StackPanel Orientation="Horizontal" Spacing="14" VerticalAlignment="Center">
+          <TextBlock Classes="head" Text="{Binding Title}" /><TextBlock Classes="quiet" Text="{Binding Subtitle}" TextTrimming="CharacterEllipsis" />
+        </StackPanel>
+      </DockPanel>
+      <ItemsControl Grid.Row="1" ItemsSource="{Binding Cards}" Margin="0,6,0,8">
+        <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" ColumnSpacing="10" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+      </ItemsControl>
+      <Grid Grid.Row="2" ColumnDefinitions="86,70,*,46,276" Margin="0,0,0,2">
+        <TextBlock Classes="column" Text="TIME" />
+        <TextBlock Grid.Column="1" Classes="column" Text="FROM" />
+        <TextBlock Grid.Column="2" Classes="column" Text="MESSAGE" />
+        <TextBlock Grid.Column="3" Classes="column number" Text="TOOK" />
+        <TextBlock Grid.Column="4" Classes="column" Text="STATUS" Margin="14,0,0,0" />
+      </Grid>
+      <ScrollViewer Grid.Row="3">
+        <ItemsControl ItemsSource="{Binding Lines}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate DataType="v:Line">
+              <Grid ColumnDefinitions="86,70,*,46,276" Margin="0,1">
+                <TextBlock Classes="quiet" Text="{Binding Time}" LineHeight="21" />
+                <TextBlock Grid.Column="1" Classes="strong" Classes.accent="{Binding !Mine}" Text="{Binding From}" LineHeight="21" TextTrimming="CharacterEllipsis" />
+                <TextBlock Grid.Column="2" Classes="said" Text="{Binding Text}" />
+                <TextBlock Grid.Column="3" Classes="quiet number" Text="{Binding Took}" LineHeight="21" />
+                <StackPanel Grid.Column="4" Margin="14,0,0,0">
+                  <TextBlock Classes.accent="{Binding Good}" Classes.bad="{Binding Trouble}" Classes.quiet="{Binding Pending}"
+                             Text="{Binding Status}" LineHeight="21" TextWrapping="Wrap" />
+                  <StackPanel Orientation="Horizontal" Spacing="18" IsVisible="{Binding CanDelete}">
+                    <Button Classes="word" Content="Edit" IsVisible="{Binding CanEdit}" />
+                    <Button Classes="word" Content="Delete" />
+                  </StackPanel>
+                </StackPanel>
+              </Grid>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </ScrollViewer>
+      <Grid Grid.Row="4" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12" Margin="0,8,0,0">
+        <TextBox Name="Write" Text="{Binding Draft, Mode=OneWay}" AutomationProperties.Name="Message" />
+        <!-- Avalonia's own hint is drawn at half strength, too faint to read. -->
+        <TextBlock Classes="quiet" Text="Message" Margin="10,0" VerticalAlignment="Center" IsHitTestVisible="False"
+                   IsVisible="{Binding #Write.Text, Converter={x:Static StringConverters.IsNullOrEmpty}}" />
+        <TextBlock Grid.Column="1" Classes="quiet" Text="{Binding Counter}" VerticalAlignment="Center" />
+        <Button Grid.Column="2" Classes="main" Content="{Binding SendLabel}" MinWidth="84" VerticalAlignment="Stretch" VerticalContentAlignment="Center" />
+      </Grid>
+    </Grid>
+  </Grid>
+</UserControl>

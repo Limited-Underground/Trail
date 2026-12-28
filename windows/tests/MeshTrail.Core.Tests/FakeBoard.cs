@@ -17,6 +17,7 @@ internal sealed class FakeBoard
     public ushort DeviceStep = 2;
     public string Name = "Ridge radio";
     public ulong NameRevision = 3;
+    public PublicProfile Others = new(SettingKind.Current, 4, "Ana", true);
     public ushort Region;
     public ulong RegionRevision;
     public readonly List<Fragment> Requests = [];
@@ -92,9 +93,9 @@ internal sealed class FakeBoard
                 return [Reply(FrameKind.NameResponse, new DeviceName(SettingKind.Applied, NameRevision, Name).Encode()!)];
             case FrameKind.ProfileRequest:
                 var profile = PublicProfile.Decode(p)!;
-                return [Reply(FrameKind.ProfileResponse, (profile.Kind == SettingKind.Read
-                    ? new PublicProfile(SettingKind.Current, 4, "Ana", true)
-                    : profile with { Kind = SettingKind.Applied, Revision = profile.Revision + 1 }).Encode()!)];
+                if (profile.Kind == SettingKind.Read) return [Reply(FrameKind.ProfileResponse, Others.Encode()!)];
+                Others = profile with { Kind = SettingKind.Current, Revision = profile.Revision + 1 };
+                return [Reply(FrameKind.ProfileResponse, (Others with { Kind = SettingKind.Applied }).Encode()!)];
             case FrameKind.RegionRequest:
                 var region = RadioRegion.Decode(p)!;
                 if (region.Kind == SettingKind.Read)
@@ -102,7 +103,7 @@ internal sealed class FakeBoard
                 (Region, RegionRevision) = (region.Selection, RegionRevision + 1);
                 return [Reply(FrameKind.RegionResponse, new RadioRegion(SettingKind.Applied, RegionRevision, Region).Encode()!)];
             case FrameKind.ParametersRequest:
-                var record = Parameters();
+                var record = Measured();
                 return [Reply(FrameKind.ParametersResponse, p[5] == 0
                     ? [.. "OTDR"u8, 1, 0, 0, 0, .. record[..120]] : [.. "OTDR"u8, 1, 1, 0, 0, .. record[120..]])];
             default:
@@ -116,6 +117,36 @@ internal sealed class FakeBoard
     public byte[] Check(CompatibilityStatus status) =>
         [.. "OTCV"u8, 1, 0, 0, 0, (byte)status, (byte)DeviceStep, 0, (byte)(status == CompatibilityStatus.AppUpdateNeeded ? 2 : 1), 0,
             0xff, 0xff, 0, 0, 0, 0, 0, 0];
+
+    /// <summary>What the board measures, changed by tests and pictures.</summary>
+    public Func<byte[]> Measured = () => Parameters();
+
+    /// <summary>With every part a real board can send.</summary>
+    public static byte[] AllParameters(uint sent = 1204, uint received = 3377, short signal = -71, short noise = 38)
+    {
+        var b = Parameters("1.0.0-dev");
+        void Put32(int at, uint v) => BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(at), v);
+        BinaryPrimitives.WriteUInt64LittleEndian(b.AsSpan(16), 187_200_000);
+        Put32(24, 0xfff);
+        foreach (var at in new[] { 60, 96, 112, 120, 132, 140, 148 }) Put32(at, 1000);
+        Put32(48, 12_000);
+        BinaryPrimitives.WriteUInt16LittleEndian(b.AsSpan(36), 3980);
+        (b[38], b[109], b[116]) = (82, 9, 1);
+        BinaryPrimitives.WriteInt16LittleEndian(b.AsSpan(52), signal);
+        BinaryPrimitives.WriteInt16LittleEndian(b.AsSpan(54), noise);
+        Put32(56, 906_875_000);
+        var at64 = 64;
+        foreach (var v in new uint[] { sent + 5, sent, received, 12, 4, 2, 3, 3 }) { Put32(at64, v); at64 += 4; }
+        Put32(100, 87);
+        Put32(124, 118_432);
+        Put32(128, 96_208);
+        Put32(136, 5_120);
+        Put32(144, 2_944);
+        Put32(152, 312);
+        Put32(156, 696);
+        Put32(160, 1008);
+        return b;
+    }
 
     public static byte[] Parameters(string version = "1.0.0-test")
     {

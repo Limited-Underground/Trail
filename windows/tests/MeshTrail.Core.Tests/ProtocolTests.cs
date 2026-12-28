@@ -197,6 +197,29 @@ public class ProtocolTests
     }
 
     [Fact]
+    public void Radio_memory_storage_and_restart_are_read_and_checked()
+    {
+        var p = DeviceParameters.Decode(FakeBoard.AllParameters())!;
+        Assert.Equal(new LastPacket(-71, 38, 906_875_000, TimeSpan.FromSeconds(12)), p.Packet);
+        Assert.Equal(new RadioCounters(1209, 1204, 3377, 12, 4, 2, 3, 3), p.Radio);
+        Assert.Equal((87u, ResetReason.PowerOn, new FreeMemory(118_432, 96_208)), (p.ChannelWaits, p.LastRestart, p.Memory));
+        Assert.Equal((5_120u, 2_944u, new StorageUse(312, 1008)), (p.MainStackFree, p.BluetoothStackFree, p.Storage));
+        var none = DeviceParameters.Decode(FakeBoard.Parameters())!;
+        Assert.Null(none.Packet ?? none.Radio ?? none.Memory ?? (object?)none.Storage);
+        // One wrong value each: signal over 0, frequency, lowest memory over the free, stack, storage sum, reset reason, hidden data.
+        foreach (var (at, value) in new[] { (53, 0x01), (59, 0x00), (130, 0xff), (139, 0x01), (152, 0x00), (116, 0x09), (117, 0x01) })
+        {
+            var b = FakeBoard.AllParameters();
+            b[at] = (byte)value;
+            Assert.True(DeviceParameters.Decode(b) is null, $"byte {at}");
+        }
+        // The board answers 5 seconds after it measured.
+        var later = FakeBoard.AllParameters();
+        BinaryPrimitives.WriteUInt32LittleEndian(later.AsSpan(12), 5000);
+        Assert.Equal((TimeSpan.FromSeconds(17), TimeSpan.FromSeconds(187_205)), (DeviceParameters.Decode(later)!.Packet!.Age, DeviceParameters.Decode(later)!.Uptime));
+    }
+
+    [Fact]
     public void Bytes_from_anywhere_never_break_a_codec()
     {
         var random = new Random(725);

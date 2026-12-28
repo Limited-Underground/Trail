@@ -363,6 +363,27 @@ public sealed class BoardSession(OpenLink open, ISessionLog log, SessionTimings?
         CheckSaved("nearby name", reply?.Kind);
     }
 
+    /// <summary>
+    /// One name for the person, as in the Android app: first the name others see, then the board's own. A board that has
+    /// no saved name for others stays not discoverable; a saved choice is kept.
+    /// </summary>
+    public async Task SetPersonNameAsync(string name, CancellationToken cancel = default)
+    {
+        if (new DeviceName(SettingKind.Write, 0, name).Encode() is null)
+            throw NotSaved("A name is 1 to 32 characters, without a space at either end.");
+        var others = await PublicProfileAsync(cancel).ConfigureAwait(false);
+        var visible = others.Revision > 0 && others.Visible;
+        if (others.Name != name) await SetPublicProfileAsync(name, visible, cancel).ConfigureAwait(false);
+        try
+        {
+            await SetNameAsync(name, cancel).ConfigureAwait(false);
+        }
+        catch (BoardException e)
+        {
+            throw new BoardException(e.Problem, "Only half saved: others see the new name, but your device's screen may not. Save it again.", e);
+        }
+    }
+
     public async Task<RadioRegion> RegionAsync(CancellationToken cancel = default) =>
         RadioRegion.Decode(await RequestAsync(FrameKind.RegionRequest, new RadioRegion(SettingKind.Read).Encode()!, cancel).ConfigureAwait(false))
             is { Kind: SettingKind.Current } reply ? reply : throw BadAnswer();

@@ -1,0 +1,162 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:v="using:MeshTrail.App.Views" xmlns:l="using:MeshTrail.App.Look" x:Class="MeshTrail.App.Views.MainWindow" x:DataType="v:ShellModel"
+        Title="MeshTrail" Width="1180" Height="760" MinWidth="940" MinHeight="560">
+  <Panel>
+    <Grid RowDefinitions="Auto,*,Auto,Auto" Margin="16,10,16,8">
+      <StackPanel>
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="9">
+            <Ellipse Width="9" Height="9" Fill="{DynamicResource Accent}" IsVisible="{Binding Connected}" />
+            <Ellipse Width="9" Height="9" Stroke="{DynamicResource Quiet}" StrokeThickness="1.5" IsVisible="{Binding !Connected}" />
+            <TextBlock Classes="quiet" Text="{Binding Link}" />
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" Spacing="18">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Viewbox Width="17" Height="17">
+                <Canvas Width="54" Height="52">
+                  <Canvas.RenderTransform><TranslateTransform X="-27" Y="-28" /></Canvas.RenderTransform>
+                  <Path Stroke="{DynamicResource RouteLine}" StrokeThickness="6.5" StrokeLineCap="Round"
+                        Data="M35.27,71.68C45.62,69.31 46.05,56.17 53.93,53.93C61.82,51.7 64.45,38.88 73.13,36.12" />
+                  <Path Fill="{DynamicResource RouteNode}" Data="M28.67,71.68a6.6,6.6 0,1 1,13.2 0a6.6,6.6 0,1 1,-13.2 0M49.53,53.93a4.4,4.4 0,1 1,8.8 0a4.4,4.4 0,1 1,-8.8 0M66.53,36.12a6.6,6.6 0,1 1,13.2 0a6.6,6.6 0,1 1,-13.2 0" />
+                </Canvas>
+              </Viewbox>
+              <TextBlock Classes="head" Text="MeshTrail" />
+            </StackPanel>
+            <TextBlock Classes="accent" Text="{Binding PageName}" />
+            <TextBlock Classes="strong" Text="{Binding Device}" IsVisible="{Binding HasDevice}" />
+            <TextBlock Text="{Binding Id}" IsVisible="{Binding HasId}" />
+            <TextBlock Classes="quiet" Text="{Binding Board}" IsVisible="{Binding HasDevice}" />
+          </StackPanel>
+        </DockPanel>
+        <ItemsControl ItemsSource="{Binding Tabs}" IsVisible="{Binding !OnSetup}" Margin="0,3,0,0">
+          <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="8" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate DataType="v:Tab"><Button Classes="tab" Tag="{Binding Action}" Classes.on="{Binding On}" Content="{Binding Text}" /></DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <Border Height="1.5" Background="{DynamicResource Line}" Margin="0,8,0,8" />
+      </StackPanel>
+      <ContentControl Name="PagePlace" Grid.Row="1" Content="{Binding Page}" />
+      <TextBlock Grid.Row="2" Classes="said bad" Text="{Binding Notice}" IsVisible="{Binding HasNotice}" Margin="0,8,0,0"
+                 AutomationProperties.LiveSetting="Polite" />
+      <DockPanel Grid.Row="3" Margin="0,8,0,0">
+        <TextBlock DockPanel.Dock="Right" Classes="quiet" Text="{Binding Note}" />
+        <ItemsControl ItemsSource="{Binding Keys}">
+          <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="16" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate DataType="v:Key">
+              <StackPanel Orientation="Horizontal" Spacing="7">
+                <TextBlock Text="{Binding Name}" /><TextBlock Classes="quiet" Text="{Binding Does}" />
+              </StackPanel>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </DockPanel>
+    </Grid>
+    <Border Background="{DynamicResource Shade}" IsVisible="{Binding HasDialog}" Margin="0,0,0,34">
+      <Border Width="600" HorizontalAlignment="Center" VerticalAlignment="Center" Background="{DynamicResource Ground}" Padding="10">
+        <StackPanel>
+          <ContentControl Name="DialogPlace" Content="{Binding Dialog}" KeyboardNavigation.TabNavigation="Cycle" />
+          <TextBlock Classes="said bad" Text="{Binding Notice}" IsVisible="{Binding HasNotice}" Margin="18,4" />
+        </StackPanel>
+      </Border>
+    </Border>
+  </Panel>
+  <Window.DataTemplates>
+    <DataTemplate DataType="v:MessagesPage"><v:MessagesView /></DataTemplate>
+    <DataTemplate DataType="v:ContactsPage"><v:ContactsView /></DataTemplate>
+    <DataTemplate DataType="v:DevicePage"><v:DeviceView /></DataTemplate>
+    <DataTemplate DataType="v:SetupPage"><v:SetupView /></DataTemplate>
+    <DataTemplate DataType="v:Card">
+      <HeaderedContentControl Classes="frame" Header="{Binding Title}" Margin="0,0,2,0">
+        <StackPanel Spacing="1">
+          <TextBlock Classes="strong" Text="{Binding Value}" TextTrimming="CharacterEllipsis" />
+          <TextBlock Classes="quiet" Text="{Binding Context}" TextTrimming="CharacterEllipsis" />
+          <l:Meter Height="18" Margin="0,4,0,0" Values="{Binding Values}" Fill="{DynamicResource Accent}" Track="{DynamicResource Track}"
+                   IsVisible="{Binding Values, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        </StackPanel>
+      </HeaderedContentControl>
+    </DataTemplate>
+    <DataTemplate DataType="v:Fact">
+      <Grid ColumnDefinitions="150,*">
+        <TextBlock Classes="quiet" Text="{Binding Name}" /><TextBlock Grid.Column="1" Text="{Binding Value}" TextTrimming="CharacterEllipsis" />
+      </Grid>
+    </DataTemplate>
+    <DataTemplate DataType="v:State">
+      <TextBlock Classes.strong="{Binding Now}" Classes.quiet="{Binding !Now}" Text="{Binding Text}" />
+    </DataTemplate>
+    <DataTemplate DataType="v:LaterPage">
+      <StackPanel Spacing="6">
+        <TextBlock Classes="head" Text="{Binding Name}" />
+        <TextBlock Classes="said" Text="{Binding Text}" />
+        <TextBlock Classes="said quiet" Text="Your device is set up and stays connected while this window is open. The Device page shows how it is doing." />
+      </StackPanel>
+    </DataTemplate>
+    <DataTemplate DataType="v:NameDialog">
+      <HeaderedContentControl Classes="frame" Header="Change name">
+        <StackPanel Spacing="12" Margin="6,4">
+          <TextBlock Classes="said" Text="Shown to others in chats and nearby, and on your device's screen." />
+          <TextBox Text="{Binding Name.Text}" MaxLength="32" AutomationProperties.Name="Your name" />
+          <TextBlock Classes="said quiet" Text="Groups you are already in keep showing the name you joined with." />
+          <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right">
+            <Button Tag="cancel" Content="Cancel" />
+            <Button Classes="main" Tag="save-name" Content="Save name" />
+          </StackPanel>
+        </StackPanel>
+      </HeaderedContentControl>
+    </DataTemplate>
+    <DataTemplate DataType="v:ForgetDialog">
+      <HeaderedContentControl Classes="frame" Header="Forget this device">
+        <StackPanel Spacing="12" Margin="6,4">
+          <TextBlock Classes="said" Text="This computer forgets the device and the pairing. You can't use the device here until you set it up again." />
+          <TextBlock Classes="said quiet" Text="The device keeps its owner. Before anyone can set it up again, it has to be reset." />
+          <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right">
+            <Button Classes="first" Tag="cancel" Content="Cancel" />
+            <Button Classes="danger" Tag="forget-now" Content="Forget this device" />
+          </StackPanel>
+        </StackPanel>
+      </HeaderedContentControl>
+    </DataTemplate>
+    <DataTemplate DataType="v:HelpDialog">
+      <HeaderedContentControl Classes="frame" Header="Shortcuts on this page">
+        <StackPanel Spacing="12" Margin="6,4">
+          <ItemsControl ItemsSource="{Binding Keys}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate DataType="v:Key">
+                <Grid ColumnDefinitions="150,*"><TextBlock Classes="strong" Text="{Binding Name}" /><TextBlock Grid.Column="1" Text="{Binding Does}" /></Grid>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <TextBlock Classes="said quiet" Text="Single letters and numbers do nothing while you type in a box. F1 opens this list there too, and Ctrl+1 to Ctrl+3 change the page." />
+          <Button Classes="first" Tag="cancel" Content="Close" HorizontalAlignment="Right" />
+        </StackPanel>
+      </HeaderedContentControl>
+    </DataTemplate>
+    <DataTemplate DataType="v:YourCodeDialog">
+      <HeaderedContentControl Classes="frame" Header="Your code">
+        <StackPanel Spacing="12" Margin="6,4">
+          <TextBlock Classes="said" Text="Ask the other person to choose Enter code and type this code." />
+          <TextBlock Classes="head" FontSize="46" HorizontalAlignment="Center" Text="{Binding Code}" />
+          <TextBlock Classes="said quiet" Text="When the devices find each other, the chat opens by itself. Keep both devices close." />
+          <Button Content="Cancel" HorizontalAlignment="Right" />
+        </StackPanel>
+      </HeaderedContentControl>
+    </DataTemplate>
+    <DataTemplate DataType="v:JoinGroupDialog">
+      <HeaderedContentControl Classes="frame" Header="Join a group">
+        <StackPanel Spacing="12" Margin="6,4">
+          <TextBlock Classes="said" Text="Paste the invite code you were given." />
+          <TextBox Text="{Binding Invite}" TextWrapping="Wrap" Height="76" />
+          <StackPanel Spacing="2">
+            <TextBlock Classes="head" Text="{Binding Group}" />
+            <TextBlock Classes="said quiet" Text="{Binding Rule}" />
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right">
+            <Button Content="Cancel" />
+            <Button Classes="main" Content="Join group" />
+          </StackPanel>
+        </StackPanel>
+      </HeaderedContentControl>
+    </DataTemplate>
+  </Window.DataTemplates>
+</Window>
