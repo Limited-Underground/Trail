@@ -1,8 +1,8 @@
 # Direct messages between the server and one member
 
-Status: design, 2026-12-27 (OT-0708, D-426). The storage areas are in every build (OT-0712). The kinds, the kept records (OT-0713), the messenger part (OT-0714) and the phone commands (OT-0715) exist behind the [build switch](#build-switch). There is no gateway command and no app screen yet, so nobody can use it. None of it ran on a board. It ships after bench testing and stays out of every normal build until then; the V1 scope does not change.
+Status: design, 2026-12-27 (OT-0708, D-426). The storage areas are in every build (OT-0712). The kinds, the kept records (OT-0713), the messenger part (OT-0714) the phone commands (OT-0715) and the gateway commands (OT-0719) exist behind the [build switch](#build-switch). There is no app screen and no server side yet, and no protected link, so nobody can use it. None of it ran on a board. It ships after bench testing and stays out of every normal build until then; the V1 scope does not change.
 
-MeshTrail Server runs a group through its gateway board, which is the group's administrator. This adds private texts between that server and one member, both ways. The commands between the server and its board are in the [gateway contract](../firmware/GATEWAY_LINK_COMMANDS.md#direct-messages-planned-not-built).
+MeshTrail Server runs a group through its gateway board, which is the group's administrator. This adds private texts between that server and one member, both ways. The commands between the server and its board are in the [gateway contract](../firmware/GATEWAY_LINK_COMMANDS.md#direct-messages).
 
 ## What people see
 
@@ -75,7 +75,7 @@ The roster cannot carry the mark: today's boards refuse a roster with a flag the
 | What a refused notice costs | One round of four short frames over about 20 seconds, and the pair's link opens again for the next text (under a second). It touches neither the member's roster progress nor the waiting times of its group texts. |
 | Many old boards at once | One notice round at a time on the whole gateway, at least 30 seconds apart. A roster or group text whose try is due now goes first. One that only waits for a silent member does not hold notices back. A gateway has three open links, and notices must never hold them all. |
 | Member app without the feature | The board answers "the app cannot show them". It does not list private texts among group texts. |
-| Older gateway or server | See [the contract](../firmware/GATEWAY_LINK_COMMANDS.md#direct-messages-planned-not-built): neither sees anything new. |
+| Older gateway or server | See [the contract](../firmware/GATEWAY_LINK_COMMANDS.md#direct-messages): neither sees anything new. |
 | **Going back to older firmware** | **Needs care, see below.** |
 
 **Going back to older firmware.** Today a board refuses its whole group and chat storage when it finds a record area it does not know. Without a precaution, a board that had used direct messages and then got older firmware would show no groups or chats until the newer firmware is back. So:
@@ -167,7 +167,7 @@ Blocking the gateway's key as a contact does not apply: it is never a contact.
 - The storage plan rises from 14,470 to about 14,855 of 16,128 entries. No existing record changes. The records must stay within 160, 160 and 96 bytes, and each area has one record size, because the storage check allows only one.
 - **Limits:** at most 4 texts waiting per member and direction. A send beyond that, or with every place waiting, is refused with "full". A waiting text is never pushed out by a newer one; it can be cancelled. The oldest finished one makes room, once the server or the phone has its result, or after 24 hours on a member's board: a newly installed app does not know which numbers to ask for.
 - Received texts also count at most 4 per member, so one member cannot fill the gateway for everyone alone. Four members together still can while the server is away.
-- **Memory:** about 6 KB, in external RAM with the rest of the group messenger. No new task and no new buffer in internal RAM.
+- **Memory:** about 6 KB, in external RAM with the rest of the group messenger. A gateway build has about 16 KB more there for what waits for the server's answer; it is made again from the records after a restart. No new task and no new buffer in internal RAM.
 - **At rest:** texts are in plain flash, like group texts and the pair keys: a received one until it is collected, however long that takes, because its sender was told it is delivered; a sent one until it is confirmed, cancelled or 24 hours old. Normal private chats keep no text in flash; waiting through a restart needs it.
 - **Time** is the board's running time, as for group texts. A waiting text's age is saved every 4 hours, so a restart gives it back at most that much.
 

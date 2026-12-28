@@ -757,6 +757,18 @@ const ServerDirect::Text* ServerDirect::sent_in(std::uint64_t group, std::uint32
     return nullptr;
 }
 
+const ServerDirect::Text* ServerDirect::sent_to(std::uint64_t group, const std::array<std::uint8_t, 32>& member,
+                                                std::uint32_t tag, std::uint32_t number) const {
+    if (!store_.ready() || !gateway_) return nullptr;
+    for (std::size_t i = 0; i < Store::kTexts; ++i) {
+        const auto& text = store_.sent(i);
+        if (text.state != TextState::empty && text.chat.group == group && text.chat.peer == member && text.tag == tag &&
+            text.number == number)
+            return &text;
+    }
+    return nullptr;
+}
+
 ServerDirect::Status ServerDirect::turn(const Chat& chat, bool off) {
     if (!store_.ready()) return Status::unavailable;
     const auto index = find_state(chat);
@@ -824,6 +836,20 @@ std::optional<ServerDirect::Info> ServerDirect::info(const Chat& chat) const {
     out.last_sent = state.next_out - 1;
     out.waiting = static_cast<std::uint8_t>(waiting_to(chat));
     return out;
+}
+
+bool ServerDirect::taken(const Chat& chat, std::uint32_t serial, std::uint32_t tag, std::uint32_t number) {
+    if (!store_.ready()) return false;
+    for (std::size_t i = 0; i < Store::kTexts; ++i) {
+        const auto& text = store_.received(i);
+        if (text.state != TextState::waiting || text.serial != serial || text.chat != chat || text.tag != tag ||
+            text.number != number)
+            continue;
+        if (store_.collect_one(serial) == Result::ok) return true;
+        ++counters_.storage_errors;
+        return false;
+    }
+    return true;
 }
 
 bool ServerDirect::holds_received(std::uint64_t group) const {

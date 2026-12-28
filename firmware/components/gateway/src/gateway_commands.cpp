@@ -178,11 +178,15 @@ bool usable_id(std::string_view id) {
 
 enum Field : unsigned {
     kType = 1, kId = 2, kCommand = 4, kGroup = 8, kMember = 16, kName = 32, kLabel = 64, kText = 128, kRule = 256,
-    kNumber = 512
+    kNumber = 512, kChat = 1024
 };
 constexpr std::pair<std::string_view, unsigned> kFields[] = {
     {"type", kType}, {"id", kId}, {"command", kCommand}, {"group", kGroup}, {"member", kMember},
-    {"name", kName}, {"label", kLabel}, {"text", kText}, {"rule", kRule}, {"number", kNumber}};
+    {"name", kName}, {"label", kLabel}, {"text", kText}, {"rule", kRule}, {"number", kNumber},
+#if OPENTRAIL_SERVER_DIRECT
+    {"chat", kChat},
+#endif
+};
 struct Shape {
     std::string_view name;
     CommandKind kind;
@@ -198,6 +202,13 @@ constexpr Shape kShapes[] = {
     {"group.delivery", CommandKind::delivery, kGroup | kNumber, 0},
     {"group.end", CommandKind::end, kGroup, 0},
     {"group.forget", CommandKind::forget, kGroup, 0},
+#if OPENTRAIL_SERVER_DIRECT
+    {"direct.send", CommandKind::direct_send, kGroup | kMember | kChat | kText, 0},
+    {"direct.delivery", CommandKind::direct_delivery, kGroup | kMember | kChat | kNumber, 0},
+    {"direct.cancel", CommandKind::direct_cancel, kGroup | kMember | kChat | kNumber, 0},
+    {"direct.status", CommandKind::direct_status, kGroup | kMember, 0},
+    {"direct.check", CommandKind::direct_check, kGroup | kMember, 0},
+#endif
 };
 
 std::string_view code_name(Code code) {
@@ -264,7 +275,76 @@ void delivery_fields(Writer& w, const DeliveryInfo& d) {
     number_field(w, "noPair", d.no_pair);
 }
 
+void member_field(Writer& w, const MemberKey& member) {
+    w.raw(",\"member\":\"");
+    w.hex(member.data(), member.size());
+    w.ch('"');
+}
+
+#if OPENTRAIL_SERVER_DIRECT
+bool is_direct(CommandKind kind) { return kind >= CommandKind::direct_send; }
+bool chat_tag(std::string_view s, std::uint32_t& out) {
+    if (s.size() != 8) return false;
+    out = 0;
+    for (const char c : s) {
+        const int v = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+        if (v < 0) return false;
+        out = out << 4 | static_cast<std::uint32_t>(v);
+    }
+    return out != 0;  // no chat has the tag 0
+}
+void tag_hex(Writer& w, std::uint32_t tag) {
+    const std::uint8_t bytes[] = {static_cast<std::uint8_t>(tag >> 24), static_cast<std::uint8_t>(tag >> 16),
+                                  static_cast<std::uint8_t>(tag >> 8), static_cast<std::uint8_t>(tag)};
+    w.hex(bytes, sizeof bytes);
+}
+void chat_field(Writer& w, std::uint32_t tag) {
+    w.raw(",\"chat\":\"");
+    tag_hex(w, tag);
+    w.ch('"');
+}
+std::string_view direct_name(DirectState state) {
+    switch (state) {
+    case DirectState::ready: return "ready";
+    case DirectState::off: return "off";
+    case DirectState::app: return "app";
+    case DirectState::unknown: break;
+    }
+    return "unknown";
+}
+std::string_view reason_name(DirectReason reason) {
+    switch (reason) {
+    case DirectReason::expired: return "expired";
+    case DirectReason::off: return "off";
+    case DirectReason::removed: return "removed";
+    case DirectReason::ended: return "ended";
+    case DirectReason::cancelled: return "cancelled";
+    case DirectReason::restarted: return "restarted";
+    case DirectReason::none: break;
+    }
+    return {};
+}
+void direct_delivery_fields(Writer& w, const DirectDelivery& d) {
+    string_field(w, "state", d.state == DirectDelivery::State::waiting     ? "waiting"
+                             : d.state == DirectDelivery::State::delivered ? "delivered" : "failed");
+    if (d.state == DirectDelivery::State::failed && d.reason != DirectReason::none)
+        string_field(w, "reason", reason_name(d.reason));
+}
+
+// A longer result would silently not be remembered, and a repeated id run again.
+constexpr std::size_t kLongestDirectSend =
+    sizeof(R"({"type":"result","id":"","ok":true,"group":"","member":"","chat":"","number":""})") - 1 +
+    kServerIdBytes + 20 + 64 + 8 + 10;
+constexpr std::size_t kLongestDirectCancel =
+    kLongestDirectSend + sizeof(R"(,"state":"failed","reason":"restarted")") - 1;
+static_assert(kLongestDirectSend <= CommandDesk::kRememberedBytes &&
+              kLongestDirectCancel <= CommandDesk::kRememberedBytes);
+#endif
+
 bool changes(CommandKind kind) {
+#if OPENTRAIL_SERVER_DIRECT
+    if (kind == CommandKind::direct_send || kind == CommandKind::direct_cancel) return true;
+#endif
     return kind == CommandKind::create || kind == CommandKind::remove || kind == CommandKind::send ||
            kind == CommandKind::end || kind == CommandKind::forget;
 }
@@ -328,6 +408,11 @@ bool decode_command(const char* json, std::size_t size, Command& out) {
             case kMember:
                 if (!member_key(text, out.member)) bad |= field;
                 break;
+#if OPENTRAIL_SERVER_DIRECT
+            case kChat:
+                if (!chat_tag(text, out.chat)) bad |= field;
+                break;
+#endif
             case kRule:
                 if (text == "off") out.rule = LocationRule::off;
                 else if (text == "optional") out.rule = LocationRule::optional;
@@ -427,6 +512,11 @@ bool CommandQueue::finish(std::string_view id) {
 std::size_t CommandDesk::run(const Command& command, GroupPort& port, char* out, std::size_t capacity) {
     const auto id = command.id_view();
     if (id.empty()) return 0;
+#if OPENTRAIL_SERVER_DIRECT
+    // Before the remembered results: nothing of them goes over a plain link.
+    if (is_direct(command.kind) && (!direct_ || !direct_->available()))
+        return encode_failure(out, capacity, id, Code::unsupported);
+#endif
     for (const auto& k : kept_)
         if (k.id_size && std::string_view(k.id.data(), k.id_size) == id) {
             if (k.size > capacity) return 0;
@@ -509,6 +599,9 @@ std::size_t CommandDesk::run(const Command& command, GroupPort& port, char* out,
                     }
                     number_field(w, "signalAgo", m.signal->ago_s);
                 }
+#if OPENTRAIL_SERVER_DIRECT
+                if (m.direct) string_field(w, "direct", direct_name(*m.direct));
+#endif
             }
             w.ch('}');
         }
@@ -544,6 +637,13 @@ std::size_t CommandDesk::run(const Command& command, GroupPort& port, char* out,
         code = port.forget(command.group);
         decimal_field(w, "group", command.group);
         break;
+#if OPENTRAIL_SERVER_DIRECT
+    case CommandKind::direct_send:
+    case CommandKind::direct_delivery:
+    case CommandKind::direct_cancel:
+    case CommandKind::direct_status:
+    case CommandKind::direct_check: code = run_direct(command, port, w); break;
+#endif
     case CommandKind::unsupported: break;
     }
     w.ch('}');
@@ -560,6 +660,117 @@ std::size_t CommandDesk::run(const Command& command, GroupPort& port, char* out,
     return size;
 }
 
+#if OPENTRAIL_SERVER_DIRECT
+Code CommandDesk::run_direct(const Command& command, GroupPort& port, Writer& w) {
+    if (const auto code = port.info(command.group, info_); code != Code::ok) return code;
+    if (info_.state == GroupState::left || !info_.admin) return Code::not_admin;
+    const auto end = info_.members.begin() + info_.member_count;
+    const auto member = std::find_if(info_.members.begin(), end,
+                                     [&](const MemberInfo& m) { return m.key == command.member; });
+    if (member != end && (member->self || member->admin)) return Code::refused;
+    decimal_field(w, "group", command.group);
+    member_field(w, command.member);
+    // What became of a text can be asked, and a waiting one taken back, also
+    // after the group ended or the member went.
+    if (command.kind == CommandKind::direct_delivery || command.kind == CommandKind::direct_cancel) {
+        DirectDelivery d{};
+        const auto code = command.kind == CommandKind::direct_cancel
+                              ? direct_->cancel(command.group, command.member, command.chat, command.number, d)
+                              : direct_->delivery(command.group, command.member, command.chat, command.number, d);
+        chat_field(w, command.chat);
+        decimal_field(w, "number", command.number);
+        direct_delivery_fields(w, d);
+        return code;
+    }
+    if (info_.state != GroupState::active) return Code::refused;
+    if (member == end) return Code::not_found;
+    if (command.kind == CommandKind::direct_send) {
+        std::uint32_t number = 0;
+        const auto code = direct_->send(command.group, command.member, command.chat, command.text_view(), number);
+        chat_field(w, command.chat);
+        decimal_field(w, "number", number);
+        return code;
+    }
+    if (command.kind == CommandKind::direct_check) {
+        DirectState state{};
+        const auto code = direct_->check(command.group, command.member, state);
+        string_field(w, "direct", direct_name(state));
+        return code;
+    }
+    DirectStatus status{};
+    const auto code = direct_->status(command.group, command.member, status);
+    string_field(w, "direct", direct_name(status.direct));
+    if (status.chat) chat_field(w, status.chat);
+    decimal_field(w, "lastSent", status.last_sent);
+    number_field(w, "waiting", status.waiting);
+    return code;
+}
+
+std::size_t direct_text_id(char* out, std::size_t capacity, std::uint32_t chat, std::uint32_t number) {
+    Writer w(out, capacity);
+    w.raw("d-");
+    tag_hex(w, chat);
+    w.ch('-');
+    w.unsigned_number(number);
+    return w.done();
+}
+
+std::size_t encode_direct_text(char* out, std::size_t capacity, const DirectText& text) {
+    if (text.group == 0 || text.name.empty() || text.name.size() > kNameBytes || text.chat == 0 || text.number == 0 ||
+        !text.text || text.size == 0 || text.size > kSendBytes)
+        return 0;
+    std::array<char, kIdBytes> id{};
+    const auto id_size = direct_text_id(id.data(), id.size(), text.chat, text.number);
+    Writer w(out, capacity);
+    w.raw("{\"type\":\"direct_text\",");
+    w.field("id", {id.data(), id_size});
+    decimal_field(w, "group", text.group);
+    member_field(w, text.member);
+    string_field(w, "name", text.name);
+    chat_field(w, text.chat);
+    decimal_field(w, "number", text.number);
+    number_field(w, "missing", text.missing);
+    w.raw(",\"text\":\"");
+    w.escaped(text.text, text.size);
+    w.raw("\"}");
+    return w.done();
+}
+
+namespace {
+void direct_event(Writer& w, std::string_view id, std::string_view event, std::uint64_t group,
+                  const MemberKey& member) {
+    w.raw("{\"type\":\"event\",");
+    w.field("id", id);
+    string_field(w, "event", event);
+    decimal_field(w, "group", group);
+    member_field(w, member);
+}
+}  // namespace
+
+std::size_t encode_direct_delivery(char* out, std::size_t capacity, std::string_view id, std::uint64_t group,
+                                   const MemberKey& member, std::uint32_t chat, std::uint32_t number,
+                                   const DirectDelivery& delivery) {
+    if (!usable_id(id) || group == 0 || chat == 0 || number == 0) return 0;
+    Writer w(out, capacity);
+    direct_event(w, id, "direct.delivery", group, member);
+    chat_field(w, chat);
+    decimal_field(w, "number", number);
+    direct_delivery_fields(w, delivery);
+    w.ch('}');
+    return w.done();
+}
+
+std::size_t encode_direct_changed(char* out, std::size_t capacity, std::string_view id, std::uint64_t group,
+                                  const MemberKey& member, DirectState direct) {
+    if (!usable_id(id) || group == 0) return 0;
+    Writer w(out, capacity);
+    direct_event(w, id, "direct.changed", group, member);
+    string_field(w, "direct", direct_name(direct));
+    w.ch('}');
+    return w.done();
+}
+#endif
+
 std::size_t encode_event(char* out, std::size_t capacity, std::string_view id, const GroupEvent& event) {
     const bool about_member = event.kind != EventKind::ended;
     if (!usable_id(id) || event.group == 0 || (about_member && !event.member)) return 0;
@@ -571,9 +782,7 @@ std::size_t encode_event(char* out, std::size_t capacity, std::string_view id, c
     decimal_field(w, "group", event.group);
     number_field(w, "version", event.version);
     if (about_member) {
-        w.raw(",\"member\":\"");
-        w.hex(event.member->key.data(), event.member->key.size());
-        w.ch('"');
+        member_field(w, event.member->key);
         string_field(w, "name", event.member->name_view());
     }
     w.ch('}');

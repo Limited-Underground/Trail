@@ -44,6 +44,13 @@ public:
     [[nodiscard]] virtual std::optional<std::uint32_t> heard_ago_s(std::uint64_t group, const MemberKey& member) = 0;
     // The signal of the last frame received from it, in any group.
     [[nodiscard]] virtual std::optional<Signal> signal(const MemberKey& member) = 0;
+#if OPENTRAIL_SERVER_DIRECT
+    // Whether it can get private texts; nothing while this link has none.
+    [[nodiscard]] virtual std::optional<DirectState> direct(std::uint64_t group, const MemberKey& member) = 0;
+    // ok, or why the group has to stay: private texts of its members still have
+    // to reach the server (busy), or that cannot be told (unavailable).
+    [[nodiscard]] virtual Code may_forget(std::uint64_t group) = 0;
+#endif
 #if OPENTRAIL_GROUPS_NEARBY
     // The server's admin removed that member just now (not a member's Leave).
     virtual void removed_by_admin(std::uint64_t group, const MemberKey& member) = 0;

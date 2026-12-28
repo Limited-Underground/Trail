@@ -6,7 +6,8 @@
 //
 // Host-testable: no sockets, no clock, no allocation. The groups themselves are
 // behind GroupPort; on the board that is the phone's own group owner
-// (gateway_group_port.hpp).
+// (gateway_group_port.hpp). Private texts with one member (direct.*) are behind
+// DirectPort, only in builds with OPENTRAIL_SERVER_DIRECT.
 
 #include <array>
 #include <cstddef>
@@ -26,7 +27,12 @@ inline constexpr std::size_t kGroupNameBytes = 47;
 inline constexpr std::size_t kSendBytes = 80;
 inline constexpr std::size_t kInviteBytes = 287;
 
-enum class CommandKind : std::uint8_t { unsupported, list, create, invite, roster, remove, send, delivery, end, forget };
+enum class CommandKind : std::uint8_t {
+    unsupported, list, create, invite, roster, remove, send, delivery, end, forget,
+#if OPENTRAIL_SERVER_DIRECT
+    direct_send, direct_delivery, direct_cancel, direct_status, direct_check
+#endif
+};
 enum class LocationRule : std::uint8_t { off = 0, optional = 1, required = 2 };
 
 struct Command {
@@ -39,6 +45,9 @@ struct Command {
     MemberKey member{};
     LocationRule rule{LocationRule::off};
     std::uint32_t number{0};
+#if OPENTRAIL_SERVER_DIRECT
+    std::uint32_t chat{0};  // valid commands never have 0
+#endif
     // The group's name, the invite's label or the text to send, as UTF-8.
     std::array<char, kSendBytes> text{};
     std::uint8_t text_size{0};
@@ -59,6 +68,11 @@ struct Signal {
     std::uint32_t ago_s{0};
 };
 
+#if OPENTRAIL_SERVER_DIRECT
+// Whether that member can get private texts from the server.
+enum class DirectState : std::uint8_t { unknown, ready, off, app };
+#endif
+
 struct MemberInfo {
     MemberKey key{};
     std::array<char, kNameBytes> name{};
@@ -68,6 +82,9 @@ struct MemberInfo {
     bool connected{false};
     std::optional<std::uint32_t> heard_ago_s;
     std::optional<Signal> signal;
+#if OPENTRAIL_SERVER_DIRECT
+    std::optional<DirectState> direct;  // nothing while this link has no direct messages
+#endif
     [[nodiscard]] std::string_view name_view() const { return {name.data(), name_size}; }
 };
 enum class GroupState : std::uint8_t { active, ended, left };
@@ -109,22 +126,82 @@ public:
     [[nodiscard]] virtual Code forget(std::uint64_t group) = 0;
 };
 
+#if OPENTRAIL_SERVER_DIRECT
+enum class DirectReason : std::uint8_t { none, expired, off, removed, ended, cancelled, restarted };
+struct DirectDelivery {
+    enum class State : std::uint8_t { waiting, delivered, failed };
+    State state{State::waiting};
+    DirectReason reason{DirectReason::none};  // of a failed one
+};
+struct DirectStatus {
+    DirectState direct{DirectState::unknown};
+    std::uint32_t chat{0};  // 0: none yet
+    std::uint32_t last_sent{0};
+    std::uint8_t waiting{0};
+};
+// The private texts of this board's own groups. App task only. The desk has
+// checked the group and the member before it asks.
+class DirectPort {
+public:
+    virtual ~DirectPort() = default;
+    // This link carries direct messages: it is protected and its server takes them.
+    [[nodiscard]] virtual bool available() const = 0;
+    [[nodiscard]] virtual Code send(std::uint64_t group, const MemberKey& member, std::uint32_t chat,
+                                    std::string_view text, std::uint32_t& number) = 0;
+    // A sent text by its record, also for a member who is gone.
+    [[nodiscard]] virtual Code delivery(std::uint64_t group, const MemberKey& member, std::uint32_t chat,
+                                        std::uint32_t number, DirectDelivery& out) = 0;
+    [[nodiscard]] virtual Code cancel(std::uint64_t group, const MemberKey& member, std::uint32_t chat,
+                                      std::uint32_t number, DirectDelivery& out) = 0;
+    [[nodiscard]] virtual Code status(std::uint64_t group, const MemberKey& member, DirectStatus& out) = 0;
+    [[nodiscard]] virtual Code check(std::uint64_t group, const MemberKey& member, DirectState& out) = 0;
+};
+
+// A text a member wrote to the server. `chat` and `number` name it for good;
+// `missing` numbers just before it never arrived.
+struct DirectText {
+    std::uint64_t group{0};
+    MemberKey member{};
+    std::string_view name;
+    std::uint32_t chat{0}, number{0};
+    std::uint8_t missing{0};
+    const std::uint8_t* text{nullptr};
+    std::size_t size{0};
+};
+[[nodiscard]] std::size_t direct_text_id(char* out, std::size_t capacity, std::uint32_t chat, std::uint32_t number);
+[[nodiscard]] std::size_t encode_direct_text(char* out, std::size_t capacity, const DirectText& text);
+[[nodiscard]] std::size_t encode_direct_delivery(char* out, std::size_t capacity, std::string_view id,
+                                                 std::uint64_t group, const MemberKey& member, std::uint32_t chat,
+                                                 std::uint32_t number, const DirectDelivery& delivery);
+[[nodiscard]] std::size_t encode_direct_changed(char* out, std::size_t capacity, std::string_view id,
+                                                std::uint64_t group, const MemberKey& member, DirectState direct);
+#endif
+
 [[nodiscard]] std::size_t encode_failure(char* out, std::size_t capacity, std::string_view id, Code code);
 // The invite as the text a phone shows and scans (V1InviteCodeText).
 [[nodiscard]] std::size_t invite_code(char* out, std::size_t capacity, const std::uint8_t* invite, std::size_t size);
 
 // Runs commands one at a time and remembers the last results of those that
-// change something, so a repeated id is answered and not run again. About 6 KB:
+// change something, so a repeated id is answered and not run again. About 7 KB:
 // kept in PSRAM on the board.
 class CommandDesk {
 public:
     static constexpr std::size_t kRemembered = 8;
-    static constexpr std::size_t kRememberedBytes = 256;
+    // The longest one kept is a direct.cancel (checked in gateway_commands.cpp).
+    static constexpr std::size_t kRememberedBytes = 288;
     // Writes the result; its size, never 0 for a command with a valid id and
     // kResultBytes of room.
     [[nodiscard]] std::size_t run(const Command& command, GroupPort& port, char* out, std::size_t capacity);
+#if OPENTRAIL_SERVER_DIRECT
+    // Without one, direct.* is unsupported.
+    void serve_direct(DirectPort* direct) { direct_ = direct; }
+#endif
 
 private:
+#if OPENTRAIL_SERVER_DIRECT
+    [[nodiscard]] Code run_direct(const Command& command, GroupPort& port, class Writer& w);
+    DirectPort* direct_{nullptr};
+#endif
     struct Kept {
         std::array<char, kServerIdBytes> id{};
         std::uint8_t id_size{0};

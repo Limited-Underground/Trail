@@ -119,7 +119,9 @@ public:
     // group) counts as 0, so no text is passed over or lost.
     [[nodiscard]] const ServerDirectText* next(std::uint32_t after) const;
     // The reader holds every text up to `after`.
-    [[nodiscard]] Result collect(std::uint32_t after);
+    [[nodiscard]] Result collect(std::uint32_t after) { return drop(1, after); }
+    // The reader holds that one text; the others stay, older ones too.
+    [[nodiscard]] Result collect_one(std::uint32_t serial) { return drop(serial, serial); }
 
     [[nodiscard]] std::uint32_t next_serial() const { return next_serial_; }
 
@@ -136,6 +138,7 @@ public:
 private:
     [[nodiscard]] Result write(Backend& backend, const ServerDirectArea& area, std::size_t index,
                                const std::uint8_t* record);
+    [[nodiscard]] Result drop(std::uint32_t from, std::uint32_t to);
     [[nodiscard]] Result erase(Backend& backend, const ServerDirectArea& area, std::size_t index);
     [[nodiscard]] Result write_text(bool in, std::size_t index, const ServerDirectText& text);
     [[nodiscard]] bool load_texts(bool in);

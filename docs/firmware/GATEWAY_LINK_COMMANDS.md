@@ -164,14 +164,14 @@ People nearby can find a group and ask to join it; its administrator compares a 
 - **Time left.** Events are resent unchanged until acknowledged, so `expiresIn` in a late event can be too high. Read `join.list` after every `welcome`, and whenever the exact time matters.
 - `group.list` and `group.roster` gain `discoverable` (boolean).
 
-## Direct messages (planned, not built)
+## Direct messages
 
-Private texts between the server and one member of a group its gateway administers, both ways ([design](../security/SERVER_DIRECT_MESSAGES_V1.md)). Other members cannot read them. Everyone who can sign in to the admin page can. No gateway has this yet: it answers these commands with `unsupported`.
+Private texts between the server and one member of a group its gateway administers, both ways ([design](../security/SERVER_DIRECT_MESSAGES_V1.md)). Other members cannot read them. Everyone who can sign in to the admin page can. The board side is built and host-tested, not yet on a board (OT-0719). It is behind the build switch `OPENTRAIL_SERVER_DIRECT`, off in every normal image, and there is no protected link yet, so today a gateway answers these commands with `unsupported`.
 
 **When it is available.** Both sides say so, each time they connect:
 
-- The gateway's `hello` carries `directMessages: true`. It does so only on a link where it has checked the server's certificate. On the plain development link it leaves the field out, answers `unsupported`, and offers nothing to the members (whoever was told "on" before is told "off"). Only a bench image can lift this, for tests with made-up texts.
-- The server's `welcome` carries `directMessages: true`. Without it the gateway sends no `direct_text` and none of the events below, so an older server sees nothing new. It also tells the members that direct messages are off, so nobody writes to a server that cannot take it.
+- The gateway's `hello` carries `directMessages: true`. It does so only on a link where it has checked the server's certificate. On the plain development link it leaves the field out, answers `unsupported`, and offers nothing to the members (whoever was told "on" before is told "off"). Only a bench image (`OPENTRAIL_SERVER_DIRECT_BENCH_LINK`) lifts this, for tests with made-up texts.
+- The server's `welcome` carries `directMessages: true`. Without it the gateway sends no `direct_text` and none of the events below, so an older server sees nothing new. It also tells the members that direct messages are off, so nobody writes to a server that cannot take it. The gateway then answers these commands with `unsupported`, also when they are repeats.
 
 The server must offer this only to people who are signed in, never on a page open to everyone.
 
@@ -183,11 +183,12 @@ The server must offer this only to people who are signed in, never on a page ope
 | `direct.status` | `group`, `member` | `group`, `member`, `direct`, `chat`, `lastSent`, `waiting` |
 | `direct.check` | `group`, `member` | `group`, `member`, `direct` |
 
-- **`chat`** is 8 lowercase hex characters, chosen by the board for one membership. When the person joins again, or the two boards had to start over, it is another chat: draw a line. Texts of the old one are over. `direct.status` leaves it out while there is none. `direct.send` names it so that a text written for the old membership cannot go into the new one.
+- **`chat`** is 8 lowercase hex characters, chosen by the board for one membership. When the person joins again, or the two boards had to start over, it is another chat: draw a line. Texts of the old one are over. `direct.status` leaves it out while there is none (`direct` is then `unknown`). It can be a new one after a `direct.changed`, so read `direct.status` then. `direct.send` names it so that a text written for the old membership cannot go into the new one.
 - **`number`** is a decimal string and counts from `"1"` in each chat, separately for each direction.
 - **`lastSent`** is the number of the last text from the server to this member that the board has stored, `"0"` when none; `waiting` (a number) is how many of them wait.
 - **`direct.send`**: `ok` means the board has stored the text and will try for up to 24 hours of its running time, through restarts. Texts go one at a time, in order. At most 4 can wait for one member and 16 for the board.
 - **`direct.cancel`** gives up a waiting text and frees its place. A text already `delivered` or `failed` stays as it is; the result says which. A cancelled text may still have arrived.
+- **`direct.delivery`** and **`direct.cancel`** go by the kept text: they also work for a member who is no longer in the group and after the group has ended.
 - **`direct.check`** asks the member's board again whether it can do this. It is for `unknown`, after someone updated their device. `ok` means the question is queued; the answer comes as `direct.changed`, and none comes from older firmware. At most once per 10 minutes and member, otherwise `busy`.
 
 ### Can this member get them
@@ -224,10 +225,10 @@ The gateway keeps a finished text until the server has acknowledged its event, a
 ```
 
 - The server stores it, then answers `ack` with the same `id`, as for a `group_text`. The gateway resends until then and keeps it through a restart. The `id` never changes. The server keeps it together with the text, durably, and drops a repeat: the same gateway, group, member and `id`.
-- Only `ack` counts. After an `error` the gateway keeps the text and sends it again on the next connection, or after 10 minutes. A text the server will never take must be acknowledged all the same, because it blocks the member's later ones.
+- Only `ack` counts. After an `error` the gateway keeps the text and sends it again on the next connection, or after 10 minutes. A text the server will never take must be acknowledged all the same, because it blocks the member's later ones and `group.forget`.
 - Texts of one chat come in order. `missing` counts texts just before this one that never arrived.
 - Never show or keep it among the group's texts, and never put it on a page that is open without sign-in. It can hold personal matters, so keep it out of logs.
-- After `off`, `removed` or `ended`, a text the board had already taken can still come. Store it. `group.forget` answers `busy` while such texts are on their way to this server.
+- After `off`, `removed` or `ended`, a text the board had already taken can still come. Store it. `group.forget` answers `busy` while such texts are on their way to this server, and Forget Group on the gateway's own phone is refused. When a server without direct messages connects, that ends: clearing the group then deletes them.
 
 ### Events for direct messages
 
@@ -236,18 +237,19 @@ The gateway keeps a finished text until the server has acknowledged its event, a
 | `direct.delivery` | A text became `delivered` or `failed` | `group`, `member`, `chat`, `number`, `state`, `reason` |
 | `direct.changed` | `direct` changed for a member | `group`, `member`, `direct` |
 
-The board keeps a `direct.delivery` that is due through a restart, so it can come twice with different ids. `direct.changed` can be lost. After every `welcome`, read `direct.status` for the members in use, and `direct.delivery` for each text the server still has as `waiting`.
+The board keeps a `direct.delivery` that is due through a restart, so it can come twice with different ids. For events an `error` ends the resending too. `direct.changed` can be lost. After every `welcome`, read `direct.status` for the members in use, and `direct.delivery` for each text the server still has as `waiting`.
 
 ### Results for direct messages
 
 | `code` | For these commands |
 |---|---|
 | `unsupported` | This gateway does not have it, or the link is not protected |
-| `not_found` | No such group, member, chat or number |
+| `not_found` | No such group, chat or number. For `direct.send`, `direct.status` and `direct.check` also: no such member |
 | `not_admin` | The gateway does not run this group |
-| `refused` | The group has ended, `direct` is not `ready` or `chat` is not the present one (both for `direct.send`), or the member is the gateway itself. Read `direct.status` |
+| `refused` | The group has ended (not for `direct.delivery` and `direct.cancel`), `direct` is not `ready` or `chat` is not the present one (both for `direct.send`), or the member is the gateway itself. Read `direct.status` |
 | `full` | 4 texts already wait for this member, or 16 on the board. The person decides: wait, or cancel one |
-| `invalid`, `busy`, `unavailable`, `uncertain` | As in [Results](#results) |
+| `unavailable` | As in [Results](#results). For `direct.check` also: the gateway and that member share no keys yet |
+| `invalid`, `busy`, `uncertain` | As in [Results](#results) |
 
 **Repeats.** `direct.send` and `direct.cancel` are remembered with the other changing commands, so the same `id` does not send twice.
 

@@ -235,6 +235,12 @@ std::optional<ServerDirect::Chat> GroupMemberMessenger::direct_with(std::uint64_
     return std::nullopt;
 }
 
+std::optional<ServerDirect::Chat> GroupMemberMessenger::direct_member_at(std::size_t index) {
+    const auto place = direct_place(index);
+    if (!place.used || !place.administrator || place.standing != ServerDirect::Standing::present) return std::nullopt;
+    return place.chat;
+}
+
 std::optional<bool> GroupMemberMessenger::forget_direct(std::uint64_t group) {
     if (!direct_) return std::nullopt;
     return direct_->forget(group);

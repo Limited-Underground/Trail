@@ -425,10 +425,15 @@ def run(output, cached_component=None, part="all"):
                    f5_components / "delivery/src/group_frame.cpp",
                    ROOT / "tests/host/companion_server_direct_vectors_tests.cpp"], direct_includes, (),
                   " server direct vectors", arguments=(ROOT / "tests/fixtures/companion_server_direct_v1.tsv",))
+            # OT-0719: and the gateway's side of them.
+            gateway_sources = [f5_components / "gateway/src" / name for name in
+                               ("gateway_commands.cpp", "gateway_direct.cpp")]
             for name, sources, marker in (
-                    ("group_member_messages_tests", messages_sources, " direct message groups over real pairs"),
+                    ("group_member_messages_tests", [*messages_sources, *gateway_sources],
+                     " direct message groups over real pairs"),
                     ("group_introduced_pairs_tests", introduced_sources, " direct message group over introduced pairs")):
-                suite(name + "_direct", list(dict.fromkeys([*sources, *direct_sources])), direct_includes, (), marker,
+                suite(name + "_direct", list(dict.fromkeys([*sources, *direct_sources])),
+                      [*direct_includes, f5_components / "gateway/include"], (), marker,
                       defines=("-DOPENTRAIL_SERVER_DIRECT=1",))
             # F12 B12: the Link Test power-cut hook at every counter and receive
             # floor write, and a cut copy of the store reopened at each point.

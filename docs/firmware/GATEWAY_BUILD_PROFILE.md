@@ -74,6 +74,8 @@ python tools/gateway_link_client.py --port 8090 --server ts-002.lan
 
 Build the gateway image with a settings file whose `server_host` is the PC's LAN address and `server_port` is 8090. Windows may ask once to let Python accept connections: allow private networks only. Type `help` for the commands.
 
+**Private texts with one member** ([contract](GATEWAY_LINK_COMMANDS.md#direct-messages)) need a gateway image with `OPENTRAIL_SERVER_DIRECT=ON` and `OPENTRAIL_SERVER_DIRECT_BENCH_LINK=ON`, a member's board with `OPENTRAIL_SERVER_DIRECT=ON`, and the client started with `--direct`. The link is not protected, so use made-up texts only. The client never passes them on to a server. Type `dstatus` for a member before the first `dsend`.
+
 ### Bench table
 
 Devices: the gateway board (Heltec V4.3, gateway image), a phone with its own board, the PC with the client, and the server. Before step 1, both boards run images that can be restored.

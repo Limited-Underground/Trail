@@ -118,6 +118,9 @@ public:
     // A member's board: the text of that group and tag, also after the chat
     // ended and its pair is gone.
     [[nodiscard]] const Text* sent_in(std::uint64_t group, std::uint32_t tag, std::uint32_t number) const;
+    // Gateway: the text to that member, also after it left the group.
+    [[nodiscard]] const Text* sent_to(std::uint64_t group, const std::array<std::uint8_t, 32>& member,
+                                      std::uint32_t tag, std::uint32_t number) const;
     // Member: the person turns private texts from this server off, or on. The
     // server's board is told; waiting texts end.
     [[nodiscard]] Status turn(const Chat& chat, bool off);
@@ -138,6 +141,9 @@ public:
     [[nodiscard]] std::optional<Info> info(const Chat& chat) const;
     [[nodiscard]] const Text* next_received(std::uint32_t after) const { return store_.next(after); }
     [[nodiscard]] bool collect(std::uint32_t after) { return store_.collect(after) == Store::Result::ok; }
+    // The reader has exactly this received text: it leaves the board. True also
+    // when it is not here any more.
+    [[nodiscard]] bool taken(const Chat& chat, std::uint32_t serial, std::uint32_t tag, std::uint32_t number);
     [[nodiscard]] bool holds_received(std::uint64_t group) const;
 
     [[nodiscard]] bool ready() const { return store_.ready(); }

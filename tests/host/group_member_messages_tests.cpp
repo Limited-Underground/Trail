@@ -13,6 +13,7 @@
 
 #include "group_test_fixtures.hpp"
 #if OPENTRAIL_SERVER_DIRECT
+#include "opentrail/gateway_direct.hpp"
 #include "opentrail/server_direct_phone.hpp"
 #endif
 #include "opentrail/configuration_store.hpp"
@@ -2975,6 +2976,315 @@ void test_direct_ends() {
     }
     std::fprintf(stderr, "  direct ends: ok\n");
 }
+
+// The server's side of a gateway (OT-0719): what the link would carry.
+struct ServerLink final : gateway::DirectService::Names {
+    using Outbox = gateway::DirectOutbox;
+    using Entry = Outbox::Entry;
+    explicit ServerLink(Served& served) : s(served) { restart(); }
+    std::size_t shown(std::uint64_t, const gateway::MemberKey&, std::uint64_t,
+                      std::array<char, gateway::kNameBytes>& out) override {
+        if (no_name) return 0;
+        out[0] = 'N';
+        return 1;
+    }
+    // The board starts again: only its records are left.
+    void restart() {
+        out = std::make_unique<Outbox>();
+        service = std::make_unique<gateway::DirectService>(*this, ++boot);
+    }
+    void welcome(bool direct) {
+        out->link_lost();
+        service->welcomed(direct);
+        look();
+    }
+    void look() {
+        service->at(s.a.messenger.get(), s.w.now);
+        service->service(*out);
+    }
+    void run(unsigned steps) {
+        for (unsigned i = 0; i < steps; ++i) {
+            s.w.step();
+            look();
+        }
+    }
+    // Everything due on the link now, as it is sent.
+    std::vector<std::string> sent() {
+        std::vector<std::string> all;
+        while (auto* e = out->due(s.w.now)) {
+            all.emplace_back(e->json.data(), e->size);
+            out->mark_sent(*e, s.w.now);
+        }
+        return all;
+    }
+    static std::string id_of(const std::string& json) {
+        const auto at = json.find("\"id\":\"") + 6;
+        return json.substr(at, json.find('"', at) - at);
+    }
+    bool answer(const std::string& json, bool error = false) {
+        const bool known = out->answered(id_of(json), error);
+        look();
+        return known;
+    }
+    Served& s;
+    std::uint32_t boot{0};
+    bool no_name{false};
+    std::unique_ptr<Outbox> out;
+    std::unique_ptr<gateway::DirectService> service;
+};
+bool has(const std::string& json, std::string_view part) { return json.find(part) != std::string::npos; }
+
+void test_direct_gateway_texts() {
+    Served s;
+    ServerLink link{s};
+    // Before the first welcome nothing goes, and the board's last word stays.
+    expect(s.say_from(s.b, "B one").status == DirectStatus::ok && s.say_from(s.b, "B two").status == DirectStatus::ok, "B");
+    s.w.run(200);
+    expect(s.say_from(s.c, "C one").status == DirectStatus::ok, "C");
+    link.run(200);
+    expect(!link.service->available() && link.sent().empty() && s.a.messenger->direct(s.w.now)->store().board().server_on,
+           "no server yet");
+    // A name still to be read keeps the texts back.
+    link.no_name = true;
+    link.welcome(true);
+    expect(link.service->available() && link.sent().empty(), "no name yet");
+    link.no_name = false;
+    link.look();
+    // One for each member at a time.
+    auto first = link.sent();
+    expect(first.size() == 2 && has(first[0], "\"text\":\"B one\"") && has(first[1], "\"text\":\"C one\"") &&
+               has(first[0], "\"type\":\"direct_text\",\"id\":\"d-") && has(first[0], "\"name\":\"N\"") &&
+               has(first[0], "\"number\":\"1\",\"missing\":0"), "the first of each");
+    // Unanswered: again after 10 s, at once on the next link, always the same.
+    link.run(99);
+    expect(link.sent().empty(), "not yet");
+    link.run(1);
+    expect(link.sent() == first, "after 10 s");
+    link.welcome(true);
+    expect(link.sent() == first, "on the next link");
+    // C's is acknowledged before B's older one: only C's leaves the board.
+    expect(link.answer(first[1]) && !link.answer(first[1]), "acknowledged once");
+    expect(Served::got(s.a, "C one") == 0 && Served::got(s.a, "B one") == 1 && Served::got(s.a, "B two") == 1,
+           "B's older texts stay");
+    expect(link.sent().empty(), "B's second waits for the first");
+    // The ack got lost with a restart of the board: the same id again.
+    s.a.save();
+    s.a.restart();
+    link.restart();
+    link.welcome(true);
+    auto again = link.sent();
+    expect(again.size() == 1 && again[0] == first[0], "the same text and id");
+    // An error is no ack: it stays, and nothing of that member passes it.
+    expect(link.answer(again[0], true) && Served::got(s.a, "B one") == 1 && link.sent().empty(), "kept after an error");
+    expect(s.say_from(s.c, "C two").status == DirectStatus::ok, "C goes on");
+    link.run(100);
+    auto other = link.sent();
+    expect(other.size() == 1 && has(other[0], "C two") && link.answer(other[0]), "others are not held up");
+    link.run(5800);
+    expect(link.sent().empty(), "not before 10 minutes");
+    link.run(200);
+    again = link.sent();
+    expect(again.size() == 1 && again[0] == first[0], "again after 10 minutes");
+    expect(link.answer(again[0], true) && link.sent().empty(), "refused again");
+    link.welcome(true);
+    again = link.sent();
+    expect(again.size() == 1 && again[0] == first[0], "or on the next connection");
+    // An error and then an ack of an earlier sending: the ack counts.
+    expect(link.out->answered(ServerLink::id_of(again[0]), false) && link.out->answered(ServerLink::id_of(again[0]), true),
+           "both answers");
+    link.look();
+    auto next = link.sent();
+    expect(Served::got(s.a, "B one") == 0 && next.size() == 1 && has(next[0], "B two") && has(next[0], "\"number\":\"2\""),
+           "then the second");
+    expect(link.answer(next[0]), "the second");
+    // Power goes while one is taken off the board: it comes again.
+    expect(s.say_from(s.b, "B three").status == DirectStatus::ok, "a third");
+    link.run(100);
+    next = link.sent();
+    expect(next.size() == 1 && has(next[0], "B three"), "offered");
+    s.a.kv.fail_writes = true;
+    expect(link.answer(next[0]), "acknowledged");
+    expect(!s.a.messenger->direct(s.w.now) || !s.a.messenger->direct(s.w.now)->ready(), "not saved");
+    s.a.kv.fail_writes = false;
+    s.a.kv.staged.clear();
+    s.a.save();
+    s.a.restart();
+    link.restart();
+    link.welcome(true);
+    again = link.sent();
+    expect(again.size() == 1 && again[0] == next[0] && link.answer(again[0]) && Served::got(s.a, "B three") == 0,
+           "the same id once more, then gone");
+    // A write that failed once: taken off as soon as the records are back,
+    // without asking the server again.
+    expect(s.say_from(s.b, "B four").status == DirectStatus::ok, "a fourth");
+    link.run(100);
+    next = link.sent();
+    s.a.kv.fail_writes = true;
+    expect(next.size() == 1 && link.answer(next[0]), "acknowledged");
+    s.a.kv.fail_writes = false;
+    s.a.kv.staged.clear();
+    link.run(400);
+    expect(s.a.messenger->direct(s.w.now) && Served::got(s.a, "B four") == 0 && link.sent().empty(), "gone without a repeat");
+    std::fprintf(stderr, "  direct gateway texts: ok\n");
+}
+
+void test_direct_gateway_events() {
+    Served s;
+    ServerLink link{s};
+    using gateway::Code;
+    using gateway::DirectDelivery;
+    using gateway::DirectState;
+    link.welcome(true);
+    link.run(20);
+    expect(link.sent().empty(), "the first look tells nothing");
+    const auto chat = s.a.messenger->direct(s.w.now)->info(s.chat(s.b, true))->tag;
+    std::uint32_t number = 0;
+    expect(link.service->send(kGroup, s.b.key, chat, "for B", number) == Code::ok && number == 1, "sent");
+    link.run(100);
+    auto events = link.sent();
+    expect(events.size() == 1 && has(events[0], "\"event\":\"direct.delivery\"") && has(events[0], "\"state\":\"delivered\"") &&
+               has(events[0], "\"number\":\"1\""), "delivered");
+    // Not answered before a restart: once more, under another id.
+    s.a.save();
+    s.a.restart();
+    link.restart();
+    link.welcome(true);
+    auto again = link.sent();
+    expect(again.size() == 1 && has(again[0], "\"state\":\"delivered\"") &&
+               ServerLink::id_of(again[0]) != ServerLink::id_of(events[0]), "told again");
+    expect(link.answer(again[0]) && s.a.messenger->direct(s.w.now)->sent_to(kGroup, s.b.key, chat, 1)->reported, "answered");
+    link.run(20);
+    expect(link.sent().empty(), "and never again");
+    // An error is the last word on an event.
+    s.w.apart = true;
+    expect(link.service->send(kGroup, s.b.key, chat, "taken back", number) == Code::ok && number == 2, "another");
+    DirectDelivery d{};
+    expect(link.service->cancel(kGroup, s.b.key, chat, 2, d) == Code::ok && d.state == DirectDelivery::State::failed &&
+               d.reason == gateway::DirectReason::cancelled, "cancelled");
+    link.look();
+    events = link.sent();
+    expect(events.size() == 1 && has(events[0], "\"reason\":\"cancelled\"") && link.answer(events[0], true), "told");
+    link.run(20);
+    expect(link.sent().empty() && s.a.messenger->direct(s.w.now)->sent_to(kGroup, s.b.key, chat, 2)->reported, "not repeated");
+    s.w.apart = false;
+    // The person turns it off, and on again before the server answered.
+    auto* member = s.b.messenger->direct(s.w.now);
+    expect(member->turn(s.chat(s.b, false), true) == DirectStatus::ok, "B turns it off");
+    link.run(700);
+    events = link.sent();
+    expect(events.size() == 1 && has(events[0], "\"event\":\"direct.changed\"") && has(events[0], "\"direct\":\"off\""), "off");
+    expect(link.service->state_of(kGroup, s.b.key) == DirectState::off &&
+               link.service->state_of(kGroup, s.c.key) == DirectState::ready, "the roster says the same");
+    expect(member->turn(s.chat(s.b, false), false) == DirectStatus::ok, "and on");
+    link.run(700);
+    expect(link.service->state_of(kGroup, s.b.key) == DirectState::ready, "on again");
+    for (const auto& json : link.sent()) expect(json == events[0], "one at a time");
+    expect(link.answer(events[0]), "answered");
+    link.run(20);
+    events = link.sent();
+    expect(events.size() == 1 && has(events[0], "\"direct\":\"ready\"") && link.answer(events[0]), "then the present state");
+    std::fprintf(stderr, "  direct gateway events: ok\n");
+}
+
+void test_direct_gateway_commands() {
+    using gateway::Code;
+    using gateway::DirectDelivery;
+    using gateway::DirectState;
+    using gateway::DirectStatus;
+    Served s;
+    ServerLink link{s};
+    auto& service = *link.service;
+    std::uint32_t number = 0;
+    DirectDelivery d{};
+    DirectStatus status{};
+    DirectState state{};
+    // No messenger: nothing can be told.
+    expect(service.send(kGroup, s.b.key, 1, "x", number) == Code::unavailable &&
+               service.delivery(kGroup, s.b.key, 1, 1, d) == Code::unavailable &&
+               service.cancel(kGroup, s.b.key, 1, 1, d) == Code::unavailable &&
+               service.status(kGroup, s.b.key, status) == Code::unavailable &&
+               service.check(kGroup, s.b.key, state) == Code::unavailable &&
+               service.may_forget(kGroup) == Code::unavailable, "not started");
+    expect(!service.state_of(kGroup, s.b.key), "no direct messages, no state");
+    link.welcome(true);
+    s.w.apart = true;
+    expect(service.status(kGroup, s.b.key, status) == Code::ok && status.direct == DirectState::ready && status.chat != 0 &&
+               status.last_sent == 0 && status.waiting == 0, "ready");
+    const auto chat = status.chat;
+    expect(service.send(kGroup, s.b.key, chat ^ 1, "x", number) == Code::refused &&
+               service.send(kGroup, s.b.key, 0, "x", number) == Code::refused &&
+               service.send(kGroup, key_of(99), chat, "x", number) == Code::refused, "only the present chat");
+    for (std::uint32_t i = 1; i <= 4; ++i)
+        expect(service.send(kGroup, s.b.key, chat, "waits", number) == Code::ok && number == i, "4 wait");
+    expect(service.send(kGroup, s.b.key, chat, "x", number) == Code::full, "a fifth does not");
+    expect(service.status(kGroup, s.b.key, status) == Code::ok && status.last_sent == 4 && status.waiting == 4, "4 waiting");
+    expect(service.delivery(kGroup, s.b.key, chat, 2, d) == Code::ok && d.state == DirectDelivery::State::waiting, "waiting");
+    expect(service.delivery(kGroup, s.b.key, chat, 5, d) == Code::not_found &&
+               service.delivery(kGroup, s.b.key, chat ^ 1, 2, d) == Code::not_found &&
+               service.delivery(kGroup, s.c.key, chat, 2, d) == Code::not_found &&
+               service.delivery(kGroup + 1, s.b.key, chat, 2, d) == Code::not_found &&
+               service.cancel(kGroup, s.b.key, chat, 5, d) == Code::not_found, "no such text");
+    expect(service.check(kGroup, s.b.key, state) == Code::ok && state == DirectState::ready &&
+               service.check(kGroup, s.b.key, state) == Code::busy, "asked once");
+    expect(service.check(kGroup, key_of(99), state) == Code::unavailable && state == DirectState::unknown, "no keys");
+    expect(service.status(kGroup, key_of(99), status) == Code::ok && status.chat == 0 && status.last_sent == 0 &&
+               status.direct == DirectState::unknown, "no chat");
+    // B is taken out: its texts can still be asked about, no new one goes.
+    s.a.port->hold(make_roster(4, {s.a.key, s.c.key, key_of(97), key_of(98)}));
+    s.a.messenger->invalidate();
+    link.run(20);
+    expect(service.delivery(kGroup, s.b.key, chat, 2, d) == Code::ok && d.state == DirectDelivery::State::failed &&
+               d.reason == gateway::DirectReason::removed, "removed");
+    expect(service.cancel(kGroup, s.b.key, chat, 2, d) == Code::ok && d.reason == gateway::DirectReason::removed, "stays as it is");
+    expect(service.send(kGroup, s.b.key, chat, "x", number) == Code::refused, "no new one");
+    unsigned told = 0;
+    const auto last = link.sent();
+    for (const auto& json : last) told += has(json, "\"reason\":\"removed\"");
+    expect(told == 4 && last.size() == 4, "the server hears of each, and of no changed state");
+    // This server takes none: the members are told, nothing more goes out.
+    link.welcome(false);
+    expect(!service.available() && !service.state_of(kGroup, s.c.key) && link.sent().empty(), "off");
+    expect(!s.a.messenger->direct(s.w.now)->store().board().server_on, "the board's record says so");
+    link.run(20);
+    expect(link.sent().empty(), "nothing is offered");
+    std::fprintf(stderr, "  direct gateway commands: ok\n");
+}
+
+void test_direct_gateway_forget() {
+    using gateway::Code;
+    Served s;
+    ServerLink link{s};
+    link.welcome(true);
+    expect(link.service->may_forget(kGroup) == Code::ok, "nothing held");
+    expect(s.say_from(s.b, "last words").status == DirectStatus::ok, "B writes");
+    link.run(100);
+    auto ended = make_roster(4, {s.a.key, s.b.key, s.c.key});
+    ended.flags = roster::kFlagEnded;
+    s.a.port->hold(ended);
+    s.a.messenger->invalidate();
+    link.run(20);
+    expect(link.service->may_forget(kGroup) == Code::busy && link.service->may_forget(kGroup + 1) == Code::ok, "held");
+    // Also after a restart, while no server is there.
+    s.a.save();
+    s.a.restart();
+    link.restart();
+    link.look();
+    expect(link.service->may_forget(kGroup) == Code::busy, "still held");
+    link.welcome(true);
+    const auto texts = link.sent();
+    expect(texts.size() == 1 && has(texts[0], "last words"), "an ended group's text still goes");
+    expect(link.answer(texts[0]) && link.service->may_forget(kGroup) == Code::ok, "then the group can go");
+    // A server that takes none will never fetch them.
+    Served other;
+    ServerLink off{other};
+    off.welcome(true);
+    expect(other.say_from(other.b, "nobody comes").status == DirectStatus::ok, "B writes");
+    off.run(100);
+    expect(off.service->may_forget(kGroup) == Code::busy, "held");
+    off.welcome(false);
+    expect(off.service->may_forget(kGroup) == Code::ok, "not held for an older server");
+    std::fprintf(stderr, "  direct gateway forget: ok\n");
+}
 #endif
 
 int main() {
@@ -3035,7 +3345,11 @@ int main() {
     test_direct_ends();
     test_direct_phone();
     test_direct_owner_not_read();
-    std::printf("PASS 7 direct message groups over real pairs\n");
+    test_direct_gateway_texts();
+    test_direct_gateway_events();
+    test_direct_gateway_commands();
+    test_direct_gateway_forget();
+    std::printf("PASS 11 direct message groups over real pairs\n");
 #endif
     std::printf("PASS 49 F8 member message groups\n");
     return 0;

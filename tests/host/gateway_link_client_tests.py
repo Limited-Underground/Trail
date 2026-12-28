@@ -101,6 +101,35 @@ class Commands(Rig):
         self.assertNotEqual(*ids)
         self.assertEqual(self.said[-1], 'REFUSED: unsupported')
 
+    def test_private_texts(self):
+        self.assertNotIn('directMessages', self.board().welcome, 'not offered unless asked')
+        self.desk.direct = True
+        board = self.board()
+        self.assertIs(board.welcome['directMessages'], True)
+        until(lambda: self.desk.link is not None and self.desk.hello is not None)
+        self.terminal.line(f'dsend {GROUP} {KEY} hi')
+        self.assertIn('dstatus first', self.said[-1])
+        who = {'group': GROUP, 'member': KEY}
+        sent = self.type(board, f'dstatus {GROUP} {KEY}', ok=True, **who, direct='ready', chat='1a2b3c4d', lastSent='0', waiting=0)
+        self.assertEqual({k: sent[k] for k in ('command', *who)}, {'command': 'direct.status', **who})
+        self.assertIn('direct ready, chat 1a2b3c4d', self.said[-1])
+        sent = self.type(board, f'dsend {GROUP} {KEY} only for Ana', ok=True, **who, chat='1a2b3c4d', number='7')
+        self.assertEqual((sent['command'], sent['chat'], sent['text']), ('direct.send', '1a2b3c4d', 'only for Ana'))
+        for verb in ('delivery', 'cancel'):
+            sent = self.type(board, f'd{verb} {GROUP} {KEY}', ok=True, **who, chat='1a2b3c4d', number='7', state='waiting')
+            self.assertEqual((sent['command'], sent['number']), (f'direct.{verb}', '7'))
+        self.assertEqual(self.type(board, f'dcheck {GROUP} {KEY}', ok=True, **who, direct='ready')['command'], 'direct.check')
+        # A text and an event: acknowledged each time, shown once.
+        text = {'type': 'direct_text', 'id': 'd-1a2b3c4d-5', **who, 'name': 'Ana', 'chat': '1a2b3c4d', 'number': '5',
+                'missing': 0, 'text': 'hello server'}
+        event = {'type': 'event', 'id': 'de-1', 'event': 'direct.delivery', **who, 'chat': '1a2b3c4d', 'number': '7',
+                 'state': 'failed', 'reason': 'expired'}
+        for message, words in ((text, 'hello server'), (event, 'state failed, reason expired')):
+            for _ in range(2):
+                board.link.send_json(message)
+                self.assertEqual(board.read(), {'type': 'ack', 'id': message['id']})
+            self.assertEqual(sum(words in line for line in self.said), 1)
+
     def test_invite_page_and_code(self):
         board = self.board()
         sent = self.type(board, f'invite {GROUP} Main gate', ok=True, group=GROUP, code=CODE, expiresIn=170)

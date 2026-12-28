@@ -27,6 +27,9 @@
 #include "lwip/netdb.h"
 #include "lwip/sockets.h"
 #include "opentrail/gateway_commands.hpp"
+#if OPENTRAIL_SERVER_DIRECT
+#include "opentrail/gateway_direct.hpp"
+#endif
 #include "opentrail/gateway_group_port.hpp"
 #include "opentrail/gateway_link_dev0.hpp"
 #include "opentrail/group_member_messenger.hpp"
@@ -51,12 +54,25 @@ constexpr std::uint64_t kRosterRetryMs = 5000;
 // roster that is still to be read: two retries. Then it goes with the ID form.
 constexpr std::uint64_t kNameWaitMs = 12000;
 
+#if OPENTRAIL_SERVER_DIRECT
+// Private texts need a link whose server certificate was checked. There is no
+// such link yet, so only a bench image offers them, for made-up texts.
+constexpr bool kDirectOffered = OPENTRAIL_SERVER_DIRECT_BENCH_LINK != 0;
+#endif
+
 std::atomic<bool> g_have_ip{false};
 std::atomic<bool> g_welcomed{false};
 // The last welcome said dev-1: the server takes events.
 std::atomic<bool> g_server_dev1{false};
 // A welcome came: the app task gives every position and stop again (D-414).
 std::atomic<bool> g_welcome_new{false};
+#if OPENTRAIL_SERVER_DIRECT
+// This link carries private texts: offered, and its server takes them.
+std::atomic<bool> g_direct_link{false};
+// What the last welcome said about them, for the app task.
+enum class DirectWord : std::uint8_t { none, off, on };
+std::atomic<DirectWord> g_direct_word{DirectWord::none};
+#endif
 StaticSemaphore_t g_lock_control;
 SemaphoreHandle_t g_lock = nullptr;
 // Under g_lock. In PSRAM (about 38 KB): the board's internal RAM is the
@@ -80,6 +96,10 @@ struct CommandState {
     gw::RosterWatch watch{};
     gw::SignalBook signals{};
     gw::PositionBook positions{};
+#if OPENTRAIL_SERVER_DIRECT
+    // Both tasks, under g_lock.
+    gw::DirectOutbox direct{};
+#endif
 };
 CommandState* g_commands = nullptr;
 std::atomic<std::uint32_t> g_commands_run{0};
@@ -193,6 +213,10 @@ bool handle_text(int sock, const char* json, std::size_t size) {
     switch (message.type) {
     case gw::ServerType::welcome:
         g_server_dev1.store(message.dev1);
+#if OPENTRAIL_SERVER_DIRECT
+        g_direct_link.store(kDirectOffered && message.direct);
+        g_direct_word.store(kDirectOffered && message.direct ? DirectWord::on : DirectWord::off);
+#endif
         g_welcomed.store(true);
         g_welcome_new.store(true);
         ESP_LOGI(kTag, "link welcome protocol=%s", message.dev1 ? "dev-1" : "dev-0");
@@ -208,7 +232,12 @@ bool handle_text(int sock, const char* json, std::size_t size) {
             ESP_LOGW(kTag, "server refused id=%.*s", static_cast<int>(message.id_size), message.id.data());
         }
         if (message.id_size && xSemaphoreTake(g_lock, portMAX_DELAY) == pdTRUE) {
-            if (g_outbox->ack(message.id_view()) && message.type == gw::ServerType::ack) g_acked.fetch_add(1);
+            bool waited = g_outbox->ack(message.id_view());
+#if OPENTRAIL_SERVER_DIRECT
+            // A private text stays on the board after an error.
+            waited = waited || g_commands->direct.answered(message.id_view(), message.type == gw::ServerType::error);
+#endif
+            if (waited && message.type == gw::ServerType::ack) g_acked.fetch_add(1);
             xSemaphoreGive(g_lock);
         }
         break;
@@ -224,8 +253,13 @@ void run_link(int sock) {
     std::array<char, gw::kMessageBytes> hello{};
     char boot[9];
     std::snprintf(boot, sizeof boot, "%08lx", static_cast<unsigned long>(g_boot_tag));
+#if OPENTRAIL_SERVER_DIRECT
+    constexpr bool direct = kDirectOffered;
+#else
+    constexpr bool direct = false;
+#endif
     const auto size = gw::encode_hello(hello.data(), hello.size(), OPENTRAIL_GATEWAY_NAME, "meshtrail-gateway dev-1", boot,
-                                       true);
+                                       true, direct);
     if (size == 0 || !send_frame(sock, gw::kOpText, reinterpret_cast<const std::uint8_t*>(hello.data()), size)) return;
     g_links.fetch_add(1);
     std::uint64_t last_sent = now_ms();  // our last JSON message (WebSocket pongs do not count)
@@ -242,6 +276,13 @@ void run_link(int sock) {
                 json_size = gw::Outbox::write(*entry, now_ms(), json.data(), json.size());
                 g_outbox->mark_sent(*entry, now_ms());
             }
+#if OPENTRAIL_SERVER_DIRECT
+            else if (auto* waiting = g_direct_link.load() ? g_commands->direct.due(now_ms()) : nullptr) {
+                json_size = waiting->size;
+                std::copy_n(waiting->json.begin(), json_size, json.begin());
+                g_commands->direct.mark_sent(*waiting, now_ms());
+            }
+#endif
             xSemaphoreGive(g_lock);
             if (json_size) {
                 if (!send_frame(sock, gw::kOpText, reinterpret_cast<const std::uint8_t*>(json.data()), json_size))
@@ -317,8 +358,14 @@ void link_task(void*) {
                      static_cast<unsigned>(g_acked.load()), static_cast<unsigned>(g_errors.load()));
         }
         g_welcomed.store(false);
+#if OPENTRAIL_SERVER_DIRECT
+        g_direct_link.store(false);
+#endif
         if (xSemaphoreTake(g_lock, portMAX_DELAY) == pdTRUE) {
             g_outbox->link_lost();
+#if OPENTRAIL_SERVER_DIRECT
+            g_commands->direct.link_lost();
+#endif
             // The server sends a command without a result again, same id.
             g_commands->waiting.clear();
             g_commands->result_size = 0;
@@ -424,6 +471,19 @@ void offer_positions(companion::GroupMemberMessenger& messenger, std::uint64_t n
     }
 }
 
+#if OPENTRAIL_SERVER_DIRECT
+class ShownNames final : public gw::DirectService::Names {
+public:
+    std::size_t shown(std::uint64_t group, const gw::MemberKey& member, std::uint64_t now,
+                      std::array<char, gw::kNameBytes>& out) override {
+        return shown_name(group, member, now, out);
+    }
+};
+// App task only; made once the boot tag is known.
+gw::DirectService* g_direct = nullptr;
+bool g_direct_was_on = false;
+#endif
+
 // The app task's view of its members, for one command or look.
 class BoardLinks final : public gw::MemberLinks {
 public:
@@ -441,6 +501,14 @@ public:
     std::optional<gw::Signal> signal(const gw::MemberKey& member) override {
         return g_commands->signals.find(member, now);
     }
+#if OPENTRAIL_SERVER_DIRECT
+    std::optional<gw::DirectState> direct(std::uint64_t group, const gw::MemberKey& member) override {
+        return g_direct ? g_direct->state_of(group, member) : std::nullopt;
+    }
+    gw::Code may_forget(std::uint64_t group) override {
+        return g_direct ? g_direct->may_forget(group) : gw::Code::unavailable;
+    }
+#endif
 #if OPENTRAIL_GROUPS_NEARBY
     void removed_by_admin(std::uint64_t group, const gw::MemberKey& member) override {
         group_nearby_removed_by_admin(group, member);
@@ -554,6 +622,14 @@ void start_gateway_link() {
     register_gateway_roster_handler([] { g_rosters_changed = true; });
     g_lock = xSemaphoreCreateMutexStatic(&g_lock_control);
     g_boot_tag = esp_random();
+#if OPENTRAIL_SERVER_DIRECT
+    static ShownNames names;
+    static gw::DirectService direct{names, g_boot_tag};
+    g_direct = &direct;
+    g_commands->desk.serve_direct(g_direct);
+    // Forget Group from this board's own phone keeps the same rule.
+    register_gateway_forget_check([](std::uint64_t group) { return g_direct->may_forget(group) == gw::Code::ok; });
+#endif
     if (esp_netif_init() != ESP_OK) {
         ESP_LOGE(kTag, "netif init failed");
         return;
@@ -610,9 +686,23 @@ void service_gateway_link(std::uint64_t now, BoardGroupMessagesRuntime& messages
     auto* messenger = messages.gateway_messenger();
     if (!g_rosters_changed) g_rosters_since = 0;
     else if (g_rosters_since == 0) g_rosters_since = now;
+#if OPENTRAIL_SERVER_DIRECT
+    if (g_direct) {
+        g_direct->at(messenger, now);
+        if (const auto word = g_direct_word.exchange(DirectWord::none); word != DirectWord::none) {
+            const bool on = word == DirectWord::on;
+            g_direct->welcomed(on);
+            if (on != g_direct_was_on) ESP_LOGI(kTag, "direct messages on=%u", on ? 1U : 0U);
+            g_direct_was_on = on;
+        }
+    }
+#endif
     if (messenger && xSemaphoreTake(g_lock, 0) == pdTRUE) {
         offer_texts(*messenger, now);
         offer_positions(*messenger, now);
+#if OPENTRAIL_SERVER_DIRECT
+        if (g_direct) g_direct->service(g_commands->direct);
+#endif
         xSemaphoreGive(g_lock);
     }
     serve_commands(now, messenger);

@@ -264,6 +264,9 @@ void largest() {
         g.members[i] = person(static_cast<std::uint8_t>(i), std::string(kNameBytes, '\\'));
         g.members[i].heard_ago_s = 4294967295U;
         g.members[i].signal = Signal{-200, -159, 4294967295U};
+#if OPENTRAIL_SERVER_DIRECT
+        g.members[i].direct = DirectState::unknown;
+#endif
     }
     for (std::uint64_t i = 0; i < kGroups; ++i) {
         g.group = 18446744073709551615ULL - i;
@@ -471,9 +474,219 @@ void hello() {
     CHECK(dev1(R"({"type":"welcome","server":"TS","protocol":"dev-1"})"));
     CHECK(!dev1(R"({"type":"welcome","server":"TS","protocol":"dev-0"})") && !dev1(R"({"type":"welcome"})"));
 }
+
+#if OPENTRAIL_SERVER_DIRECT
+struct Direct final : DirectPort {
+    bool on{true};
+    Code next{Code::ok};
+    unsigned calls{0};
+    std::uint64_t group{0};
+    MemberKey member{};
+    std::uint32_t chat{0}, number{0};
+    std::string text;
+    DirectDelivery is{};
+    DirectStatus status_is{};
+    bool available() const override { return on; }
+    Code note(std::uint64_t g, const MemberKey& m, std::uint32_t c = 0, std::uint32_t n = 0) {
+        ++calls;
+        group = g, member = m, chat = c, number = n;
+        return next;
+    }
+    Code send(std::uint64_t g, const MemberKey& m, std::uint32_t c, std::string_view t, std::uint32_t& n) override {
+        text = t;
+        const auto code = note(g, m, c);
+        n = calls;
+        return code;
+    }
+    Code delivery(std::uint64_t g, const MemberKey& m, std::uint32_t c, std::uint32_t n, DirectDelivery& out) override {
+        out = is;
+        return note(g, m, c, n);
+    }
+    Code cancel(std::uint64_t g, const MemberKey& m, std::uint32_t c, std::uint32_t n, DirectDelivery& out) override {
+        out = is;
+        return note(g, m, c, n);
+    }
+    Code status(std::uint64_t g, const MemberKey& m, DirectStatus& out) override {
+        out = status_is;
+        return note(g, m);
+    }
+    Code check(std::uint64_t g, const MemberKey& m, DirectState& out) override {
+        out = DirectState::app;
+        return note(g, m);
+    }
+};
+
+std::string hex_key(const char* byte) {
+    std::string s;
+    for (int i = 0; i < 32; ++i) s += byte;
+    return s;
+}
+
+void direct_messages() {
+    CommandDesk desk;
+    Port port;
+    Direct direct;
+    desk.serve_direct(&direct);
+    port.held = {group(5), group(6), group(7), group(8)};
+    port.held[1].state = GroupState::ended;
+    port.held[2].admin = false;
+    port.held[3].state = GroupState::left;
+    const auto to = [](const std::string& g, const char* m = "02") {
+        return R"(,"group":")" + g + R"(","member":")" + hex_key(m) + '"';
+    };
+    const std::string chat = R"(,"chat":"0a2b3c4d")", number = R"(,"number":"3")", text = R"(,"text":"Hi")";
+    const std::string ana = R"("ok":true,"group":"5","member":")" + hex_key("02") + '"';
+    const auto good = [&](const std::string& id, const std::string& rest) {
+        return R"({"type":"result","id":")" + id + "\"," + ana + rest + "}";
+    };
+    // What each says, and what reaches the board.
+    CHECK(run(desk, port, command("direct.send", to("5") + chat + text, "s")) ==
+          good("s", R"(,"chat":"0a2b3c4d","number":"1")"));
+    CHECK(direct.group == 5 && direct.member == key(2) && direct.chat == 0x0a2b3c4d && direct.text == "Hi");
+    CHECK(run(desk, port, command("direct.delivery", to("5") + chat + number)) ==
+          good("c1", R"(,"chat":"0a2b3c4d","number":"3","state":"waiting")"));
+    CHECK(direct.chat == 0x0a2b3c4d && direct.number == 3);
+    direct.is.state = DirectDelivery::State::delivered;
+    CHECK(run(desk, port, command("direct.cancel", to("5") + chat + number, "x")) ==
+          good("x", R"(,"chat":"0a2b3c4d","number":"3","state":"delivered")"));
+    direct.is.state = DirectDelivery::State::failed;
+    const std::pair<DirectReason, const char*> reasons[] = {
+        {DirectReason::expired, "expired"}, {DirectReason::off, "off"}, {DirectReason::removed, "removed"},
+        {DirectReason::ended, "ended"}, {DirectReason::cancelled, "cancelled"}, {DirectReason::restarted, "restarted"}};
+    for (const auto& reason : reasons) {
+        direct.is.reason = reason.first;
+        CHECK(run(desk, port, command("direct.delivery", to("5") + chat + number)) ==
+              good("c1", std::string(R"(,"chat":"0a2b3c4d","number":"3","state":"failed","reason":")") + reason.second + '"'));
+    }
+    CHECK(run(desk, port, command("direct.status", to("5"))) == good("c1", R"(,"direct":"unknown","lastSent":"0","waiting":0)"));
+    direct.status_is = {DirectState::ready, 0xffffffff, 4294967295U, 4};
+    CHECK(run(desk, port, command("direct.status", to("5"))) ==
+          good("c1", R"(,"direct":"ready","chat":"ffffffff","lastSent":"4294967295","waiting":4)"));
+    CHECK(run(desk, port, command("direct.check", to("5"))) == good("c1", R"(,"direct":"app")"));
+    // Who can be asked about, before the board's records are.
+    const char* all[] = {"direct.send", "direct.delivery", "direct.cancel", "direct.status", "direct.check"};
+    const std::string rest[] = {chat + text, chat + number, chat + number, "", ""};
+    unsigned n = 0;
+    const auto ask = [&](std::size_t i, const std::string& whom) {
+        const auto id = "n" + std::to_string(++n), result = run(desk, port, command(all[i], whom + rest[i], id));
+        const auto at = result.find("\"code\":\"");
+        return at == std::string::npos ? std::string("ok") : result.substr(at + 8, result.size() - at - 10);
+    };
+    for (std::size_t i = 0; i < 5; ++i) {
+        const auto calls = direct.calls;
+        const bool kept = i == 1 || i == 2;  // a text's record outlives the member and the group
+        CHECK(ask(i, to("9")) == "not_found" && ask(i, to("7")) == "not_admin" && ask(i, to("8")) == "not_admin");
+        CHECK(ask(i, to("5", "01")) == "refused" && direct.calls == calls);
+        CHECK(ask(i, to("5", "09")) == (kept ? "ok" : "not_found") && ask(i, to("6")) == (kept ? "ok" : "refused"));
+        CHECK(direct.calls == calls + (kept ? 2 : 0));
+        for (const auto code : {Code::invalid, Code::not_found, Code::refused, Code::full, Code::busy, Code::unavailable,
+                                Code::uncertain}) {
+            direct.next = code;
+            CHECK(ask(i, to("5")) != "ok");
+        }
+        direct.next = Code::ok;
+    }
+    // Fields.
+    const auto valid = [](const std::string& name, const std::string& f) {
+        Command c{};
+        CHECK(decode(command(name, f), c) && c.kind != CommandKind::unsupported);
+        return c.valid;
+    };
+    for (std::size_t i = 0; i < 5; ++i) {
+        CHECK(valid(all[i], to("5") + rest[i]) && !valid(all[i], R"(,"group":"5")" + rest[i]));
+        CHECK(!valid(all[i], R"(,"member":")" + hex_key("02") + '"' + rest[i]));
+    }
+    CHECK(!valid("direct.send", to("5") + text) && !valid("direct.send", to("5") + chat));
+    CHECK(!valid("direct.delivery", to("5") + chat) && !valid("direct.cancel", to("5") + number));
+    for (const char* bad : {"00000000", "0A2B3C4D", "a2b3c4d", "00a2b3c4d", "0a2b3c4g", ""})
+        CHECK(!valid("direct.send", to("5") + R"(,"chat":")" + bad + '"' + text));
+    CHECK(valid("direct.send", to("5") + chat + ",\"text\":\"" + std::string(80, 't') + '"') &&
+          !valid("direct.send", to("5") + chat + ",\"text\":\"" + std::string(81, 't') + '"'));
+    // The same id sends once and cancels once, also with the longest result.
+    port.held[0].group = 18446744073709551615ULL;
+    const std::string id(64, 'i'), id2(64, 'k');
+    direct.is = {DirectDelivery::State::failed, DirectReason::restarted};
+    const std::string most = to("18446744073709551615") + R"(,"chat":"ffffffff")";
+    for (const auto& changing : {command("direct.send", most + text, id),
+                                 command("direct.cancel", most + R"(,"number":"4294967295")", id2)}) {
+        const auto first = run(desk, port, changing);
+        const auto calls = direct.calls;
+        CHECK(first.find("\"ok\":true") != std::string::npos && run(desk, port, changing) == first && direct.calls == calls);
+        // Not even a remembered result goes over a link without direct messages.
+        direct.on = false;
+        CHECK(run(desk, port, changing).find("unsupported") != std::string::npos && direct.calls == calls);
+        direct.on = true;
+    }
+    // A link without them, and a desk without them.
+    CommandDesk plain;
+    for (std::size_t i = 0; i < 5; ++i) {
+        direct.on = false;
+        CHECK(ask(i, to("6")) == "unsupported");
+        CHECK(run(plain, port, command(all[i], to("6") + rest[i])) == failed("unsupported"));
+    }
+    // The roster: only while there are direct messages.
+    direct.on = true;
+    port.held[1].members[1].direct = DirectState::off;
+    const auto roster = run(desk, port, command("group.roster", R"(,"group":"6")"));
+    CHECK(roster.find(R"("signalAgo":43,"direct":"off"})") != std::string::npos);
+    CHECK(roster.find("\"direct\"") == roster.rfind("\"direct\""));
+}
+
+void direct_records() {
+    std::array<char, kMessageBytes> out{};
+    const std::string words = "At the \"gate\"";
+    DirectText t{18446744073709551615ULL, key(2), "Ana", 0x1a2b3c4d, 5, 2,
+                 reinterpret_cast<const std::uint8_t*>(words.data()), words.size()};
+    const auto made = [&] { return std::string(out.data(), encode_direct_text(out.data(), out.size(), t)); };
+    CHECK(made() == R"({"type":"direct_text","id":"d-1a2b3c4d-5","group":"18446744073709551615","member":")" + hex_key("02") +
+                        R"(","name":"Ana","chat":"1a2b3c4d","number":"5","missing":2,"text":"At the \"gate\""})");
+    // The longest text, every byte escaped, still fits.
+    const std::string quotes(kSendBytes, '"'), longer(kSendBytes + 1, 'x'), name(kNameBytes, '"');
+    const auto was = t;
+    t = {18446744073709551615ULL, key(2), name, 0xffffffff, 4294967295U, 255,
+         reinterpret_cast<const std::uint8_t*>(quotes.data()), quotes.size()};
+    CHECK(!made().empty());
+    t.text = reinterpret_cast<const std::uint8_t*>(longer.data());
+    t.size = longer.size();
+    CHECK(made().empty());
+    for (int i = 0; i < 5; ++i) {
+        t = was;
+        if (i == 0) t.group = 0;
+        if (i == 1) t.name = {};
+        if (i == 2) t.chat = 0;
+        if (i == 3) t.number = 0;
+        if (i == 4) t.size = 0;
+        CHECK(made().empty());
+    }
+    const std::string start = R"({"type":"event","id":"de-1","event":")", who = R"(","group":"5","member":")" + hex_key("02") + '"';
+    CHECK(std::string(out.data(), encode_direct_delivery(out.data(), out.size(), "de-1", 5, key(2), 0x1a2b3c4d, 7,
+                                                         {DirectDelivery::State::failed, DirectReason::expired})) ==
+          start + "direct.delivery" + who + R"(,"chat":"1a2b3c4d","number":"7","state":"failed","reason":"expired"})");
+    CHECK(std::string(out.data(), encode_direct_delivery(out.data(), out.size(), "de-1", 5, key(2), 0x1a2b3c4d, 7,
+                                                         {DirectDelivery::State::delivered, DirectReason::none})) ==
+          start + "direct.delivery" + who + R"(,"chat":"1a2b3c4d","number":"7","state":"delivered"})");
+    CHECK(std::string(out.data(), encode_direct_changed(out.data(), out.size(), "de-1", 5, key(2), DirectState::ready)) ==
+          start + "direct.changed" + who + R"(,"direct":"ready"})");
+    CHECK(encode_direct_changed(out.data(), out.size(), "", 5, key(2), DirectState::ready) == 0);
+}
+#else
+void not_in_this_build() {
+    CommandDesk desk;
+    Port port;
+    port.held = {group(5)};
+    CHECK(run(desk, port, command("direct.send", R"(,"group":"5")")) == failed("unsupported") && port.calls == 0);
+}
+#endif
 }  // namespace
 
 int main() {
+#if OPENTRAIL_SERVER_DIRECT
+    direct_messages();
+    direct_records();
+    std::printf("2 direct message groups, ");
+#else
+    not_in_this_build();
+#endif
     decoding();
     fields();
     results();

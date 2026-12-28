@@ -355,6 +355,13 @@ def admitted_target_sources(cmake: str) -> list[str]:
             ordinary.count("${OPENTRAIL_GATEWAY_SOURCES}") == 1,
             "the gateway link sources must stay exact and gateway build only")
     ordinary = ordinary[:gateway_start] + ordinary[gateway_end:]
+    # OT-0719: and private texts only with their own switch as well.
+    gateway_direct_start = ordinary.index("if(OPENTRAIL_GATEWAY AND OPENTRAIL_SERVER_DIRECT)")
+    gateway_direct_end = ordinary.index("endif()", gateway_direct_start) + len("endif()")
+    require(re.findall(pattern, ordinary[gateway_direct_start:gateway_direct_end]) ==
+            ["${OPENTRAIL_COMPONENT_ROOT}/gateway/src/gateway_direct.cpp"],
+            "the gateway's direct message source must stay behind both switches")
+    ordinary = ordinary[:gateway_direct_start] + ordinary[gateway_direct_end:]
     # OT-0665, OT-0693: the G3 alone adds the region from its settings file and
     # the serial command into download mode.
     g3_start = ordinary.index('if(OPENTRAIL_BOARD STREQUAL "thinknode_g3")')
@@ -4472,6 +4479,20 @@ def test_server_direct_switch() -> None:
     require("if(OPENTRAIL_SERVER_DIRECT AND NOT OPENTRAIL_RADIO_RUNTIME)" in cmake and
             "OPENTRAIL_SERVER_DIRECT=$<BOOL:${OPENTRAIL_SERVER_DIRECT}>" in component,
             "direct messages need the radio runtime and one define for the whole target")
+    # OT-0719: the gateway link is not protected yet, so only a bench image
+    # offers them there.
+    require(bool(re.search(r'option\(OPENTRAIL_SERVER_DIRECT_BENCH_LINK "[^"]+" OFF\)', cmake)) and
+            "if(OPENTRAIL_SERVER_DIRECT_BENCH_LINK AND NOT (OPENTRAIL_GATEWAY AND OPENTRAIL_SERVER_DIRECT))" in cmake and
+            "OPENTRAIL_SERVER_DIRECT_BENCH_LINK=$<BOOL:${OPENTRAIL_SERVER_DIRECT_BENCH_LINK}>" in component,
+            "private texts over the plain link must be a default-off bench switch")
+    link = (TARGET / "main/gateway_link_runtime.cpp").read_text(encoding="utf-8")
+    require("constexpr bool kDirectOffered = OPENTRAIL_SERVER_DIRECT_BENCH_LINK != 0;" in link and
+            link.count("kDirectOffered && message.direct") == 2 and
+            "g_direct_link.load() ? g_commands->direct.due" in link and "constexpr bool direct = kDirectOffered;" in link,
+            "nothing private may go over a link that does not offer it")
+    groups = (TARGET / "main/companion_group_runtime.cpp").read_text(encoding="utf-8")
+    require("g_gateway_forget_check(command.scope.group_id)" in groups and "register_gateway_forget_check(" in link,
+            "the gateway's own phone must not clear a group whose private texts still go to the server")
 
 
 def test_v1_production_radio_runtime() -> None:
@@ -4488,7 +4509,7 @@ def test_v1_production_radio_runtime() -> None:
         "OPENTRAIL_CONNECTION_DIAGNOSTICS", "OPENTRAIL_CONFIRMATION_EVALUATION",
         "OPENTRAIL_LORA_LINK_TEST", "OPENTRAIL_LORA_F7_TEXT_TEST", "OPENTRAIL_LORA_F7_PHONE_TEST",
         "OPENTRAIL_LORA_F6_PHONE_TEST", "OPENTRAIL_F12_CUT_TEST", "OPENTRAIL_GROUPS_NEARBY",
-        "OPENTRAIL_SERVER_DIRECT"},
+        "OPENTRAIL_SERVER_DIRECT", "OPENTRAIL_SERVER_DIRECT_BENCH_LINK"},
             "V1 production must refuse every bench switch")
     require('MeshTrail V1 production rejects enabled bench switches' in cmake,
             "the refusal must name the enabled bench switches")

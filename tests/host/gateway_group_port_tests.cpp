@@ -152,6 +152,16 @@ struct Links final : MemberLinks {
     std::optional<Signal> signal(const MemberKey& m) override {
         return m[0] == 50 ? std::optional<Signal>(Signal{-90, 12, 4}) : std::nullopt;
     }
+#if OPENTRAIL_SERVER_DIRECT
+    std::optional<DirectState> direct(std::uint64_t, const MemberKey&) override { return state; }
+    Code may_forget(std::uint64_t) override {
+        ++asked;
+        return forget;
+    }
+    std::optional<DirectState> state;
+    Code forget{Code::ok};
+    unsigned asked{0};
+#endif
 #if OPENTRAIL_GROUPS_NEARBY
     void removed_by_admin(std::uint64_t group, const MemberKey& m) override { removed.push_back({group, m}); }
 #endif
@@ -349,6 +359,19 @@ void end_and_forget() {
     InviteInfo invite{};
     CHECK(b.port.send(g, "x", d) == Code::refused && b.port.invite(g, "", invite) == Code::refused);
     CHECK(b.port.remove(g, ana) == Code::refused && b.port.delivery(g, 0, d) == Code::ok && d.delivered == 1);
+#if OPENTRAIL_SERVER_DIRECT
+    // Its members' private texts first; an active group never gets that far.
+    CHECK(b.links.asked == 0);
+    for (const auto code : {Code::busy, Code::unavailable}) {
+        b.links.forget = code;
+        CHECK(b.port.forget(g) == code && b.platform.wiped == 0 && b.port.info(g, info) == Code::ok);
+    }
+    b.links.forget = Code::ok;
+    // The roster has the state for each member but not for the gateway itself.
+    CHECK(!info.members[0].direct && !info.members[1].direct);
+    b.links.state = DirectState::app;
+    CHECK(b.port.info(g, info) == Code::ok && !info.members[0].direct && info.members[1].direct == DirectState::app);
+#endif
     CHECK(b.port.forget(g) == Code::ok && b.platform.wiped == 1 && b.port.forget(g) == Code::not_found);
     std::array<std::uint64_t, kGroups> held{};
     std::size_t count = 9;
@@ -367,12 +390,28 @@ void not_the_admin() {
     auto size = roster::encode(second, bytes.data(), bytes.size());
     CHECK(size && b.owner.offer_member_roster(77, other.key, bytes.data(), size));
     GroupInfo info{};
+#if OPENTRAIL_SERVER_DIRECT
+    b.links.state = DirectState::ready;
+#endif
     CHECK(b.port.info(77, info) == Code::ok && !info.admin && info.member_count == 2 && info.members[1].self);
+#if OPENTRAIL_SERVER_DIRECT
+    CHECK(!info.members[0].direct && !info.members[1].direct);
+#endif
     DeliveryInfo d{};
     InviteInfo invite{};
     CHECK(b.port.invite(77, "", invite) == Code::not_admin && b.port.remove(77, other.key) == Code::not_admin);
     CHECK(b.port.send(77, "x", d) == Code::not_admin && b.port.end(77) == Code::not_admin);
     CHECK(b.port.delivery(77, 0, d) == Code::not_admin);
+#if OPENTRAIL_SERVER_DIRECT
+    // Another member of it: its private texts are with that group's own server.
+    roster::Roster more{};
+    CHECK(roster::add_member(second, b.crypto, {4, 5, 6}, "Eve", more) && roster::sign(more, other));
+    size = roster::encode(more, bytes.data(), bytes.size());
+    CHECK(size && b.owner.offer_member_roster(77, other.key, bytes.data(), size));
+    CHECK(b.port.info(77, info) == Code::ok && info.member_count == 3 && !info.members[0].direct && !info.members[1].direct &&
+          !info.members[2].direct);
+    second = more;
+#endif
     // Its admin takes this board off: listed as left, and it can be cleared.
     roster::Roster third{};
     CHECK(roster::remove_member(second, b.crypto, {1, 2, 3}, third) && roster::sign(third, other));

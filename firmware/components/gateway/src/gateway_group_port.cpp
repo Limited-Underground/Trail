@@ -128,6 +128,9 @@ Code OwnerGroupPort::info(std::uint64_t group, GroupInfo& out) {
         to.connected = links_.connected(group, to.key);
         to.heard_ago_s = links_.heard_ago_s(group, to.key);
         to.signal = links_.signal(to.key);
+#if OPENTRAIL_SERVER_DIRECT
+        if (out.admin) to.direct = links_.direct(group, to.key);
+#endif
     }
     return Code::ok;
 }
@@ -266,6 +269,9 @@ Code OwnerGroupPort::forget(std::uint64_t group) {
     Found found{};
     if (const auto code = find(group, found); code != Code::ok) return code;
     if (found.state == State::active) return Code::refused;
+#if OPENTRAIL_SERVER_DIRECT
+    if (const auto code = links_.may_forget(group); code != Code::ok) return code;
+#endif
     command_ = {};
     command_.operation = Operation::forget_group;
     command_.scope = found.scope;

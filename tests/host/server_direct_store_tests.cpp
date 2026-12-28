@@ -301,6 +301,25 @@ void serials_never_go_back() {
     EXPECT(reset.collect(19) == Result::ok && reset.next(19) && reset.next(19)->serial == 1);
 }
 
+// One text goes at the server's word for it; the others stay, older ones too.
+void collects_one() {
+    Kv kv;
+    const auto ana = chat_of(7, 0x20), ben = chat_of(7, 0x30);
+    Store s{kv, kv, kv};
+    EXPECT(s.load());
+    for (std::uint32_t i = 1; i <= 3; ++i) {
+        auto t = text_of(i == 2 ? ben : ana, i, "text");
+        EXPECT(s.keep(t) == Result::ok && t.serial == i);
+    }
+    EXPECT(s.collect_one(2) == Result::ok && s.waiting_from(ana) == 2 && s.waiting_from(ben) == 0);
+    EXPECT(s.collect_one(2) == Result::ok && s.collect_one(9) == Result::ok && s.waiting_from(ana) == 2);
+    // The highest one leaves its serial, so no later text gets it again.
+    EXPECT(s.collect_one(3) == Result::ok && s.next(0)->serial == 1 && s.next(1) == nullptr);
+    Store again{kv, kv, kv};
+    auto t = text_of(ben, 2, "later");
+    EXPECT(again.load() && again.next(0)->serial == 1 && again.keep(t) == Result::ok && t.serial == 4);
+}
+
 void forgets_a_group() {
     const auto ana = chat_of(7, 0x20), ben = chat_of(8, 0x30);
     const auto fill = [&](Kv& kv) {
@@ -365,7 +384,7 @@ void forgets_a_group() {
 void a_cut_at_each_save() {
     const auto ana = chat_of(7, 0x20);
     for (const bool after : {false, true}) {
-        for (int kind = 0; kind < 5; ++kind) {
+        for (int kind = 0; kind < 6; ++kind) {
             Kv kv;
             Store s{kv, kv, kv};
             auto in = text_of(ana, 1, "first");
@@ -385,14 +404,15 @@ void a_cut_at_each_save() {
                                 : kind == 1 ? s.keep(second)
                                 : kind == 2 ? s.save_sent(0, done)
                                 : kind == 3 ? s.collect(1)
-                                            : s.save_board({true, true});
+                                : kind == 4 ? s.save_board({true, true})
+                                            : s.collect_one(1);
             EXPECT(result == Result::storage_failure && !s.ready());
             kv.power_on();
             EXPECT(s.save_state(0, next_state) == Result::storage_failure && s.next(0) == nullptr && !s.room());
             Store again{kv, kv, kv};
             EXPECT(again.load() && again.dropped() == 0 && again.state_slot(0) == Store::Slot::kept);
             EXPECT(again.state(0).last_in == (kind == 0 && after ? 6U : 5U));
-            EXPECT(again.waiting_from(ana) == (kind == 1 && after ? 2U : kind == 3 && after ? 0U : 1U));
+            EXPECT(again.waiting_from(ana) == (kind == 1 && after ? 2U : (kind == 3 || kind == 5) && after ? 0U : 1U));
             EXPECT((again.sent(0).state == TextState::failed) == (kind == 2 && after));
             EXPECT((again.sent(0).reason == ServerDirectText::Reason::expired) == (kind == 2 && after));
             EXPECT(again.board().server_on == (kind == 4 && after));
@@ -462,8 +482,9 @@ int main() {
     records_come_back();
     every_flag_is_its_own();
     serials_never_go_back();
+    collects_one();
     forgets_a_group();
     a_cut_at_each_save();
     damaged_records();
-    std::puts("PASS 7 direct message kind and record groups");
+    std::puts("PASS 8 direct message kind and record groups");
 }
