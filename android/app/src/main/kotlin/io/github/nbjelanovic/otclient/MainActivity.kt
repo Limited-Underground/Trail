@@ -541,8 +541,10 @@ private fun BluetoothDevicePanel(
                     Text("Allow notifications")
                 }
             }
-            if (state.serviceState == ConnectedDeviceServiceUiState.RUNNING ||
-                state.serviceState == ConnectedDeviceServiceUiState.BOUND_ONLY
+            // I-589: after a Disconnect there is no connection to keep, and "messages reach you" would be wrong.
+            val leftByPerson = state.runtimeState == BleRuntimeState.Idle && controller.disconnectedByPerson
+            if (!leftByPerson && (state.serviceState == ConnectedDeviceServiceUiState.RUNNING ||
+                    state.serviceState == ConnectedDeviceServiceUiState.BOUND_ONLY)
             ) {
                 V1BackgroundConnectionRow(
                     on = state.serviceState == ConnectedDeviceServiceUiState.RUNNING,

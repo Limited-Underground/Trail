@@ -78,6 +78,7 @@ class V1DisconnectUiTest {
         ui.onNodeWithText(said).assertExists()
         ui.onNodeWithText("Bluetooth disconnected").assertDoesNotExist()
         ui.onNodeWithText("Scan for compatible devices").assertDoesNotExist()
+        ui.onNodeWithText("Background connection").assertDoesNotExist()
         ui.onNodeWithText("Connect").performClick()
         assertEquals(1, controller.connects)
     }
@@ -101,6 +102,7 @@ class V1DisconnectUiTest {
     @Test fun aLostLinkKeepsItsOwnCard() {
         open(p1BluetoothState(BleRuntimeState.Idle))
         ui.onNodeWithText("Bluetooth disconnected").assertExists()
+        ui.onNodeWithText("Background connection").assertExists()
         ui.onNodeWithText(said).assertDoesNotExist()
     }
 
