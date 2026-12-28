@@ -21,6 +21,7 @@ from typing import Awaitable, Callable, Optional
 from .boards import BoardBook, open_board
 from .eventlog import EventLog
 from .session import MemberSession, SessionError
+from .version import version
 
 Command = Callable[[MemberSession, list[str]], Awaitable[None]]
 COMMANDS: dict[str, tuple[Command, str]] = {}
@@ -276,6 +277,7 @@ async def cmd_run(args) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog='pc_member', description='MeshTrail PC member (test-only, D-370)')
+    parser.add_argument('--version', action='version', version=f'MeshTrail PC member {version()}')
     parser.add_argument('-v', '--verbose', action='store_true', help='also print every log record')
     parser.add_argument('--device', help='name in the device register (D-380); default: the board label')
     parser.add_argument('--as', dest='me', help='your name in the device register: no warning for your own claim')

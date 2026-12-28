@@ -47,6 +47,7 @@ only with care: a wrapped line can cut the code short, and the app then calls it
 Run from the repository root.
 
 ```powershell
+python tools/pc_member --version
 python tools/pc_member scan
 python tools/pc_member pair board-c --code K7M2QX
 python tools/pc_member status board-c

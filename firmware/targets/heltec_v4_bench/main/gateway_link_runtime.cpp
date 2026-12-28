@@ -13,6 +13,7 @@
 #endif
 #include "companion_group_runtime.hpp"
 #include "companion_nimble_runtime.hpp"
+#include "esp_app_desc.h"
 #include "esp_event.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -316,7 +317,11 @@ void run_link(gw::LinkStream& link, SocketStream& socket) {
 #else
     constexpr bool direct = false;
 #endif
-    const auto size = gw::encode_hello(hello.data(), hello.size(), OPENTRAIL_GATEWAY_NAME, "meshtrail-gateway dev-1", boot,
+    char firmware[56];  // D-467: the same version as the boot log; the server takes 64 bytes
+    const auto* description = esp_app_get_description();
+    std::snprintf(firmware, sizeof firmware, "meshtrail-gateway %.32s",
+                  description != nullptr ? description->version : "unknown");
+    const auto size = gw::encode_hello(hello.data(), hello.size(), OPENTRAIL_GATEWAY_NAME, firmware, boot,
                                        true, direct, g_guard.key_for_hello(OPENTRAIL_GATEWAY_KEY));
     if (size == 0 || !send_frame(link, gw::kOpText, reinterpret_cast<const std::uint8_t*>(hello.data()), size)) return;
     g_links.fetch_add(1);
