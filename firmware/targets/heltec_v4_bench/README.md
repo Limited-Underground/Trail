@@ -365,6 +365,8 @@ After the boot self-check passes, the application prints one identity line, and
 prints it again with every five-second heartbeat:
 
 `lu_ident generation=<n> version=<app version> partition=0x<running app offset> board=<heltec-v4.2|heltec-v4.3> self_check=PASS`
+The version comes from `versions.json`
+([version numbers](../../../docs/firmware/BUILD_AND_RECOVERY.md#version-numbers)).
 
 `board=` names the board the image was built for (D-371, see
 [Heltec V4.2 and V4.3](#heltec-v42-and-v43)), so an image on the wrong board

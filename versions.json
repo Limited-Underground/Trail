@@ -1,0 +1,12 @@
+{
+  "firmware": {
+    "heltec_v4_2": "1.0.0",
+    "heltec_v4_3": "1.0.0"
+  },
+  "gateway": {
+    "heltec_v4_2": "1.0.0",
+    "heltec_v4_3": "1.0.0",
+    "thinknode_g3": "1.0.0"
+  },
+  "pc_tool": "1.0.0"
+}

@@ -13,6 +13,18 @@ The Heltec V4 target builds in these profiles. `OPENTRAIL_BOARD` picks `heltec_v
 | V1 production | `OPENTRAIL_V1_PRODUCTION=ON` | The radio runtime without any bench switch; needs a release generation of 1 or more. Secure boot and flash encryption are [planned](PRODUCTION_SECURITY_PLAN.md), not switched on. |
 | Gateway | `OPENTRAIL_GATEWAY=ON` | The radio runtime plus the [development link](GATEWAY_BUILD_PROFILE.md) to a server. Never a product build. |
 
+### Version numbers
+
+[`versions.json`](../../versions.json) holds the number of every part, and nothing else sets one: the phone's board firmware and the gateway firmware, each per board, and the PC test tool. All are `major.minor.patch`. The build picks the number for its board and role:
+
+| Build | Version |
+| --- | --- |
+| Release generation 1 or more, clean checkout | `1.0.0` |
+| Any other build, and every eFuse rehearsal | `1.0.0-dev-6f8c8704` (number, `dev`, commit) |
+| With changes that are not committed | `1.0.0-dev-6f8c8704-dirty` |
+
+It shows in the boot log's `lu_ident` line, on the board's startup screen, on the app's support page and in the gateway's `hello`. An evaluation or diagnostic build passes its own name as `-DPROJECT_VER=<name>`, which replaces the number. Leave `PROJECT_VER` out of every other build; V1 production refuses it. The release generation is separate and does not change with the number.
+
 The rest of this page is about the November 2 diagnostic image and how it was reconstructed.
 
 ## Select the source before a recipe

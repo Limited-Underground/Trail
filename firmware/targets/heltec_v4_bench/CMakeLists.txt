@@ -145,10 +145,6 @@ if(OPENTRAIL_GATEWAY)
         set(SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.defaults")
     endif()
     list(APPEND SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.gateway.defaults")
-    # Its own build label, so it is never taken for a phone build.
-    if(NOT PROJECT_VER)
-        set(PROJECT_VER "gateway-dev")
-    endif()
 endif()
 # A V1 production build is a release: it carries a release generation of 1 or more.
 if(OPENTRAIL_V1_PRODUCTION AND OPENTRAIL_RELEASE_GENERATION STREQUAL "0")
@@ -236,6 +232,23 @@ else()
     set(BOOTLOADER_IGNORE_EXTRA_COMPONENT radio_hold_boot_v43_link)
 endif()
 get_filename_component(OPENTRAIL_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
+# D-467: the version of this board and role, from versions.json. An evaluation or
+# diagnostic build keeps the name it passes as PROJECT_VER.
+if(PROJECT_VER AND OPENTRAIL_V1_PRODUCTION)
+    message(FATAL_ERROR "MeshTrail V1 production takes its version from versions.json; build without PROJECT_VER "
+        "(-UPROJECT_VER clears one kept in this build folder)")
+endif()
+if(NOT PROJECT_VER)
+    include("${OPENTRAIL_ROOT}/firmware/cmake/part_version.cmake")
+    if(OPENTRAIL_GATEWAY)
+        set(OPENTRAIL_ROLE gateway)
+    else()
+        set(OPENTRAIL_ROLE firmware)
+    endif()
+    opentrail_part_version("${OPENTRAIL_ROOT}" "${OPENTRAIL_ROLE}" "${OPENTRAIL_BOARD}"
+        "${OPENTRAIL_RELEASE_GENERATION}" "${OPENTRAIL_EFUSE_REHEARSAL}" PROJECT_VER)
+endif()
+message(STATUS "MeshTrail version: ${PROJECT_VER}")
 list(APPEND EXTRA_COMPONENT_DIRS "${OPENTRAIL_ROOT}/tests/benchmarks/crypto/esp_idf/espressif_libsodium_1_0_22/managed_components/espressif__libsodium")
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 # I-034: map the Trail checkout path to a fixed name in compiler output, so the same commit
