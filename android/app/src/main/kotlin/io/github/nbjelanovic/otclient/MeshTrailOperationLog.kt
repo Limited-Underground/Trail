@@ -86,6 +86,8 @@ internal enum class MeshTrailLogKind(val label: String, private val shape: Regex
     )),
     /** I-453: the check that turned a device action (pairing, quick status, settings) away, by name only. */
     ACTION_REFUSED("Device action refused", enumChoices(V1ActionGuard.entries)),
+    /** I-589: the person answered Disconnect's question with yes; without this line the link ended some other way. */
+    DISCONNECT("Disconnect", choices("confirmed on screen")),
     /** I-373: the steps of a chat started again, by name only (no key, name or code). */
     CHAT_RESTART("Chat restart", enumChoices(V1RestartStep.entries)),
     /**

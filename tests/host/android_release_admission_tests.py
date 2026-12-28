@@ -463,8 +463,9 @@ def test_ot088_source_privacy_boundary_is_explicit() -> None:
     assert 'getSharedPreferences("v1-background-connection", Context.MODE_PRIVATE)' in background
     # D-309 (I-249) adds one more boolean to the same store: the person tapped
     # Disconnect and has not asked to connect since. Still one store, opened once.
-    assert re.findall(r'getBoolean\("([^"\n]+)"', background) == ["stay-disconnected", "on"]
-    assert re.findall(r'putBoolean\("([^"\n]+)"', background) == ["stay-disconnected", "on"]
+    # I-589 adds the last one: that choice was a confirmed Disconnect from a connected device.
+    assert re.findall(r'getBoolean\("([^"\n]+)"', background) == ["stay-disconnected", "disconnected-device", "on"]
+    assert re.findall(r'putBoolean\("([^"\n]+)"', background) == ["stay-disconnected", "disconnected-device", "on"]
     assert "KEY" not in background.replace("KEY_ON", "")
     for forbidden in ("getString(", "putString(", "getStringSet(", "putStringSet(",
                       "getLong(", "putLong(", "getInt(", "putInt(", "getFloat(", "putFloat("):

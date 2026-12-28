@@ -1461,8 +1461,30 @@ class BleCompanionRuntime(
         requireOwnerThread()
         if (deliveringObserver || closed) return
         personDisconnected = true
+        // I-589: only leaving a connected device is a Disconnect; stopping a scan or a search is not.
+        if (state is BleRuntimeState.Ready) runCatching { stayDisconnected.saveFromDevice(true) }
         runCatching { stayDisconnected.save(true) }
         disconnectNow()
+    }
+
+    /** I-589: Connect after a Disconnect. Looks for the saved device at once, as opening the app does. */
+    @Synchronized
+    fun connectSavedBoard() {
+        requireOwnerThread()
+        if (deliveringObserver || closed || !lifecycleActive || state !== BleRuntimeState.Idle) return
+        if (factoryResetVerificationTarget != null || facade.loadPendingFactoryResetReceipt() != null ||
+            facade.requiresFreshSetupAfterVerifiedReset()
+        ) return requestScan()
+        savedBoardRetryStopped = false
+        savedBoardRetryStep = 0
+        personAskedToConnect()
+        lifecycleAuthorizationFailure = null
+        selected = null
+        reconnectAttempt = 0
+        periodicReconnect = false
+        invalidateAndRelease()
+        authorizationClaim = null
+        beginReturningOwnerDiscoveryOrFail()
     }
 
     private fun personAskedToConnect() {
@@ -4177,6 +4199,7 @@ class BleCompanionRuntime(
         reconnectAttempt = 0
         periodicReconnect = false
         savedBoardSeen = true
+        runCatching { stayDisconnected.saveFromDevice(false) }
         savedBoardRetryStopped = false
         savedBoardRetryStep = 0
         val groupLocation = GroupLocationSnapshot.authoritativeUnavailable(
