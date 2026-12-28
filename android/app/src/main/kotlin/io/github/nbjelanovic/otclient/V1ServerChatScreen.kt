@@ -1,5 +1,6 @@
 package io.github.nbjelanovic.otclient
 
+import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -61,6 +62,10 @@ internal val V1ServerTextState.shown: Int get() = when (this) {
     V1ServerTextState.DELIVERED -> R.string.direct_delivered
     V1ServerTextState.NOT_SENT, V1ServerTextState.FAILED, V1ServerTextState.UNKNOWN -> R.string.direct_failed
 }
+
+/** The words of a notification: that it comes from the server, and the text. */
+internal fun v1ServerNotificationText(context: Context, text: String): String =
+    context.getString(R.string.server_chat_notification, text)
 
 /** Why nothing can be written now; null when it can, or will in a moment. */
 internal fun v1ServerChatNote(chat: V1ServerChat, connected: Boolean): Int? = when {

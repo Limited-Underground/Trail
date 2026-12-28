@@ -253,7 +253,7 @@ internal class AndroidV1MessageNotifications(
         val key = V1ConversationKey.Server(groupId)
         if (V1ConversationOnScreen.openKey == key.key) return
         val name = V1GroupNameRules.shown(groups.groups.firstOrNull { it.groupId == groupId }, groupId, names)
-        post(V1MessageNotificationContent(title = name, text = app.getString(R.string.server_chat_notification, message.text),
+        post(V1MessageNotificationContent(title = name, text = v1ServerNotificationText(app, message.text),
             lockScreenText = "New message", urgent = false), key, SERVER_NOTIFICATION_TAG, message.id, message.atMillis)
     }
 
