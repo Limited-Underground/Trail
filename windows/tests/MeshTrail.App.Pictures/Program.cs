@@ -54,7 +54,7 @@ void SettingUp(ThemeVariant look)
     Until(() => main.Shell.Page is SetupPage { Step: SetupStep.Region, Saving: false });
     Save(window, "3-region", look);
     main.Do("save-region");
-    Until(() => main.Shell.Page is MessagesPage { Places.Length: > 0 });
+    Until(() => main.Shell.Page is MessagesPage p && p.Places.Contains("groups"));
     Save(window, "4-no-chats", look);
     Close(main, window);
 }
@@ -71,6 +71,12 @@ void Talking(ThemeVariant look)
     var people = new[] { "Ana", "Marko", "Luka", "Ivana", "Petra", "Stefan", "Tessa", "Will" }
         .Select((name, i) => FakeChats.Someone(name, (byte)(17 + 13 * i))).ToArray();
     foreach (var i in new[] { 0, 1, 2 }) computer.Board.Chats.Slots[i] = people[i];
+    var crew = computer.Board.Groups.Add(0, 0x51, "Ridge Crew", ("Marko", 11), ("Ana", 12), ("Nina", FakeGroups.Own), ("Ivana", 13));
+    crew.Rule = LocationRule.Preferred;
+    crew.Sign();
+    crew.Pairs = new() { [11] = PairState.Connected, [12] = PairState.Connected, [13] = PairState.Failed };
+    computer.Board.Groups.Add(1, 0x52, "Lake Weekend", ("Nina", FakeGroups.Own), ("Petra", 21), ("Stefan", 22));
+    computer.Board.Groups.Reached = (2, 0); // Ivana is behind the ridge
     uint number = 0;
     var book = new ChatBook
     {
@@ -92,6 +98,24 @@ void Talking(ThemeVariant look)
             Person(0, 42, 38, 0), Person(1, 31, 27, 0), Person(2, 11, 14, 2), Person(3, 6, 9, 3), Person(4, 4, 3, 14), Person(5, 19, 22, 19), Person(6, 2, 5, 22),
             Person(7, 8, 6, 29),
         ],
+        Groups =
+        [
+            new Group
+            {
+                Id = 0x51, Name = "Ridge Crew", Since = time.On(9, 0, 3), Texts =
+                [
+                    From(11, "Marko", 11, 2, "Gate at the ridge road is locked. Taking the lower track."), ToAll(11, 5, "Copy. Lower track it is.", 9),
+                    From(12, "Ana", 11, 40, "Two trees down past the creek, we can get around"), From(13, "Ivana", 12, 15, "Fuel stop done, 20 minutes behind you"),
+                    ToAll(12, 18, "We wait at the old cabin.", 14), From(11, "Marko", 13, 20, "Cabin is empty, plenty of dry wood"),
+                    From(12, "Ana", 13, 36, "Parked next to the cabin.", missing: 1), ToAll(13, 48, "Dinner at seven, bring a chair", 12),
+                ],
+            },
+            new Group
+            {
+                Id = 0x52, Name = "Lake Weekend", Since = time.On(9, 0, 4),
+                Texts = [From(21, "Petra", 18, 5, "Boat is booked for Saturday", daysAgo: 1)],
+            },
+        ],
         NextId = 100,
     };
     book.Chats[1].Unread = 1;
@@ -102,7 +126,7 @@ void Talking(ThemeVariant look)
     var window = new MainWindow(main);
     window.Show();
     main.Start();
-    Until(() => main.Shell.Page is MessagesPage { Conversations.Count: 3, Lines: [.., { Status: Delivery.WillRetry }, _], Places.Length: > 0 });
+    Until(() => main.Shell.Page is MessagesPage { Conversations.Count: 5, Lines: [.., { Status: Delivery.WillRetry }, _], Places.Length: > 0 });
     var page = (MessagesPage)main.Shell.Page;
     page.Draft.Text = "See you at the ridge";
     Until(() => main.Shell.Page is MessagesPage { Counter: "20 of 86" });
@@ -133,7 +157,7 @@ void Talking(ThemeVariant look)
     main.Do("block");
     Shown("13-block");
     main.Do("page3");
-    Until(() => main.Shell.Page is DevicePage { Fills.Count: 2 });
+    Until(() => main.Shell.Page is DevicePage { Fills.Count: 3 });
     Save(window, "14-device", look);
     main.Do("change-name");
     Shown("15-change-name");
@@ -142,7 +166,49 @@ void Talking(ThemeVariant look)
     main.Do("page1");
     main.Do("help");
     Shown("17-help");
+    main.Do("choose", ((MessagesPage)main.Shell.Page).Conversations.First(c => c.Name == "Ridge Crew"));
+    Until(() => main.Shell.Page is MessagesPage { Title: "Ridge Crew" } p && p.Subtitle.EndsWith("and you"));
+    Write("On the last climb now");
+    Until(() => main.Shell.Page is MessagesPage { Lines: [.., { Status: "Sent to 2 of 3. Will retry." }] });
+    computer.Board.Groups.Reached = (0, 0);
+    Write("Save me a spot by the fire");
+    Write("Bringing the big pot");
+    Until(() => main.Shell.Page is MessagesPage { Lines: [.., { Status: Delivery.Sending }, { Status: Delivery.Queued }] });
+    Save(window, "18-group", look);
+    main.Do("options");
+    Shown("19-group-options");
+    main.Do("join-group");
+    ((JoinGroupDialog)main.Shell.Dialog!).Code.Text = GroupInvite.Text(FakeGroups.Invite(0x53, "Canyon Run", LocationRule.Preferred));
+    Until(() => main.Shell.Dialog is JoinGroupDialog { CanJoin: true });
+    Shown("20-join-a-group");
+    main.Do("create-group");
+    ((CreateGroupDialog)main.Shell.Dialog!).Name.Text = "Night Drive";
+    Shown("21-create-a-group");
+    main.Do("choose", ((MessagesPage)main.Shell.Page).Conversations.First(c => c.Name == "Lake Weekend"));
+    main.Do("options");
+    computer.Board.Groups.Side = JoinSide.Admin;
+    computer.Board.Groups.Slots[0] = null; // the join is about the other one
+    computer.Board.Groups.JoinSteps.Enqueue(JoinStep.Waiting);
+    main.Do("invite");
+    Until(() => main.Shell.Dialog is InviteDialog { Status.Length: > 0 });
+    Shown("22-invite");
     Close(main, window);
+
+    void Write(string text)
+    {
+        ((MessagesPage)main.Shell.Page).Draft.Text = text;
+        main.Do("send");
+    }
+
+    GroupText From(byte key, string name, int hour, int minute, string text, int missing = 0, int daysAgo = 0) => new()
+    {
+        Id = ++number, Text = text, At = time.On(hour, minute, daysAgo), Sender = FakeGroups.Tag(key), From = name, MissingBefore = missing,
+    };
+    GroupText ToAll(int hour, int minute, string text, int took)
+    {
+        var at = time.On(hour, minute, 0);
+        return new() { Id = ++number, Mine = true, Text = text, At = at, Number = number, Total = 3, Reached = 3, Final = true, WentAt = at, ReachedAt = at.AddSeconds(took) };
+    }
 
     void Shown(string name)
     {

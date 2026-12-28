@@ -26,19 +26,22 @@
           </ItemsControl.ItemTemplate>
         </ItemsControl>
       </ScrollViewer>
-      <Grid Grid.Row="2" ColumnDefinitions="*,*" ColumnSpacing="6" Margin="0,8,0,0">
+      <Grid Grid.Row="2" ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="6" RowSpacing="6" Margin="0,8,0,0">
         <Button HorizontalAlignment="Stretch" Tag="start-chat" Content="Start a chat" />
         <Button Grid.Column="1" HorizontalAlignment="Stretch" Tag="enter-code" Content="Enter code" />
+        <Button Grid.Row="1" HorizontalAlignment="Stretch" Tag="join-group" Content="Join group" />
+        <Button Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch" Tag="create-group" Content="Create group" />
       </Grid>
     </Grid>
     <StackPanel Grid.Column="1" Spacing="6" IsVisible="{Binding !HasChat}">
       <TextBlock Classes="head" Text="No chats yet" />
       <TextBlock Classes="said" Text="To talk to someone, one of you chooses Start a chat and the other chooses Enter code and types the six digits." />
       <TextBlock Classes="said quiet" Text="Keep both devices close until the chat opens." />
+      <TextBlock Classes="said" Text="To talk to several people at once, create a group and invite them, or join one with the invite code you were given." />
     </StackPanel>
     <Grid Grid.Column="1" RowDefinitions="Auto,Auto,Auto,*,Auto,Auto" IsVisible="{Binding HasChat}">
       <DockPanel>
-        <Button DockPanel.Dock="Right" Tag="options" Content="Chat options" VerticalAlignment="Top" />
+        <Button DockPanel.Dock="Right" Tag="options" Content="{Binding OptionsLabel}" VerticalAlignment="Top" />
         <DockPanel HorizontalSpacing="14" VerticalAlignment="Center">
           <TextBlock Classes="head" Text="{Binding Title}" /><TextBlock Classes="quiet" Text="{Binding Subtitle}" TextTrimming="CharacterEllipsis" />
         </DockPanel>
@@ -63,7 +66,10 @@
                 <Grid ColumnDefinitions="86,70,*,56,276" Margin="0,1">
                   <TextBlock Classes="quiet" Text="{Binding Time}" LineHeight="21" />
                   <TextBlock Grid.Column="1" Classes="strong" Classes.accent="{Binding !Mine}" Text="{Binding From}" LineHeight="21" TextTrimming="CharacterEllipsis" />
-                  <TextBlock Grid.Column="2" Classes="said" Text="{Binding Text}" />
+                  <StackPanel Grid.Column="2">
+                    <TextBlock Classes="said" Text="{Binding Text}" />
+                    <TextBlock Classes="said quiet" Text="{Binding Remark}" IsVisible="{Binding HasRemark}" />
+                  </StackPanel>
                   <TextBlock Grid.Column="3" Classes="quiet number" Text="{Binding Took}" LineHeight="21" />
                   <StackPanel Grid.Column="4" Margin="14,0,0,0">
                     <TextBlock Classes.accent="{Binding Good}" Classes.quiet="{Binding !Good}" Text="{Binding Status}" LineHeight="21" TextWrapping="Wrap" />

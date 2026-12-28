@@ -18,6 +18,7 @@
     <PackageReference Include="Avalonia" />
     <PackageReference Include="Avalonia.Desktop" />
     <PackageReference Include="Avalonia.Themes.Fluent" />
+    <PackageReference Include="Net.Codecrete.QrCodeGenerator" />
     <ProjectReference Include="../MeshTrail.Core/MeshTrail.Core.csproj" />
     <ProjectReference Include="../MeshTrail.Platform/MeshTrail.Platform.csproj" />
   </ItemGroup>

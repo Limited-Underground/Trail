@@ -95,6 +95,29 @@ public static class Words
         _ => "",
     };
 
+    /// <summary>
+    /// How far a group text got. Counted are members whose device has it; nobody says whether their phone does, so this
+    /// never says Delivered.
+    /// </summary>
+    public static string Group(Group g, GroupText t, bool deviceOff)
+    {
+        if (!t.Mine) return "";
+        var missing = t.Others - t.Reached;
+        return t.Failure switch
+        {
+            GroupFailure.NobodyElse => "Not sent: there's no one else in this group",
+            GroupFailure.NobodyConnected => "Not sent: no member is connected with your device yet",
+            GroupFailure.Refused => "Not sent: your device refused this message.",
+            GroupFailure.LeftGroup => "Not sent: you are no longer in this group.",
+            GroupFailure.NotConfirmed => "Delivery not confirmed",
+            _ when g.ShownAs(t, deviceOff) is { } shown => Shown(shown),
+            _ when t.Reached == 0 => "Not sent. Nobody got it.",
+            _ when missing == 0 => t.Others == 1 ? "Sent" : $"Sent to all {t.Others}",
+            _ => $"Sent to {t.Reached} of {t.Others}. " + (!t.Final ? "Will retry." : t.Failed > 0 ? $"{missing} did not get it."
+                : missing == 1 ? "1 wasn't connected yet." : $"{missing} weren't connected yet."),
+        };
+    }
+
     /// <summary>As Windows is set: a 12- or 24-hour clock.</summary>
     public static string Time(DateTimeOffset at) => at.ToString("t", CultureInfo.CurrentCulture);
 

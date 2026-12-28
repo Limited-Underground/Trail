@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Markup.Xaml;
 using Avalonia.Styling;
@@ -25,12 +26,35 @@ public sealed partial class MainWindow : Window
         main.Changed += Take;
         AddHandler(Button.ClickEvent, (_, e) =>
         {
-            if (e.Source is Button { Tag: string action } button) main.Do(action, button.DataContext);
+            if (e.Source is not Button { Tag: string action } button) return;
+            if (action == "copy" && button.DataContext is InviteDialog invite) Copy(invite.Code);
+            else main.Do(action, button.DataContext);
         });
         Activated += (_, _) => main.SetInFront(true);
         Deactivated += (_, _) => main.SetInFront(false);
+        // The box for an invite code takes line breaks, so Enter is caught before it.
+        AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.Key != Avalonia.Input.Key.Enter || e.KeyModifiers != KeyModifiers.None || !Typing || main.Shell.Dialog is not JoinGroupDialog) return;
+            e.Handled = true;
+            main.Do("join-now");
+        }, RoutingStrategies.Tunnel);
         AddHandler(GotFocusEvent, (_, _) => CheckTyping(), handledEventsToo: true);
         AddHandler(LostFocusEvent, (_, _) => Dispatcher.UIThread.Post(CheckTyping), handledEventsToo: true);
+    }
+
+    private async void Copy(string code)
+    {
+        if (Clipboard is null) return;
+        try
+        {
+            await Clipboard.SetTextAsync(code);
+            main!.Do("copied");
+        }
+        catch (Exception e) when (e is System.Runtime.InteropServices.COMException or TimeoutException or InvalidOperationException)
+        {
+            // Another program holds the clipboard: the button still says Copy.
+        }
     }
 
     private bool Typing => FocusManager?.GetFocusedElement() is TextBox { IsEffectivelyVisible: true };
@@ -108,6 +132,7 @@ public sealed partial class MainWindow : Window
         (NameDialog, _) => "save-name",
         (EnterCodeDialog, _) => "connect",
         (NicknameDialog, _) => "save-nickname",
+        (CreateGroupDialog, _) => "create-now",
         (null, MessagesPage) => "send",
         (null, SetupPage { Step: SetupStep.Pair }) => "pair",
         (null, SetupPage { Step: SetupStep.Name }) => "save-name",
@@ -119,6 +144,7 @@ public sealed partial class MainWindow : Window
         "1" => "page1", "2" => "page2", "3" => "page3",
         "r" => "refresh", "c" => "change-name", "t" => "theme", "?" => "help",
         "m" => "write", "n" => "start-chat", "e" => "enter-code", "o" => "options", "k" => "nickname",
+        "j" => "join-group", "g" => "create-group",
         _ => null,
     };
 

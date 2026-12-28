@@ -14,6 +14,9 @@ public sealed record ChatTimings
     /// <summary>How often the device is asked which chats it has, and how often while one is not ready.</summary>
     public TimeSpan List { get; init; } = TimeSpan.FromSeconds(15);
     public TimeSpan ListUnready { get; init; } = TimeSpan.FromSeconds(2);
+    /// <summary>How long a join is followed, and then how long the device may take to list the group.</summary>
+    public TimeSpan Join { get; init; } = TimeSpan.FromMinutes(3);
+    public TimeSpan Listed { get; init; } = TimeSpan.FromSeconds(90);
 }
 
 /// <summary>
@@ -108,8 +111,7 @@ public sealed class ChatClient(ChatBook book, Action save, ISessionLog log, Time
         if (!chat.Ready) throw Fail("Not sent: this chat isn't ready yet.");
         if (Refusal(text) is { } why) throw Fail(why);
         if (chat.Full) throw Fail(QueueFull);
-        chat.Texts.Add(new ChatText { Id = book.NextId, Mine = true, Text = text, At = Wall, Here = true });
-        book.NextId = book.NextId >= DirectCommand.TextIdLimit - 1 ? 1 : book.NextId + 1;
+        chat.Texts.Add(new ChatText { Id = book.TakeId(), Mine = true, Text = text, At = Wall, Here = true });
         Trim(chat);
         DueNow(chat); // the person is there now, so the one on its way is tried at once
     }

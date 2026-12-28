@@ -11,7 +11,7 @@
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" />
-    <Compile Include="../MeshTrail.Core.Tests/FakeBoard.cs;../MeshTrail.Core.Tests/FakeChats.cs" Link="%(Filename)%(Extension)" />
+    <Compile Include="../MeshTrail.Core.Tests/FakeBoard.cs;../MeshTrail.Core.Tests/FakeChats.cs;../MeshTrail.Core.Tests/FakeGroups.cs" Link="%(Filename)%(Extension)" />
     <ProjectReference Include="../../src/MeshTrail.App/MeshTrail.App.csproj" />
   </ItemGroup>
 </Project>

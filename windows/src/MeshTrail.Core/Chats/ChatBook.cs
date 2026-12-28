@@ -131,7 +131,104 @@ public sealed class Contact
     public override string ToString() => "Contact(redacted)";
 }
 
-/// <summary>Everything about chats that is saved on this computer.</summary>
+/// <summary>One text of a group. What has a public setter is saved; the timers are not.</summary>
+public sealed class GroupText
+{
+    public uint Id { get; set; }
+    public bool Mine { get; set; }
+    public string Text { get; set; } = "";
+    public DateTimeOffset At { get; set; }
+    /// <summary>The first bytes of the sender's key, and the name they had then.</summary>
+    public string Sender { get; set; } = "";
+    public string From { get; set; } = "";
+    public int MissingBefore { get; set; }
+    public bool Conflict { get; set; }
+
+    /// <summary>The device never took it, so nobody else can have it and it may still be changed.</summary>
+    public bool Here { get; set; }
+    /// <summary>The device's number for it; 0 while there is none.</summary>
+    public uint Number { get; set; }
+    /// <summary>To how many members the device sends it, and how many others it had no connection with.</summary>
+    public int Total { get; set; }
+    public int NoPair { get; set; }
+    /// <summary>How many members' devices have it, and how many will not get it.</summary>
+    public int Reached { get; set; }
+    public int Failed { get; set; }
+    /// <summary>Nothing about it changes any more.</summary>
+    public bool Final { get; set; }
+    public GroupFailure Failure { get; set; }
+    public DateTimeOffset? WentAt { get; set; }
+    public DateTimeOffset? ReachedAt { get; set; }
+
+    /// <summary>Nobody has it yet, so the next one waits behind it.</summary>
+    [JsonIgnore] public bool Waits => Mine && !Final && Reached == 0;
+    [JsonIgnore] public int Others => Total + NoPair;
+    /// <summary>How long it took until everyone's device had it.</summary>
+    [JsonIgnore] public TimeSpan? Took => ReachedAt - WentAt;
+    /// <summary>Nobody got it for a while. The device goes on trying by itself.</summary>
+    [JsonIgnore] public bool Late { get; internal set; }
+
+    internal TimeSpan? HeldSince; // the device did not take it yet
+    internal TimeSpan? TakenAt;
+    internal TimeSpan NextAt;
+    internal TimeSpan? AskedAt;
+
+    public override string ToString() => $"GroupText(mine={Mine}, {Reached} of {Others})";
+}
+
+/// <summary>Why a group text did not go at all.</summary>
+public enum GroupFailure { None, NobodyElse, NobodyConnected, Refused, NotConfirmed, LeftGroup }
+
+/// <summary>Why a group's chat is only for reading.</summary>
+public enum GroupLeft { No, Gone, Ended }
+
+public sealed record GroupMember(string Name, bool Administrator, string Tag, string DeviceId)
+{
+    public override string ToString() => "GroupMember(redacted)";
+}
+
+/// <summary>A group of this person's device, or one whose messages are still here.</summary>
+public sealed class Group
+{
+    public ulong Id { get; set; }
+    public string Name { get; set; } = "";
+    public LocationRule Rule { get; set; }
+    public List<GroupMember> Members { get; set; } = [];
+    /// <summary>This person's device runs the group.</summary>
+    public bool Administers { get; set; }
+    public GroupLeft Left { get; set; }
+    /// <summary>The device told the administrator's device, which has not taken it off yet.</summary>
+    public bool Leaving { get; set; }
+    public DateTimeOffset Since { get; set; }
+    public List<GroupText> Texts { get; set; } = [];
+    public int Unread { get; set; }
+
+    [JsonIgnore] public string Key => $"{Id:X16}";
+    [JsonIgnore] public string Title => Name.Length > 0 ? Name : "MeshTrail group";
+    /// <summary>What the device last said. Null: it does not have this group, or was not asked yet.</summary>
+    [JsonIgnore] public GroupScope? Scope { get; internal set; }
+    [JsonIgnore] public IReadOnlyDictionary<string, PairState> Pairs { get; internal set; } = new Dictionary<string, PairState>();
+    [JsonIgnore] public bool Ready => Scope is not null && Left == GroupLeft.No && !Leaving;
+    /// <summary>The device names every other member; the one left over is this person.</summary>
+    [JsonIgnore] public GroupMember? You => Administers ? Members.FirstOrDefault() :
+        Members.Where(m => !Pairs.ContainsKey(m.Tag)).ToList() is [var one] ? one : null;
+
+    [JsonIgnore] public GroupText? OnItsWay => Texts.Find(t => t.Waits);
+    [JsonIgnore] public int Queued => Math.Max(0, Texts.Count(t => t.Waits) - 1);
+    [JsonIgnore] public bool Full => Queued >= ChatClient.QueueLimit;
+    [JsonIgnore] public DateTimeOffset LastAt => Texts.Count > 0 ? Texts[^1].At : Since;
+
+    /// <summary>What stands next to a text nobody has yet; null for any other.</summary>
+    /// <param name="deviceOff">This person's own device is not connected.</param>
+    public Shown? ShownAs(GroupText t, bool deviceOff) => !t.Waits ? null : t != OnItsWay ? Shown.Queued
+        : t.Late || t.Here && (deviceOff || Scope is null) ? Shown.WillRetry : Shown.Sending;
+
+    public string NameOf(GroupText t) => Members.Find(m => m.Tag == t.Sender)?.Name ?? (t.From.Length > 0 ? t.From : "Someone in the group");
+
+    public override string ToString() => $"Group({Left}, texts={Texts.Count})";
+}
+
+/// <summary>Everything about chats and groups that is saved on this computer.</summary>
 public sealed class ChatBook
 {
     public const int TextsPerChat = 200;
@@ -140,7 +237,18 @@ public sealed class ChatBook
     public uint NextId { get; set; }
     public List<Chat> Chats { get; set; } = [];
     public List<Contact> Contacts { get; set; } = [];
+    public List<Group> Groups { get; set; } = [];
+    /// <summary>Group texts already shown (group, sender, number). Stays when a chat is deleted: the device may offer them again.</summary>
+    public List<string> GroupSeen { get; set; } = [];
 
     public Chat? Chat(string peer) => Chats.Find(c => c.Peer == peer);
     public Contact? Contact(string peer) => Contacts.Find(c => c.Peer == peer);
+    public Group? Group(string key) => Groups.Find(g => g.Key == key);
+
+    internal uint TakeId()
+    {
+        var id = NextId;
+        NextId = NextId >= DirectCommand.TextIdLimit - 1 ? 1 : NextId + 1;
+        return id;
+    }
 }

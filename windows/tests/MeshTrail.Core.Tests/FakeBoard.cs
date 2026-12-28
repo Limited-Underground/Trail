@@ -22,6 +22,7 @@ internal sealed class FakeBoard
     public ulong RegionRevision;
     public ulong Features = 0xffff | 1UL << 20;
     public readonly FakeChats Chats = new();
+    public readonly FakeGroups Groups = new();
     public readonly List<Fragment> Requests = [];
     public readonly List<FakeLink> Links = [];
     public readonly HashSet<byte> Silent = [];
@@ -106,6 +107,8 @@ internal sealed class FakeBoard
                 return [Reply(FrameKind.RegionResponse, new RadioRegion(SettingKind.Applied, RegionRevision, Region).Encode()!)];
             case FrameKind.DirectRequest:
                 return [Reply(FrameKind.DirectResponse, Chats.Answer(p))];
+            case FrameKind.GroupRequest:
+                return [Reply(FrameKind.GroupResponse, Groups.Answer(p))];
             case FrameKind.ParametersRequest:
                 var record = Measured();
                 return [Reply(FrameKind.ParametersResponse, p[5] == 0

@@ -52,7 +52,9 @@ public sealed partial class Main
         }
         chats = new ChatClient(book, Save, log, clock, times.Chats);
         chats.Resume();
-        foreach (var field in new[] { changed, code, nickname }) field.PropertyChanged += (_, _) => Show();
+        groups = new GroupClient(book, Save, log, clock, times.Chats);
+        groups.Resume();
+        foreach (var field in new[] { changed, code, nickname, invitation, groupName }) field.PropertyChanged += (_, _) => Show();
     }
 
     private void Save()
@@ -71,6 +73,8 @@ public sealed partial class Main
     private async Task CloseChatsAsync()
     {
         await Task.WhenAny(startTask); // WhenAny: how it ended was already said
+        await Task.WhenAny(joinTask);
+        await inviteTask;
         await roundTask;
         try { Save(); } catch (BoardException) { }
     }
@@ -84,7 +88,9 @@ public sealed partial class Main
 
     private void SeeChat()
     {
-        if (inFront && OnMessages && Open is { } chat) chat.Unread = 0;
+        if (!inFront || !OnMessages) return;
+        if (Open is { } chat) chat.Unread = 0;
+        if (OpenGroup is { } group) group.Unread = 0;
     }
 
     // ------------------------------------------------------------------ rounds
@@ -98,27 +104,32 @@ public sealed partial class Main
     private async Task RoundAsync(BoardSession to)
     {
         var said = "";
-        try
+        // A problem with chats does not stop groups.
+        foreach (var round in new Func<BoardSession, CancellationToken, Task>[] { chats.RoundAsync, groups.RoundAsync })
         {
-            try { await chats.RoundAsync(to, closing.Token); }
-            finally { Save(); }
-        }
-        catch (OperationCanceledException)
-        {
-            return;
-        }
-        catch (BoardException e) when (e.Problem == BoardProblem.Chat)
-        {
-            said = e.Message;
-        }
-        catch (BoardException e)
-        {
-            log.Write("round_failed", $"{e.Problem}"); // the next round is a moment away
-        }
-        catch (Exception e)
-        {
-            log.Write("error", e.GetType().Name);
-            said = $"Something went wrong in the app ({e.GetType().Name}).";
+            try
+            {
+                try { await round(to, closing.Token); }
+                finally { Save(); }
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch (BoardException e) when (e.Problem == BoardProblem.Chat)
+            {
+                said = e.Message;
+            }
+            catch (BoardException e)
+            {
+                log.Write("round_failed", $"{e.Problem}"); // the next round is a moment away
+                if (e.Problem == BoardProblem.Link) break;
+            }
+            catch (Exception e)
+            {
+                log.Write("error", e.GetType().Name);
+                said = $"Something went wrong in the app ({e.GetType().Name}).";
+            }
         }
         if (said.Length > 0) notice = said;
         else if (roundNotice.Length > 0 && notice == roundNotice) notice = "";
@@ -378,36 +389,58 @@ public sealed partial class Main
     private string Name(string peer) =>
         Book.Contact(peer)?.Known is { Length: > 0 } known ? known : $"Chat with {DeviceId.Of(Convert.FromHexString(peer))}";
 
-    private Line Row(Chat chat, ChatText t, string day = "") => new(t.Id, Words.Time(Local(t.At)), t.Mine ? "You" : Name(chat.Peer), t.Text,
-        Words.Shown(chat.ShownAs(t, Link != ConnectionState.Connected)), Words.Took(t.Took), t.Mine, Day: day);
+    private Line Row(Chat chat, ChatText t, string day = "")
+    {
+        var shown = chat.ShownAs(t, Link != ConnectionState.Connected);
+        return new(t.Id, Words.Time(Local(t.At)), t.Mine ? "You" : Name(chat.Peer), t.Text, Words.Shown(shown), Words.Took(t.Took), t.Mine, Day: day)
+        {
+            Good = shown == Shown.Delivered, CanEdit = shown == Shown.Queued, CanDelete = shown is Shown.Queued or Shown.WillRetry,
+        };
+    }
 
-    private string LastMessage() =>
-        Book.Chats.Where(c => c.Texts.Count > 0).MaxBy(c => c.LastAt) is { } chat ? $"Last message {Words.When(Local(chat.LastAt), LocalNow)}" : "";
+    private List<Line> WithDays<T>(List<T> texts, Func<T, DateTimeOffset> time, Func<T, string, Line> row)
+    {
+        var rows = new List<Line>();
+        DateTime? day = null;
+        foreach (var t in texts)
+        {
+            var at = Local(time(t));
+            // A chat of today only needs no headings.
+            var heading = at.Date != day && (day is not null || at.Date != LocalNow.Date) ? Words.Day(at, LocalNow) : "";
+            day = at.Date;
+            rows.Add(row(t, heading));
+        }
+        return rows;
+    }
+
+    private string LastMessage()
+    {
+        DateTimeOffset[] last = [.. Book.Chats.Where(c => c.Texts.Count > 0).Select(c => c.LastAt), .. Book.Groups.Where(g => g.Texts.Count > 0).Select(g => g.LastAt)];
+        return last.Length == 0 ? "" : $"Last message {Words.When(Local(last.Max()), LocalNow)}";
+    }
+
+    private Conversation Listed(Chat c) => new(c.Peer, Name(c.Peer), c.Texts.LastOrDefault() is { } last ? last.Mine ? $"You: {last.Text}" : last.Text : "No messages yet.",
+        Words.When(Local(c.LastAt), LocalNow), c.Unread, c.Peer == openChat);
 
     private MessagesPage Messages(ConnectionState link)
     {
-        var sorted = Book.Chats.Where(c => !c.EndedHere).OrderByDescending(c => c.LastAt).ToList();
-        if (sorted.TrueForAll(c => c.Peer != openChat)) (openChat, editing) = (sorted.FirstOrDefault()?.Peer ?? "", null);
-        Sync(conversations, [.. sorted.Select(c => new Conversation(c.Peer, Name(c.Peer),
-            c.Texts.LastOrDefault() is { } last ? last.Mine ? $"You: {last.Text}" : last.Text : "No messages yet.",
-            Words.When(Local(c.LastAt), LocalNow), c.Unread, c.Peer == openChat))]);
-        var places = !chats.Available ? "not on your device" : chats.Listed ? $"chats {PlacesUsed} of {DirectCommand.Conversations}" : "";
+        var sorted = Book.Chats.Where(c => !c.EndedHere).Select(c => (c.LastAt, Key: c.Peer, Row: (Func<Conversation>)(() => Listed(c))))
+            .Concat(Book.Groups.Select(g => (g.LastAt, g.Key, Row: (Func<Conversation>)(() => Listed(g))))).OrderByDescending(x => x.LastAt).ToList();
+        if (sorted.TrueForAll(x => x.Key != openChat)) (openChat, editing) = (sorted.FirstOrDefault().Key ?? "", null);
+        Sync(conversations, [.. sorted.Select(x => x.Row())]);
+        string[] used =
+        [
+            .. chats is { Available: true, Listed: true } ? [$"chats {PlacesUsed} of {DirectCommand.Conversations}"] : Array.Empty<string>(),
+            .. groups is { Available: true, Listed: true } ? [$"groups {GroupsUsed} of {GroupCommand.Groups}"] : Array.Empty<string>(),
+        ];
+        var places = !chats.Available && !groups.Available ? "not on your device" : string.Join(" · ", used);
+        if (OpenGroup is { } group) return GroupPage(group, places, link);
         if (Open is not { } chat)
         {
             Sync(lines, []);
             return new MessagesPage(conversations, lines, places);
         }
-        var rows = new List<Line>();
-        DateTime? day = null;
-        foreach (var t in chat.Texts)
-        {
-            var at = Local(t.At);
-            // A chat of today only needs no headings.
-            var heading = at.Date != day && (day is not null || at.Date != LocalNow.Date) ? Words.Day(at, LocalNow) : "";
-            day = at.Date;
-            rows.Add(Row(chat, t, heading));
-        }
-        Sync(lines, rows);
+        Sync(lines, WithDays(chat.Texts, t => t.At, (t, day) => Row(chat, t, day)));
         if (editing is { } id && !chat.Texts.Exists(t => t.Mine && t.Id == id)) editing = null;
         var draft = editing is null ? Draft(chat.Peer) : changed;
         var full = editing is null && chat.Full;
@@ -445,7 +478,7 @@ public sealed partial class Main
 
     private Card[] ChatCards(Chat chat, ConnectionState link)
     {
-        var arrived = chat.Texts.Where(t => t.Took is not null && Today(t.At)).ToList();
+        var arrived = chat.Texts.Where(t => t.Took is not null && Today(t.At)).Select(t => t.Took!.Value).ToList();
         var from = chat.Texts.Where(t => !t.Mine).ToList();
         var way = chat.OnItsWay;
         return
@@ -461,22 +494,22 @@ public sealed partial class Main
     }
 
     private Card LastFrom(string peer, List<ChatText> from) => new($"Last from {Name(peer)}", from.Count == 0 ? "None yet" : Words.When(Local(from[^1].At), LocalNow),
-        $"{from.Count(t => Today(t.At))} received today", PerHour(from));
+        $"{from.Count(t => Today(t.At))} received today", PerHour(from.Select(t => t.At)));
 
-    private static string Average(List<ChatText> arrived) => Words.Took(TimeSpan.FromSeconds(arrived.Average(t => t.Took!.Value.TotalSeconds)));
+    private static string Average(List<TimeSpan> took) => Words.Took(TimeSpan.FromSeconds(took.Average(t => t.TotalSeconds)));
 
     /// <summary>How long the last ones took, against the longest.</summary>
-    private static double[] TookBars(List<ChatText> arrived)
+    private static double[] TookBars(List<TimeSpan> took)
     {
-        var last = arrived.TakeLast(12).Select(t => Math.Max(1, t.Took!.Value.TotalSeconds)).ToArray();
+        var last = took.TakeLast(12).Select(t => Math.Max(1, t.TotalSeconds)).ToArray();
         return last.Length == 0 ? [0] : [.. last.Select(s => s / last.Max())];
     }
 
     /// <summary>One bar for each hour of today.</summary>
-    private double[] PerHour(IEnumerable<ChatText> texts)
+    private double[] PerHour(IEnumerable<DateTimeOffset> times)
     {
         var bars = new double[24];
-        foreach (var t in texts.Where(t => Today(t.At))) bars[Local(t.At).Hour]++;
+        foreach (var at in times.Where(Today)) bars[Local(at).Hour]++;
         return Share(bars);
     }
 
@@ -484,18 +517,18 @@ public sealed partial class Main
 
     private Card MessagesToday()
     {
-        var today = Book.Chats.SelectMany(c => c.Texts).Where(t => Today(t.At)).ToList();
-        return new("Messages today", $"{today.Count}", $"{today.Count(t => t.Mine)} sent · {today.Count(t => !t.Mine)} received", PerHour(today));
+        var today = Book.Chats.SelectMany(c => c.Texts).Select(t => (t.Mine, t.At)).Concat(Book.Groups.SelectMany(g => g.Texts).Select(t => (t.Mine, t.At)))
+            .Where(t => Today(t.At)).ToList();
+        return new("Messages today", $"{today.Count}", $"{today.Count(t => t.Mine)} sent · {today.Count(t => !t.Mine)} received", PerHour(today.Select(t => t.At)));
     }
 
     private Line[] RecentlySent() =>
     [
-        .. Book.Chats.SelectMany(c => c.Texts.Where(t => t.Mine).Select(t => (Chat: c, Text: t))).OrderByDescending(x => x.Text.At).Take(8)
-            .Select(x => Row(x.Chat, x.Text) with
-            {
-                Time = Words.When(Local(x.Text.At), LocalNow), From = Name(x.Chat.Peer), Bytes = $"{ChatClient.Size(x.Text.Text)}",
-                Tries = x.Text.Tries == 0 ? "" : $"{x.Text.Tries}",
-            }),
+        .. Book.Chats.SelectMany(c => c.Texts.Where(t => t.Mine).Select(t => (t.At, To: Name(c.Peer), Tries: t.Tries == 0 ? "" : $"{t.Tries}", Row: Row(c, t))))
+            // The device sends a group text again by itself and does not say how often.
+            .Concat(Book.Groups.SelectMany(g => g.Texts.Where(t => t.Mine).Select(t => (t.At, To: g.Title, Tries: "", Row: Row(g, t)))))
+            .OrderByDescending(x => x.At).Take(8)
+            .Select(x => x.Row with { Time = Words.When(Local(x.At), LocalNow), From = x.To, Bytes = $"{ChatClient.Size(x.Row.Text)}", Tries = x.Tries }),
     ];
 
     private OptionsDialog Options(string peer) => new(peer, Name(peer), Who(peer), Book.Contact(peer)?.Nickname is null ? "Set nickname" : "Change nickname");
@@ -523,7 +556,7 @@ public sealed partial class Main
         var (chat, contact, blocked) = (Book.Chat(openContact), Book.Contact(openContact), chats.Blocked.Contains(openContact));
         if (chat is { EndedHere: true }) chat = null;
         var texts = chat?.Texts ?? [];
-        var arrived = texts.Where(t => t.Took is not null).ToList();
+        var arrived = texts.Where(t => t.Took is not null).Select(t => t.Took!.Value).ToList();
         return new ContactsPage(people)
         {
             Name = contact is null ? "Blocked device" : Name(openContact),
