@@ -6,6 +6,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.SemanticsMatcher
@@ -251,6 +253,31 @@ class V1GroupChatUiTest {
         }
         ui.onNodeWithText("Send").assertExists()
         ui.onNodeWithText("Queue").assertDoesNotExist()
+    }
+
+    /** An older Need assistance has only Delete while a newer one is on its way; an open question closes. */
+    @Test fun anOlderNeedAssistanceHasNoSendAgainWhileANewerOneIsOnItsWay() {
+        fun call(id: Long, hold: V1GroupHold?) = V1GroupChatMessage(id, GROUP, false, "", "Need assistance", earlier, 0u, hold = hold)
+        val old = listOf(call(1, V1GroupHold.STOPPED), call(2, V1GroupHold.UNCONFIRMED))
+        val chat = androidx.compose.runtime.mutableStateOf(V1GroupChatState(true, old))
+        ui.setContent {
+            CompositionLocalProvider(LocalV1GroupNames provides names) { MaterialTheme {
+                V1MessagesScreen("Device connected", {}, groupChat = chat.value, groups = groups)
+            } }
+        }
+        ui.onNodeWithText("Crew").performClick()
+        val question = "Your device may already have it. The group could then get it twice."
+        ui.onNodeWithContentDescription("Try again: Need assistance").assertExists()
+        ui.onNodeWithContentDescription("Send again: Need assistance").performScrollTo().performClick()
+        ui.onNodeWithText(question).assertExists()
+        ui.runOnIdle { chat.value = V1GroupChatState(true, old + call(3, V1GroupHold.SENDING)) }
+        ui.onNodeWithText(question).assertDoesNotExist()
+        ui.onNodeWithContentDescription("Try again: Need assistance").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Send again: Need assistance").assertDoesNotExist()
+        ui.onAllNodesWithContentDescription("Delete: Need assistance").assertCountEquals(2)
+        ui.runOnIdle { chat.value = V1GroupChatState(true, old + call(3, V1GroupHold.UNCONFIRMED)) }
+        ui.onNodeWithContentDescription("Try again: Need assistance").assertExists()
+        ui.onAllNodesWithContentDescription("Send again: Need assistance").assertCountEquals(2)
     }
 
     /** D-481: with a stopped or two unconfirmed texts, the chat says what the queued ones wait for; Need assistance still sends. */

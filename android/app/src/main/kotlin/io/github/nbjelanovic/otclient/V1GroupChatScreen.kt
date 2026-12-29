@@ -237,7 +237,7 @@ internal fun V1GroupConversationScreen(
     LaunchedEffect(editing, editable) { if (editing != null && !editable) missed() }
     // An unconfirmed text may have gone, so Send again says what can happen first.
     var again by rememberSaveable(key) { mutableStateOf<Long?>(null) }
-    val asked = again?.let { id -> messages.firstOrNull { it.id == id && it.hold == V1GroupHold.UNCONFIRMED } }
+    val asked = again?.let { id -> messages.firstOrNull { it.id == id && it.hold == V1GroupHold.UNCONFIRMED && V1GroupQueue.mayGoAgain(it, messages) } }
     LaunchedEffect(again, asked == null) { if (asked == null) again = null }
     if (asked != null) AlertDialog(onDismissRequest = { again = null },
         title = { Text(stringResource(R.string.group_send_again_title)) },
@@ -273,7 +273,7 @@ internal fun V1GroupConversationScreen(
                         if (message.hold == V1GroupHold.UNCONFIRMED) again = message.id
                         else onQueue(V1GroupQueueAction.SendAgain(entry.groupId, message.id))
                         Unit
-                    }.takeIf { held == V1GroupHold.UNCONFIRMED || held == V1GroupHold.STOPPED },
+                    }.takeIf { held != null && V1GroupQueue.mayGoAgain(message, messages) },
                     onDelete = { onQueue(V1GroupQueueAction.Delete(entry.groupId, message.id)); Unit }
                         .takeIf { held != null && held != V1GroupHold.SENDING })
             }
