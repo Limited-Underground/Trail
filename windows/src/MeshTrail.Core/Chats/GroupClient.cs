@@ -22,8 +22,8 @@ public sealed class GroupClient(ChatBook book, Action save, ISessionLog log, Tim
     private static readonly TimeSpan TryAgain = TimeSpan.FromSeconds(5);
     /// <summary>The longest wait before a text the device did not take is offered again. A full device frees a place within 24 hours.</summary>
     private static readonly TimeSpan TryLongest = TimeSpan.FromMinutes(5);
-    /// <summary>About 25 hours with the device connected.</summary>
-    internal const int MostDeclined = 300;
+    /// <summary>With the device connected.</summary>
+    internal static readonly TimeSpan GiveUpAfter = TimeSpan.FromHours(25);
     private static readonly TimeSpan UnavailableRetry = TimeSpan.FromSeconds(30);
 
     public const string Full = "Your device holds 4 groups already. Leave or end one, then clear it to make room.";
@@ -74,7 +74,7 @@ public sealed class GroupClient(ChatBook book, Action save, ISessionLog log, Tim
         Wire.Bytes(text) is not { } said ? "This message has a character that can't be sent." :
         said.Length > GroupCommand.TextBytes ? "Shorten your message before sending." : null;
 
-    /// <summary>An urgent text is never too many. While nobody has the one before, another adds nothing.</summary>
+    /// <summary>An urgent text is never too many. While nobody has the one before, another adds nothing, but one that is still here is tried at once.</summary>
     public void Write(Group group, string text)
     {
         if (group.Left != GroupLeft.No) throw Fail("Not sent: you are no longer in this group.");
@@ -82,7 +82,11 @@ public sealed class GroupClient(ChatBook book, Action save, ISessionLog log, Tim
         if (Refusal(text) is { } why) throw Fail(why);
         var urgent = Urgent.Is(text);
         if (group.Full && !urgent) throw Fail(ChatClient.QueueFull);
-        if (urgent && group.Texts.Exists(t => t is { Urgent: true, Waits: true })) return;
+        if (urgent && group.Texts.Find(t => t is { Urgent: true, Waits: true }) is { } same)
+        {
+            (same.Step, same.NextAt) = (0, Now); // the waits start from the shortest again; the time it waited stays
+            return;
+        }
         group.Texts.Add(new GroupText { Id = book.TakeId(), Mine = true, Text = text, At = Wall, Here = true });
         Trim(group);
     }
@@ -278,13 +282,17 @@ public sealed class GroupClient(ChatBook book, Action save, ISessionLog log, Tim
     /// <summary>Surely not taken, for example while urgent texts hold every place. It is offered again, each time later.</summary>
     private void Declined(GroupText t)
     {
-        if (++t.Declined >= MostDeclined)
+        t.Declined++;
+        // Asked for again and again, it is tried more often but not given up sooner or later: only the time counts.
+        if (t.DeclinedAt is { } last) t.Waited += Now - last < t.Wait ? Now - last : t.Wait;
+        if (t.Waited >= GiveUpAfter)
         {
             Over(t, GroupFailure.NotTaken);
             return;
         }
-        var wait = TryAgain * Math.Pow(2, Math.Min(t.Declined - 1, 10));
-        (t.Here, t.NextAt) = (true, Now + (wait < TryLongest ? wait : TryLongest));
+        var wait = TryAgain * Math.Pow(2, Math.Min(t.Step++, 10));
+        t.Wait = wait < TryLongest ? wait : TryLongest;
+        (t.Here, t.DeclinedAt, t.NextAt) = (true, Now, Now + t.Wait);
     }
 
     /// <summary>It never reached the device's texts: it is asked again in a moment.</summary>

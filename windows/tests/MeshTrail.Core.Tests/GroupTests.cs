@@ -347,7 +347,7 @@ public sealed class GroupTests
         b.Groups.SendStatus = GroupStatus.Stale;
         var three = b.Write("three");
         await b.Round(3);
-        three.Declined = GroupClient.MostDeclined - 1;
+        three.Waited = GroupClient.GiveUpAfter - TimeSpan.FromSeconds(1);
         await b.Round(301);
         Assert.Equal((GroupFailure.NotTaken, true, false), (three.Failure, three.Final, b.Crew.Held));
         b.Groups.SendStatus = GroupStatus.Ok;
@@ -365,7 +365,7 @@ public sealed class GroupTests
             b.Groups.SendStatus = GroupStatus.Stale;
             var t = b.Write(text);
             await b.Round(3);
-            t.Declined = GroupClient.MostDeclined - 1;
+            t.Waited = GroupClient.GiveUpAfter - TimeSpan.FromSeconds(1);
             await b.Round(301);
             Assert.Equal(GroupFailure.NotTaken, t.Failure);
             b.Groups.SendStatus = GroupStatus.Ok;
@@ -459,7 +459,7 @@ public sealed class GroupTests
         var urgent = b.Write(Urgent.Text);
         var one = b.Write("one");
         await b.Round();
-        urgent.Declined = GroupClient.MostDeclined - 1;
+        urgent.Waited = GroupClient.GiveUpAfter - TimeSpan.FromSeconds(1);
         Assert.Equal(Shown.Queued, b.Says(one));
         await b.Round(6);
         Assert.Equal((GroupFailure.NotTaken, Shown.Sending), (urgent.Failure, b.Says(one)));
@@ -468,6 +468,63 @@ public sealed class GroupTests
         Assert.Equal(["one"], b.Groups.Sent.Select(s => s.Text));
         await b.Round(3);
         Assert.False(b.Crew.Blocked);
+    });
+
+    [Theory]
+    [InlineData(GroupStatus.Stale)]
+    [InlineData(GroupStatus.Unavailable)]
+    public Task Need_assistance_again_tries_the_waiting_one_at_once(GroupStatus none) => With(async b =>
+    {
+        int Asked() => b.Groups.Asked.Count(o => o == GroupOp.Send);
+        async Task<List<int>> Tried(int seconds)
+        {
+            var tried = new List<int>();
+            for (var at = 1; at <= seconds; at++)
+            {
+                var before = Asked();
+                await b.Round(1);
+                if (Asked() > before) tried.Add(at);
+            }
+            return tried;
+        }
+        b.Groups.SendStatus = none;
+        var urgent = b.Write(Urgent.Text);
+        b.Write("one");
+        await b.Round();
+        if (none == GroupStatus.Stale) Assert.Equal([5, 15, 35, 75], await Tried(80));
+        var before = Asked();
+        b.Client.Write(b.Crew, "two"); // an ordinary one changes nothing
+        await b.Round();
+        Assert.Equal(before, Asked());
+        b.Client.Write(b.Crew, Urgent.Text);
+        await b.Round();
+        Assert.Equal((before + 1, 1), (Asked(), b.Crew.Texts.Count(t => t.Urgent)));
+        Assert.Equal(none == GroupStatus.Stale ? [5, 15] : [5, 10, 15], await Tried(15));
+        b.Client.Write(b.Crew, Urgent.Text);
+        b.Groups.SendStatus = GroupStatus.Ok;
+        await b.Round();
+        Assert.Equal([Urgent.Text], b.Groups.Sent.Select(s => s.Text));
+        Assert.True(urgent.Number > 0);
+    });
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(20)]
+    [InlineData(400)]
+    public Task Need_assistance_is_given_up_after_the_same_time_however_often_it_is_asked_for(int every) => With(async b =>
+    {
+        b.Groups.SendStatus = GroupStatus.Stale;
+        var urgent = b.Write(Urgent.Text);
+        await b.Round();
+        urgent.Waited = GroupClient.GiveUpAfter - TimeSpan.FromHours(2);
+        var at = 0;
+        for (; !urgent.Final && at < 3 * 3600; at += 5)
+        {
+            if (every > 0 && at % every == 0) b.Client.Write(b.Crew, Urgent.Text);
+            await b.Round(5);
+        }
+        Assert.Equal(GroupFailure.NotTaken, urgent.Failure);
+        Assert.InRange(at, 2 * 3600, 2 * 3600 + 305); // it is noticed at the next try
     });
 
     [Fact]
@@ -505,7 +562,7 @@ public sealed class GroupTests
         await b.Round(3);
         Again(4); // the device does not take it yet
         Assert.False(b.Client.SendAgain(b.Crew, unclear.Id)); // the same words are on their way
-        b.Crew.Texts[^1].Declined = GroupClient.MostDeclined - 1;
+        b.Crew.Texts[^1].Waited = GroupClient.GiveUpAfter - TimeSpan.FromSeconds(1);
         await b.Round(301);
         Assert.Equal(GroupFailure.NotTaken, b.Crew.Texts[^1].Failure);
         Assert.True(b.Client.SendAgain(b.Crew, unclear.Id));

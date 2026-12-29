@@ -250,11 +250,11 @@ public sealed class ChatClient(ChatBook book, Action save, ISessionLog log, Time
 
     // ------------------------------------------------------------------ texts
 
-    /// <summary>The other device is there, or this person just wrote: a text that failed goes again now.</summary>
+    /// <summary>The other device is there, or this person just wrote: a text that failed, or that the device did not take yet, goes now.</summary>
     private void DueNow(Chat chat)
     {
         chat.RepeatNow = true;
-        if (chat.OnItsWay is { Phase: DeliveryPhase.Failed or DeliveryPhase.Unconfirmed } t) GoesNow(t);
+        if (chat.OnItsWay is { Phase: DeliveryPhase.None or DeliveryPhase.Failed or DeliveryPhase.Unconfirmed } t) GoesNow(t);
     }
 
     private void GoesNow(ChatText t)

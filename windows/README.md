@@ -62,7 +62,8 @@ The rules are the Android app's (`V1DirectConversations.kt`) and the PC test too
 
 - A chat starts with a six-digit code. The two devices prove the code to each other, so nobody has to accept.
 - "Need assistance", in just these words, goes before every other message of the chat, also when ten wait. The one that was on
-  its way goes on after it with its number. While one is still to arrive, sending it again adds nothing. A board that can
+  its way goes on after it with its number. While one is still to arrive, sending it again adds nothing, but one that
+  failed or that the board did not take yet is tried at once. A board that can
   (feature bit 22) also sends it before the texts it holds.
 - One message per chat is on its way; up to ten wait behind it. A message goes again with the same number until the other
   person's phone or computer has it. Only then it says Delivered.
@@ -86,10 +87,11 @@ The protocol rules are the Android app's (`BleGroupRosterSession.kt`, `V1GroupCh
 - Up to 80 bytes a message. The board keeps it and sends it again to each member it hears, so the app gives it each message
   once.
 - When the board says that it did not take a message ("stale"), the message stays queued and goes by itself: after 5 s, then
-  each time twice as long, at most 5 minutes apart. After 300 tries, about 25 hours, it is not sent, and
+  each time twice as long, at most 5 minutes apart. After 25 hours of this it is not sent, and
   the person chooses Try again or Delete. The next messages wait for that choice.
 - "Need assistance" waits for nothing but its own next try: not for the message before it, a full queue or a choice. The
   other messages of the group wait until it has gone out or was given up. While nobody has it, sending it again adds nothing.
+  One that is still here is then tried at once, and its waits start from 5 s again. It is not given up later for it.
 - When the board's answer is "uncertain" or lost, the message may be out. It says that the board didn't confirm it and never
   goes again by itself: the person chooses Send again, which warns that the group could get it twice, or Delete. The next
   messages go on, but from two such messages they wait for that choice.
