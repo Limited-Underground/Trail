@@ -104,6 +104,11 @@ internal sealed interface V1ConversationKey {
         override val key = "requests"
     }
 
+    /** D-398: someone asks to join a group; the Group tab shows it. */
+    data object GroupRequests : V1ConversationKey {
+        override val key = "group-requests"
+    }
+
     /** Task 6: a chat outside a group, by the first 6 bytes of the other device's key (hex). */
     data class Direct(val peerTag: String) : V1ConversationKey {
         override val key get() = "direct:$peerTag"
@@ -118,6 +123,7 @@ internal sealed interface V1ConversationKey {
         fun parse(key: String?): V1ConversationKey? = when {
             key == Paired.key -> Paired
             key == Requests.key -> Requests
+            key == GroupRequests.key -> GroupRequests
             key != null && key.startsWith("group:") ->
                 key.removePrefix("group:").toULongOrNull(16)?.takeIf { it != 0uL }?.let(::Group)
             key != null && key.startsWith("server:") ->
@@ -184,6 +190,8 @@ internal data class V1MessageNotificationContent(
     val urgent: Boolean,
     /** Who sent it, for a group text; the paired device has no separate name. */
     val sender: String? = null,
+    /** The title on the lock screen, where [title] itself says too much. */
+    val lockScreenTitle: String = title,
 ) {
     override fun toString() = "V1MessageNotificationContent(title=$title, urgent=$urgent, text=redacted)"
 
@@ -294,6 +302,23 @@ internal class AndroidV1MessageNotifications(
         }
     }
 
+    /** D-398: someone nearby asks to join a group this device administers. The names stay off the lock screen. */
+    fun showGroupRequest(card: V1GroupJoinCard, groups: V1BoardGroupState, names: V1GroupNameStore) {
+        if (V1ConversationOnScreen.openKey == V1ConversationKey.GroupRequests.key) return
+        val group = V1GroupNameRules.shown(groups.groups.firstOrNull { it.groupId == card.groupId }, card.groupId, names)
+        post(groupRequestNotification(app, card.name, group), V1ConversationKey.GroupRequests,
+            GROUP_REQUEST_NOTIFICATION_TAG, card.request.toLong(), 0L)
+    }
+
+    /** D-398: the request was answered or ended. */
+    fun clearGroupRequest(request: ULong) {
+        try {
+            app.getSystemService(NotificationManager::class.java)
+                ?.cancel(GROUP_REQUEST_NOTIFICATION_TAG, (request.toLong() and Int.MAX_VALUE.toLong()).toInt())
+        } catch (_: RuntimeException) {
+        }
+    }
+
     internal fun post(content: V1MessageNotificationContent, conversation: V1ConversationKey, tag: String, id: Long,
         atMillis: Long) {
         try {
@@ -354,7 +379,7 @@ internal class AndroidV1MessageNotifications(
         val content = held.content
         val builder = Notification.Builder(app, MESSAGES_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(content.title)
+            .setContentTitle(if (hidden) content.lockScreenTitle else content.title)
             .setContentIntent(openConversation(held.conversation))
             .setAutoCancel(true)
             .setWhen(held.atMillis.takeIf { it > 0L } ?: System.currentTimeMillis())
@@ -428,8 +453,9 @@ internal class AndroidV1MessageNotifications(
         // One request code per conversation, so each notification opens its own.
         val request = when (conversation) {
             is V1ConversationKey.Group -> OPEN_CONVERSATION_REQUEST + 1 + (conversation.groupId.toLong() and 0x3fff_ffffL).toInt()
-            is V1ConversationKey.Direct -> -1 - (conversation.peerTag.hashCode() and 0x3fff_ffff)
+            is V1ConversationKey.Direct -> -2 - (conversation.peerTag.hashCode() and 0x3fff_ffff)
             V1ConversationKey.Requests -> 0
+            V1ConversationKey.GroupRequests -> -1
             else -> OPEN_CONVERSATION_REQUEST
         }
         return PendingIntent.getActivity(app, request, intent,
@@ -446,6 +472,7 @@ internal class AndroidV1MessageNotifications(
         const val DIRECT_NOTIFICATION_TAG = "meshtrail-direct-message"
         const val SERVER_NOTIFICATION_TAG = "meshtrail-server-message"
         const val REQUEST_NOTIFICATION_TAG = "meshtrail-chat-request"
+        const val GROUP_REQUEST_NOTIFICATION_TAG = "meshtrail-group-request"
         private const val OPEN_CONVERSATION_REQUEST = 1
     }
 }

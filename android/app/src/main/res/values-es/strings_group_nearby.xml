@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-29 (D-192, groups nearby). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="group_nearby_title">Grupos cercanos</string>
+    <string name="group_nearby_tap">Toca el grupo al que quieres unirte. Su administrador decide.</string>
+    <string name="group_nearby_searching">Buscando grupos cercanos</string>
+    <string name="group_nearby_none">No se encontraron grupos cercanos. Acércate al administrador y pídele que active «Permitir que personas cercanas encuentren este grupo» en Ajustes del grupo.</string>
+    <string name="group_nearby_search">Buscar de nuevo</string>
+    <string name="group_nearby_rule_off">Compartir ubicación: desactivado</string>
+    <string name="group_nearby_rule_preferred">Compartir ubicación: preferido</string>
+    <string name="group_nearby_rule_required">Compartir ubicación: obligatorio</string>
+    <string name="group_nearby_same_name">Otro grupo cercano tiene el mismo nombre o uno parecido. Pregunta al administrador antes de unirte.</string>
+    <string name="group_nearby_footer">Un grupo aparece aquí solo si su administrador permite que las personas cercanas lo encuentren.</string>
+    <string name="group_nearby_other">Otras formas</string>
+    <string name="group_nearby_invitation">Usar una invitación</string>
+    <string name="group_nearby_invitation_text">Escanea un código QR o pega un código de invitación.</string>
+    <string name="group_nearby_ask_title">¿Pedir unirte a %1$s?</string>
+    <string name="group_nearby_share">Compartir mi ubicación al unirme</string>
+    <string name="group_nearby_own_name">El administrador ve tu nombre: %1$s.</string>
+    <string name="group_nearby_request">Pedir unirme</string>
+    <string name="group_nearby_sending">Enviando tu solicitud a %1$s</string>
+    <string name="group_nearby_sent">Solicitud enviada a %1$s</string>
+    <string name="group_nearby_sent_unknown">Solicitud enviada</string>
+    <string name="group_nearby_reaching">Esperando la respuesta del dispositivo del administrador.</string>
+    <string name="group_nearby_tell">Si el administrador lo pide, este es tu código.</string>
+    <string name="group_nearby_left">Quedan %1$s. Puedes salir de esta pantalla.</string>
+    <string name="group_nearby_cancel">Cancelar solicitud</string>
+    <string name="group_nearby_approved">Te han aprobado</string>
+    <string name="group_nearby_approved_text">Los dispositivos están terminando la unión. Mantenlos cerca uno del otro. El chat de %1$s se abre solo.</string>
+    <string name="group_nearby_ended">La solicitud terminó. Pregunta al administrador del grupo.</string>
+    <string name="group_nearby_already_in">Tu dispositivo ya está en este grupo.</string>
+    <string name="group_nearby_ok">Aceptar</string>
+    <string name="group_nearby_join_failed">La unión no terminó. Mantén tu dispositivo cerca del dispositivo del administrador y pídelo de nuevo.</string>
+    <string name="group_nearby_try_again">Tu dispositivo no respondió. Inténtalo de nuevo.</string>
+    <string name="group_nearby_search_later">Tu dispositivo aún no puede buscar otra vez. Inténtalo en unos minutos.</string>
+    <string name="group_nearby_group_gone">Tu dispositivo ya no encuentra ese grupo. Busca de nuevo.</string>
+    <string name="group_nearby_join_running">Otra unión aún está terminando. Inténtalo de nuevo en un máximo de 3 minutos.</string>
+    <string name="group_nearby_no_place">Tu dispositivo no tiene lugar para otro grupo. Borra uno que ya no necesites e inténtalo de nuevo.</string>
+    <string name="group_nearby_name_missing">Tu dispositivo necesita un nombre para que el administrador vea quién lo pide. Ponlo en la pestaña Dispositivo.</string>
+    <string name="group_nearby_request_gone">Esa solicitud ha terminado.</string>
+    <string name="group_nearby_member_name">Usa otro nombre. Alguien del grupo ya tiene este, o no se puede mostrar.</string>
+    <string name="group_nearby_not_saved">Tu dispositivo no pudo guardar esto. Inténtalo de nuevo.</string>
+    <string name="group_nearby_switch">Permitir que personas cercanas encuentren este grupo</string>
+    <string name="group_nearby_switch_text">Las personas cercanas pueden ver el nombre y la regla de ubicación del grupo. No pueden ver quién está en él ni dónde está nadie. Pueden pedir unirse; tú apruebas a cada una.</string>
+    <string name="group_nearby_full_hidden">Este grupo está completo, así que las personas cercanas no pueden verlo ahora.</string>
+    <string name="group_nearby_name_hidden">El nombre de este grupo no se puede mostrar a las personas cercanas, así que no pueden encontrarlo.</string>
+    <string name="group_nearby_invite_hint">¿Alguien no encuentra el grupo? Invítalo con un código.</string>
+    <string name="group_nearby_show_qr">Mostrar invitación QR</string>
+    <string name="group_nearby_group_full">Este grupo está completo.</string>
+    <string name="group_nearby_wants">%1$s quiere unirse a %2$s</string>
+    <string name="group_nearby_compare">¿No sabes si es %1$s? Pide el código de su teléfono. Debería coincidir con este.</string>
+    <string name="group_nearby_name_label">Nombre en este grupo</string>
+    <string name="group_nearby_approve">Aprobar</string>
+    <string name="group_nearby_deny">Rechazar</string>
+    <string name="group_nearby_answer_left">Quedan %1$s para responder.</string>
+    <string name="group_nearby_asks_lock">Para aprobar se pide el bloqueo de tu teléfono.</string>
+    <string name="group_nearby_removed">Ya eliminaste este dispositivo antes.</string>
+    <string name="group_nearby_already">Ya está en este grupo. Si apruebas, su dispositivo puede unirse otra vez.</string>
+    <string name="group_nearby_many">¿Muchas solicitudes? Puedes desactivar «Permitir que personas cercanas encuentren este grupo» en Ajustes del grupo.</string>
+    <string name="group_nearby_same_asking">Otra persona lo pide con el mismo nombre o uno parecido. El código las distingue.</string>
+    <string name="group_nearby_unlock_title">Aprobar a %1$s</string>
+    <string name="group_nearby_notice_text">Toca para responder. Tienes 5 minutos.</string>
+    <string name="group_nearby_notice_locked">Alguien quiere unirse a un grupo</string>
+    <string name="group_nearby_notice_locked_text">Desbloquea para responder.</string>
+</resources>

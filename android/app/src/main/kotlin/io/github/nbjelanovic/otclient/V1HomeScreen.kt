@@ -30,6 +30,8 @@ internal fun V1HomeScreen(
     onSubmitQuickStatus: (V1QuickStatusRecipient, io.github.nbjelanovic.otprotocol.CompanionQuickStatus) -> Boolean = { _, _ -> false },
     onSubmitText: (V1QuickStatusRecipient, String) -> Boolean = { _, _ -> false },
     onBoardGroupAction: (V1BoardGroupAction) -> Boolean = { false },
+    /** D-398: groups nearby and requests to join. */
+    onGroupNearby: (V1GroupNearbyAction) -> Boolean = { false },
     onSubmitGroupText: (ULong, String) -> Boolean = { _, _ -> false },
     onDeleteGroupChat: (ULong) -> Boolean = { false },
     onGroupQueue: (V1GroupQueueAction) -> Boolean = { false },
@@ -101,6 +103,11 @@ internal fun V1HomeScreen(
     var openConversationRequest by rememberSaveable { mutableIntStateOf(0) }
     var openConversationTarget by rememberSaveable { mutableStateOf(V1ConversationKey.Paired.key) }
     fun openConversation(target: V1ConversationKey) {
+        // D-398: a request to join is answered on the Group tab.
+        if (target == V1ConversationKey.GroupRequests) {
+            navigation = navigation.select(V1AppDestination.GROUP)
+            return
+        }
         navigation = navigation.select(V1AppDestination.MESSAGES)
         openConversationTarget = target.key
         openConversationRequest++
@@ -153,6 +160,9 @@ internal fun V1HomeScreen(
                 state = bluetooth?.groupRoster ?: V1BoardGroupState(),
                 connected = connected,
                 onAction = onBoardGroupAction,
+                nearby = bluetooth?.groupNearby?.takeIf { connected } ?: V1GroupNearbyState(),
+                onNearby = onGroupNearby,
+                ownName = readySession?.configuration?.publicName,
                 locationAuthority = boardGroupLocationAuthority,
                 // Where people are: a list from the device's group locations (task 4, D-221 Q-6b).
                 // I-212: with the members' positions the device received.

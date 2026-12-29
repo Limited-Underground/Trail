@@ -19,7 +19,7 @@ class AppLanguageSerbianScriptsTest {
      * Words that stay in Latin letters in the Cyrillic file (product and technology names). A new one is added
      * here on purpose, with the string that needs it; anything else in Latin letters is a missed conversion.
      */
-    private val keptInLatin = listOf("MeshTrail", "Bluetooth", "GPS")
+    private val keptInLatin = listOf("MeshTrail", "Bluetooth", "GPS", "QR")
 
     private val letters = mapOf(
         'a' to 'а', 'b' to 'б', 'v' to 'в', 'g' to 'г', 'd' to 'д', 'đ' to 'ђ', 'e' to 'е', 'ž' to 'ж', 'z' to 'з',

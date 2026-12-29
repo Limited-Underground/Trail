@@ -76,7 +76,7 @@ The firmware advertises a bit only when its build serves that feature. The radio
 
 Bits 23–63 are free. A new feature takes the next free bit, in this table, in the same pull request as its code.
 
-Bit 18 is kept for groups nearby. Only a development build with `OPENTRAIL_GROUPS_NEARBY` advertises it; a normal build leaves it out until the feature is in it.
+Bit 18 is kept for groups nearby. Only a development build with `OPENTRAIL_GROUPS_NEARBY` advertises it; a normal build leaves it out until the feature is in it. The app advertises it from OT-0743 on, and hides the feature with a board that does not.
 
 Bit 21 is kept for private texts with a server in the same way (`OPENTRAIL_SERVER_DIRECT`). A gateway build never advertises it: there the texts belong to the server. The board also looks at the app's bit: with an app that does not advertise it, the server is told that this member's app cannot show private texts.
 

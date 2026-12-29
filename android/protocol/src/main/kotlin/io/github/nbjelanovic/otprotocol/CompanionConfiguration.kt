@@ -153,9 +153,11 @@ object CompanionConfigurationCodec {
                 CompanionLocationCodec.validReply(payload)
             CompanionGroupConfigurationCodec.REQUEST_KIND -> minorVersion == CompanionPublicProfileCodec.PROFILE &&
                 if (CompanionServerDirectCodec.owns(payload)) CompanionServerDirectCodec.decodeCommand(payload) != null
+                else if (CompanionGroupNearbyCodec.owns(payload)) CompanionGroupNearbyCodec.decodeCommand(payload) != null
                 else CompanionGroupConfigurationCodec.validCommand(payload)
             CompanionGroupConfigurationCodec.RESPONSE_KIND -> minorVersion == CompanionPublicProfileCodec.PROFILE &&
                 if (CompanionServerDirectCodec.owns(payload)) CompanionServerDirectCodec.decodeResult(payload) != null
+                else if (CompanionGroupNearbyCodec.owns(payload)) CompanionGroupNearbyCodec.decodeResult(payload) != null
                 else CompanionGroupConfigurationCodec.decodeResult(payload) != null
             CompanionDirectConfigurationCodec.REQUEST_KIND -> minorVersion == CompanionPublicProfileCodec.PROFILE &&
                 CompanionDirectConfigurationCodec.decodeCommand(payload) != null

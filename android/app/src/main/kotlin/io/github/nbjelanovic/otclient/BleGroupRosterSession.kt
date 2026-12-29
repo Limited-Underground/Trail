@@ -274,6 +274,14 @@ internal class BleGroupRosterSession(
         }
     }
 
+    /** D-398: the administrator approved this device's request, so it joins; the phone never saw the invitation. */
+    fun nearbyJoinStarted() {
+        joinRunning = true
+        joinedReads = 0
+        // An earlier join's result says nothing about the one that starts now.
+        state = state.copy(joinProgress = state.joinProgress?.takeUnless { it.finished })
+    }
+
     private fun dropReread() {
         held = null
         clearTransaction()

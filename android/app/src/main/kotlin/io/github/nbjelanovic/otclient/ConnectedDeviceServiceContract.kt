@@ -108,6 +108,7 @@ interface ConnectedDeviceSessionPort {
     fun writeRadioRegion(selectionId: Int): Boolean = false
     fun readPublicProfile(): Boolean = false
     fun submitBoardGroupAction(action: V1BoardGroupAction): Boolean = false
+    fun submitGroupNearby(action: V1GroupNearbyAction): Boolean = false
     fun submitGroupText(groupId: ULong, text: String): Boolean = false
     /** I-583: deletes an old group's chat from this phone. */
     fun deleteGroupChat(groupId: ULong): Boolean = false
