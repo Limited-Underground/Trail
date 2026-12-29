@@ -6694,6 +6694,60 @@ class BleCompanionRuntimeTest {
     }
 
     @Test
+    fun aStoppedSearchForAUsedDeviceIsRememberedUntilADeviceConnects() {
+        // I-593: after Stop reconnecting only a scan was offered, and a scan leaves out a paired device.
+        val kept = KeptStayDisconnected()
+        val f = SavedBoardFixture(stayDisconnected = kept)
+        // This phone has never used a device: the scan is right.
+        f.runtime.disconnectAndStay()
+        assertFalse(kept.search)
+        f.runtime.connectSavedBoard()
+        f.connect(f.findBoard(), sessionNonce = 17)
+        // A Disconnect from the device has its own card.
+        f.runtime.disconnectAndStay()
+        assertTrue(kept.device)
+        assertFalse(kept.search)
+        f.runtime.connectSavedBoard()
+        f.connect(f.findBoard(), sessionNonce = 19)
+
+        f.facade.connections.last().emit(BleGattEvent.Disconnected)
+        assertIs<BleRuntimeState.Reconnecting>(f.runtime.state)
+        f.runtime.disconnectAndStay()
+        assertTrue(kept.on && kept.search)
+        assertFalse(kept.device)
+        f.assertNotRetried("stopped")
+        // Connect finds the device again; stopping that search, or a scan for a new device, leads back here.
+        f.runtime.connectSavedBoard()
+        assertIs<BleRuntimeState.FindingReturningOwner>(f.runtime.state)
+        f.runtime.disconnectAndStay()
+        assertTrue(kept.on && kept.search)
+        f.runtime.requestScan()
+        assertIs<BleRuntimeState.Scanning>(f.runtime.state)
+        f.runtime.disconnectAndStay()
+        assertTrue(kept.on && kept.search)
+        f.runtime.connectSavedBoard()
+        f.connect(f.findBoard(), sessionNonce = 21)
+        assertFalse(kept.on || kept.search)
+
+        // After an app restart the phone still knows that it has used one.
+        val again = KeptStayDisconnected()
+        val g = SavedBoardFixture(savedRecipient = true, stayDisconnected = again)
+        g.runtime.disconnectAndStay()
+        assertTrue(again.on && again.search)
+    }
+
+    @Test
+    fun aStoppedSearchAfterAResetIsNotForADeviceToGoBackTo() {
+        // I-593: a device that was reset has to be set up anew.
+        val kept = KeptStayDisconnected()
+        val f = SavedBoardFixture(savedRecipient = true, stayDisconnected = kept)
+        f.facade.freshSetupRequired = true
+        f.runtime.disconnectAndStay()
+        assertTrue(kept.on)
+        assertFalse(kept.search)
+    }
+
+    @Test
     fun disconnectIsRememberedUntilThePersonAsksToConnect() {
         // D-309 (I-249)
         val kept = KeptStayDisconnected()
@@ -6941,6 +6995,9 @@ class BleCompanionRuntimeTest {
     }
 
     private class KeptStayDisconnected(var on: Boolean = false, var device: Boolean = false) : StayDisconnectedChoice {
+        var search = false
+        override fun stoppedSearch() = search
+        override fun saveStoppedSearch(on: Boolean) { search = on }
         override fun load() = on
         override fun save(on: Boolean) { this.on = on }
         override fun fromDevice() = device
