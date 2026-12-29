@@ -1,0 +1,75 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:v="using:MeshTrail.App.Views" xmlns:l="using:MeshTrail.App.Look"
+             x:Class="MeshTrail.App.Views.BubblesShell" x:DataType="v:ShellModel">
+  <Panel>
+    <Grid RowDefinitions="Auto,Auto,*,Auto">
+      <Border Background="{DynamicResource Raised}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="18,9">
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8">
+            <Button Classes="small" Tag="appearance" Content="Appearance" />
+            <Button Classes="small" Tag="help" Content="Help" />
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" Spacing="14">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Viewbox Width="17" Height="17">
+                <Canvas Width="54" Height="52">
+                  <Canvas.RenderTransform><TranslateTransform X="-27" Y="-28" /></Canvas.RenderTransform>
+                  <Path Stroke="{DynamicResource RouteLine}" StrokeThickness="6.5" StrokeLineCap="Round"
+                        Data="M35.27,71.68C45.62,69.31 46.05,56.17 53.93,53.93C61.82,51.7 64.45,38.88 73.13,36.12" />
+                  <Path Fill="{DynamicResource RouteNode}" Data="M28.67,71.68a6.6,6.6 0,1 1,13.2 0a6.6,6.6 0,1 1,-13.2 0M49.53,53.93a4.4,4.4 0,1 1,8.8 0a4.4,4.4 0,1 1,-8.8 0M66.53,36.12a6.6,6.6 0,1 1,13.2 0a6.6,6.6 0,1 1,-13.2 0" />
+                </Canvas>
+              </Viewbox>
+              <TextBlock Classes="strong" FontSize="16" Text="MeshTrail" VerticalAlignment="Center" />
+            </StackPanel>
+            <TextBlock Text="{Binding Device}" IsVisible="{Binding HasDevice}" VerticalAlignment="Center" />
+            <Border Classes="badge" Classes.good="{Binding Connected}" VerticalAlignment="Center"><TextBlock Text="{Binding Link}" /></Border>
+          </StackPanel>
+        </DockPanel>
+      </Border>
+      <Border Grid.Row="1" Background="{DynamicResource Raised}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="18,0"
+              IsVisible="{Binding !OnSetup}">
+        <ItemsControl ItemsSource="{Binding Tabs}">
+          <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="4" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate DataType="v:Tab"><Button Classes="tab" Tag="{Binding Action}" Classes.on="{Binding On}" Content="{Binding Label}" /></DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </Border>
+      <ContentControl Name="PagePlace" Grid.Row="2" Content="{Binding Page}" Margin="18,14" />
+      <TextBlock Grid.Row="3" Classes="said bad" Text="{Binding Notice}" IsVisible="{Binding HasNotice}" Margin="18,0,18,12"
+                 AutomationProperties.LiveSetting="Polite" />
+    </Grid>
+    <Border Background="{DynamicResource Shade}" IsVisible="{Binding HasDialog}">
+      <Border Classes="card" Width="600" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="14">
+        <StackPanel>
+          <ContentControl Name="DialogPlace" Content="{Binding Dialog}" KeyboardNavigation.TabNavigation="Cycle" />
+          <TextBlock Classes="said bad" Text="{Binding Notice}" IsVisible="{Binding HasNotice}" Margin="6,8,6,0" />
+        </StackPanel>
+      </Border>
+    </Border>
+  </Panel>
+  <UserControl.DataTemplates>
+    <DataTemplate DataType="v:MessagesPage"><v:BubblesMessagesView /></DataTemplate>
+    <DataTemplate DataType="v:ContactsPage"><v:BubblesContactsView /></DataTemplate>
+    <DataTemplate DataType="v:DevicePage"><v:BubblesDeviceView /></DataTemplate>
+    <DataTemplate DataType="v:SetupPage"><ScrollViewer Margin="0,0,-12,0"><v:SetupView Margin="0,0,12,0" /></ScrollViewer></DataTemplate>
+    <DataTemplate DataType="v:Card">
+      <Border Classes="card" Padding="14,8">
+        <StackPanel Spacing="1">
+          <TextBlock Classes="quiet" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+          <TextBlock Classes="strong" FontSize="17" Text="{Binding Value}" TextTrimming="CharacterEllipsis" />
+          <TextBlock Classes="quiet" Text="{Binding Context}" TextTrimming="CharacterEllipsis" />
+        </StackPanel>
+      </Border>
+    </DataTemplate>
+    <DataTemplate DataType="v:Fact">
+      <Grid ColumnDefinitions="138,*" ColumnSpacing="10" Margin="0,2">
+        <TextBlock Classes="quiet" FontSize="15" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+        <TextBlock Grid.Column="1" Classes.id="{Binding IsId}" Text="{Binding Value}" TextWrapping="Wrap" VerticalAlignment="Center" />
+      </Grid>
+    </DataTemplate>
+    <DataTemplate DataType="v:State">
+      <TextBlock Classes.strong="{Binding Now}" Classes.quiet="{Binding !Now}" Text="{Binding Name}" VerticalAlignment="Center" />
+    </DataTemplate>
+  </UserControl.DataTemplates>
+</UserControl>

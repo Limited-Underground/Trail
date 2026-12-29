@@ -1,0 +1,84 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:v="using:MeshTrail.App.Views" xmlns:l="using:MeshTrail.App.Look"
+             x:Class="MeshTrail.App.Views.BubblesContactsView" x:DataType="v:ContactsPage">
+  <Grid ColumnSpacing="14">
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="738*" /><ColumnDefinition Width="392*" MinWidth="335" />
+    </Grid.ColumnDefinitions>
+    <Border Classes="card">
+      <Grid RowDefinitions="Auto,Auto,*">
+        <StackPanel>
+          <TextBlock Classes="strong" Text="Contacts" />
+          <TextBlock Classes="quiet" Text="People your device has had a chat with. Kept on this computer only." TextTrimming="CharacterEllipsis" />
+        </StackPanel>
+        <Grid Grid.Row="1" ColumnDefinitions="*,160,52,38,68,66" Margin="11,10,11,2" IsVisible="{Binding HasPeople}">
+          <TextBlock Classes="quiet" Text="Name" />
+          <TextBlock Grid.Column="1" Classes="quiet" Text="Device ID" />
+          <TextBlock Grid.Column="2" Classes="quiet" Text="Chat" />
+          <TextBlock Grid.Column="3" Classes="quiet number" Text="Sent" />
+          <TextBlock Grid.Column="4" Classes="quiet number" Text="Received" />
+          <TextBlock Grid.Column="5" Classes="quiet number" Text="Last" />
+        </Grid>
+        <TextBlock Grid.Row="2" Classes="said" Margin="0,10" Text="No contacts yet. People you have a chat with are added here." IsVisible="{Binding !HasPeople}" />
+        <ScrollViewer Grid.Row="2">
+          <ItemsControl ItemsSource="{Binding People}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate DataType="v:Person">
+                <Button Classes="row" Classes.on="{Binding Chosen}" Tag="choose" AutomationProperties.Name="{Binding Name}">
+                  <Grid ColumnDefinitions="*,160,52,38,68,66">
+                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" Margin="0,0,10,0" />
+                    <TextBlock Grid.Column="1" Classes="quiet id" Text="{Binding DeviceId}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="2" Text="{Binding State}" />
+                    <TextBlock Grid.Column="3" Classes="number" Text="{Binding Sent}" />
+                    <TextBlock Grid.Column="4" Classes="number" Text="{Binding Received}" />
+                    <TextBlock Grid.Column="5" Classes="quiet number" Text="{Binding Last}" VerticalAlignment="Center" />
+                  </Grid>
+                </Button>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+      </Grid>
+    </Border>
+    <Border Grid.Column="1" Classes="card" IsVisible="{Binding HasPeople}">
+      <Grid RowDefinitions="Auto,*,Auto" RowSpacing="11">
+        <StackPanel Spacing="10">
+          <TextBlock Classes="strong" FontSize="18" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+          <WrapPanel ItemSpacing="8" LineSpacing="8" IsVisible="{Binding Known}">
+            <Button Classes="main" Tag="open-chat" Content="Open chat" IsVisible="{Binding CanOpen}" />
+            <Button Tag="nickname" Content="{Binding NicknameLabel}" />
+          </WrapPanel>
+        </StackPanel>
+        <ScrollViewer Grid.Row="1">
+          <StackPanel Spacing="10" Margin="0,0,12,0">
+            <StackPanel>
+              <ItemsControl ItemsSource="{Binding Facts}" />
+              <ItemsControl ItemsSource="{Binding Today}" />
+            </StackPanel>
+            <TextBlock Classes="said quiet" Text="A nickname stays on this computer. The other device still sends its own name." />
+            <StackPanel IsVisible="{Binding HasRecent}" Spacing="4">
+              <TextBlock Classes="strong" Text="Last messages" />
+              <ItemsControl ItemsSource="{Binding Recent}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate DataType="v:Line">
+                    <Grid ColumnDefinitions="60,52,*,Auto" ColumnSpacing="6" Margin="0,1">
+                      <TextBlock Classes="quiet" Text="{Binding Time}" />
+                      <TextBlock Grid.Column="1" Classes="strong" FontSize="13" Text="{Binding From}" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Grid.Column="2" FontSize="13" Text="{Binding Text}" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Grid.Column="3" FontSize="13" Classes.accent="{Binding Good}" Classes.quiet="{Binding !Good}" Text="{Binding Status}" />
+                    </Grid>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+          </StackPanel>
+        </ScrollViewer>
+        <WrapPanel Grid.Row="2" ItemSpacing="8" LineSpacing="8">
+          <Button Classes="danger" Tag="remove" Content="Remove" IsVisible="{Binding Known}" />
+          <Button Classes="danger" Tag="block" Content="Block" IsVisible="{Binding !Blocked}" />
+          <Button Tag="unblock" Content="Unblock" IsVisible="{Binding Blocked}" />
+        </WrapPanel>
+      </Grid>
+    </Border>
+  </Grid>
+</UserControl>

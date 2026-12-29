@@ -1,0 +1,80 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:v="using:MeshTrail.App.Views" xmlns:l="using:MeshTrail.App.Look"
+             x:Class="MeshTrail.App.Views.BubblesDeviceView" x:DataType="v:DevicePage">
+  <ScrollViewer Margin="0,0,-12,0">
+    <StackPanel Spacing="12" Margin="0,0,12,0">
+      <ItemsControl ItemsSource="{Binding Cards}">
+        <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="4" ColumnSpacing="12" RowSpacing="12" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+      </ItemsControl>
+      <Grid ColumnSpacing="12">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="392*" MinWidth="340" /><ColumnDefinition Width="740*" />
+        </Grid.ColumnDefinitions>
+        <Border Classes="card">
+          <StackPanel Spacing="8">
+            <TextBlock Classes="strong" Text="Your device" />
+            <ItemsControl ItemsSource="{Binding Fills}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate DataType="v:Fill">
+                  <StackPanel Margin="0,0,0,5" Spacing="2">
+                    <DockPanel>
+                      <TextBlock DockPanel.Dock="Right" Classes="quiet" Text="{Binding Text}" VerticalAlignment="Center" /><TextBlock Text="{Binding Label}" />
+                    </DockPanel>
+                    <ProgressBar Maximum="1" Value="{Binding Part, Mode=OneWay}" AutomationProperties.Name="{Binding Label}" />
+                  </StackPanel>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <ItemsControl ItemsSource="{Binding AllFacts}" />
+            <WrapPanel ItemSpacing="8" LineSpacing="8">
+              <Button Tag="change-name" Content="Change name" />
+              <Button Classes="danger" Tag="forget" Content="Forget this device" />
+            </WrapPanel>
+          </StackPanel>
+        </Border>
+        <Border Grid.Column="1" Classes="card">
+          <StackPanel Spacing="12">
+            <StackPanel IsVisible="{Binding HasRecent}">
+              <TextBlock Classes="strong" Text="Recent messages" Margin="0,0,0,4" />
+              <Grid ColumnDefinitions="78,*,190,50,46,50" Margin="0,2">
+                <TextBlock Classes="quiet" Text="Time" />
+                <TextBlock Grid.Column="1" Classes="quiet" Text="To" />
+                <TextBlock Grid.Column="2" Classes="quiet" Text="Status" />
+                <TextBlock Grid.Column="3" Classes="quiet number" Text="Bytes" />
+                <TextBlock Grid.Column="4" Classes="quiet number" Text="Tries" />
+                <TextBlock Grid.Column="5" Classes="quiet number" Text="Took" />
+              </Grid>
+              <ItemsControl ItemsSource="{Binding Recent}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate DataType="v:Line">
+                    <Grid ColumnDefinitions="78,*,190,50,46,50" Margin="0,3">
+                      <TextBlock Classes="quiet" Text="{Binding Time}" VerticalAlignment="Center" />
+                      <TextBlock Grid.Column="1" Text="{Binding From}" TextTrimming="CharacterEllipsis" Margin="0,0,8,0" />
+                      <TextBlock Grid.Column="2" Classes.accent="{Binding Good}" Classes.quiet="{Binding !Good}" Text="{Binding Status}" TextWrapping="Wrap"
+                                 VerticalAlignment="Center" />
+                      <TextBlock Grid.Column="3" Classes="number" Text="{Binding Bytes}" />
+                      <TextBlock Grid.Column="4" Classes="number" Text="{Binding Tries}" />
+                      <TextBlock Grid.Column="5" Classes="number" Text="{Binding Took}" />
+                    </Grid>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+            <StackPanel IsVisible="{Binding HasMore}">
+              <TextBlock Classes="strong" Text="More readings" Margin="0,0,0,4" />
+              <ItemsControl ItemsSource="{Binding More}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate DataType="v:Fact">
+                    <Grid ColumnDefinitions="280,*" Margin="0,2">
+                      <TextBlock Classes="quiet" FontSize="15" Text="{Binding Name}" /><TextBlock Grid.Column="1" Text="{Binding Value}" TextTrimming="CharacterEllipsis" />
+                    </Grid>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+          </StackPanel>
+        </Border>
+      </Grid>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

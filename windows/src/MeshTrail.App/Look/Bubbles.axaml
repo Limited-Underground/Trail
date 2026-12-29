@@ -1,0 +1,112 @@
+<Styles xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <!-- The second look: cards, chat bubbles and Windows' own lettering. It comes after Controls.axaml and changes only what differs;
+       its colours are in BubblesColors.axaml. -->
+  <Style Selector="Window.bubbles"><Setter Property="FontFamily" Value="Segoe UI, $Default" /></Style>
+  <Style Selector="Window.bubbles TextBlock.quiet"><Setter Property="FontSize" Value="13" /></Style>
+  <Style Selector="Window.bubbles TextBlock.strong"><Setter Property="FontWeight" Value="SemiBold" /></Style>
+  <Style Selector="Window.bubbles TextBlock.head">
+    <Setter Property="FontWeight" Value="SemiBold" /><Setter Property="Foreground" Value="{DynamicResource Text}" />
+  </Style>
+  <Style Selector="Window.bubbles TextBlock.quiet.said"><Setter Property="LineHeight" Value="18" /></Style>
+  <Style Selector="Window.bubbles TextBlock.id"><Setter Property="FontFamily" Value="Consolas, $Default" /></Style>
+  <!-- What the terminal look shows in boxes above a chat stands in its options here. -->
+  <Style Selector="Window.bubbles ItemsControl.all"><Setter Property="IsVisible" Value="True" /></Style>
+  <Style Selector="Window.bubbles ItemsControl.some"><Setter Property="IsVisible" Value="False" /></Style>
+  <Style Selector="Window.bubbles TextBlock.member"><Setter Property="FontSize" Value="15" /></Style>
+  <Style Selector="Window.bubbles TextBlock.column"><Setter Property="FontSize" Value="13" /></Style>
+  <Style Selector="Window.bubbles TextBlock.head.accent"><Setter Property="Foreground" Value="{DynamicResource Accent}" /></Style>
+  <Style Selector="Window.bubbles TextBox.code"><Setter Property="FontFamily" Value="Consolas, $Default" /><Setter Property="FontSize" Value="13" /></Style>
+
+  <Style Selector="Border.card">
+    <Setter Property="Background" Value="{DynamicResource Raised}" /><Setter Property="BorderBrush" Value="{DynamicResource Line}" />
+    <Setter Property="BorderThickness" Value="1" /><Setter Property="CornerRadius" Value="10" /><Setter Property="Padding" Value="16,13" />
+  </Style>
+  <Style Selector="Border.badge">
+    <Setter Property="Background" Value="{DynamicResource Wait}" /><Setter Property="CornerRadius" Value="12" /><Setter Property="Padding" Value="10,2" />
+  </Style>
+  <Style Selector="Border.badge > TextBlock"><Setter Property="FontSize" Value="13" /><Setter Property="Foreground" Value="{DynamicResource OnWait}" /></Style>
+  <Style Selector="Border.badge.good"><Setter Property="Background" Value="{DynamicResource Good}" /></Style>
+  <Style Selector="Border.badge.good > TextBlock"><Setter Property="Foreground" Value="{DynamicResource OnGood}" /></Style>
+  <Style Selector="Border.new">
+    <Setter Property="Background" Value="{DynamicResource Main}" /><Setter Property="CornerRadius" Value="9" />
+    <Setter Property="Padding" Value="8,1" /><Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Border.new > TextBlock"><Setter Property="FontSize" Value="12" /><Setter Property="Foreground" Value="{DynamicResource OnMain}" /></Style>
+  <Style Selector="Border.bubble">
+    <Setter Property="Background" Value="{DynamicResource Theirs}" /><Setter Property="CornerRadius" Value="10" />
+    <Setter Property="Padding" Value="11,6" /><Setter Property="Margin" Value="0,4" />
+  </Style>
+  <Style Selector="Border.bubble.mine"><Setter Property="Background" Value="{DynamicResource Mine}" /></Style>
+  <Style Selector="TextBlock.who">
+    <Setter Property="FontSize" Value="13" /><Setter Property="FontWeight" Value="SemiBold" /><Setter Property="Foreground" Value="{DynamicResource Accent}" />
+  </Style>
+
+  <!-- A frame is a card with its name inside; in a dialog the box itself is the card. -->
+  <Style Selector="Window.bubbles HeaderedContentControl.frame">
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border Classes="card">
+          <StackPanel Spacing="8">
+            <TextBlock Classes="strong" Text="{TemplateBinding Header}" /><ContentPresenter Content="{TemplateBinding Content}" />
+          </StackPanel>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="Window.bubbles ContentControl#DialogPlace HeaderedContentControl.frame">
+    <Setter Property="Template">
+      <ControlTemplate>
+        <StackPanel Spacing="8">
+          <TextBlock Classes="strong" FontSize="16" Margin="6,2,6,0" Text="{TemplateBinding Header}" /><ContentPresenter Content="{TemplateBinding Content}" />
+        </StackPanel>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
+  <Style Selector="Window.bubbles Button">
+    <Setter Property="CornerRadius" Value="7" /><Setter Property="Padding" Value="13,6" />
+    <Setter Property="Background" Value="{DynamicResource Field}" /><Setter Property="BorderBrush" Value="{DynamicResource Line}" />
+    <Setter Property="Foreground" Value="{DynamicResource Text}" />
+  </Style>
+  <Style Selector="Window.bubbles Button.small"><Setter Property="Padding" Value="11,3" /><Setter Property="FontSize" Value="13" /></Style>
+  <Style Selector="Window.bubbles Button.danger"><Setter Property="Foreground" Value="{DynamicResource Bad}" /></Style>
+  <Style Selector="Window.bubbles Button.main">
+    <Setter Property="Background" Value="{DynamicResource Main}" /><Setter Property="BorderBrush" Value="{DynamicResource Main}" />
+    <Setter Property="Foreground" Value="{DynamicResource OnMain}" /><Setter Property="FontWeight" Value="Normal" />
+  </Style>
+  <Style Selector="Window.bubbles Button.main:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Main}" /><Setter Property="Foreground" Value="{DynamicResource OnMain}" />
+  </Style>
+  <Style Selector="Window.bubbles Button.choice.on">
+    <Setter Property="Background" Value="{DynamicResource Chosen}" /><Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+  </Style>
+  <Style Selector="Window.bubbles Button.word">
+    <Setter Property="Background" Value="Transparent" /><Setter Property="Padding" Value="0" /><Setter Property="CornerRadius" Value="3" />
+    <Setter Property="FontSize" Value="13" /><Setter Property="FontWeight" Value="SemiBold" /><Setter Property="Foreground" Value="{DynamicResource Accent}" />
+  </Style>
+  <Style Selector="Window.bubbles Button.word.danger"><Setter Property="Foreground" Value="{DynamicResource Bad}" /></Style>
+  <Style Selector="Window.bubbles Button.tab">
+    <Setter Property="Background" Value="Transparent" /><Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0,0,0,3" /><Setter Property="CornerRadius" Value="0" />
+    <Setter Property="Padding" Value="16,8,16,6" /><Setter Property="Foreground" Value="{DynamicResource Quiet}" />
+  </Style>
+  <Style Selector="Window.bubbles Button.tab.on">
+    <Setter Property="BorderBrush" Value="{DynamicResource Accent}" /><Setter Property="Foreground" Value="{DynamicResource Text}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+  <Style Selector="Window.bubbles Button.row">
+    <Setter Property="Background" Value="Transparent" /><Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="1" /><Setter Property="CornerRadius" Value="8" /><Setter Property="Padding" Value="10,6" />
+  </Style>
+  <Style Selector="Window.bubbles Button.row.on">
+    <Setter Property="Background" Value="{DynamicResource Chosen}" /><Setter Property="BorderBrush" Value="{DynamicResource ChosenEdge}" />
+  </Style>
+  <Style Selector="Window.bubbles TextBox">
+    <Setter Property="Background" Value="{DynamicResource Field}" /><Setter Property="BorderBrush" Value="{DynamicResource Line}" />
+    <Setter Property="CornerRadius" Value="7" /><Setter Property="Padding" Value="10,7" /><Setter Property="MinHeight" Value="36" />
+  </Style>
+  <Style Selector="Window.bubbles ProgressBar">
+    <Setter Property="Height" Value="8" /><Setter Property="MinHeight" Value="8" /><Setter Property="CornerRadius" Value="4" />
+    <Setter Property="Background" Value="{DynamicResource Rail}" /><Setter Property="Foreground" Value="{DynamicResource Accent}" />
+  </Style>
+</Styles>

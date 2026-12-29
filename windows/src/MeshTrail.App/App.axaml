@@ -51,5 +51,6 @@
       </FluentTheme.Palettes>
     </FluentTheme>
     <StyleInclude Source="/Look/Controls.axaml" />
+    <StyleInclude Source="/Look/Bubbles.axaml" />
   </Application.Styles>
 </Application>

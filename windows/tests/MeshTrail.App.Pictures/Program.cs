@@ -11,11 +11,12 @@ using MeshTrail.Core.Protocol;
 using MeshTrail.Core.Tests;
 using MeshTrail.Platform;
 
-// Draws the real screens with made-up people, without opening a window: Pictures <folder>.
+// Draws the real screens with made-up people, without opening a window: Pictures <folder> [bubbles].
 // All come from the running app with a made-up board.
-var folder = Directory.CreateDirectory(args.Length == 1 ? args[0] : throw new ArgumentException("Give a folder.")).FullName;
+var folder = Directory.CreateDirectory(args.Length is 1 or 2 ? args[0] : throw new ArgumentException("Give a folder.")).FullName;
 AppBuilder.Configure<App>().UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
 
+var bubbles = args is [_, "bubbles"];
 foreach (var look in new[] { ThemeVariant.Dark, ThemeVariant.Light })
 {
     Application.Current!.RequestedThemeVariant = look;
@@ -33,7 +34,7 @@ void Save(MainWindow window, string name, ThemeVariant look)
 // From an empty list to a device that is set up, through the app itself.
 void SettingUp(ThemeVariant look)
 {
-    using var computer = new FakeComputer { Light = look == ThemeVariant.Light };
+    using var computer = new FakeComputer { Light = look == ThemeVariant.Light, Bubbles = bubbles };
     (computer.Board.Name, computer.Board.NameRevision, computer.Board.Others) = ("", 0, new PublicProfile(SettingKind.Current, 0, "", true));
     computer.Board.Measured = () => FakeBoard.AllParameters();
     var main = new Main(computer, new MemoryLog());
@@ -62,7 +63,7 @@ void SettingUp(ThemeVariant look)
 // A day out with friends: chats, contacts and the device.
 void Talking(ThemeVariant look)
 {
-    using var computer = new FakeComputer { Light = look == ThemeVariant.Light };
+    using var computer = new FakeComputer { Light = look == ThemeVariant.Light, Bubbles = bubbles };
     computer.Boards.Save(new SavedBoard(FakeComputer.Near.Value, true, "Nina"));
     computer.Board.Name = "Nina";
     (computer.Board.Region, computer.Board.RegionRevision) = (1, 1);
@@ -166,6 +167,8 @@ void Talking(ThemeVariant look)
     main.Do("page1");
     main.Do("help");
     Shown("17-help");
+    main.Do("appearance");
+    Shown("25-appearance");
     main.Do("choose", ((MessagesPage)main.Shell.Page).Conversations.First(c => c.Name == "Ridge Crew"));
     Until(() => main.Shell.Page is MessagesPage { Title: "Ridge Crew" } p && p.Subtitle.EndsWith("and you"));
     Write("On the last climb now");

@@ -15,7 +15,7 @@ It speaks the same protocol as the [Android app](../android/README.md). One boar
 | `src/MeshTrail.App` | The window: setup, the pages, the shortcuts, and what connects them to the board session |
 | `tests/MeshTrail.Core.Tests` | The shared vectors in `tests/fixtures`, and the session against a fake board |
 | `tests/MeshTrail.App.Tests` | The real window with a fake board, used with keys and buttons. No window opens on the screen |
-| `tests/MeshTrail.App.Pictures` | Draws the pages to PNG files: `MeshTrail.App.Pictures <folder>` |
+| `tests/MeshTrail.App.Pictures` | Draws the pages to PNG files: `MeshTrail.App.Pictures <folder>`, and `MeshTrail.App.Pictures <folder> bubbles` for the second look |
 
 ## The connection
 
@@ -29,8 +29,23 @@ The version check names only what this app can do now: group messages (bit 0), i
 
 ## The window
 
-Every action has a button. The bottom line lists the shortcuts of the open page, and `?` or F1 shows them. Single letters
-and numbers do nothing while someone types in a box.
+Every action has a button. `?` or F1 shows the shortcuts of the open page, and the terminal look also lists them in its bottom
+line. Single letters and numbers do nothing while someone types in a box.
+
+The Appearance button at the top of every page chooses the look and the colours, dark or light. The app keeps the choice in
+`look.txt`. A new installation starts with the terminal look, dark.
+
+| Look | What it is |
+|---|---|
+| Terminal | One lettering, tables, boxes with bars, and the line of shortcuts |
+| Bubbles | Cards and chat bubbles: others left, yours right, with the time and status under the text |
+
+Both do the same things with the same words. They share the models, the actions and the dialogs; only `TerminalShell` and
+`BubblesShell` with their three pages, and the styles in `Look`, differ. A test compares the two on each page. In Bubbles the
+facts of the boxes above a chat stand in Chat options and Group options, and the Device page has no history bars.
+
+The window follows the text size of the Windows settings: everything grows with it, as far as the smallest layout (940 by 560)
+still fits the window. A new size counts when the window comes to the front again.
 
 - Setup goes on where it stopped: the device itself says whether its name or radio region is still missing.
 - The app saves one name for the device and for other people. A new device stays not discoverable by people nearby,

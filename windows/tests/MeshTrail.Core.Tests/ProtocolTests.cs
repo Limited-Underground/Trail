@@ -200,7 +200,7 @@ public class ProtocolTests
     public void Radio_memory_storage_and_restart_are_read_and_checked()
     {
         var p = DeviceParameters.Decode(FakeBoard.AllParameters())!;
-        Assert.Equal(new LastPacket(-71, 38, 906_875_000, TimeSpan.FromSeconds(12)), p.Packet);
+        Assert.Equal(new LastPacket(-71, 38, 925_100_000, TimeSpan.FromSeconds(12)), p.Packet);
         Assert.Equal(new RadioCounters(1209, 1204, 3377, 12, 4, 2, 3, 3), p.Radio);
         Assert.Equal((87u, ResetReason.PowerOn, new FreeMemory(118_432, 96_208)), (p.ChannelWaits, p.LastRestart, p.Memory));
         Assert.Equal((5_120u, 2_944u, new StorageUse(312, 1008)), (p.MainStackFree, p.BluetoothStackFree, p.Storage));

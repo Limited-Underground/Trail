@@ -4,9 +4,11 @@ using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Markup.Xaml;
+using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using MeshTrail.App.Look;
 
 namespace MeshTrail.App.Views;
 
@@ -16,21 +18,44 @@ public sealed partial class MainWindow : Window
     private readonly Main? main;
     private string place = "";
     private bool closed;
+    private double textSize = 1;
+    private readonly LayoutTransformControl larger = new();
 
-    public MainWindow() => AvaloniaXamlLoader.Load(this);
+    /// <summary>The look that is chosen.</summary>
+    public Control Shell => larger.Child!;
+
+    public MainWindow()
+    {
+        AvaloniaXamlLoader.Load(this);
+        larger.Child = new TerminalShell();
+        Content = larger;
+        SizeChanged += (_, _) => Enlarge();
+    }
 
     public MainWindow(Main main) : this()
     {
         this.main = main;
         DataContext = main.Shell;
         main.Changed += Take;
+        textSize = main.TextSize;
+        if (Screens.Primary is { } screen)
+        {
+            Width = Math.Max(Width, Math.Min(Width * textSize, screen.WorkingArea.Width / screen.Scaling * 0.95));
+            Height = Math.Max(Height, Math.Min(Height * textSize, screen.WorkingArea.Height / screen.Scaling * 0.9));
+        }
+        Enlarge();
         AddHandler(Button.ClickEvent, (_, e) =>
         {
             if (e.Source is not Button { Tag: string action } button) return;
             if (action == "copy" && button.DataContext is InviteDialog invite) Copy(invite.Code);
             else main.Do(action, button.DataContext);
         });
-        Activated += (_, _) => main.SetInFront(true);
+        Activated += (_, _) =>
+        {
+            main.SetInFront(true);
+            textSize = main.TextSize; // it may come back from the Windows settings
+            Enlarge();
+        };
         Deactivated += (_, _) => main.SetInFront(false);
         // The box for an invite code takes line breaks, so Enter is caught before it.
         AddHandler(KeyDownEvent, (_, e) =>
@@ -41,6 +66,23 @@ public sealed partial class MainWindow : Window
         }, RoutingStrategies.Tunnel);
         AddHandler(GotFocusEvent, (_, _) => CheckTyping(), handledEventsToo: true);
         AddHandler(LostFocusEvent, (_, _) => Dispatcher.UIThread.Post(CheckTyping), handledEventsToo: true);
+    }
+
+    /// <summary>Avalonia doesn't follow the text size of Windows. Everything grows with it, as far as the smallest layout still fits.</summary>
+    private void Enlarge()
+    {
+        var room = Math.Min(Bounds.Width / MinWidth, Bounds.Height / MinHeight);
+        var by = Math.Clamp(textSize, 1, Math.Max(1, room));
+        if (larger.LayoutTransform is ScaleTransform now ? now.ScaleX != by : by != 1) larger.LayoutTransform = new ScaleTransform(by, by);
+    }
+
+    /// <summary>The same model in other views, styles and colours.</summary>
+    private void SetLook(bool bubbles)
+    {
+        Resources.MergedDictionaries.Clear();
+        if (bubbles) Resources.MergedDictionaries.Add(new BubblesColors());
+        Classes.Set("bubbles", bubbles);
+        larger.Child = bubbles ? new BubblesShell() : new TerminalShell();
     }
 
     private async void Copy(string code)
@@ -63,6 +105,8 @@ public sealed partial class MainWindow : Window
 
     private void Take(ShellModel model)
     {
+        var back = (DataContext as ShellModel)?.HasDialog == true && !model.HasDialog;
+        if (model.Bubbles != Shell is BubblesShell) SetLook(model.Bubbles);
         DataContext = model;
         var look = model.Light ? ThemeVariant.Light : ThemeVariant.Dark;
         if (Application.Current!.RequestedThemeVariant != look) Application.Current.RequestedThemeVariant = look;
@@ -71,14 +115,17 @@ public sealed partial class MainWindow : Window
         // After the new controls are laid out.
         Dispatcher.UIThread.Post(() =>
         {
-            var inside = this.FindControl<ContentControl>(model.HasDialog ? "DialogPlace" : "PagePlace")!
+            var inside = Shell.FindControl<ContentControl>(model.HasDialog ? "DialogPlace" : "PagePlace")!
                 .GetVisualDescendants().OfType<Control>().Where(c => c.IsEffectivelyVisible && c.IsEffectivelyEnabled).ToList();
             // The Messages page waits for "m": its letters are shortcuts until then.
             if (model is { HasDialog: false, Page: MessagesPage { Editing: false } }) inside.Clear();
             var first = inside.OfType<TextBox>().FirstOrDefault() ?? (Control?)inside.OfType<Button>().FirstOrDefault(b => b.Classes.Contains("first"));
             if (first is null) FocusManager?.Focus(null);
             else first.Focus();
-            (first as TextBox)?.SelectAll();
+            if (first is not TextBox box) return;
+            // After a dialog the person goes on writing; a new box can be typed over.
+            if (back) box.CaretIndex = box.Text?.Length ?? 0;
+            else box.SelectAll();
         }, DispatcherPriority.Loaded);
     }
 
@@ -110,8 +157,8 @@ public sealed partial class MainWindow : Window
         else if (action.Length > 0) main.Do(action);
     }
 
-    private MessagesView? Chat => main!.Shell is { HasDialog: false, Page: MessagesPage { HasChat: true } }
-        ? this.GetVisualDescendants().OfType<MessagesView>().FirstOrDefault() : null;
+    private ChatView? Chat => main!.Shell is { HasDialog: false, Page: MessagesPage { HasChat: true } }
+        ? this.GetVisualDescendants().OfType<ChatView>().FirstOrDefault() : null;
 
     private bool Writing => Typing && main!.Shell is { HasDialog: false, Page: MessagesPage { Editing: false } };
 
@@ -121,7 +168,7 @@ public sealed partial class MainWindow : Window
         return "";
     }
 
-    private static string Scroll(MessagesView chat, bool down)
+    private static string Scroll(ChatView chat, bool down)
     {
         chat.ScrollPage(down);
         return "";
