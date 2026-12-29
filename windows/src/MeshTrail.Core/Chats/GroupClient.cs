@@ -7,7 +7,7 @@ namespace MeshTrail.Core.Chats;
 /// Groups as the Android app and the PC test tool run them (BleGroupRosterSession.kt, V1GroupChat.kt, tools/pc_member/groups.py).
 /// The board keeps a text and sends it again to every member it hears, so this app gives it each text once and never
 /// again: a second one would show twice. Only a text the device surely did not take goes again by itself; when it may be out,
-/// the person decides. The next text waits here while nobody has the one before.
+/// the person decides. The next text waits here while nobody has the one before. An urgent one never waits.
 /// Everything runs on the thread that calls it, and continues there after each answer of the device.
 /// </summary>
 /// <param name="save">Saves the book. Called before the device is told that a text arrived here, and before it gets one.</param>
@@ -74,12 +74,15 @@ public sealed class GroupClient(ChatBook book, Action save, ISessionLog log, Tim
         Wire.Bytes(text) is not { } said ? "This message has a character that can't be sent." :
         said.Length > GroupCommand.TextBytes ? "Shorten your message before sending." : null;
 
+    /// <summary>An urgent text is never too many. While nobody has the one before, another adds nothing.</summary>
     public void Write(Group group, string text)
     {
         if (group.Left != GroupLeft.No) throw Fail("Not sent: you are no longer in this group.");
         if (group.Leaving) throw Fail("Not sent: you are leaving this group.");
         if (Refusal(text) is { } why) throw Fail(why);
-        if (group.Full) throw Fail(ChatClient.QueueFull);
+        var urgent = Urgent.Is(text);
+        if (group.Full && !urgent) throw Fail(ChatClient.QueueFull);
+        if (urgent && group.Texts.Exists(t => t is { Urgent: true, Waits: true })) return;
         group.Texts.Add(new GroupText { Id = book.TakeId(), Mine = true, Text = text, At = Wall, Here = true });
         Trim(group);
     }
@@ -102,7 +105,7 @@ public sealed class GroupClient(ChatBook book, Action save, ISessionLog log, Tim
     /// <summary>A text that may be out, or that the device never took, goes as a new one: before those that wait here.</summary>
     public bool SendAgain(Group group, uint id)
     {
-        if (group.Left != GroupLeft.No || group.Leaving || group.Texts.Find(t => t.Choice && t.Id == id) is not { } old) return false;
+        if (group.Texts.Find(t => t.Id == id) is not { } old || !group.MayGoAgain(old)) return false;
         group.Texts.Remove(old);
         var next = group.Texts.FindIndex(t => t is { Waits: true, Here: true });
         group.Texts.Insert(next < 0 ? group.Texts.Count : next, new GroupText { Id = book.TakeId(), Mine = true, Text = old.Text, At = Wall, Here = true });
@@ -134,7 +137,7 @@ public sealed class GroupClient(ChatBook book, Action save, ISessionLog log, Tim
         {
             if (Now >= nextList) await ListAsync(board, cancel);
             if (!Available) return;
-            foreach (var group in book.Groups.Where(g => g.Ready).ToList()) await SendAsync(board, group, cancel);
+            foreach (var group in book.Groups.Where(g => g.Ready).OrderBy(g => g.Next(Now) is not { Urgent: true }).ToList()) await SendAsync(board, group, cancel);
             await AskDeliveriesAsync(board, cancel);
             if (Now >= nextRead) await ReceiveAsync(board, cancel);
         }
@@ -241,7 +244,7 @@ public sealed class GroupClient(ChatBook book, Action save, ISessionLog log, Tim
 
     private async Task SendAsync(BoardSession board, Group group, CancellationToken cancel)
     {
-        if (group.Held || group.OnItsWay is not { Here: true } t || Now < t.NextAt || board.State != ConnectionState.Connected) return;
+        if (group.Next(Now) is not { } t || board.State != ConnectionState.Connected) return;
         t.Here = false; // from here on the device may have it
         GroupReply reply;
         try
@@ -315,7 +318,7 @@ public sealed class GroupClient(ChatBook book, Action save, ISessionLog log, Tim
         (t.Total, t.Reached, t.Failed) = (d.Total, d.Delivered, d.Failed);
         if (t.Reached > 0) t.Late = false;
         if (t.Reached + t.Failed >= t.Total) (t.Final, t.Late) = (true, false);
-        if (t.Final && t.Reached == t.Others) t.ReachedAt ??= Wall;
+        if (t.Final && t.Reached == t.Total) t.ReachedAt ??= Wall;
     }
 
     private async Task ReceiveAsync(BoardSession board, CancellationToken cancel)

@@ -96,28 +96,28 @@ public static class Words
     };
 
     /// <summary>
-    /// How far a group text got. Counted are members whose device has it; nobody says whether their phone does, so this
-    /// never says Delivered.
+    /// How far a group text got, as the Android app says it (V1GroupChatRules.deliveryText). Counted are the members the
+    /// device sends to, once their device has it; nobody says whether their phone does, so this never says Delivered.
     /// </summary>
     public static string Group(Group g, GroupText t, bool deviceOff)
     {
         if (!t.Mine) return "";
-        var missing = t.Others - t.Reached;
-        return t.Failure switch
+        switch (t.Failure)
         {
-            GroupFailure.NobodyElse => "Not sent: there's no one else in this group",
-            GroupFailure.NobodyConnected => "Not sent: no member is connected with your device yet",
-            GroupFailure.Refused => "Not sent: your device refused this message.",
-            GroupFailure.LeftGroup => "Not sent: you are no longer in this group.",
-            GroupFailure.NotConfirmed => Delivery.NotConfirmed,
-            GroupFailure.NotTaken => Delivery.NotTaken,
-            _ when t is { Here: true, Declined: > 0 } => Delivery.NotTakenYet,
-            _ when g.ShownAs(t, deviceOff) is { } shown => Shown(shown),
-            _ when t.Reached == 0 => "Failed sending.",
-            _ when missing == 0 => t.Others == 1 ? "Sent" : $"Sent to all {t.Others}",
-            _ => $"Sent to {t.Reached} of {t.Others}. " + (!t.Final ? "Will retry." : t.Failed > 0 ? $"{missing} did not get it."
-                : missing == 1 ? "1 wasn't connected yet." : $"{missing} weren't connected yet."),
-        };
+            case GroupFailure.NobodyElse: return "Not sent: there's no one else in this group";
+            case GroupFailure.NobodyConnected: return "Not sent: no member is connected with your device yet";
+            case GroupFailure.Refused: return "Not sent: your device refused this message.";
+            case GroupFailure.LeftGroup: return "Not sent: you are no longer in this group.";
+            case GroupFailure.NotConfirmed: return Delivery.NotConfirmed;
+            case GroupFailure.NotTaken: return Delivery.NotTaken;
+        }
+        if (t is { Here: true, Declined: > 0 }) return Delivery.NotTakenYet;
+        var missing = t.Total - t.Reached;
+        var said = g.ShownAs(t, deviceOff) is { } shown ? Shown(shown)
+            : missing <= 0 ? t.Total == 1 ? "Sent" : $"Sent to all {t.Total}"
+            : t.Reached == 0 ? "Failed sending."
+            : $"Sent to {t.Reached} of {t.Total}. " + (t.Final ? $"{missing} did not get it." : "Will retry.");
+        return t.NoPair == 0 ? said : $"{said} · {t.NoPair} {(t.NoPair == 1 ? "member" : "members")} not connected yet";
     }
 
     /// <summary>As Windows is set: a 12- or 24-hour clock.</summary>

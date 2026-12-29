@@ -394,7 +394,7 @@ public sealed partial class Main
         var shown = chat.ShownAs(t, Link != ConnectionState.Connected);
         return new(t.Id, Words.Time(Local(t.At)), t.Mine ? "You" : Name(chat.Peer), t.Text, Words.Shown(shown), Words.Took(t.Took), t.Mine, Day: day)
         {
-            Good = shown == Shown.Delivered, CanEdit = shown == Shown.Queued, CanDelete = shown is Shown.Queued or Shown.WillRetry,
+            Good = shown == Shown.Delivered, CanEdit = shown == Shown.Queued && t.Here, CanDelete = shown is Shown.Queued or Shown.WillRetry,
         };
     }
 
@@ -443,7 +443,8 @@ public sealed partial class Main
         Sync(lines, WithDays(chat.Texts, t => t.At, (t, day) => Row(chat, t, day)));
         if (editing is { } changing && !chat.Texts.Exists(t => t.Mine && t.Id == changing)) editing = null;
         var draft = editing is null ? Draft(chat.Peer) : changed;
-        var full = editing is null && chat.Full;
+        var urgent = Urgent.Is(draft.Text.Trim());
+        var full = editing is null && chat.Full && !urgent;
         var id = DeviceId.Of(Convert.FromHexString(chat.Peer)) ?? "";
         return new MessagesPage(conversations, lines, places)
         {
@@ -455,7 +456,7 @@ public sealed partial class Main
             Note = editing is not null ? "Edit queued message" : Note(chat, link),
             Draft = draft,
             Counter = $"{ChatClient.Size(draft.Text)} of {DirectCommand.SendTextBytes}",
-            SendLabel = editing is not null ? "Save" : full ? ChatClient.QueueFull : chat.OnItsWay is null ? "Send" : "Queue",
+            SendLabel = editing is not null ? "Save" : full ? ChatClient.QueueFull : urgent || chat.OnItsWay is null ? "Send" : "Queue",
             CanSend = !full,
             Editing = editing is not null,
         };
@@ -483,6 +484,7 @@ public sealed partial class Main
         var arrived = chat.Texts.Where(t => t.Took is not null && Today(t.At)).Select(t => t.Took!.Value).ToList();
         var from = chat.Texts.Where(t => !t.Mine).ToList();
         var way = chat.OnItsWay;
+        var queued = Math.Min(chat.Queued, ChatClient.QueueLimit); // one more waits behind an urgent text
         return
         [
             new("Delivered today", $"{arrived.Count}", arrived.Count == 0 ? "none yet" : $"{Average(arrived)} on average", TookBars(arrived)),
@@ -490,7 +492,7 @@ public sealed partial class Main
             {
                 Shown.WillRetry => "will retry", Shown.Retrying => "retrying", _ => "sending",
             }, [way is null ? 0 : 1]),
-            new("Queue", $"{chat.Queued} of {ChatClient.QueueLimit}", chat.Queued == 0 ? "empty" : "waits its turn", [(double)chat.Queued / ChatClient.QueueLimit]),
+            new("Queue", $"{queued} of {ChatClient.QueueLimit}", queued == 0 ? "empty" : "waits its turn", [(double)queued / ChatClient.QueueLimit]),
             LastFrom(chat.Peer, from),
         ];
     }
