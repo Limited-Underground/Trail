@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- I-596: the Device page while the phone connects to its device or looks for it. -->
+<resources>
+    <string name="connecting_title">Connecting</string>
+    <string name="connecting_to">Connecting to %1$s.</string>
+    <string name="connecting_body">Connecting to your device.</string>
+    <string name="reconnecting_title">Reconnecting</string>
+    <string name="reconnecting_to">Looking for %1$s…</string>
+    <string name="reconnecting_body">Looking for your device…</string>
+    <string name="reconnect_waiting_title">Waiting for device</string>
+    <string name="reconnect_waiting_for">Keep MeshTrail open as it tries %1$s again every 15 seconds.</string>
+    <string name="reconnect_waiting_body">Keep MeshTrail open as it tries your device again every 15 seconds.</string>
+</resources>

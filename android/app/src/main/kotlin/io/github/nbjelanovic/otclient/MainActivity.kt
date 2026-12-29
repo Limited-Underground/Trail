@@ -291,6 +291,7 @@ fun TrailApp(controller: TrailUiController, additionalTools: @Composable () -> U
         context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
     }
     val bluetooth = state as? TrailAppUiState.BluetoothDevice
+    val ownDeviceName = rememberOwnDeviceName(bluetooth?.runtimeState)
     // I-207: say plainly when the phone's Bluetooth is off, offer to turn it on, and look for the
     // saved device again by itself once it is on.
     val bluetoothPower = rememberBluetoothPower()
@@ -450,6 +451,7 @@ fun TrailApp(controller: TrailUiController, additionalTools: @Composable () -> U
                     openAppSettings = openAppSettings,
                     openBluetoothSettings = openBluetoothSettings,
                     onSetupComplete = onSetupComplete,
+                    ownDeviceName = ownDeviceName,
                 )
             }
             openSettings()
@@ -473,6 +475,7 @@ private fun BluetoothDevicePanel(
     openAppSettings: () -> Unit,
     openBluetoothSettings: () -> Unit,
     onSetupComplete: (V1OnboardingScope) -> Unit,
+    ownDeviceName: String?,
 ) {
     Text("Bluetooth", style = MaterialTheme.typography.bodySmall)
     when {
@@ -564,6 +567,7 @@ private fun BluetoothDevicePanel(
                 openAppSettings,
                 openBluetoothSettings,
                 onSetupComplete,
+                ownDeviceName,
             )
         }
     }
@@ -577,6 +581,7 @@ private fun BluetoothAuthorizedRuntimePanel(
     openAppSettings: () -> Unit,
     openBluetoothSettings: () -> Unit,
     onSetupComplete: (V1OnboardingScope) -> Unit,
+    ownDeviceName: String?,
 ) {
     when (val authorization = state.authorizationState) {
         DeviceAuthorizationUiState.None -> BluetoothRuntimePanel(
@@ -586,6 +591,7 @@ private fun BluetoothAuthorizedRuntimePanel(
             openAppSettings,
             openBluetoothSettings,
             onSetupComplete,
+            ownDeviceName,
             savedBoardRetryPending = state.savedBoardRetryPending,
         )
         is DeviceAuthorizationUiState.Starting -> {
@@ -625,6 +631,7 @@ private fun BluetoothAuthorizedRuntimePanel(
                 openAppSettings = openAppSettings,
                 openBluetoothSettings = openBluetoothSettings,
                 onSetupComplete = onSetupComplete,
+                ownDeviceName = ownDeviceName,
                 savedBoardRetryPending = state.savedBoardRetryPending,
             )
         }
@@ -681,6 +688,7 @@ private fun BluetoothRuntimePanel(
     openAppSettings: () -> Unit,
     openBluetoothSettings: () -> Unit,
     onSetupComplete: (V1OnboardingScope) -> Unit,
+    ownDeviceName: String?,
     savedBoardRetryPending: Boolean = false,
 ) {
     when (state) {
@@ -797,7 +805,7 @@ private fun BluetoothRuntimePanel(
             )
         }
         is BleRuntimeState.Connecting -> {
-            StatusCard("Connecting", "Connecting to ${state.companion.publicLabel}.")
+            V1ConnectingCard(state, ownDeviceName)
             OutlinedButton(onClick = controller::disconnectBluetoothDevice, modifier = Modifier.fillMaxWidth()) {
                 Text("Cancel connection")
             }
@@ -855,16 +863,7 @@ private fun BluetoothRuntimePanel(
             }
         }
         is BleRuntimeState.Reconnecting -> {
-            val progress = if (state.periodic) {
-                "Keep MeshTrail open as it tries ${state.companion.publicLabel} again every 15 seconds."
-            } else {
-                "Attempt ${state.attempt} of ${state.maximumAttempts} for ${state.companion.publicLabel}."
-            }
-            // Support codes stay in the operation log, not on this card (D-221 Q-9).
-            StatusCard(
-                if (state.periodic) "Waiting for device" else "Reconnecting",
-                progress,
-            )
+            V1ReconnectingCard(state, ownDeviceName)
             OutlinedButton(onClick = controller::disconnectBluetoothDevice, modifier = Modifier.fillMaxWidth()) {
                 Text("Stop reconnecting")
             }
