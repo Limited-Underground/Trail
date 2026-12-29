@@ -2,11 +2,7 @@
 
 package io.github.nbjelanovic.otclient
 
-import android.app.Activity
-import android.app.KeyguardManager
 import android.content.Context
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -37,7 +33,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -54,7 +49,7 @@ import kotlinx.coroutines.delay
 
 /** How often what is awaited on screen is asked of the device. */
 internal const val GROUP_NEARBY_POLL_MS = 2_000L
-/** After the phone's lock, the connection to the app's service may take a moment to come back. */
+/** Another message to the device may be on its way when Approve is tapped. */
 private const val APPROVE_TRIES = 20
 private const val APPROVE_RETRY_MS = 500L
 
@@ -302,7 +297,6 @@ internal fun V1GroupRequestCards(
     state: V1GroupNearbyState,
     groupName: (ULong) -> String,
     canAnswer: Boolean,
-    phoneHasLock: Boolean,
     onApprove: (V1GroupJoinCard, String?) -> Unit,
     onDeny: (V1GroupJoinCard) -> Unit,
 ) {
@@ -335,8 +329,7 @@ internal fun V1GroupRequestCards(
                         Text(stringResource(R.string.group_nearby_deny))
                     }
                 }
-                Text(stringResource(R.string.group_nearby_answer_left, groupNearbyClock(left)) +
-                    if (phoneHasLock) " " + stringResource(R.string.group_nearby_asks_lock) else "",
+                Text(stringResource(R.string.group_nearby_answer_left, groupNearbyClock(left)),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (state.manyRequests) Text(stringResource(R.string.group_nearby_many), style = MaterialTheme.typography.bodySmall)
             }
@@ -344,48 +337,26 @@ internal fun V1GroupRequestCards(
     }
 }
 
-/** Approve asks for the phone's own lock (D-272): someone else holding the unlocked phone must not add people. */
-internal class V1GroupApproval(val phoneHasLock: Boolean, val approve: (V1GroupJoinCard, String?) -> Unit)
+/** Approve goes at the tap (D-492). [waiting]: a tapped one is still on its way to the device. */
+internal class V1GroupApproval(val waiting: Boolean, val approve: (V1GroupJoinCard, String?) -> Unit)
 
 @Composable
 internal fun rememberV1GroupApproval(onNearby: (V1GroupNearbyAction) -> Boolean, onApproved: () -> Unit): V1GroupApproval {
-    val context = LocalContext.current
-    val keyguard = remember(context) { context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager }
-    // What waits for the lock, across a rotation: the request and the name, empty for the one it shows.
-    var waiting by rememberSaveable { mutableStateOf<String?>(null) }
-    var unlocked by rememberSaveable { mutableStateOf<String?>(null) }
+    var tapped by remember { mutableStateOf<V1GroupNearbyAction.Approve?>(null) }
     val latestNearby by rememberUpdatedState(onNearby)
     val latestApproved by rememberUpdatedState(onApproved)
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == Activity.RESULT_OK) unlocked = waiting
-        waiting = null
-    }
-    LaunchedEffect(unlocked) {
-        val (request, name) = unlocked?.split('\n', limit = 2) ?: return@LaunchedEffect
-        val action = V1GroupNearbyAction.Approve(request.toULong(16), name.ifEmpty { null })
+    LaunchedEffect(tapped) {
+        val action = tapped ?: return@LaunchedEffect
         for (attempt in 1..APPROVE_TRIES) {
-            if (latestNearby(action)) {
-                latestApproved()
-                break
-            }
+            val taken = latestNearby(action)
+            if (taken) latestApproved()
+            // Also once it is taken: until the card shows it, a second tap must not become a second approval.
             delay(APPROVE_RETRY_MS)
+            if (taken) break
         }
-        unlocked = null
+        tapped = null
     }
-    val title: @Composable (String) -> String = { stringResource(R.string.group_nearby_unlock_title, it) }
-    val lockTitle = title("%1\$s")
-    return V1GroupApproval(keyguard?.isDeviceSecure == true) { card, name ->
-        val chosen = card.request.toString(16) + "\n" + name.orEmpty()
-        @Suppress("DEPRECATION") // The one prompt for a PIN, pattern, password or fingerprint from Android 8 on.
-        val prompt = keyguard?.takeIf { it.isDeviceSecure }
-            ?.createConfirmDeviceCredentialIntent(lockTitle.replace("%1\$s", card.name), null)
-        if (prompt == null) unlocked = chosen else {
-            waiting = chosen
-            try {
-                launcher.launch(prompt)
-            } catch (_: android.content.ActivityNotFoundException) {
-                waiting = null
-            }
-        }
+    return V1GroupApproval(tapped != null) { card, name ->
+        if (tapped == null) tapped = V1GroupNearbyAction.Approve(card.request, name)
     }
 }

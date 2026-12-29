@@ -54,12 +54,10 @@
     <string name="group_nearby_approve">Accepter</string>
     <string name="group_nearby_deny">Refuser</string>
     <string name="group_nearby_answer_left">Il reste %1$s pour répondre.</string>
-    <string name="group_nearby_asks_lock">Accepter demande le verrouillage de votre téléphone.</string>
     <string name="group_nearby_removed">Vous avez déjà retiré cet appareil.</string>
     <string name="group_nearby_already">Déjà dans ce groupe. Si vous acceptez, son appareil peut rejoindre à nouveau.</string>
     <string name="group_nearby_many">Beaucoup de demandes ? Vous pouvez désactiver « Rendre ce groupe visible à proximité » dans les Paramètres du groupe.</string>
     <string name="group_nearby_same_asking">Quelqu\'un d\'autre demande avec le même nom ou un nom semblable. Le code les distingue.</string>
-    <string name="group_nearby_unlock_title">Accepter %1$s</string>
     <string name="group_nearby_notice_text">Touchez pour répondre. Vous avez 5 minutes.</string>
     <string name="group_nearby_notice_locked">Quelqu\'un veut rejoindre un groupe</string>
     <string name="group_nearby_notice_locked_text">Déverrouillez pour répondre.</string>

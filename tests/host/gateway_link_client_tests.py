@@ -55,10 +55,22 @@ class Rig(unittest.TestCase):
         self.addCleanup(self.desk.drop)
 
     def board(self, **kw):
+        """A board whose link the desk holds. The welcome comes before that, and an earlier board's link may still be there."""
+        greeted = self.greeted()
         board = Board(self.port, **kw)
         self.addCleanup(board.link.close)
-        until(lambda: self.desk.link is not None)
+        until(lambda: self.holds(board) and self.greeted() > greeted)
         return board
+
+    def holds(self, board):
+        link = self.desk.link
+        try:
+            return link is not None and link.sock.getpeername() == board.link.sock.getsockname()
+        except OSError:  # closed: an earlier link that is ending
+            return False
+
+    def greeted(self):
+        return sum(line.startswith('gateway "') and ' connected (' in line for line in self.said)
 
     def type(self, board, text, **answer):
         """Types one line and answers the command it sends; returns that command."""
@@ -106,7 +118,6 @@ class Commands(Rig):
         self.desk.direct = True
         board = self.board()
         self.assertIs(board.welcome['directMessages'], True)
-        until(lambda: self.desk.link is not None and self.desk.hello is not None)
         self.terminal.line(f'dsend {GROUP} {KEY} hi')
         self.assertIn('dstatus first', self.said[-1])
         who = {'group': GROUP, 'member': KEY}
@@ -202,6 +213,31 @@ class Link(Rig):
         until(lambda: any('restarted' in line for line in self.said))
         self.board(protocol=False)
         until(lambda: any('takes no commands' in line for line in self.said))
+
+    def test_a_replaced_link_that_ends_late_leaves_the_new_one(self):
+        old, ended = self.board(), threading.Event()
+        first, go = self.desk.link, threading.Event()
+        serving, receive = [], first.receive
+
+        def ends_late():
+            try:
+                return receive()
+            except (OSError, client.LinkError):
+                serving.append(threading.current_thread())
+                ended.set()
+                go.wait(5)
+                raise
+
+        first.receive = ends_late
+        old.link.send_json({'type': 'ping'})  # the present wait ends, the next one is the slow one
+        self.assertEqual(old.read(), {'type': 'pong'})
+        board = self.board()
+        self.assertTrue(ended.wait(5))
+        go.set()
+        serving[0].join(5)
+        self.assertFalse(serving[0].is_alive())
+        self.assertTrue(self.holds(board))
+        self.assertEqual(self.type(board, 'list', ok=True, groups=[])['command'], 'group.list')
 
     def test_only_a_gateway_link_is_taken(self):
         with self.assertRaises(urllib.error.HTTPError) as refused:

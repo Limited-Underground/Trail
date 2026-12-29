@@ -207,7 +207,8 @@ class BleGroupNearbySessionTest {
         val ask = session.state().ask!!
         assertEquals("K742", ask.code)
         assertEquals("K7-42", groupCodeText(ask.code))
-        assertEquals(now + 280_000L, ask.endsAtMs)
+        // The administrator's clock: the device itself waits 15 s longer.
+        assertEquals(now + 265_000L, ask.endsAtMs)
         board.ask = 3
         poll()
         assertEquals(V1GroupAskStep.JOINING, session.state().ask?.step)
