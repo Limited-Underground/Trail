@@ -1,27 +1,23 @@
-# OpenTrail funding packet
+# MeshTrail funding packet
 
-Status date: 2026-08-10
+Status date: 2026-12-29
 
 This directory contains reusable, evidence-backed source material for grants,
 hardware donations, sponsorship inquiries, and future public funding. It is
 written in Markdown so changes remain visible and reviewable on GitHub.
 
-## Naming rule
+## Current rules
 
-- **Public product name:** not selected. Use `[PUBLIC PROJECT NAME]` in an
-  application until a name is chosen and cleared.
-- **Engineering/repository name:** OpenTrail.
+- **Name:** use MeshTrail. `OpenTrail` and `OT-` stay in technical identifiers.
 - **Umbrella identity and domain:** Limited Underground / `limitedunderground.com`.
-- **Legal applicant and payee:** to be confirmed before any submission that
-  requires an incorporated entity, tax status, bank information, or fiscal
-  sponsor.
-- **Funding status:** all cash, hardware, discount, loan, sponsorship, service-
-  credit, and other support requests are paused by owner direction. Preserve the
-  packet as preparation material only. Do not research for outreach, tailor,
-  solicit, submit, email, accept terms or property, direct shipment, open or
-  connect an account, or announce support until the hold is explicitly cleared.
-- ECLU is not assumed by any funding document, protocol, stored identifier,
-  device identity, URL, or hardware marking.
+- **Legal applicant and payee:** to be confirmed before any submission that needs a
+  legal entity, tax status, bank information or fiscal sponsor.
+- **Funding status:** I lifted the hold on funding and hardware requests on
+  2026-12-29. Researching, drafting and tailoring are open. I approve and send each
+  request myself.
+- **Still closed:** accepting money, property or terms, directing a shipment,
+  connecting an account and announcing support each need my separate approval, after
+  the private legal and financial check for that request.
 
 ## Packet contents
 
@@ -42,12 +38,13 @@ written in Markdown so changes remain visible and reviewable on GitHub.
 
 Every application must distinguish among:
 
-- documented architecture and host-tested components;
-- bounded physical MeshCore bench evidence;
-- planned but blocked four-person field testing; and
-- future production firmware, security, hardware support, and server features.
+- host-tested components;
+- MeshTrail bench results, and older MeshCore bench results, which are not evidence
+  for MeshTrail;
+- the open field test; and
+- future production security, hardware support and server features.
 
-Do not describe OpenTrail as production-ready, field-validated, guaranteed
+Do not describe MeshTrail as production-ready, field-validated, guaranteed
 emergency communication, a replacement for regulated safety equipment, or a
 supported commercial product. Do not claim that a donated board is compatible
 until the repository contains repeatable evidence.
@@ -62,7 +59,7 @@ until the repository contains repeatable evidence.
 5. Freeze the requested budget with dated quotes.
 6. Confirm the legal applicant, authorized signer, payment method, and any tax
    or conflict disclosures.
-7. Confirm that the owner has explicitly cleared the overall funding/outreach
-   hold and any private legal/financial hold for the exact request.
+7. Before accepting anything, confirm that the private legal and financial check is
+   done for the exact request.
 8. Obtain owner approval before submitting, emailing, accepting terms, taking
    shipment, or connecting financial accounts.

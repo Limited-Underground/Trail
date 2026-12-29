@@ -1,6 +1,6 @@
 # Funding application checklist
 
-Status date: 2026-08-10
+Status date: 2026-12-29
 
 ## Opportunity qualification
 
@@ -15,7 +15,7 @@ Status date: 2026-08-10
 
 ## Applicant readiness
 
-- [ ] Private legal/financial readiness hold cleared for this exact cash or property request.
+- [ ] Private legal and financial check done for this exact cash or property request.
 - [ ] Legal applicant/payee confirmed.
 - [ ] Authorized signer confirmed.
 - [ ] Applicant address, contact, registration, and tax fields confirmed.
@@ -27,11 +27,11 @@ Status date: 2026-08-10
 
 ## Narrative readiness
 
-- [ ] Public name field intentionally selected or left as a neutral working label.
-- [ ] Current phase is described as architecture/host/bench proof, not production.
-- [ ] 300/300 soak and other measurements link to the matching public evidence.
+- [ ] MeshTrail is used as the project name.
+- [ ] Current phase is described as working on the bench, field test open, not released.
+- [ ] Measurements link to public evidence; MeshCore results are not used for MeshTrail.
 - [ ] Unproved firmware, security, GNSS, field, regulatory, and hardware claims remain explicit.
-- [ ] Base device independence from phone/server/repeater/internet is preserved.
+- [ ] Base device independence from server/repeater/internet is preserved.
 - [ ] Safety limitations and privacy approach are included.
 - [ ] Deliverables match the requested budget and period.
 - [ ] No rescue, range, compatibility, certification, endorsement, or delivery guarantee is implied.
