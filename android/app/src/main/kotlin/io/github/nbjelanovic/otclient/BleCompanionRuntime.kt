@@ -1463,18 +1463,23 @@ class BleCompanionRuntime(
         personDisconnected = true
         // I-589: only leaving a connected device is a Disconnect; stopping a scan or a search is not.
         if (state is BleRuntimeState.Ready) runCatching { stayDisconnected.saveFromDevice(true) }
+        // I-593: a phone that has used a device can go back to it; one that never did still gets the scan.
+        else if (savedBoardUsed && !resetUnderWay()) runCatching { stayDisconnected.saveStoppedSearch(true) }
         runCatching { stayDisconnected.save(true) }
         disconnectNow()
     }
+
+    private val savedBoardUsed: Boolean get() = savedBoardSeen || textOutbox?.recipient != null
+
+    private fun resetUnderWay() = factoryResetVerificationTarget != null ||
+        facade.loadPendingFactoryResetReceipt() != null || facade.requiresFreshSetupAfterVerifiedReset()
 
     /** I-589: Connect after a Disconnect. Looks for the saved device at once, as opening the app does. */
     @Synchronized
     fun connectSavedBoard() {
         requireOwnerThread()
         if (deliveringObserver || closed || !lifecycleActive || state !== BleRuntimeState.Idle) return
-        if (factoryResetVerificationTarget != null || facade.loadPendingFactoryResetReceipt() != null ||
-            facade.requiresFreshSetupAfterVerifiedReset()
-        ) return requestScan()
+        if (resetUnderWay()) return requestScan()
         savedBoardRetryStopped = false
         savedBoardRetryStep = 0
         personAskedToConnect()
@@ -1606,7 +1611,7 @@ class BleCompanionRuntime(
         val recoverable = when (next) {
             // Board not found: retry only for a board this phone has used before (I-141 recipient or
             // a bonded saved board seen by this owner). First use stays an explicit Add Device.
-            BleRuntimeState.Idle -> savedBoardSeen || textOutbox?.recipient != null
+            BleRuntimeState.Idle -> savedBoardUsed
             is BleRuntimeState.Failed -> savedBoardFailureRecoverable(next)
             else -> false
         }
@@ -4200,6 +4205,7 @@ class BleCompanionRuntime(
         periodicReconnect = false
         savedBoardSeen = true
         runCatching { stayDisconnected.saveFromDevice(false) }
+        runCatching { stayDisconnected.saveStoppedSearch(false) }
         savedBoardRetryStopped = false
         savedBoardRetryStep = 0
         val groupLocation = GroupLocationSnapshot.authoritativeUnavailable(

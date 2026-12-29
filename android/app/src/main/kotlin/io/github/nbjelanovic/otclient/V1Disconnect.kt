@@ -43,3 +43,15 @@ internal fun V1DisconnectedCard(onConnect: () -> Unit) {
         Text(stringResource(R.string.connect_card_button))
     }
 }
+
+/** I-593: after Stop reconnecting, also after a restart. A scan never shows a paired device, so Connect leads back. */
+@Composable
+internal fun V1SearchStoppedCard(onConnect: () -> Unit, onAddDevice: (() -> Unit)? = null) {
+    StatusCard(stringResource(R.string.search_stopped_title), stringResource(R.string.search_stopped_body))
+    Button(onClick = onConnect, modifier = Modifier.fillMaxWidth()) {
+        Text(stringResource(R.string.connect_card_button))
+    }
+    if (onAddDevice != null) OutlinedButton(onClick = onAddDevice, modifier = Modifier.fillMaxWidth()) {
+        Text(stringResource(R.string.search_stopped_add_device))
+    }
+}

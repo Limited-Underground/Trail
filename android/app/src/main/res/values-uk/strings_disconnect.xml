@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-28 (D-192, I-589 Disconnect). Needs a native speaker's review before release.
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-28 and 2026-12-29 (D-192, I-589 Disconnect, I-593 search stopped). Needs a native speaker's review before release.
      When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
 <resources>
     <string name="disconnect_button">Від\'єднати</string>
@@ -7,4 +7,7 @@
     <string name="disconnect_question_body">Повідомлення та сповіщення не надходитимуть, доки ви не під\'єднаєтеся знову.</string>
     <string name="disconnected_title">Ви від\'єднали цей пристрій</string>
     <string name="disconnected_body">Ви не отримуватимете повідомлень і сповіщень, доки не під\'єднаєтеся знову.</string>
+    <string name="search_stopped_title">Ваш пристрій не під\'єднано</string>
+    <string name="search_stopped_body">MeshTrail більше його не шукає. Ви не отримуватимете повідомлень і сповіщень, доки не під\'єднаєтеся знову.</string>
+    <string name="search_stopped_add_device">Додати інший пристрій</string>
 </resources>

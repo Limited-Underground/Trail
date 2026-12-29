@@ -400,13 +400,15 @@ fun TrailApp(controller: TrailUiController, additionalTools: @Composable () -> U
                 V1BluetoothOffPanel(onTurnOn = turnOnBluetooth, onOpenSettings = openBluetoothSettings)
                 openSettings()
             }
-          } else if (state == TrailAppUiState.ChooseMode && controller.disconnectedByPerson) {
+          } else if (state == TrailAppUiState.ChooseMode &&
+              (controller.disconnectedByPerson || controller.searchStoppedByPerson)) {
             // I-589: the app was restarted after a Disconnect; the device is set up, so this is not setup.
             Column(
                 modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                V1DisconnectedCard(onConnect = controller::connectSavedDevice)
+                if (controller.disconnectedByPerson) V1DisconnectedCard(onConnect = controller::connectSavedDevice)
+                else V1SearchStoppedCard(onConnect = controller::connectSavedDevice)
                 openSettings()
             }
           } else if (state == TrailAppUiState.ChooseMode) {
@@ -500,6 +502,8 @@ private fun BluetoothDevicePanel(
         }
         state.serviceState == ConnectedDeviceServiceUiState.START_REQUIRED && controller.disconnectedByPerson ->
             V1DisconnectedCard(onConnect = controller::connectSavedDevice)
+        state.serviceState == ConnectedDeviceServiceUiState.START_REQUIRED && controller.searchStoppedByPerson ->
+            V1SearchStoppedCard(onConnect = controller::connectSavedDevice)
         state.serviceState == ConnectedDeviceServiceUiState.START_REQUIRED -> {
             // I-208: this button starts the connection, so it says so; background connection is part of it.
             StatusCard(
@@ -542,7 +546,8 @@ private fun BluetoothDevicePanel(
                 }
             }
             // I-589: after a Disconnect there is no connection to keep, and "messages reach you" would be wrong.
-            val leftByPerson = state.runtimeState == BleRuntimeState.Idle && controller.disconnectedByPerson
+            val leftByPerson = state.runtimeState == BleRuntimeState.Idle &&
+                (controller.disconnectedByPerson || controller.searchStoppedByPerson)
             if (!leftByPerson && (state.serviceState == ConnectedDeviceServiceUiState.RUNNING ||
                     state.serviceState == ConnectedDeviceServiceUiState.BOUND_ONLY)
             ) {
@@ -684,6 +689,8 @@ private fun BluetoothRuntimePanel(
         )
         BleRuntimeState.Idle -> if (controller.disconnectedByPerson) {
             V1DisconnectedCard(onConnect = controller::connectSavedDevice)
+        } else if (controller.searchStoppedByPerson) {
+            V1SearchStoppedCard(onConnect = controller::connectSavedDevice, onAddDevice = controller::scanBluetoothDevices)
         } else {
             StatusCard(
                 "Bluetooth disconnected",

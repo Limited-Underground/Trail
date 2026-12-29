@@ -435,6 +435,10 @@ class TrailActivityController(
     override fun selectBluetoothDevice(endpointToken: String) = bluetoothOnly { it.authorize(endpointToken) }
     override val disconnectedByPerson: Boolean
         get() = runCatching { stayDisconnected.load() && stayDisconnected.fromDevice() }.getOrDefault(false)
+    override val searchStoppedByPerson: Boolean
+        get() = runCatching {
+            stayDisconnected.load() && !stayDisconnected.fromDevice() && stayDisconnected.stoppedSearch()
+        }.getOrDefault(false)
 
     override fun connectSavedDevice() {
         requireOwnerThread()

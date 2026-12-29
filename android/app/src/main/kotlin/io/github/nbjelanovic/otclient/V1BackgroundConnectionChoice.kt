@@ -35,6 +35,10 @@ interface StayDisconnectedChoice {
      */
     fun fromDevice(): Boolean = false
     fun saveFromDevice(on: Boolean) = Unit
+
+    /** I-593: the person stopped the search for a device this phone has used, and none has connected since. */
+    fun stoppedSearch(): Boolean = false
+    fun saveStoppedSearch(on: Boolean) = Unit
 }
 
 /** Nothing kept (tests and composition that keep nothing). */
@@ -43,7 +47,7 @@ object NoSavedStayDisconnected : StayDisconnectedChoice {
     override fun save(on: Boolean) = Unit
 }
 
-// The one private store of this file, opened in one place. The store and its two keys are spelled out:
+// The one private store of this file, opened in one place. The store and its keys are spelled out:
 // the release admission test admits exactly this file and these keys.
 private fun connectionChoiceStore(context: Context) =
     context.applicationContext.getSharedPreferences("v1-background-connection", Context.MODE_PRIVATE)
@@ -66,6 +70,14 @@ class AndroidStayDisconnectedChoice(context: Context) : StayDisconnectedChoice {
     override fun saveFromDevice(on: Boolean) {
         if (fromDevice() != on) {
             val edit = preferences.edit().putBoolean("disconnected-device", on)
+            if (!edit.commit()) edit.apply()
+        }
+    }
+    override fun stoppedSearch(): Boolean =
+        runCatching { preferences.getBoolean("stopped-search", false) }.getOrDefault(false)
+    override fun saveStoppedSearch(on: Boolean) {
+        if (stoppedSearch() != on) {
+            val edit = preferences.edit().putBoolean("stopped-search", on)
             if (!edit.commit()) edit.apply()
         }
     }
