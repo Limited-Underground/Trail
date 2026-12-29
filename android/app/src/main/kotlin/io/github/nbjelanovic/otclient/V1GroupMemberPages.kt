@@ -32,6 +32,8 @@ internal fun V1GroupSettingsScreen(
     invite: V1BoardGroupInvite?,
     onInvite: () -> Unit,
     onEnd: () -> Unit,
+    /** D-488: the switch that lets people nearby find the group; null when the device has no such thing. */
+    discoverable: (@Composable () -> Unit)? = null,
 ) {
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     // 2026-12-21 bench: a live invitation's QR and countdown come first, so the person showing it finds it at once.
@@ -45,11 +47,15 @@ internal fun V1GroupSettingsScreen(
             V1GroupDetail(stringResource(R.string.group_settings_rule), stringResource(groupRuleText(group.locationRule)))
         }
     }
+    discoverable?.invoke()
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.group_members_count, group.members.size, MAX_GROUP_MEMBERS),
                 style = MaterialTheme.typography.titleSmall, color = secondary)
-            if (group.members.size < MAX_GROUP_MEMBERS) {
+            if (group.members.size < MAX_GROUP_MEMBERS && discoverable != null) {
+                Text(stringResource(R.string.group_nearby_invite_hint), color = secondary)
+                OutlinedButton(enabled = canChange, onClick = onInvite) { Text(stringResource(R.string.group_nearby_show_qr)) }
+            } else if (group.members.size < MAX_GROUP_MEMBERS) {
                 Button(enabled = canChange, onClick = onInvite) { Text("Invite someone") }
             } else Text("This group is full.")
         }

@@ -569,6 +569,8 @@ class BleCompanionRuntime(
     private val groupNameRead: (ULong, String) -> Unit = { _, _ -> },
     /** D-426: the chats with group servers; null in a build without them. */
     private val serverChatStore: V1ServerChatStore? = null,
+    /** D-398: groups nearby; the service passes [V1GroupNearbyStore.process]. */
+    private val groupNearbyStore: V1GroupNearbyStore = V1GroupNearbyStore(),
     private val appSide: io.github.nbjelanovic.otprotocol.CompanionCompatibilitySide = V1ServerDirect.appSide,
 ) : AutoCloseable {
     private var onServerChatReceived: (ULong, V1ServerMessage) -> Unit = { _, _ -> }
@@ -748,6 +750,20 @@ class BleCompanionRuntime(
         return V1ServerChatState(store.chats, session?.serverChatsDescribed().orEmpty(), store.notKept)
     }
 
+    /** D-398: groups nearby. False: it could not be taken now, and nothing was kept of it. */
+    fun submitGroupNearby(action: V1GroupNearbyAction): Boolean {
+        requireOwnerThread()
+        val session = configurationSession?.takeIf { state is BleRuntimeState.Ready && !deliveringObserver } ?: return false
+        val laneHeld = pendingAction != null || pendingStatusRefresh != null || groupConfirmationSession?.busy == true
+        if (!laneHeld) return configurationOperation { it.submitGroupNearby(action) }
+        return session.submitGroupNearby(action, laneFree = false).also { scheduleGroupChat() }
+    }
+
+    internal fun groupNearbyState(): V1GroupNearbyState {
+        requireOwnerThread()
+        return configurationSession?.takeIf { state is BleRuntimeState.Ready }?.groupNearbyState() ?: V1GroupNearbyState()
+    }
+
     /** D-481: edits, deletes or sends a group text still on this phone; connected or not. */
     fun submitGroupQueue(action: V1GroupQueueAction): Boolean {
         requireOwnerThread()
@@ -918,7 +934,8 @@ class BleCompanionRuntime(
     private fun scheduleGroupChat() {
         if (!groupChatEnabled || groupChatTimer != null || closed || state !is BleRuntimeState.Ready) return
         val session = configurationSession ?: return
-        if (!session.groupChatPollable && !session.serverChatsPollable && !automaticGroupReadPending) return
+        if (!session.groupChatPollable && !session.serverChatsPollable && !session.groupNearbyPollable &&
+            !automaticGroupReadPending) return
         val callbackGeneration = generation
         groupChatTimer = scheduler.schedule(GROUP_CHAT_POLL_MILLIS) {
             requireOwnerThread()
@@ -926,6 +943,7 @@ class BleCompanionRuntime(
             if (accepts(callbackGeneration) && configurationSession === session && state is BleRuntimeState.Ready) {
                 groupChatDue = true
                 session.serverChatsTick()
+                session.groupNearbyTick()
                 groupJoinTicks = if (session.groupJoinRunning) groupJoinTicks + 1 else 0
                 if (++groupChatTicks % GROUP_LOCATION_POLL_TICKS == 0) groupLocationDue = true
                 if (groupChatTicks % GROUP_CHECK_TICKS == 0) groupCheckDue = true
@@ -3301,6 +3319,7 @@ class BleCompanionRuntime(
         if (!updateNeeded && phoneGpsRunning) updatePhoneGps()
         if (session.busy || (!locationCommands.ready() && !locationStaysOn.due(session.locationKeys()) &&
                 !session.groupSendWaiting && !session.groupActionWaiting && !session.settingsWriteWaiting &&
+                !session.groupNearbyTapWaiting && !(session.groupNearbyWaiting && !joinGoesFirst(session)) &&
                 !automaticNameReadPending && !automaticTimeSyncPending &&
                 !automaticGroupReadPending && !groupChatDue && !session.groupMessagesWaiting && !session.serverChatsWaiting &&
                 !session.groupReadHeld && !session.groupRereadDue && !(groupCheckDue && !joinGoesFirst(session)) && !(directChatEnabled && session.directGoesFirst(false)) &&
@@ -3327,6 +3346,8 @@ class BleCompanionRuntime(
                     session.groupSendWaiting -> if (!session.sendWaitingGroupText() && !session.busy) break
                     // I-202: a group action the person tapped while the lane was held goes next.
                     session.groupActionWaiting -> if (!session.sendWaitingGroupAction() && !session.busy) break
+                    // D-398: a search, a request to join or an answer the person tapped.
+                    session.groupNearbyTapWaiting -> if (!session.pollGroupNearby() && !session.busy) continue
                     // I-558: a setting the person saved while the lane was held. One that could not go has failed.
                     session.settingsWriteWaiting -> {
                         val sent = session.sendWaitingWrite()
@@ -3354,6 +3375,8 @@ class BleCompanionRuntime(
                     groupChatDue || session.groupMessagesWaiting -> { groupChatDue=false;session.pollGroupMessages() }
                     // D-426: texts with a group's server, after the group's own.
                     session.serverChatsWaiting -> if (!session.pollServerChats() && !session.busy) continue
+                    session.groupNearbyWaiting && !joinGoesFirst(session) ->
+                        if (!session.pollGroupNearby() && !session.busy) continue
                     session.groupLocationsPollable && !joinGoesFirst(session) && (groupLocationDue || session.groupLocationsWaiting) -> {
                         groupLocationDue=false;session.pollGroupLocations()
                     }
@@ -3420,6 +3443,7 @@ class BleCompanionRuntime(
             groupNameRead = groupNameRead,
             serverChat = serverChatStore.takeIf { groupChatEnabled },
             onServerReceived = { groupId, message -> onServerChatReceived(groupId, message) },
+            groupsNearby = groupNearbyStore.takeIf { groupChatEnabled }?.also { it.connected(ready.session.companion.endpointToken) },
             appSide = appSide,
             sendImmediateLocation = { bytes ->
                 info.minorVersion == CompanionPublicProfileCodec.PROFILE &&

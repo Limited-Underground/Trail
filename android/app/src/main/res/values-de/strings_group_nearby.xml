@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-29 (D-192, groups nearby). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="group_nearby_title">Gruppen in der Nähe</string>
+    <string name="group_nearby_tap">Tippe auf die Gruppe, der du beitreten möchtest. Ihr Administrator entscheidet.</string>
+    <string name="group_nearby_searching">Gruppen in der Nähe werden gesucht</string>
+    <string name="group_nearby_none">Keine Gruppen in der Nähe gefunden. Geh näher zum Administrator und bitte ihn, in den Gruppeneinstellungen „Diese Gruppe in der Nähe anzeigen“ einzuschalten.</string>
+    <string name="group_nearby_search">Erneut suchen</string>
+    <string name="group_nearby_rule_off">Standort teilen: aus</string>
+    <string name="group_nearby_rule_preferred">Standort teilen: bevorzugt</string>
+    <string name="group_nearby_rule_required">Standort teilen: erforderlich</string>
+    <string name="group_nearby_same_name">Eine andere Gruppe in der Nähe hat den gleichen oder einen ähnlichen Namen. Frag vor dem Beitreten den Administrator.</string>
+    <string name="group_nearby_footer">Eine Gruppe erscheint hier nur, wenn ihr Administrator sie in der Nähe anzeigen lässt.</string>
+    <string name="group_nearby_other">Andere Wege</string>
+    <string name="group_nearby_invitation">Einladung verwenden</string>
+    <string name="group_nearby_invitation_text">QR-Code scannen oder Einladungscode einfügen.</string>
+    <string name="group_nearby_ask_title">Beitritt zu %1$s anfragen?</string>
+    <string name="group_nearby_share">Meinen Standort teilen, wenn ich beitrete</string>
+    <string name="group_nearby_own_name">Der Administrator sieht deinen Namen: %1$s.</string>
+    <string name="group_nearby_request">Beitritt anfragen</string>
+    <string name="group_nearby_sending">Deine Anfrage an %1$s wird gesendet</string>
+    <string name="group_nearby_sent">Anfrage an %1$s gesendet</string>
+    <string name="group_nearby_sent_unknown">Anfrage gesendet</string>
+    <string name="group_nearby_reaching">Warten auf Antwort vom Gerät des Administrators.</string>
+    <string name="group_nearby_tell">Falls der Administrator fragt: Das ist dein Code.</string>
+    <string name="group_nearby_left">Noch %1$s. Du kannst diesen Bildschirm verlassen.</string>
+    <string name="group_nearby_cancel">Anfrage abbrechen</string>
+    <string name="group_nearby_approved">Du wurdest bestätigt</string>
+    <string name="group_nearby_approved_text">Eure Geräte schließen den Beitritt ab. Haltet sie nah beieinander. Der Chat von %1$s öffnet sich von selbst.</string>
+    <string name="group_nearby_ended">Anfrage beendet. Frag den Administrator der Gruppe.</string>
+    <string name="group_nearby_already_in">Dein Gerät ist schon in dieser Gruppe.</string>
+    <string name="group_nearby_ok">OK</string>
+    <string name="group_nearby_join_failed">Der Beitritt wurde nicht abgeschlossen. Bleib mit deinem Gerät nah am Gerät des Administrators und frag erneut an.</string>
+    <string name="group_nearby_try_again">Dein Gerät hat nicht geantwortet. Versuch es erneut.</string>
+    <string name="group_nearby_search_later">Dein Gerät kann noch nicht wieder suchen. Versuch es in ein paar Minuten erneut.</string>
+    <string name="group_nearby_group_gone">Dein Gerät findet diese Gruppe nicht mehr. Such erneut.</string>
+    <string name="group_nearby_join_running">Ein anderer Beitritt läuft noch. Versuch es in bis zu 3 Minuten erneut.</string>
+    <string name="group_nearby_no_place">Dein Gerät hat keinen Platz für eine weitere Gruppe. Entferne eine Gruppe, die du nicht mehr brauchst, und versuch es erneut.</string>
+    <string name="group_nearby_name_missing">Dein Gerät braucht zuerst einen Namen, damit der Administrator sieht, wer anfragt. Leg ihn im Tab „Gerät“ fest.</string>
+    <string name="group_nearby_request_gone">Diese Anfrage ist beendet.</string>
+    <string name="group_nearby_member_name">Nimm einen anderen Namen. Jemand in der Gruppe hat diesen schon, oder er kann nicht angezeigt werden.</string>
+    <string name="group_nearby_not_saved">Dein Gerät konnte das nicht speichern. Versuch es erneut.</string>
+    <string name="group_nearby_switch">Diese Gruppe in der Nähe anzeigen</string>
+    <string name="group_nearby_switch_text">Personen in der Nähe sehen den Namen und die Standortregel der Gruppe. Sie sehen nicht, wer darin ist oder wo jemand ist. Sie können den Beitritt anfragen; du bestätigst jede Person.</string>
+    <string name="group_nearby_full_hidden">Diese Gruppe ist voll, deshalb sehen Personen in der Nähe sie gerade nicht.</string>
+    <string name="group_nearby_name_hidden">Der Name dieser Gruppe kann in der Nähe nicht angezeigt werden, deshalb ist sie nicht zu finden.</string>
+    <string name="group_nearby_invite_hint">Jemand findet die Gruppe nicht? Lade die Person mit einem Code ein.</string>
+    <string name="group_nearby_show_qr">QR-Einladung zeigen</string>
+    <string name="group_nearby_group_full">Diese Gruppe ist voll.</string>
+    <string name="group_nearby_wants">%1$s möchte %2$s beitreten</string>
+    <string name="group_nearby_compare">Nicht sicher, ob es %1$s ist? Frag nach dem Code auf dem anderen Telefon. Er sollte mit diesem übereinstimmen.</string>
+    <string name="group_nearby_name_label">Name in dieser Gruppe</string>
+    <string name="group_nearby_approve">Bestätigen</string>
+    <string name="group_nearby_deny">Ablehnen</string>
+    <string name="group_nearby_answer_left">Noch %1$s zum Antworten.</string>
+    <string name="group_nearby_asks_lock">Zum Bestätigen wird deine Displaysperre abgefragt.</string>
+    <string name="group_nearby_removed">Du hast dieses Gerät schon einmal entfernt.</string>
+    <string name="group_nearby_already">Schon in dieser Gruppe. Wenn du bestätigst, kann das Gerät wieder beitreten.</string>
+    <string name="group_nearby_many">Viele Anfragen? Du kannst „Diese Gruppe in der Nähe anzeigen“ in den Gruppeneinstellungen ausschalten.</string>
+    <string name="group_nearby_same_asking">Noch jemand fragt mit dem gleichen oder einem ähnlichen Namen an. Der Code zeigt, wer es ist.</string>
+    <string name="group_nearby_unlock_title">%1$s bestätigen</string>
+    <string name="group_nearby_notice_text">Tippe, um zu antworten. Du hast 5 Minuten.</string>
+    <string name="group_nearby_notice_locked">Jemand möchte einer Gruppe beitreten</string>
+    <string name="group_nearby_notice_locked_text">Zum Antworten entsperren.</string>
+</resources>

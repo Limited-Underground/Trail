@@ -55,6 +55,12 @@ internal sealed interface V1GroupPage {
         override val parent get() = List
     }
 
+    /** D-488: scan or paste an invitation, when the groups nearby come first. */
+    data object Invitation : V1GroupPage {
+        override val key = "invitation"
+        override val parent get() = Join
+    }
+
     data object Create : V1GroupPage {
         override val key = "create"
         override val parent get() = List
@@ -99,6 +105,7 @@ internal sealed interface V1GroupPage {
             return when {
                 key == Join.key -> Join
                 key == Create.key -> Create
+                key == Invitation.key -> Invitation
                 group == null -> List
                 parts.size == 3 && parts[0] == "group" -> group
                 parts.size == 3 && parts[0] == "settings" -> Settings(group)
@@ -132,7 +139,12 @@ internal fun V1GroupListButtons(
     onRefresh: () -> Unit,
     onJoin: () -> Unit,
     onCreate: () -> Unit,
+    /** D-488: joining starts with the groups nearby, which need no invitation. */
+    nearby: Boolean = false,
+    /** Off where the page itself already is the way to join. */
+    showJoin: Boolean = true,
 ) {
+    val lacksJoin = !nearby && LocalV1DeviceCompatibility.current.lacks(CompanionFeature.QR_INVITE_JOIN)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         @Composable
         fun button(label: String, enabled: Boolean, onClick: () -> Unit) {
@@ -144,12 +156,11 @@ internal fun V1GroupListButtons(
         button(stringResource(R.string.group_list_refresh), canRefresh, onRefresh)
         if (showJoinCreate) {
             // I-440: a device without invite joins shows Join as unavailable; the line is under the buttons.
-            button(stringResource(R.string.group_list_join),
-                canJoinCreate && !LocalV1DeviceCompatibility.current.lacks(CompanionFeature.QR_INVITE_JOIN), onJoin)
+            if (showJoin) button(stringResource(R.string.group_list_join), canJoinCreate && !lacksJoin, onJoin)
             button(stringResource(R.string.group_list_create), canJoinCreate, onCreate)
         }
     }
-    if (showJoinCreate && LocalV1DeviceCompatibility.current.lacks(CompanionFeature.QR_INVITE_JOIN)) {
+    if (showJoinCreate && lacksJoin) {
         Text(stringResource(R.string.version_update_device_to_use), style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
     }

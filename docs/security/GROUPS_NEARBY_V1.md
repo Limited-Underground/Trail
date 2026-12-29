@@ -1,8 +1,8 @@
 # Groups nearby and request to join
 
-Status: design, 2026-12-23 (OT-0647, D-355, D-398). Step 1 of the [build order](#build-order) and step 2 exist as host-tested code (OT-0651, OT-0658). The board code is only in an image built with `OPENTRAIL_GROUPS_NEARBY`, which is off by default and refused in a V1 production build. It has not run on a board, and the app and gateway steps are not built. It ships after bench testing and is off until then; the V1 scope does not change. The [choices](#choices-made) at the end are settled (D-400).
+Status: design, 2026-12-23 (OT-0647, D-355, D-398). Steps 1 to 3 of the [build order](#build-order) exist as host-tested code (OT-0651, OT-0658, OT-0743). The board code is only in an image built with `OPENTRAIL_GROUPS_NEARBY`, which is off by default and refused in a V1 production build. It has not run on a board, and the gateway step is not built. The app shows nothing of it with a board that does not have it. It ships after bench testing and is off until then; the V1 scope does not change. The [choices](#choices-made) at the end are settled (D-400).
 
-A person opens **Groups nearby**, sees the groups that can be found around them, and taps **Request to join**. The group's admin sees the name and a short code, checks the code with that person, and taps **Approve** or **Deny**. After Approve, the two boards finish the join over the radio by themselves. QR invites stay as they are.
+A person opens **Groups nearby**, sees the groups that can be found around them, and taps **Request to join**. The group's admin sees the name and a short code, can check the code with that person, and taps **Approve** or **Deny**. After Approve, the two boards finish the join over the radio by themselves. QR invites stay as they are.
 
 This extends the accepted discovery design (D-271, D-272) that people nearby already uses. The code it builds on:
 
@@ -17,11 +17,11 @@ It replaces two parts of [the older broadcast and PIN design](GROUP_BROADCAST_PI
 
 ## What people see
 
-**Admin.** A group setting, **Discoverable**: "People nearby can see this group's name and ask to join." Off for every group until its admin turns it on (D-272). A group with no name, a full group (6 members) or an ended group is never shown.
+**Admin.** A group setting, **Let people nearby find this group**. It is also on Create group, where it is on unless the person turns it off (D-489). A group that already existed stays off until its admin turns it on. The board makes every group with it off, and the app turns it on once the board confirms the group. If the phone goes away in between, the group stays hidden, and Group settings shows it as off. A group with no name, a full group (6 members) or an ended group is never shown.
 
-**Joiner.** Groups nearby lists group names. Picking one shows the name and the group's location rule, and the person makes the sharing choice before **Request to join**. Then: "Ask the admin to check this code: **K7-42**".
+**Joiner.** Groups nearby lists group names. Picking one shows the name and the group's location rule, and the person makes the sharing choice before **Request to join**. Then: "If the administrator asks, this is your code. **K7-42**". After the approval the group's chat opens by itself. This is the first way to join in the app; the QR invitation is the second (D-488).
 
-**Admin again.** One notification and a card: "Someone using the name *Eve* wants to join *Hike group*. Code **K7-42**. Approve only if it matches the code on their phone." **Approve** (asks for the phone's own unlock, D-272) and **Deny**. When two waiting requests use the same or a look-alike name (compared as people nearby compares names), the card says so.
+**Admin again.** One notification and a card: "Eve wants to join Hike group. Not sure it's Eve? Ask for the code on their phone. It should match this one. **K7-42**". Checking is the admin's choice: Approve is always there, and the app asks nothing about the code (D-489). On the lock screen the notification says only "Someone wants to join a group". **Approve** (asks for the phone's own unlock, D-272) and **Deny**. When two waiting requests use the same or a look-alike name (compared as people nearby compares names), the card says so.
 
 The codes are shown in the app and on the server's admin screen, never on a board's screen (D-388).
 
@@ -123,7 +123,7 @@ An invite that came by radio enters through `ConfigurationGroupOwner::join_appro
 
 **Taking an approval back.** Turning Discoverable off, blocking that device, or ending the group withdraws an approved invite whose join has not started. An approval is good for one join: when that join ends, the invite is used up, also when the join failed. The person then asks again.
 
-**Deny** sends the sealed "not approved" answer, and the joiner sees "Request ended. Ask the group's admin." (D-400). The wording is neutral because the joiner's board cannot be sure who answered: a stranger who gets their check in first can send the same thing. A denied or expired request does not come back as a card, and its copies are ignored until it would have expired.
+**Deny** sends the sealed "not approved" answer, and the joiner sees "Request ended. Ask the group's administrator." (D-400). The wording is neutral because the joiner's board cannot be sure who answered: a stranger who gets their check in first can send the same thing. A denied or expired request does not come back as a card, and its copies are ignored until it would have expired.
 
 **Time limits.** 5 minutes for the admin to answer (D-110), then the join's own existing limits (3 minutes to start, 3 minutes to finish).
 
@@ -157,12 +157,12 @@ What the attacker can do: hear everything, send anything, repeat old frames, run
 
 | # | Attack | Outcome |
 |---|---|---|
-| 1 | A stranger asks to join under a friend's name | The admin sees the stranger's code, which is not on the friend's phone. **If the admin approves without checking, the stranger is in** and gets texts and positions from then on. This is the main remaining risk, and the card's wording is built around it. |
+| 1 | A stranger asks to join under a friend's name | The admin sees the stranger's code, which is not on the friend's phone. **If the admin approves without checking, the stranger is in** and gets texts and positions from then on. This is the main remaining risk. It is accepted: the card explains how to check and leaves it to the admin (D-489). |
 | 2 | A stranger sits between the two and passes on changed frames | The two codes differ, except at worst about once in 40,000 honest requests (see above). |
 | 3 | A stranger copies the request to get the same code | Copying gives nothing: the code also depends on a value the admin's board makes afterwards. Repeated tries are what the odds above count. |
 | 4 | Old frames are played back | Group tokens are forgotten after 5 minutes, and a new `E_A` changes the code. A replayed request can at most put up a card; it cannot join, because the Start needs the private identity key. |
 | 5 | Someone captures the invite | It is sealed, single-use, lives 3 minutes, and works only for the approved key. |
-| 6 | A fake group with a familiar name | Its admin's code is not the one the real admin sees. A person who doesn't check joins a stranger's group, and shares location there if they agreed to its rule. The request screen says "Ask the admin to check this code". Leave ends it. |
+| 6 | A fake group with a familiar name | Its admin's code is not the one the real admin sees. A person who doesn't check joins a stranger's group, and shares location there if they agreed to its rule. Two groups with the same or a similar name are marked in the list. The request screen shows the code but does not tell the person to compare it. Leave ends it. |
 | 7 | Flooding with requests | **Cheap, and it blocks joining.** Six short requests every 10 minutes use up the board's limit, so nobody can join by asking while it lasts. The sender does not even have to listen. No cards appear from that, nobody gets in, chats have their own limit, and QR still works. The limit cannot simply be raised, because it also sets the odds of matching a code. |
 | 8 | Racing a false check or answer | The attempt fails, or the codes differ. A stranger who is first can also end the request on the joiner's phone, hence the neutral wording. The person asks again, or uses QR. |
 | 9 | Wearing out the answer budget with probes | The group becomes slower to find, as people nearby already accepts. |
@@ -170,7 +170,9 @@ What the attacker can do: hear everything, send anything, repeat old frames, run
 | 11 | An admin's unlocked phone is picked up | Approve asks for the phone's unlock. |
 | 12 | Someone opens the server's admin screen | They can approve. The link and the page have no sign-in during development, so server ownership and sign-in must come first (see [gateway build](../firmware/GATEWAY_BUILD_PROFILE.md), G-1). |
 
-The check protects the group only when the two people really compare, face to face or by voice. Reading the code over the group chat is also fine when a member asks for the newcomer. Sending it through an unknown contact proves nothing.
+The check protects the group only when the two people really compare, face to face or by voice. Reading the code over the group chat is also fine when a member asks for the newcomer. Sending it through an unknown contact proves nothing. **An admin who approves without checking relies on the name alone, and anyone can use any name.** That can be fine when the admin sees everyone who is joining; it is not when strangers are in range.
+
+**On from the start (D-489).** More groups can now be found, so more people in range can read their names and send requests. Nobody gets in without Approve, and no member or position is shown. A person who does not want the name seen turns the switch off before creating the group.
 
 **Needs attention in the build**
 
@@ -206,7 +208,7 @@ The short frames fit the 112 ms limit of the US hopping plan. The answer does no
 
 ## Older devices
 
-- **New feature bit** "groups nearby": bit 18, kept for it in [the registry](../protocol/COMPATIBILITY.md). Only a build with the feature advertises it. The app hides Groups nearby and the Discoverable switch without it and says "Update your device to use this".
+- **New feature bit** "groups nearby": bit 18, kept for it in [the registry](../protocol/COMPATIBILITY.md). Only a build with the feature advertises it. The app hides everything about groups nearby without it, and says nothing about an update: no normal build has the feature yet, so there would be nothing to update to.
 - **Frames:** types 3, 6, 7 and 11 are unknown to V1 boards, which drop them. A V1 board already reads the "groups" question in a probe and does not answer it. No version number changes and no protocol step is raised.
 - **Mixed groups:** members on V1 need no update. They see an ordinary new roster. Only the joiner and the admin need the feature.
 - **The joiner's version** is checked in the join itself, as for QR: a board outside the window ends the join and the phone says which device to update.
@@ -279,7 +281,7 @@ A tracker's first group could otherwise be a stranger's who approved faster. The
 
 1. **Done (OT-0651). Firmware, host only:** frames 3, 6, 7 and 11; commitment, code and sealing, with vectors from an independent implementation; the group responder and request owner; route 2 invites with the key check. Two simulated boards, with a third that attacks as in rows 1 to 8.
 2. **Built and host-tested (OT-0658), not yet on a board. Firmware, board:** storage, phone commands, feature bit, a build switch that is off by default.
-3. **App:** Groups nearby, the request screen with the code, the admin's card, the Discoverable switch, in all ten languages.
+3. **Built and host-tested (OT-0743), not yet with a board. App:** Groups nearby, the request screen with the code, the admin's card and notification, the switch, in all ten languages.
 4. **Board side built and host-tested (OT-0744), not yet on a board. Gateway:** the commands and events above. The server's side is still to do.
 5. **Bench:** two boards and two phones, then the gateway board as admin. Includes a deliberate wrong code, Deny, a blocked device, a full group, a restart during a request, and an existing V1 member in the group.
 
@@ -293,11 +295,12 @@ From the second review, checked against the code of 2026-12-23.
 - **A restart of the joiner's board** between the approval and the join uses the invite up. The admin's board then answers `busy` until that invite ends, up to 3 minutes. The card has to say so.
 - **"You removed this device before"** is for removals by the admin only (OT-0684). A phone command that removes a member, when there is one, has to report it to the same list. A member's own Leave must not.
 
-**App**
+**App** (handled in step 3)
 
 - **The phone never sees this invite.** With QR it reads the group, its name and the location rule from the code. Here the board has to report the group ID, admin and rule in the request's state, and the app keeps the person's sharing choice until then.
 - `busy`, `full` and `invalid_name` each need their own words. After `invalid_name` the admin can type another name for the same request.
-- Approve needs a phone-unlock step that the app does not have yet.
+- Approve asks for the phone's own lock. A phone without a lock approves at once.
+- **At most two searches in ten minutes** find anything, because the board limits what it sends. The app counts them and says when to try again.
 - **A short Bluetooth drop must not cancel a request**, most likely while the person is calling the admin. The board allows 2 minutes (see [Phone commands](#phone-commands)); the app reads the request's state again when it reconnects.
 - Names with a joined or styled emoji are valid group names but cannot be shown nearby. The Discoverable switch says so.
 
@@ -314,7 +317,8 @@ Settled 2026-12-23 (D-400).
 | # | Choice | Settled as | Replaces |
 |---|---|---|---|
 | 1 | How a group is found | It answers when someone nearby is looking. No constant broadcast. | "Announces itself" in D-355 |
-| 2 | Who checks the code | The admin compares it with the joiner's phone and taps Approve. The joiner sees the same code and taps nothing more. | |
-| 3 | After Deny | The joiner sees "Request ended. Ask the group's admin." at once. A blocked device hears nothing. | |
+| 2 | Who checks the code | The admin can compare it with the joiner's phone, and taps Approve either way. The joiner sees the same code and taps nothing more. | Checking as a required step (changed 2026-12-29, D-489) |
+| 3 | After Deny | The joiner sees "Request ended. Ask the group's administrator." at once. A blocked device hears nothing. | |
 | 4 | Someone removed before asks again | The admin sees "You removed this device before" and decides. | The automatic refusal in the D-271 design |
 | 5 | Joining by PIN | Left out for now, with the room kept for it. | PIN as a second method in the first version (D-272) |
+| 6 | New groups | Can be found nearby from the start, with the switch on Create group (2026-12-29, D-489). | Off until the admin turns it on (D-272); still so for groups that already existed |

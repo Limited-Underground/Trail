@@ -45,6 +45,8 @@ sealed interface TrailAppUiState {
         val directChat: V1DirectChatState = V1DirectChatState(),
         /** D-426: the chats with group servers; empty in a build without them. */
         val serverChat: V1ServerChatState = V1ServerChatState(),
+        /** D-398: groups nearby and requests to join. */
+        val groupNearby: V1GroupNearbyState = V1GroupNearbyState(),
         /** The saved board will be tried again by itself; presentation only, grants nothing. */
         val savedBoardRetryPending: Boolean = false,
     ) : TrailAppUiState
@@ -346,6 +348,13 @@ class TrailAppController(
     }
     override fun readRadioRegion(): Boolean { requireOwnerThread(); return mode==TrailConnectionMode.BLUETOOTH_DEVICE && canMutate() && bluetoothRuntime.readRadioRegion() }
     override fun writeRadioRegion(selectionId: Int): Boolean { requireOwnerThread(); return mode==TrailConnectionMode.BLUETOOTH_DEVICE && canMutate() && bluetoothRuntime.writeRadioRegion(selectionId) }
+    override fun submitGroupNearby(action: V1GroupNearbyAction): Boolean {
+        requireOwnerThread()
+        val accepted = mode == TrailConnectionMode.BLUETOOTH_DEVICE && canMutate() && bluetoothRuntime.submitGroupNearby(action)
+        // One that waits for the lane, or needs no question, changes only what the phone shows.
+        if (accepted && action != V1GroupNearbyAction.Poll) publishBluetooth()
+        return accepted
+    }
     override fun submitBoardGroupAction(action: V1BoardGroupAction): Boolean {
         requireOwnerThread()
         return mode == TrailConnectionMode.BLUETOOTH_DEVICE && canMutate() && bluetoothRuntime.submitBoardGroupAction(action)
@@ -720,6 +729,7 @@ class TrailAppController(
                 groupChat = bluetoothRuntime.groupChatState(),
                 directChat = bluetoothRuntime.directChatState(),
                 serverChat = bluetoothRuntime.serverChatState(),
+                groupNearby = bluetoothRuntime.groupNearbyState(),
                 savedBoardRetryPending = bluetoothRuntime.savedBoardRetryPending,
             ),
         )

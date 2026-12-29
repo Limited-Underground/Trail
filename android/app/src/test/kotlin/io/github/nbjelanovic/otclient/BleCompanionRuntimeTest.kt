@@ -4410,6 +4410,74 @@ class BleCompanionRuntimeTest {
         }
     }
 
+    /** D-398: a run with a group whose switch is on and a waiting request; returns the operations the device was asked. */
+    private fun groupsNearbyRun(device: Boolean, store: V1GroupNearbyStore): List<Int> {
+        val wire = GroupRosterResponseFixture
+        val feature = io.github.nbjelanovic.otprotocol.CompanionFeature.GROUPS_NEARBY
+        val app = io.github.nbjelanovic.otprotocol.CompanionCompatibilityCodec.APP
+        var clock: ConfigurationFixture? = null
+        val f = ConfigurationFixture(profile = 5, withSessionOwner = true, groupChat = {},
+            groupStore = V1GroupChatStore { clock?.scheduler?.nowMillis ?: 0L }, answerCompatibility = false, nearbyStore = store)
+        clock = f
+        f.compatible(io.github.nbjelanovic.otprotocol.CompanionCompatibilityReply(
+            io.github.nbjelanovic.otprotocol.CompanionCompatibilityStatus.OK, 1, 1,
+            if (device) app.features or feature.mask else app.features and feature.mask.inv()))
+        f.name(); f.clock()
+        fun op(command: ByteArray) = groupFrameCodec.decodeFrame(command, 5)?.takeIf { it.kind == 0x0b }?.payload?.get(5)?.toInt()
+        val group = wire.groupIdBytes()
+        val request = byteArrayOf(7, 0, 0, 0, 0, 0, 0, 0)
+        var waiting = true
+        var answered = f.gatt.commands.size - 1
+        repeat(60) { turn ->
+            f.scheduler.advanceBy(GROUP_CHAT_POLL_MILLIS / 4)
+            if (turn == 20) assertEquals(device, f.runtime.submitGroupNearby(V1GroupNearbyAction.Look))
+            if (turn == 40) {
+                assertEquals(if (device) listOf("Megan") else emptyList(), f.runtime.groupNearbyState().requests.map { it.name })
+                assertEquals(device, f.runtime.submitGroupNearby(V1GroupNearbyAction.Approve(7uL, null)))
+            }
+            while (f.gatt.commands.size > answered) {
+                answered = f.gatt.commands.size
+                val payload = f.last().payload
+                when (val asked = op(f.gatt.commands.last())) {
+                    null -> Unit
+                    wire.DISCOVER -> f.respond(0x8f, wire.message(asked))
+                    wire.READ_ROSTER -> f.respond(0x8f, wire.rosterAnswer(payload))
+                    20 -> f.respond(0x8f, wire.message(20) + group + byteArrayOf(1, 1))
+                    21 -> f.respond(0x8f, wire.message(21) + 1)
+                    22 -> f.respond(0x8f, wire.message(22) + byteArrayOf(payload[8], 0, 0, 0))
+                    24 -> f.respond(0x8f, wire.message(24) + ByteArray(58))
+                    26 -> f.respond(0x8f, wire.message(26) + if (waiting) byteArrayOf(0, 1, 1, 0) + request + group +
+                        "K742".encodeToByteArray() + byteArrayOf(100, 0, 5) + "Megan".encodeToByteArray() else ByteArray(4))
+                    27 -> { waiting = false; f.respond(0x8f, wire.message(27) + request + group) }
+                    else -> f.respond(0x8f, wire.message(asked, 5))
+                }
+            }
+        }
+        assertIs<BleRuntimeState.Ready>(f.runtime.state)
+        assertEquals(device, f.runtime.groupNearbyState().available)
+        val asked = f.gatt.commands.mapNotNull(::op)
+        assertTrue(asked.count { it == 11 } > 5, "group texts are still read: $asked")
+        f.owner?.close()
+        assertEquals(V1GroupNearbyState(), f.runtime.groupNearbyState())
+        return asked
+    }
+
+    @Test
+    fun groupsNearbyShareTheLaneAndADeviceWithoutThemIsNeverAsked() {
+        val store = V1GroupNearbyStore { 0L }
+        val shown = mutableListOf<String>()
+        val gone = mutableListOf<ULong>()
+        store.shown = { shown += it.name }
+        store.gone = { gone += it }
+        val asked = groupsNearbyRun(device = true, store = store)
+        assertEquals(listOf("Megan"), shown)
+        assertEquals(listOf(7uL), gone)
+        assertEquals(1, asked.count { it == 21 })
+        assertEquals(1, asked.count { it == 27 })
+        assertEquals(1, asked.count { it == 24 })
+        assertEquals(emptyList(), groupsNearbyRun(device = false, store = V1GroupNearbyStore { 0L }).filter { it in 20..28 })
+    }
+
     /** D-426: a run with a group, the device answering every group question; returns the operations it was asked. */
     private fun serverChatRun(app: Boolean, device: Boolean, store: V1ServerChatStore?, unsupported: Boolean = false): List<Int> {
         val wire = GroupRosterResponseFixture
@@ -5998,6 +6066,7 @@ class BleCompanionRuntimeTest {
         private val answerCompatibility: Boolean = true,
         groupAdministratorKnown: (ULong) -> Boolean = { true },
         serverStore: V1ServerChatStore? = null,
+        nearbyStore: V1GroupNearbyStore = V1GroupNearbyStore { 0L },
         groupNames: V1GroupNameStore? = null,
         appSide: io.github.nbjelanovic.otprotocol.CompanionCompatibilitySide = V1ServerDirect.appSide) {
         val facade=TestBluetoothFacade(returningOwnerScanSupported=true,enforceOperationGate=true)
@@ -6018,7 +6087,7 @@ class BleCompanionRuntimeTest {
                 if(!packetAdmission) null else proofTransform(BlePacketAuthority(query.lease,query.callbackGeneration,
                     query.nonce,query.peer,21u,22u,99u,100000L))
             }, benchTextRecord=benchTextRecord, directChatStore=directStore, groupChatStore=groupStore,
-            groupAdministratorKnown=groupAdministratorKnown, serverChatStore=serverStore, appSide=appSide,
+            groupAdministratorKnown=groupAdministratorKnown, serverChatStore=serverStore, groupNearbyStore=nearbyStore, appSide=appSide,
             groupMembersRead={ id, members -> groupNames?.keepMembers(id, members) },
             groupNameRead={ id, name -> groupNames?.keepName(id, name) }).also { runtime -> outboxStorage?.let { runtime.attachTextOutbox(it, onReceived) }
                 groupChat?.let { runtime.attachGroupChat(it) }
@@ -6089,7 +6158,9 @@ class BleCompanionRuntimeTest {
         fun compatible(reply: io.github.nbjelanovic.otprotocol.CompanionCompatibilityReply =
             io.github.nbjelanovic.otprotocol.CompanionCompatibilityReply(
                 io.github.nbjelanovic.otprotocol.CompanionCompatibilityStatus.OK, 1, 1,
-                io.github.nbjelanovic.otprotocol.CompanionFeature.ALL)) {
+                // A normal device: groups nearby are in no normal build (D-398).
+                io.github.nbjelanovic.otprotocol.CompanionFeature.ALL and
+                    io.github.nbjelanovic.otprotocol.CompanionFeature.GROUPS_NEARBY.mask.inv())) {
             assertEquals(io.github.nbjelanovic.otprotocol.CompanionCompatibilityCodec.REQUEST_KIND, last().kind)
             respond(io.github.nbjelanovic.otprotocol.CompanionCompatibilityCodec.RESPONSE_KIND,
                 checkNotNull(io.github.nbjelanovic.otprotocol.CompanionCompatibilityCodec.encodeReply(reply)))

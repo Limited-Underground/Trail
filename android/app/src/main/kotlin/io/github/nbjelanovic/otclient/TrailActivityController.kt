@@ -377,6 +377,11 @@ class TrailActivityController(
 
     override fun readRadioRegion(): Boolean { requireOwnerThread(); return canMutate() && mode==TrailConnectionMode.BLUETOOTH_DEVICE && port?.readRadioRegion()==true }
     override fun writeRadioRegion(selectionId: Int): Boolean { requireOwnerThread(); return canMutate() && mode==TrailConnectionMode.BLUETOOTH_DEVICE && port?.writeRadioRegion(selectionId)==true }
+    override fun submitGroupNearby(action: V1GroupNearbyAction): Boolean {
+        requireOwnerThread()
+        return canMutate() && lifecycleActive && mode == TrailConnectionMode.BLUETOOTH_DEVICE &&
+            port?.submitGroupNearby(action) == true
+    }
     override fun submitBoardGroupAction(action: V1BoardGroupAction): Boolean {
         requireOwnerThread()
         return canMutate() && lifecycleActive && mode == TrailConnectionMode.BLUETOOTH_DEVICE &&
@@ -910,6 +915,7 @@ class TrailActivityController(
                 groupChat = portState?.groupChat ?: V1GroupChatState(),
                 directChat = portState?.directChat ?: V1DirectChatState(),
                 serverChat = portState?.serverChat ?: V1ServerChatState(),
+                groupNearby = portState?.groupNearby ?: V1GroupNearbyState(),
                 savedBoardRetryPending = portState?.savedBoardRetryPending == true,
                 runtimeState = runtime,
                 permissionState = permissionState,

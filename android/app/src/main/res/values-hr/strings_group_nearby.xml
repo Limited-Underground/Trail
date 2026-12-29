@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-29 (D-192, groups nearby). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="group_nearby_title">Grupe u blizini</string>
+    <string name="group_nearby_tap">Dodirni grupu kojoj se želiš pridružiti. O tome odlučuje njezin administrator.</string>
+    <string name="group_nearby_searching">Traže se grupe u blizini</string>
+    <string name="group_nearby_none">U blizini nije pronađena nijedna grupa. Priđi bliže administratoru i zamoli ga da u Postavkama grupe uključi „Neka ljudi u blizini mogu pronaći ovu grupu”.</string>
+    <string name="group_nearby_search">Traži ponovno</string>
+    <string name="group_nearby_rule_off">Dijeljenje lokacije: isključeno</string>
+    <string name="group_nearby_rule_preferred">Dijeljenje lokacije: poželjno</string>
+    <string name="group_nearby_rule_required">Dijeljenje lokacije: obavezno</string>
+    <string name="group_nearby_same_name">Druga grupa u blizini ima isti ili sličan naziv. Pitaj administratora prije pridruživanja.</string>
+    <string name="group_nearby_footer">Grupa se ovdje vidi samo ako njezin administrator dopusti da je ljudi u blizini pronađu.</string>
+    <string name="group_nearby_other">Drugi načini</string>
+    <string name="group_nearby_invitation">Upotrijebi pozivnicu</string>
+    <string name="group_nearby_invitation_text">Skeniraj QR kod ili zalijepi kod pozivnice.</string>
+    <string name="group_nearby_ask_title">Zatražiti pridruživanje grupi %1$s?</string>
+    <string name="group_nearby_share">Dijeli moju lokaciju kad se pridružim</string>
+    <string name="group_nearby_own_name">Administrator vidi tvoje ime: %1$s.</string>
+    <string name="group_nearby_request">Zatraži pridruživanje</string>
+    <string name="group_nearby_sending">Šalje se zahtjev grupi %1$s</string>
+    <string name="group_nearby_sent">Zahtjev je poslan grupi %1$s</string>
+    <string name="group_nearby_sent_unknown">Zahtjev je poslan</string>
+    <string name="group_nearby_reaching">Čeka se odgovor administratorova uređaja.</string>
+    <string name="group_nearby_tell">Ako administrator pita, ovo je tvoj kod.</string>
+    <string name="group_nearby_left">Još %1$s. Možeš napustiti ovaj zaslon.</string>
+    <string name="group_nearby_cancel">Otkaži zahtjev</string>
+    <string name="group_nearby_approved">Tvoj zahtjev je odobren</string>
+    <string name="group_nearby_approved_text">Uređaji dovršavaju pridruživanje. Drži ih blizu jedan drugome. Razgovor grupe %1$s otvorit će se sam.</string>
+    <string name="group_nearby_ended">Zahtjev je završen. Pitaj administratora grupe.</string>
+    <string name="group_nearby_already_in">Tvoj uređaj je već u ovoj grupi.</string>
+    <string name="group_nearby_ok">U redu</string>
+    <string name="group_nearby_join_failed">Pridruživanje nije dovršeno. Drži svoj uređaj blizu administratorova i zatraži ponovno.</string>
+    <string name="group_nearby_try_again">Tvoj uređaj nije odgovorio. Pokušaj ponovno.</string>
+    <string name="group_nearby_search_later">Tvoj uređaj još ne može ponovno tražiti. Pokušaj za nekoliko minuta.</string>
+    <string name="group_nearby_group_gone">Tvoj uređaj više ne nalazi tu grupu. Traži ponovno.</string>
+    <string name="group_nearby_join_running">Drugo pridruživanje još traje. Pokušaj ponovno za najviše 3 minute.</string>
+    <string name="group_nearby_no_place">Tvoj uređaj nema mjesta za još jednu grupu. Očisti grupu koja ti više ne treba pa pokušaj ponovno.</string>
+    <string name="group_nearby_name_missing">Tvoj uređaj prvo treba ime, da administrator vidi tko traži pridruživanje. Postavi ga na kartici Uređaj.</string>
+    <string name="group_nearby_request_gone">Taj zahtjev je završen.</string>
+    <string name="group_nearby_member_name">Upotrijebi drugo ime. Netko u grupi već ima ovo ili se ono ne može prikazati.</string>
+    <string name="group_nearby_not_saved">Tvoj uređaj ovo nije mogao spremiti. Pokušaj ponovno.</string>
+    <string name="group_nearby_switch">Neka ljudi u blizini mogu pronaći ovu grupu</string>
+    <string name="group_nearby_switch_text">Ljudi u blizini vide naziv grupe i pravilo lokacije. Ne vide tko je u njoj ni gdje je tko. Mogu zatražiti pridruživanje, a ti odobravaš svakoga.</string>
+    <string name="group_nearby_full_hidden">Ova grupa je puna, pa je ljudi u blizini sada ne vide.</string>
+    <string name="group_nearby_name_hidden">Naziv ove grupe ne može se prikazati ljudima u blizini, pa je ne mogu pronaći.</string>
+    <string name="group_nearby_invite_hint">Netko ne može pronaći grupu? Pozovi ga kodom.</string>
+    <string name="group_nearby_show_qr">Prikaži QR pozivnicu</string>
+    <string name="group_nearby_group_full">Ova grupa je puna.</string>
+    <string name="group_nearby_wants">%1$s se želi pridružiti grupi %2$s</string>
+    <string name="group_nearby_compare">Je li to stvarno %1$s? Zatraži kod s drugog telefona. Trebao bi biti isti kao ovaj.</string>
+    <string name="group_nearby_name_label">Ime u ovoj grupi</string>
+    <string name="group_nearby_approve">Odobri</string>
+    <string name="group_nearby_deny">Odbij</string>
+    <string name="group_nearby_answer_left">Još %1$s za odgovor.</string>
+    <string name="group_nearby_asks_lock">Za odobravanje treba otključavanje tvog telefona.</string>
+    <string name="group_nearby_removed">Ovaj uređaj je već jednom uklonjen iz grupe.</string>
+    <string name="group_nearby_already">Već je u ovoj grupi. Ako odobriš, njegov uređaj može se ponovno pridružiti.</string>
+    <string name="group_nearby_many">Previše zahtjeva? U Postavkama grupe možeš isključiti „Neka ljudi u blizini mogu pronaći ovu grupu”.</string>
+    <string name="group_nearby_same_asking">Još netko traži pridruživanje s istim ili sličnim imenom. Razlikuješ ih po kodu.</string>
+    <string name="group_nearby_unlock_title">Odobri: %1$s</string>
+    <string name="group_nearby_notice_text">Dodirni za odgovor. Imaš 5 minuta.</string>
+    <string name="group_nearby_notice_locked">Netko se želi pridružiti grupi</string>
+    <string name="group_nearby_notice_locked_text">Otključaj za odgovor.</string>
+</resources>
