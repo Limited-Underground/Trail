@@ -300,6 +300,14 @@ class V1GroupQueueTest {
         assertEquals("Two", sent.last())
     }
 
+    @Test fun needAssistanceTheDeviceCouldNotTakeGoesAgainAlsoWhenThePhoneCannotSave() {
+        session.sendText(5uL, help); answer(3)
+        disk.full = true
+        now += 15_000
+        assertTrue(session.sendWaiting())
+        assertEquals(listOf(help, help), sent)
+    }
+
     @Test fun aTextQueuedLongAgoIsNotCalledFailedTheMomentItGoes() {
         session.sendText(5uL, "One"); taken()
         session.sendText(5uL, "Two")
