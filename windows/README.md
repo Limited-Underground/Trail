@@ -1,8 +1,8 @@
 # MeshTrail for Windows
 
 A Windows application that connects this computer to a MeshTrail board over Bluetooth, to talk to other people's
-boards. It sets up a device, keeps the connection, shows how the device is doing, and has private chats and contacts.
-Groups come next. There is no installer yet, and nothing here has run with a board.
+boards. It sets up a device, keeps the connection, shows how the device is doing, and has private chats, contacts and
+groups. There is no installer yet, and nothing here has run with a board.
 
 It speaks the same protocol as the [Android app](../android/README.md). One board belongs to one phone or computer.
 
@@ -10,7 +10,7 @@ It speaks the same protocol as the [Android app](../android/README.md). One boar
 
 | Folder | What it holds |
 |---|---|
-| `src/MeshTrail.Core` | The protocol, the board session and the rules of private chats. No Windows or Bluetooth code, so all of it is tested with a fake board |
+| `src/MeshTrail.Core` | The protocol, the board session and the rules of private chats and groups. No Windows or Bluetooth code, so all of it is tested with a fake board |
 | `src/MeshTrail.Platform` | Windows parts: finding and pairing a board, the Bluetooth link, the encrypted files of saved boards and chats |
 | `src/MeshTrail.App` | The window: setup, the pages, the shortcuts, and what connects them to the board session |
 | `tests/MeshTrail.Core.Tests` | The shared vectors in `tests/fixtures`, and the session against a fake board |
@@ -23,8 +23,9 @@ The order is the Android app's: read Protocol Info, claim, read it again, first 
 one request at a time. A lost link is made again after 1, 2 and 4 seconds, then every 15 seconds. A board that belongs to
 someone else, or a lost pairing, is not tried again.
 
-The version check names only what this app can do now: private chats (bit 5), names (7), radio region (8), the blocked list
-(13) and chats by code (20). Groups and location add their bits together with their code ([compatibility](../docs/protocol/COMPATIBILITY.md)).
+The version check names only what this app can do now: group messages (bit 0), invites (2), leaving (3), ending and clearing
+(4), private chats (5), names (7), radio region (8), the blocked list (13), who administers a group (17) and chats by code
+(20). Location adds its bits together with its code ([compatibility](../docs/protocol/COMPATIBILITY.md)).
 
 ## The window
 
@@ -56,13 +57,37 @@ The rules are the Android app's (`V1DirectConversations.kt`) and the PC test too
 - Not here yet: urgent texts, starting a chat again without a code, people nearby, chat requests, notifications and
   location.
 
+## Groups
+
+The protocol rules are the Android app's (`BleGroupRosterSession.kt`, `V1GroupChat.kt`) and the PC test tool's
+(`tools/pc_member/groups.py`).
+
+- Join with an invite code, pasted also when a mail broke it into lines. The two devices check each other and nobody presses
+  anything. The join goes on when its box is closed, and the group opens by itself unless someone is writing then.
+- Create a group, invite one person at a time with a code or its picture for a phone's camera, leave, end and clear.
+- Up to 80 bytes a message. The board keeps it and sends it again to each member it hears, so the app gives it each message
+  once.
+- When the board says that it did not take a message ("stale"), the message stays queued and goes by itself: after 5 s, then
+  each time twice as long, at most 5 minutes apart. After 300 tries, about 25 hours, it is not sent.
+- When the board's answer is "uncertain" or lost, the message may be out. It says Delivery not confirmed and never goes again
+  by itself: the person chooses Send again, which warns that members could get it twice, or Remove. The next messages go on,
+  but from two such messages they wait for that choice.
+- The words say whose device has a message: Sent to 2 of 3. Will retry. They never say Delivered, because a board doesn't
+  report whether a member's phone or computer has it.
+- The next message waits only while nobody has the one before. Up to ten wait, and can be changed or deleted here.
+- The messages of a group stay readable after leaving it or after its end, until the person deletes them.
+- This app can't share a location yet. It joins a group that prefers locations without sharing, and neither joins nor creates
+  one that requires them.
+- Not here yet: urgent texts, member locations, how many messages are still coming, and scanning an invite with a camera.
+
 ## Secrets
 
 - Windows makes and keeps the pairing keys. The app never sees them.
 - The six digits of a pairing go straight to Windows and are not kept.
 - The list of saved boards is encrypted by Windows for the signed-in user (DPAPI), in
   `%LOCALAPPDATA%\Limited Underground\MeshTrail`.
-- Messages, contacts and nicknames are encrypted the same way, in `chats.dat` in that folder. A file that can't be read is
+- An invite code is shown and copied only when asked, and never saved or logged.
+- Messages, groups, contacts and nicknames are encrypted the same way, in `chats.dat` in that folder. A file that can't be read is
   kept under another name and never overwritten.
 - The session log, `log.txt` in the same folder, gets names of steps, kinds, counts and results only. It is at most about
   1 MB, with one older file.
@@ -83,6 +108,7 @@ such as `1.0.0-dev`.
 |---|---|---|---|
 | System.Security.Cryptography.ProtectedData | 10.0.14 | MIT | the encrypted files |
 | Avalonia, Avalonia.Desktop, Avalonia.Themes.Fluent | 12.1.4 | MIT | the window |
+| Net.Codecrete.QrCodeGenerator | 3.2.1 | MIT | the picture of an invite code |
 | Avalonia.Headless | 12.1.4 | MIT | tests and pictures only |
 | Microsoft.Windows.SDK.NET.Ref | 10.0.19041.57 | Microsoft Windows SDK licence | Windows' Bluetooth interface |
 | Microsoft.NET.Test.Sdk, xunit, xunit.runner.visualstudio | 18.11.0, 2.9.3, 3.1.5 | MIT, Apache 2.0 | tests only |

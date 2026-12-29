@@ -151,7 +151,7 @@ public sealed partial class Main(IComputer computer, ISessionLog log, MainTiming
                 dialog = new ForgetDialog();
                 break;
             default:
-                DoChats(action, about);
+                if (!DoGroups(action, about)) DoChats(action, about);
                 break;
         }
         Show();
@@ -365,6 +365,7 @@ public sealed partial class Main(IComputer computer, ISessionLog log, MainTiming
             savedName = region = null; // read again: the device may have been reset meanwhile
             readAt = TimeSpan.MinValue;
             chats.LinkChanged();
+            groups.LinkChanged();
             Read();
             Round();
         }
@@ -387,6 +388,7 @@ public sealed partial class Main(IComputer computer, ISessionLog log, MainTiming
 
     private async Task DisconnectAsync()
     {
+        joining?.Cancel();
         connecting?.Cancel();
         connecting = null;
         var last = session;
@@ -557,6 +559,7 @@ public sealed partial class Main(IComputer computer, ISessionLog log, MainTiming
         if (closing.IsCancellationRequested) return;
         var link = Link;
         SeeChat();
+        dialog = Fresh(dialog);
         object page = step is { } at ? Setup(at) : screen switch
         {
             Screen.Messages => Messages(link),
@@ -598,6 +601,8 @@ public sealed partial class Main(IComputer computer, ISessionLog log, MainTiming
                 // Always there, so the buttons below don't move when the answer comes.
                 chats.Listed ? new Fill("Chats", $"{PlacesUsed} of {DirectCommand.Conversations}", [(double)PlacesUsed / DirectCommand.Conversations])
                     : new Fill("Chats", Words.None, [0]),
+                groups.Listed ? new Fill("Groups", $"{GroupsUsed} of {GroupCommand.Groups}", [(double)GroupsUsed / GroupCommand.Groups])
+                    : new Fill("Groups", Words.None, [0]),
                 .. p?.Storage is { } s ? [new Fill("Storage", $"{Words.Count(s.Used)} of {Words.Count(s.Total)}", [(double)s.Used / s.Total])] : Array.Empty<Fill>(),
             ],
             [

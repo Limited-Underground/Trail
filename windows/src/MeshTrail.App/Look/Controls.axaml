@@ -57,6 +57,11 @@
     <Setter Property="Background" Value="Transparent" /><Setter Property="BorderBrush" Value="{DynamicResource Track}" />
     <Setter Property="Foreground" Value="{DynamicResource Quiet}" />
   </Style>
+  <!-- One of a few choices. -->
+  <Style Selector="Button.choice.on">
+    <Setter Property="Background" Value="{DynamicResource Chosen}" /><Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+    <Setter Property="Foreground" Value="{DynamicResource Text}" /><Setter Property="FontWeight" Value="Bold" />
+  </Style>
   <!-- A small action inside a table: words only. -->
   <Style Selector="Button.word"><Setter Property="BorderThickness" Value="0" /><Setter Property="Padding" Value="0" /></Style>
   <Style Selector="Button.tab">

@@ -42,7 +42,7 @@
       <DockPanel Grid.Row="3" Margin="0,8,0,0">
         <TextBlock DockPanel.Dock="Right" Classes="quiet" Text="{Binding Note}" />
         <ItemsControl ItemsSource="{Binding Keys}">
-          <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="16" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+          <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel ItemSpacing="16" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
           <ItemsControl.ItemTemplate>
             <DataTemplate DataType="v:Key">
               <StackPanel Orientation="Horizontal" Spacing="7">
@@ -173,6 +173,89 @@
               <Button Tag="nickname" Content="{Binding NicknameLabel}" />
               <Button Classes="danger" Tag="end" Content="End chat" />
               <Button Classes="danger" Tag="block" Content="Block" />
+            </StackPanel>
+          </DockPanel>
+        </StackPanel>
+      </HeaderedContentControl>
+    </DataTemplate>
+    <DataTemplate DataType="v:JoinGroupDialog">
+      <HeaderedContentControl Classes="frame" Header="Join a group">
+        <StackPanel Spacing="12" Margin="6,4">
+          <TextBlock Classes="said" Text="Paste the invite code you were given." />
+          <!-- Several lines, so a code that a mail broke into lines is pasted whole. Enter still joins (MainWindow). -->
+          <TextBox Text="{Binding Code.Text}" MaxLength="2000" AcceptsReturn="True" TextWrapping="Wrap" Height="118" IsEnabled="{Binding !Busy}" AutomationProperties.Name="Invite code" />
+          <TextBlock Classes="head" Text="{Binding Name}" IsVisible="{Binding HasName}" TextTrimming="CharacterEllipsis" />
+          <TextBlock Classes="said" Text="{Binding About}" IsVisible="{Binding HasAbout}" AutomationProperties.LiveSetting="Polite" />
+          <TextBlock Classes="said accent" Text="{Binding Status}" IsVisible="{Binding Busy}" AutomationProperties.LiveSetting="Polite" />
+          <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right">
+            <Button Tag="cancel" Content="{Binding CloseLabel}" />
+            <Button Classes="main" Tag="join-now" Content="Join group" IsEnabled="{Binding CanJoin}" />
+          </StackPanel>
+        </StackPanel>
+      </HeaderedContentControl>
+    </DataTemplate>
+    <DataTemplate DataType="v:CreateGroupDialog">
+      <HeaderedContentControl Classes="frame" Header="Create a group">
+        <StackPanel Spacing="12" Margin="6,4">
+          <TextBlock Classes="said" Text="You will be the group's administrator. A group holds up to six people." />
+          <TextBlock Classes="quiet" Text="Group name" />
+          <TextBox Text="{Binding Name.Text}" MaxLength="40" IsEnabled="{Binding !Creating}" AutomationProperties.Name="Group name" />
+          <TextBlock Classes="quiet" Text="Location rule" />
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <Button Classes="choice" Classes.on="{Binding Preferred}" Tag="rule-preferred" Content="Preferred" />
+            <Button Classes="choice" Classes.on="{Binding Off}" Tag="rule-off" Content="Off" />
+          </StackPanel>
+          <TextBlock Classes="said" Text="{Binding RuleText}" />
+          <TextBlock Classes="said quiet" Text="This app can't share your location yet, so it can't create a group that requires it." />
+          <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right">
+            <Button Tag="cancel" Content="Cancel" />
+            <Button Classes="main" Tag="create-now" Content="{Binding CreateLabel}" IsEnabled="{Binding !Creating}" />
+          </StackPanel>
+        </StackPanel>
+      </HeaderedContentControl>
+    </DataTemplate>
+    <DataTemplate DataType="v:InviteDialog">
+      <HeaderedContentControl Classes="frame" Header="{Binding Title}">
+        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="16" Margin="6,4">
+          <l:QrPicture Width="268" Height="268" Text="{Binding Code}" VerticalAlignment="Top" AutomationProperties.Name="Invite code as a picture" />
+          <DockPanel Grid.Column="1">
+            <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right" Margin="0,12,0,0">
+              <Button Tag="copy" Content="{Binding CopyLabel}" />
+              <Button Classes="first" Tag="cancel" Content="Close" />
+            </StackPanel>
+            <StackPanel Spacing="10">
+              <TextBlock Classes="said" Text="The person joining scans this with the MeshTrail app on their phone, or you copy the code and send it to them." />
+              <TextBlock Classes="said quiet" Text="{Binding Left}" />
+              <TextBlock Classes="said accent" Text="{Binding Status}" AutomationProperties.LiveSetting="Polite" />
+            </StackPanel>
+          </DockPanel>
+        </Grid>
+      </HeaderedContentControl>
+    </DataTemplate>
+    <DataTemplate DataType="v:GroupOptionsDialog">
+      <HeaderedContentControl Classes="frame" Header="Group options">
+        <StackPanel Spacing="12" Margin="6,4">
+          <TextBlock Classes="head" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+          <ItemsControl ItemsSource="{Binding Facts}" />
+          <TextBlock Classes="strong" Text="{Binding MembersTitle}" />
+          <ItemsControl ItemsSource="{Binding Members}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate DataType="v:Fact">
+                <Grid ColumnDefinitions="150,*" ColumnSpacing="10">
+                  <TextBlock Classes="quiet" Text="{Binding Name}" TextTrimming="CharacterEllipsis" /><TextBlock Grid.Column="1" Text="{Binding Value}" TextWrapping="Wrap" />
+                </Grid>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <DockPanel>
+            <Button DockPanel.Dock="Right" Classes="first" Tag="cancel" Content="Close" />
+            <StackPanel Orientation="Horizontal" Spacing="10">
+              <Button Tag="invite" Content="Invite someone" IsVisible="{Binding CanInvite}" />
+              <Button Classes="danger" Tag="end-group" Content="End group" IsVisible="{Binding CanEnd}" />
+              <Button Classes="danger" Tag="leave" Content="Leave group" IsVisible="{Binding CanLeave}" />
+              <Button Classes="danger" Tag="stop" Content="Stop using it now" IsVisible="{Binding CanStop}" />
+              <Button Classes="danger" Tag="clear" Content="Clear" IsVisible="{Binding CanClear}" />
+              <Button Classes="danger" Tag="delete-chat" Content="Delete messages" IsVisible="{Binding CanDelete}" />
             </StackPanel>
           </DockPanel>
         </StackPanel>
