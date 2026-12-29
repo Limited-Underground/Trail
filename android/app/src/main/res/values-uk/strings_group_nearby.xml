@@ -54,12 +54,10 @@
     <string name="group_nearby_approve">Схвалити</string>
     <string name="group_nearby_deny">Відхилити</string>
     <string name="group_nearby_answer_left">Залишилося на відповідь: %1$s.</string>
-    <string name="group_nearby_asks_lock">Щоб схвалити, потрібно розблокувати телефон.</string>
     <string name="group_nearby_removed">Ви вже видаляли цей пристрій раніше.</string>
     <string name="group_nearby_already">Уже в цій групі. Після схвалення пристрій зможе приєднатися знову.</string>
     <string name="group_nearby_many">Багато запитів? У налаштуваннях групи можна вимкнути «Показувати групу людям поруч».</string>
     <string name="group_nearby_same_asking">Є ще один запит із таким самим або схожим іменем. Їх можна розрізнити за кодом.</string>
-    <string name="group_nearby_unlock_title">Схвалити: %1$s</string>
     <string name="group_nearby_notice_text">Торкніться, щоб відповісти. У вас 5 хвилин.</string>
     <string name="group_nearby_notice_locked">Хтось хоче приєднатися до групи</string>
     <string name="group_nearby_notice_locked_text">Розблокуйте, щоб відповісти.</string>

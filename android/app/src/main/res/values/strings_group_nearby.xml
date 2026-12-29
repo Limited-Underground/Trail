@@ -54,12 +54,10 @@
     <string name="group_nearby_approve">Approve</string>
     <string name="group_nearby_deny">Deny</string>
     <string name="group_nearby_answer_left">%1$s left to answer.</string>
-    <string name="group_nearby_asks_lock">Approve asks for your phone\'s lock.</string>
     <string name="group_nearby_removed">You removed this device before.</string>
     <string name="group_nearby_already">Already in this group. Approving lets their device join again.</string>
     <string name="group_nearby_many">Many requests? You can turn off “Let people nearby find this group” in Group settings.</string>
     <string name="group_nearby_same_asking">Someone else is asking with the same or a similar name. The code tells them apart.</string>
-    <string name="group_nearby_unlock_title">Approve %1$s</string>
     <string name="group_nearby_notice_text">Tap to answer. You have 5 minutes.</string>
     <string name="group_nearby_notice_locked">Someone wants to join a group</string>
     <string name="group_nearby_notice_locked_text">Unlock to answer.</string>
