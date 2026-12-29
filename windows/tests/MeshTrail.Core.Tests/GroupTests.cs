@@ -425,18 +425,49 @@ public sealed class GroupTests
         }
     });
 
+    [Theory]
+    [InlineData(GroupStatus.Stale, true)] // urgent texts hold every place
+    [InlineData(GroupStatus.Unavailable, true)]
+    [InlineData(GroupStatus.Missing, true)]
+    [InlineData(GroupStatus.Stale, false)] // the ordinary text was there first
+    public Task A_place_that_becomes_free_is_for_need_assistance(GroupStatus none, bool urgentFirst) => With(async b =>
+    {
+        int Asked() => b.Groups.Asked.Count(o => o == GroupOp.Send);
+        b.Groups.SendStatus = none;
+        var one = urgentFirst ? null : b.Write("one");
+        var urgent = b.Write(Urgent.Text);
+        await b.Round();
+        one ??= b.Write("one");
+        Assert.Equal((1, Shown.Queued, true), (Asked(), b.Says(one), b.Crew.Blocked));
+        for (var i = 0; i < 3 && none == GroupStatus.Stale; i++) await b.Round(20); // the next try is 40 s away
+        var before = Asked();
+        b.Groups.SendStatus = GroupStatus.Ok; // a place is free
+        for (var i = 0; i < 2; i++) await b.Round(2);
+        Assert.Equal((before, Shown.Queued), (Asked(), b.Says(one)));
+        await b.Round(40);
+        Assert.Equal([Urgent.Text], b.Groups.Sent.Select(s => s.Text));
+        Assert.True(urgent.Number > 0);
+        await b.Round(3);
+        await b.Round(3);
+        Assert.Equal([Urgent.Text, "one"], b.Groups.Sent.Select(s => s.Text));
+    });
+
     [Fact]
-    public Task Need_assistance_waits_only_for_its_own_next_try_when_the_device_does_not_take_it() => With(async b =>
+    public Task Need_assistance_that_is_given_up_lets_the_others_go() => With(async b =>
     {
         b.Groups.SendStatus = GroupStatus.Stale;
-        b.Write(Urgent.Text);
+        var urgent = b.Write(Urgent.Text);
+        var one = b.Write("one");
         await b.Round();
+        urgent.Declined = GroupClient.MostDeclined - 1;
+        Assert.Equal(Shown.Queued, b.Says(one));
+        await b.Round(6);
+        Assert.Equal((GroupFailure.NotTaken, Shown.Sending), (urgent.Failure, b.Says(one)));
         b.Groups.SendStatus = GroupStatus.Ok;
-        b.Write("one");
-        await b.Round(3); // before the next try
+        await b.Round();
         Assert.Equal(["one"], b.Groups.Sent.Select(s => s.Text));
         await b.Round(3);
-        Assert.Equal(["one", Urgent.Text], b.Groups.Sent.Select(s => s.Text));
+        Assert.False(b.Crew.Blocked);
     });
 
     [Fact]

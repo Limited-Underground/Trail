@@ -44,8 +44,9 @@ public sealed partial class AppTests
         b.Board.Groups.Reached = (0, 0);
         await Write(b, "Anyone up there?");
         await Write(b, "Turning back");
-        await b.Until(() => b.Text.Contains("Sending…") && b.Text.Contains("Queued"), "the second waits");
-        Assert.Equal(("Queue", 2), (Chat(b).SendLabel, b.Board.Groups.Sent.Count));
+        // It says Sending… from the start, also before the device has it.
+        await b.Until(() => b.Board.Groups.Sent.Count == 2 && b.Text.Contains("Sending…") && b.Text.Contains("Queued"), "the second waits");
+        Assert.Equal("Queue", Chat(b).SendLabel);
         b.Click("Edit");
         await b.Until(() => b.Shell is { Typing: true, Page: MessagesPage { Editing: true } }, "it is changed");
         b.Type("Going home");
@@ -153,6 +154,21 @@ public sealed partial class AppTests
         await b.Until(() => b.Text.Contains("Sent to all 2 · 1 member not connected yet"), "the window says so");
         await Write(b, "Need assistance");
         await b.Until(() => b.Board.Groups.Sent.Count(s => s.Text == "Need assistance") == 2, "a new one goes");
+    }, WithCrew, bubbles);
+
+    [Theory, InlineData(false), InlineData(true)]
+    public Task Messages_wait_behind_need_assistance_the_device_does_not_take_yet(bool bubbles) => Run(async b =>
+    {
+        await InCrew(b);
+        b.Board.Groups.SendStatus = GroupStatus.Stale;
+        await Write(b, "Need assistance");
+        await b.Until(() => Chat(b).Lines is [.., { Status: "Queued. Your device can't take it yet. Will retry." }], "it goes later");
+        b.Board.Groups.SendStatus = GroupStatus.Ok; // a place is free, and its next try is some seconds away
+        await b.Until(() => Chat(b).SendLabel == "Queue", "the next one has to wait");
+        await Write(b, "Turning back");
+        await b.Until(() => Chat(b).Lines is [.., { Text: "Turning back", Status: "Queued" }], "it waits");
+        await b.Until(() => b.Board.Groups.Sent.Count == 2, "both go");
+        Assert.Equal(["Need assistance", "Turning back"], b.Board.Groups.Sent.Select(s => s.Text));
     }, WithCrew, bubbles);
 
     [Theory, InlineData(false), InlineData(true)]

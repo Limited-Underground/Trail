@@ -239,18 +239,21 @@ public sealed class Group
     /// <summary>The person may send it once more. Not an urgent one while another is still on its way.</summary>
     public bool MayGoAgain(GroupText t) => t.Choice && Left == GroupLeft.No && !Leaving && !(t.Urgent && Texts.Exists(o => o is { Urgent: true, Waits: true }));
 
-    /// <summary>What goes to the device now: an urgent text whatever else waits, else the first one when nothing holds it up.</summary>
+    /// <summary>
+    /// What goes to the device now: an urgent text whatever else waits, else the first one when nothing holds it up. An urgent
+    /// one that waits for its next try holds it up too, or it would take the place that becomes free on the device.
+    /// </summary>
     internal GroupText? Next(TimeSpan now)
     {
         var here = Texts.Where(t => t is { Waits: true, Here: true }).ToList();
         if (here.Find(t => t.Urgent && now >= t.NextAt) is { } urgent) return urgent;
-        if (Held || Stopped || Texts.Exists(t => t is { Waits: true, Here: false })) return null;
-        return here.Find(t => !t.Urgent) is { } first && now >= first.NextAt ? first : null;
+        if (Held || Stopped || Texts.Exists(t => t.Waits && (!t.Here || t.Urgent))) return null;
+        return here.FirstOrDefault() is { } first && now >= first.NextAt ? first : null;
     }
 
     /// <summary>It waits here: behind another one, for the person's choice, or until the device takes it.</summary>
-    public bool IsQueued(GroupText t) => t is { Waits: true, Here: true } && (t.Declined > 0 || !t.Urgent && (Held || Stopped || Texts.Exists(o =>
-        o.Waits && (!o.Here || o is { Urgent: true, Declined: 0 })) || Texts.Find(o => o is { Waits: true, Urgent: false }) != t));
+    public bool IsQueued(GroupText t) => t is { Waits: true, Here: true } && (t.Declined > 0 || !t.Urgent && (Held || Stopped ||
+        Texts.Exists(o => o.Waits && (!o.Here || o.Urgent)) || Texts.Find(o => o is { Waits: true, Urgent: false }) != t));
 
     /// <summary>What stands next to a text nobody has yet; null for any other.</summary>
     /// <param name="deviceOff">This person's own device is not connected.</param>

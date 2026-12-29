@@ -88,8 +88,8 @@ The protocol rules are the Android app's (`BleGroupRosterSession.kt`, `V1GroupCh
 - When the board says that it did not take a message ("stale"), the message stays queued and goes by itself: after 5 s, then
   each time twice as long, at most 5 minutes apart. After 300 tries, about 25 hours, it is not sent, and
   the person chooses Try again or Delete. The next messages wait for that choice.
-- "Need assistance" waits for nothing but its own next try: not for the message before it, a full queue or a choice. While
-  nobody has it, sending it again adds nothing.
+- "Need assistance" waits for nothing but its own next try: not for the message before it, a full queue or a choice. The
+  other messages of the group wait until it has gone out or was given up. While nobody has it, sending it again adds nothing.
 - When the board's answer is "uncertain" or lost, the message may be out. It says that the board didn't confirm it and never
   goes again by itself: the person chooses Send again, which warns that the group could get it twice, or Delete. The next
   messages go on, but from two such messages they wait for that choice.
