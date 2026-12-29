@@ -6,6 +6,13 @@ namespace MeshTrail.Core.Chats;
 /// <summary>What stands next to a text this computer sent. The app has the words.</summary>
 public enum Shown { Queued, Sending, Retrying, WillRetry, Delivered }
 
+/// <summary>The one text that goes before all others. It is known by its words, as on the board and in the Android app.</summary>
+public static class Urgent
+{
+    public const string Text = "Need assistance";
+    public static bool Is(string text) => text == Text;
+}
+
 /// <summary>One text of a chat. What has a public setter is saved; the timers are not.</summary>
 public sealed class ChatText
 {
@@ -26,6 +33,7 @@ public sealed class ChatText
     public DateTimeOffset? WentAt { get; set; }
     public DateTimeOffset? ArrivedAt { get; set; }
 
+    [JsonIgnore] public bool Urgent => Chats.Urgent.Is(Text);
     [JsonIgnore] public bool Waits => Mine && Phase != DeliveryPhase.Collected;
     [JsonIgnore] public TimeSpan? Took => ArrivedAt - WentAt;
 
@@ -67,9 +75,10 @@ public sealed class Chat
     internal bool RepeatNow;
     internal TimeSpan CollectAfter;
 
-    /// <summary>Texts still to arrive, oldest first: the first is on its way, the others wait behind it.</summary>
+    /// <summary>Texts still to arrive, oldest first.</summary>
     [JsonIgnore] public IEnumerable<ChatText> Waiting => Texts.Where(t => t.Waits);
-    [JsonIgnore] public ChatText? OnItsWay => Waiting.FirstOrDefault();
+    /// <summary>The others wait behind it. An urgent one goes before all, also before one the device already had: that one goes on later.</summary>
+    [JsonIgnore] public ChatText? OnItsWay => Waiting.FirstOrDefault(t => t.Urgent) ?? Waiting.FirstOrDefault();
     [JsonIgnore] public int Queued => Math.Max(0, Waiting.Count() - 1);
     [JsonIgnore] public bool Full => Queued >= ChatClient.QueueLimit;
     [JsonIgnore] public DateTimeOffset LastAt => Texts.Count > 0 ? Texts[^1].At : Since;
@@ -162,12 +171,12 @@ public sealed class GroupText
     public DateTimeOffset? WentAt { get; set; }
     public DateTimeOffset? ReachedAt { get; set; }
 
+    [JsonIgnore] public bool Urgent => Chats.Urgent.Is(Text);
     /// <summary>Nobody has it yet, so the next one waits behind it.</summary>
     [JsonIgnore] public bool Waits => Mine && !Final && Reached == 0;
     /// <summary>It is over and the person chooses: send it again, or remove it.</summary>
     [JsonIgnore] public bool Choice => Mine && Failure is GroupFailure.NotConfirmed or GroupFailure.NotTaken;
-    [JsonIgnore] public int Others => Total + NoPair;
-    /// <summary>How long it took until everyone's device had it.</summary>
+    /// <summary>How long it took until every device it was sent to had it.</summary>
     [JsonIgnore] public TimeSpan? Took => ReachedAt - WentAt;
     /// <summary>Nobody got it for a while. The device goes on trying by itself.</summary>
     [JsonIgnore] public bool Late { get; internal set; }
@@ -177,7 +186,7 @@ public sealed class GroupText
     internal TimeSpan NextAt;
     internal TimeSpan? AskedAt;
 
-    public override string ToString() => $"GroupText(mine={Mine}, {Reached} of {Others})";
+    public override string ToString() => $"GroupText(mine={Mine}, {Reached} of {Total})";
 }
 
 /// <summary>Why a group text did not go at all.</summary>
@@ -217,15 +226,34 @@ public sealed class Group
     [JsonIgnore] public GroupMember? You => Administers ? Members.FirstOrDefault() :
         Members.Where(m => !Pairs.ContainsKey(m.Tag)).ToList() is [var one] ? one : null;
 
-    [JsonIgnore] public GroupText? OnItsWay => Texts.Find(t => t.Waits);
+    /// <summary>A new ordinary text has to wait.</summary>
+    [JsonIgnore] public bool Blocked => Held || Stopped || Texts.Exists(t => t.Waits);
     [JsonIgnore] public int Queued => Texts.Count(IsQueued);
     /// <summary>So many texts may be out without the device having said so that the next ones wait for the person.</summary>
     [JsonIgnore] public bool Held => Texts.Count(t => t.Failure == GroupFailure.NotConfirmed) >= 2;
     [JsonIgnore] public bool Full => Queued >= ChatClient.QueueLimit;
+    /// <summary>The device never took a text, so the ones after it wait for the person. An urgent one holds up none.</summary>
+    [JsonIgnore] public bool Stopped => Texts.Exists(t => t.Failure == GroupFailure.NotTaken && !t.Urgent);
     [JsonIgnore] public DateTimeOffset LastAt => Texts.Count > 0 ? Texts[^1].At : Since;
 
+    /// <summary>The person may send it once more. Not an urgent one while another is still on its way.</summary>
+    public bool MayGoAgain(GroupText t) => t.Choice && Left == GroupLeft.No && !Leaving && !(t.Urgent && Texts.Exists(o => o is { Urgent: true, Waits: true }));
+
+    /// <summary>
+    /// What goes to the device now: an urgent text whatever else waits, else the first one when nothing holds it up. An urgent
+    /// one that waits for its next try holds it up too, or it would take the place that becomes free on the device.
+    /// </summary>
+    internal GroupText? Next(TimeSpan now)
+    {
+        var here = Texts.Where(t => t is { Waits: true, Here: true }).ToList();
+        if (here.Find(t => t.Urgent && now >= t.NextAt) is { } urgent) return urgent;
+        if (Held || Stopped || Texts.Exists(t => t.Waits && (!t.Here || t.Urgent))) return null;
+        return here.FirstOrDefault() is { } first && now >= first.NextAt ? first : null;
+    }
+
     /// <summary>It waits here: behind another one, for the person's choice, or until the device takes it.</summary>
-    public bool IsQueued(GroupText t) => t.Waits && (t != OnItsWay || t.Here && (Held || t.Declined > 0));
+    public bool IsQueued(GroupText t) => t is { Waits: true, Here: true } && (t.Declined > 0 || !t.Urgent && (Held || Stopped ||
+        Texts.Exists(o => o.Waits && (!o.Here || o.Urgent)) || Texts.Find(o => o is { Waits: true, Urgent: false }) != t));
 
     /// <summary>What stands next to a text nobody has yet; null for any other.</summary>
     /// <param name="deviceOff">This person's own device is not connected.</param>

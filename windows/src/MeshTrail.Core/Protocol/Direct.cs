@@ -7,7 +7,7 @@ namespace MeshTrail.Core.Protocol;
 public enum DirectOp : byte
 {
     Begin = 1, Review = 2, Accept = 3, Decline = 4, Finish = 5, Read = 6, End = 7, Block = 8, Unblock = 9, ReadBlocked = 10,
-    Send = 11, Received = 12, Delivery = 13, Collected = 15, Forget = 26, BlockKey = 29,
+    Send = 11, Received = 12, Delivery = 13, Collected = 15, Forget = 26, BlockKey = 29, SendFirst = 32,
 }
 
 public enum DirectStatus : byte { Ok, Busy, Refused, Blocked, Full, Expired, Stale, Unavailable, Declined, WrongCode, OtherNeedsUpdate, TryLater }
@@ -61,10 +61,11 @@ public static class DirectCommand
     public static byte[]? Read(int slot) => Slot(DirectOp.Read, slot, Conversations);
     public static byte[]? ReadBlocked(int slot) => Slot(DirectOp.ReadBlocked, slot, BlockedDevices);
 
-    public static byte[]? Send(int slot, ulong generation, uint id, string text)
+    /// <param name="first">Before the texts the device holds; only for a device with <see cref="Compatibility.Feature.SendFirst"/>.</param>
+    public static byte[]? Send(int slot, ulong generation, uint id, string text, bool first = false)
     {
         if (Wire.Bytes(text) is not { Length: >= 1 and <= MaxTextBytes } said) return null;
-        return Numbered(DirectOp.Send, slot, generation, id, said);
+        return Numbered(first ? DirectOp.SendFirst : DirectOp.Send, slot, generation, id, said);
     }
 
     public static byte[]? Received(int slot, ulong generation, uint after) => Numbered(DirectOp.Received, slot, generation, after, []);

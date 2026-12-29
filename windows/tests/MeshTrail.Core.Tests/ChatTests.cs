@@ -29,7 +29,7 @@ public class ChatTests
                 if (good && row[1] == "command") commands++;
                 else if (good) answers++;
             }
-        Assert.Equal((20, 40), (commands, answers));
+        Assert.Equal((22, 45), (commands, answers));
     }
 
     /// <summary>Takes the values out of the bytes without any check and gives them to the builder.</summary>
@@ -55,7 +55,7 @@ public class ChatTests
             DirectOp.Forget => DirectCommand.Forget(Key(0)),
             DirectOp.Read => DirectCommand.Read(slot),
             DirectOp.ReadBlocked => DirectCommand.ReadBlocked(slot),
-            DirectOp.Send => DirectCommand.Send(slot, generation, number, Encoding.UTF8.GetString(rest.Skip(16).ToArray())),
+            DirectOp.Send or DirectOp.SendFirst => DirectCommand.Send(slot, generation, number, Encoding.UTF8.GetString(rest.Skip(16).ToArray()), b[5] == 32),
             DirectOp.Received => DirectCommand.Received(slot, generation, number),
             DirectOp.Delivery => DirectCommand.Delivery(slot, generation, number),
             DirectOp.Collected => DirectCommand.Collected(slot, generation, number),
@@ -134,9 +134,10 @@ public class ChatTests
 
     private static string Peer(byte key) => Convert.ToHexString(FakeChats.Someone("", key).Peer);
 
-    private static async Task With(Func<Bench, Task> test, bool chat = true)
+    private static async Task With(Func<Bench, Task> test, bool chat = true, ulong without = 0)
     {
         await using var b = new Bench();
+        b.Board.Features &= ~without;
         await b.Session.ConnectAsync();
         if (chat)
         {
@@ -171,6 +172,103 @@ public class ChatTests
         var ana = b.Book.Contacts.Single();
         Assert.Equal(("Ana", 3, 3), (ana.Name, ana.Sent, ana.Delivered));
         Assert.DoesNotContain("two", b.Log.Text);
+    });
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)] // an older device, which has no way of its own for it
+    public Task Need_assistance_goes_before_the_others_which_go_on_when_it_arrived(bool first) => With(async b =>
+    {
+        List<string> Sent() => [.. b.Chats.Sent.Select(s => s.Text)];
+        b.Chats.Phase = DeliveryPhase.Failed;
+        var (one, two) = (b.Write("one"), b.Write("two"));
+        await b.Round();
+        await b.Round();
+        var urgent = b.Write(Urgent.Text);
+        Assert.Equal((Shown.Queued, Shown.Queued, Shown.Sending), (b.Says(one), b.Says(two), b.Says(urgent)));
+        await b.Round();
+        Assert.Equal(["one", Urgent.Text], Sent());
+        Assert.Equal((first ? 1 : 0, first ? 1 : 2), (b.Chats.Asked.Count(o => o == DirectOp.SendFirst), b.Chats.Asked.Count(o => o == DirectOp.Send)));
+        for (var i = 0; i < 30; i++)
+        {
+            b.Clock.Pass(10);
+            await b.Round();
+        }
+        Assert.True(Sent().Count > 3);
+        Assert.All(Sent().Skip(1), t => Assert.Equal(Urgent.Text, t)); // the others wait until it arrived
+        b.Chats.Phase = DeliveryPhase.Collected;
+        for (var i = 0; i < 6; i++) await b.Round();
+        Assert.Equal(["one", "two"], Sent().SkipWhile(t => t != "two").Prepend(Sent()[^2]));
+        Assert.All(b.Ana.Texts, t => Assert.Equal(Shown.Delivered, b.Says(t)));
+        Assert.Equal(b.Chats.Sent[0].Id, b.Chats.Sent[^2].Id); // the first one still has its number
+    }, without: first ? 0 : 1UL << 22);
+
+    [Fact]
+    public Task Need_assistance_is_never_too_many_and_again_adds_nothing_until_it_arrived() => With(async b =>
+    {
+        b.Chats.Phase = DeliveryPhase.Failed;
+        for (var i = 0; i < 11; i++) b.Write($"{i}");
+        Assert.Equal("Queue is full", Assert.Throws<BoardException>(() => b.Write("more")).Message);
+        int Urgents() => b.Ana.Texts.Count(t => t.Urgent);
+        b.Write(Urgent.Text);
+        await b.Round();
+        for (var i = 0; i < 3; i++)
+        {
+            b.Client.Write(b.Ana, Urgent.Text);
+            await b.Round();
+        }
+        Assert.Equal((1, Urgent.Text), (Urgents(), b.Chats.Sent[0].Text));
+        b.Write("need assistance", Fresh(b)); // other words are an ordinary text
+        Assert.False(b.Book.Chat(Peer(90))!.Texts[^1].Urgent);
+        b.Chats.Phase = DeliveryPhase.Collected;
+        b.Clock.Pass(61);
+        await b.Round(); // it goes again
+        await b.Round();
+        Assert.Equal(Shown.Delivered, b.Says(b.Ana.Texts.Single(t => t.Urgent)));
+        b.Client.Write(b.Ana, Urgent.Text);
+        Assert.Equal(2, Urgents());
+
+        static Chat Fresh(Bench b)
+        {
+            b.Book.Chats.Add(new Chat { Peer = Peer(90), State = ChatState.Ready, Generation = 9, Slot = 5 });
+            return b.Book.Chat(Peer(90))!;
+        }
+    });
+
+    [Fact]
+    public Task A_busy_device_is_asked_sooner_for_need_assistance_and_other_chats_do_not_hold_it_up() => With(async b =>
+    {
+        b.Chats.Add(5, "Marko", 90);
+        b.Clock.Pass(16);
+        await b.Round();
+        b.Chats.SendStatus = DirectStatus.Busy;
+        b.Write("one");
+        b.Write(Urgent.Text, b.Book.Chat(Peer(90)));
+        await b.Round();
+        Assert.Equal([Urgent.Text, "one"], b.Chats.Sent.Select(s => s.Text));
+        b.Clock.Pass(2);
+        await b.Round();
+        Assert.Equal([Urgent.Text, "one", Urgent.Text], b.Chats.Sent.Select(s => s.Text));
+    });
+
+    [Fact]
+    public Task Need_assistance_goes_again_right_after_a_repeat_in_another_chat() => With(async b =>
+    {
+        b.Chats.Add(5, "Marko", 90);
+        b.Clock.Pass(16);
+        await b.Round();
+        b.Chats.Phase = DeliveryPhase.Failed;
+        b.Write("one", b.Book.Chat(Peer(90)));
+        await b.Round();
+        b.Clock.Pass(5);
+        b.Write(Urgent.Text);
+        await b.Round();
+        b.Clock.Pass(56);
+        await b.Round();
+        Assert.Equal(["one", Urgent.Text, "one"], b.Chats.Sent.Select(s => s.Text));
+        b.Clock.Pass(5);
+        await b.Round();
+        Assert.Equal(["one", Urgent.Text, "one", Urgent.Text], b.Chats.Sent.Select(s => s.Text));
     });
 
     [Fact]
