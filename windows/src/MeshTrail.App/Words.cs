@@ -1,4 +1,6 @@
 using System.Globalization;
+using MeshTrail.App.Views;
+using MeshTrail.Core.Chats;
 using MeshTrail.Core.Connection;
 using MeshTrail.Core.Protocol;
 
@@ -82,4 +84,37 @@ public static class Words
 
     /// <summary>Only a rough guide: walls and pockets change the signal too.</summary>
     public static string Distance(int signal) => signal >= -60 ? "very close" : signal >= -75 ? "close" : "further away";
+
+    public static string Shown(Shown? shown) => shown switch
+    {
+        Core.Chats.Shown.Queued => Delivery.Queued,
+        Core.Chats.Shown.Sending => Delivery.Sending,
+        Core.Chats.Shown.Retrying => Delivery.Retrying,
+        Core.Chats.Shown.WillRetry => Delivery.WillRetry,
+        Core.Chats.Shown.Delivered => Delivery.Delivered,
+        _ => "",
+    };
+
+    /// <summary>As Windows is set: a 12- or 24-hour clock.</summary>
+    public static string Time(DateTimeOffset at) => at.ToString("t", CultureInfo.CurrentCulture);
+
+    /// <summary>The time today, the day of the last week, else the date.</summary>
+    public static string When(DateTimeOffset at, DateTimeOffset now) => (now.Date - at.Date).Days switch
+    {
+        0 => Time(at),
+        > 0 and < 7 => at.ToString("ddd", CultureInfo.InvariantCulture),
+        _ => Date(at),
+    };
+
+    public static string Date(DateTimeOffset at) => at.ToString("MMM d", CultureInfo.InvariantCulture);
+
+    public static string Day(DateTimeOffset at, DateTimeOffset now) => (now.Date - at.Date).Days switch
+    {
+        0 => "Today",
+        1 => "Yesterday",
+        _ => at.ToString("dddd, MMM d", CultureInfo.InvariantCulture),
+    };
+
+    public static string Took(TimeSpan? time) => time is not { } t ? "" : t.TotalSeconds < 60 ? $"{Math.Max(1, (int)t.TotalSeconds)} s"
+        : t.TotalMinutes < 60 ? $"{(int)t.TotalMinutes} min" : $"{(int)t.TotalHours} h";
 }
