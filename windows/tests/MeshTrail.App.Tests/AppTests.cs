@@ -27,7 +27,7 @@ public sealed partial class AppTests
     private static readonly MainTimings Quick = new()
     {
         Tick = Tick, ReadShown = Tick, ReadHidden = Tick, TryAgain = Tick, ScanAgain = Tick,
-        Gone = TimeSpan.FromSeconds(2), // shorter, and a busy computer loses the made-up devices in the middle of a test
+        Gone = TimeSpan.FromHours(1), // a slow computer must not lose the made-up devices; tests about that give their own time
         Session = new()
         {
             BusyWait = Tick, Request = TimeSpan.FromMilliseconds(400), FirstConnectWaits = [], ReconnectWaits = [Tick], ReconnectPeriod = Tick,
@@ -45,6 +45,9 @@ public sealed partial class AppTests
         public MainWindow Window => window;
         public ShellModel Shell => main.Shell;
         public SetupStep? Step => (Shell.Page as SetupPage)?.Step;
+
+        /// <summary>The code of the found device that has the keyboard.</summary>
+        public string? Picked => window.FocusManager!.GetFocusedElement() is Button { DataContext: NearbyDevice device } ? device.Code : null;
 
         public async Task Until(Func<bool> done, string what)
         {
@@ -91,13 +94,13 @@ public sealed partial class AppTests
         }
     }
 
-    private static Task Run(Func<Bench, Task> test, Action<FakeComputer>? prepare = null, bool bubbles = false) => HeadlessApp.Session.Dispatch(async () =>
+    private static Task Run(Func<Bench, Task> test, Action<FakeComputer>? prepare = null, bool bubbles = false, TimeSpan? gone = null) => HeadlessApp.Session.Dispatch(async () =>
     {
         using var computer = new FakeComputer();
         prepare?.Invoke(computer);
         computer.Bubbles = bubbles;
         var log = new MemoryLog();
-        var main = new Main(computer, log, Quick);
+        var main = new Main(computer, log, Quick with { Gone = gone ?? Quick.Gone });
         var window = new MainWindow(main);
         window.Show();
         main.Start();
@@ -131,6 +134,7 @@ public sealed partial class AppTests
         b.Press(PhysicalKey.ArrowDown);
         b.Press(PhysicalKey.ArrowDown);
         b.Press(PhysicalKey.ArrowUp);
+        Assert.Equal("K7M2QX", b.Picked);
         b.Press(PhysicalKey.Enter);
         await b.Until(() => b.Shell is { Page: SetupPage { AskDigits: true }, Typing: true }, "the digits are asked");
         Assert.Contains("Pairing with K7M2QX", b.Text);
@@ -264,7 +268,24 @@ public sealed partial class AppTests
         await b.Until(() => b.Text.Contains("Bluetooth is off") && b.Text.Contains("| Off |"), "Bluetooth is off");
         b.Computer.BluetoothProblem = null;
         await b.Until(() => !b.Shell.HasNotice && b.Text.Contains("| On |"), "Bluetooth is back");
-    });
+    }, gone: TimeSpan.FromMilliseconds(300));
+
+    [Theory, InlineData(false), InlineData(true)]
+    public Task When_the_chosen_device_is_gone_Enter_does_not_take_another(bool bubbles) => Run(async b =>
+    {
+        await b.Until(() => b.Text.Contains("K7M2QX") && b.Text.Contains("R4DW9H"), "both are found");
+        b.Press(PhysicalKey.ArrowDown);
+        if (b.Picked != "K7M2QX") b.Press(PhysicalKey.ArrowDown);
+        Assert.Equal("K7M2QX", b.Picked);
+        b.Computer.InTheAir = [new(FakeComputer.Near, false, null, -48), .. b.Computer.InTheAir.Skip(1)];
+        await b.Until(() => !b.Text.Contains("K7M2QX"), "the chosen one is gone");
+        Assert.Null(b.Picked);
+        b.Press(PhysicalKey.Enter);
+        await b.Until(() => true, "");
+        Assert.Equal(SetupStep.Find, b.Step);
+        b.Press(PhysicalKey.ArrowDown);
+        Assert.Equal("R4DW9H", b.Picked);
+    }, bubbles: bubbles);
 
     [Fact]
     public Task Setup_goes_on_where_it_stopped() => Run(async b =>
