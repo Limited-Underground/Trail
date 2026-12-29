@@ -48,15 +48,15 @@ public sealed partial class Main
                 return true;
             case "again" when OnMessages && Mine(about) is { Choice: true } text:
                 if (text.Failure == GroupFailure.NotTaken) Try(() => Again(openChat, text.Id));
-                else dialog = new AskDialog("Send this message again?", "Your device may have sent it already. Then the members get it twice.", "Cancel", "Send again", "again-now", openChat, text.Id);
+                else dialog = new AskDialog("Send this message again?", "Your device may already have it. The group could then get it twice.", "Cancel", "Send again", "again-now", openChat, text.Id);
                 return true;
             case "again-now" when dialog is AskDialog ask:
                 dialog = null;
                 Try(() => Again(ask.Peer, ask.Id));
                 return true;
             case "remove" when OnMessages && Mine(about) is { Choice: true } text:
-                dialog = new AskDialog("Remove this message?", text.Failure == GroupFailure.NotTaken ? "It hasn't been sent."
-                    : "It is removed from this computer only. Your device may have sent it already.", "Keep", "Remove", "remove-now", openChat, text.Id);
+                dialog = new AskDialog("Delete this message?", text.Failure == GroupFailure.NotTaken ? "It hasn't been sent."
+                    : "It is deleted from this computer only. Your device may already have it.", "Keep", "Delete", "remove-now", openChat, text.Id);
                 return true;
             case "remove-now" when dialog is AskDialog ask && Book.Group(ask.Peer) is { } from:
                 dialog = null;
@@ -341,14 +341,13 @@ public sealed partial class Main
         var remarks = new List<string>();
         if (t.MissingBefore > 0) remarks.Add(t.MissingBefore == 1 ? "1 earlier message from this person didn't arrive." : $"{t.MissingBefore} earlier messages from this person didn't arrive.");
         if (t.Conflict) remarks.Add("This message may not match what was sent. Check with the sender.");
-        if (t.Failure == GroupFailure.NotConfirmed) remarks.Add("Your device didn't confirm this message. Check the conversation before sending it again.");
-        if (t is { Here: true, Declined: > 0 }) remarks.Add("Your device didn't take this message yet. It goes by itself later.");
         return new(t.Id, Words.Time(Local(t.At)), t.Mine ? "You" : g.NameOf(t), t.Text, Words.Group(g, t, off), Words.Took(t.Took), t.Mine, Day: day)
         {
-            Good = t.Mine && t.Reached > 0 && t.Reached == t.Others,
+            Good = t.Mine && t.Reached > 0 && t.Reached == t.Total,
             CanEdit = t.Here && g.ShownAs(t, off) == Shown.Queued,
             CanDelete = t.Mine && GroupClient.MayDelete(g, t, off),
-            CanAgain = t.Choice && g.Left == GroupLeft.No && !g.Leaving,
+            CanAgain = g.MayGoAgain(t),
+            AgainLabel = t.Failure == GroupFailure.NotTaken ? "Try again" : "Send again",
             CanRemove = t.Choice,
             Named = !t.Mine,
             Remark = string.Join(' ', remarks),
@@ -360,7 +359,8 @@ public sealed partial class Main
         Sync(lines, WithDays(g.Texts, t => t.At, (t, day) => Row(g, t, day)));
         if (editing is { } id && !g.Texts.Exists(t => t.Mine && t.Id == id)) editing = null;
         var draft = editing is null ? Draft(g.Key) : changed;
-        var full = editing is null && g.Full;
+        var urgent = Urgent.Is(draft.Text.Trim());
+        var full = editing is null && g.Full && !urgent;
         var others = g.Members.Where(m => m != g.You).Select(m => m.Name).ToList();
         return new MessagesPage(conversations, lines, places)
         {
@@ -372,7 +372,7 @@ public sealed partial class Main
             Note = editing is not null ? "Edit queued message" : GroupNote(g, link),
             Draft = draft,
             Counter = $"{ChatClient.Size(draft.Text)} of {GroupCommand.TextBytes}",
-            SendLabel = editing is not null ? "Save" : full ? ChatClient.QueueFull : g.OnItsWay is null && !g.Held ? "Send" : "Queue",
+            SendLabel = editing is not null ? "Save" : full ? ChatClient.QueueFull : urgent || !g.Blocked ? "Send" : "Queue",
             CanSend = !full && g.Left == GroupLeft.No && !g.Leaving,
             Editing = editing is not null,
         };
@@ -382,7 +382,11 @@ public sealed partial class Main
         g.Left == GroupLeft.Ended ? "This group has ended. You can still read its messages." :
         g.Left == GroupLeft.Gone ? "You are no longer in this group. You can still read its messages." :
         g.Leaving ? "You are leaving this group. The administrator's device has to take you off it first." :
-        g.Held ? "Some messages weren't confirmed. New ones wait until you choose Send again or Remove." :
+        g.Held || g.Stopped ? string.Join('\n', new[]
+        {
+            g.Held ? "Queued messages wait until you send or delete the ones your device didn't confirm." : "",
+            g.Stopped ? "Queued messages wait until you try again or delete the one that wasn't sent." : "",
+        }.Where(s => s.Length > 0)) :
         link != ConnectionState.Connected ? "Your device isn't connected. Messages you send now go when it's back." :
         g is { Scope: not null, Members.Count: 1 } ? "Nobody else is here yet. Choose Group options, then Invite someone." : "";
 

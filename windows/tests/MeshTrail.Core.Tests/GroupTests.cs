@@ -357,6 +357,162 @@ public sealed class GroupTests
     });
 
     [Fact]
+    public Task Texts_after_one_that_was_given_up_wait_for_the_person() => With(async b =>
+    {
+        List<string> Sent() => [.. b.Groups.Sent.Select(s => s.Text)];
+        async Task<GroupText> GivenUp(string text)
+        {
+            b.Groups.SendStatus = GroupStatus.Stale;
+            var t = b.Write(text);
+            await b.Round(3);
+            t.Declined = GroupClient.MostDeclined - 1;
+            await b.Round(301);
+            Assert.Equal(GroupFailure.NotTaken, t.Failure);
+            b.Groups.SendStatus = GroupStatus.Ok;
+            return t;
+        }
+        var one = await GivenUp("one");
+        var two = b.Write("two");
+        for (var i = 0; i < 40; i++) await b.Round(60);
+        b.Restart();
+        for (var i = 0; i < 5; i++) await b.Round(60);
+        Assert.Equal((Shown.Queued, true, true), (b.Says(b.Crew.Texts[1]), b.Crew.Stopped, b.Crew.Blocked));
+        Assert.Empty(Sent());
+        Assert.True(b.Client.SendAgain(b.Crew, one.Id));
+        for (var i = 0; i < 3; i++) await b.Round(3);
+        Assert.Equal(["one", "two"], Sent());
+        var three = await GivenUp("three");
+        b.Write("four");
+        await b.Round(3);
+        Assert.Equal(2, Sent().Count);
+        Assert.True(GroupClient.Remove(b.Crew, three.Id));
+        await b.Round(3);
+        Assert.Equal(["one", "two", "four"], Sent());
+        // Need assistance that was given up holds up nobody.
+        await GivenUp(Urgent.Text);
+        Assert.False(b.Crew.Blocked);
+        b.Write("five");
+        await b.Round(3);
+        Assert.Equal("five", Sent()[^1]);
+    });
+
+    [Fact]
+    public Task Need_assistance_goes_before_everything_that_waits() => With(async b =>
+    {
+        List<string> Sent() => [.. b.Groups.Sent.Select(s => s.Text)];
+        b.Groups.Reached = (0, 0);
+        b.Write("one");
+        await b.Round();
+        for (var i = 0; i < 10; i++) b.Write($"{i}");
+        Assert.True(b.Crew.Full); // not turned away, and not behind the one nobody has
+        var urgent = b.Write(Urgent.Text);
+        Assert.Equal(Shown.Sending, b.Says(urgent));
+        await b.Round(3);
+        Assert.Equal(["one", Urgent.Text], Sent());
+        b.Groups.Reached = (3, 0);
+        await b.Round(12);
+        await b.Round(3);
+        Assert.Equal("0", Sent()[2]);
+        foreach (var why in new[] { GroupFailure.NotConfirmed, GroupFailure.NotTaken }) // nor for the person's choice
+        {
+            b.Crew.Texts.Clear();
+            b.Groups.Sent.Clear();
+            for (uint i = 0; i < 2; i++) b.Crew.Texts.Add(new GroupText { Id = 900 + i, Mine = true, Text = "old", Final = true, Failure = why });
+            b.Write("waits");
+            b.Write(Urgent.Text);
+            for (var i = 0; i < 4; i++) await b.Round(60);
+            Assert.Equal([Urgent.Text], Sent());
+        }
+    });
+
+    [Theory]
+    [InlineData(GroupStatus.Stale, true)] // urgent texts hold every place
+    [InlineData(GroupStatus.Unavailable, true)]
+    [InlineData(GroupStatus.Missing, true)]
+    [InlineData(GroupStatus.Stale, false)] // the ordinary text was there first
+    public Task A_place_that_becomes_free_is_for_need_assistance(GroupStatus none, bool urgentFirst) => With(async b =>
+    {
+        int Asked() => b.Groups.Asked.Count(o => o == GroupOp.Send);
+        b.Groups.SendStatus = none;
+        var one = urgentFirst ? null : b.Write("one");
+        var urgent = b.Write(Urgent.Text);
+        await b.Round();
+        one ??= b.Write("one");
+        Assert.Equal((1, Shown.Queued, true), (Asked(), b.Says(one), b.Crew.Blocked));
+        for (var i = 0; i < 3 && none == GroupStatus.Stale; i++) await b.Round(20); // the next try is 40 s away
+        var before = Asked();
+        b.Groups.SendStatus = GroupStatus.Ok; // a place is free
+        for (var i = 0; i < 2; i++) await b.Round(2);
+        Assert.Equal((before, Shown.Queued), (Asked(), b.Says(one)));
+        await b.Round(40);
+        Assert.Equal([Urgent.Text], b.Groups.Sent.Select(s => s.Text));
+        Assert.True(urgent.Number > 0);
+        await b.Round(3);
+        await b.Round(3);
+        Assert.Equal([Urgent.Text, "one"], b.Groups.Sent.Select(s => s.Text));
+    });
+
+    [Fact]
+    public Task Need_assistance_that_is_given_up_lets_the_others_go() => With(async b =>
+    {
+        b.Groups.SendStatus = GroupStatus.Stale;
+        var urgent = b.Write(Urgent.Text);
+        var one = b.Write("one");
+        await b.Round();
+        urgent.Declined = GroupClient.MostDeclined - 1;
+        Assert.Equal(Shown.Queued, b.Says(one));
+        await b.Round(6);
+        Assert.Equal((GroupFailure.NotTaken, Shown.Sending), (urgent.Failure, b.Says(one)));
+        b.Groups.SendStatus = GroupStatus.Ok;
+        await b.Round();
+        Assert.Equal(["one"], b.Groups.Sent.Select(s => s.Text));
+        await b.Round(3);
+        Assert.False(b.Crew.Blocked);
+    });
+
+    [Fact]
+    public Task Need_assistance_again_adds_nothing_while_nobody_has_it() => With(async b =>
+    {
+        int Urgents() => b.Crew.Texts.Count(t => t.Urgent);
+        void Again(int expected)
+        {
+            b.Client.Write(b.Crew, Urgent.Text);
+            Assert.Equal(expected, Urgents());
+        }
+        b.Groups.Reached = (0, 0);
+        Again(1); // not with the device yet
+        Again(1);
+        for (var i = 0; i < 60; i++)
+        {
+            await b.Round(60);
+            Again(1);
+        }
+        Assert.Single(b.Groups.Sent);
+        b.Groups.Reached = (1, 0); // one member has it
+        await b.Round(12);
+        Again(2);
+        Again(2);
+        b.Groups.Reached = (0, 3); // it failed for good
+        await b.Round(3);
+        await b.Round(12);
+        Again(3);
+        b.Groups.SendStatus = GroupStatus.Uncertain;
+        await b.Round(3);
+        Assert.Equal(GroupFailure.NotConfirmed, b.Crew.Texts[^1].Failure);
+        var unclear = b.Crew.Texts[^1];
+        b.Groups.SendStatus = GroupStatus.Stale;
+        Again(4);
+        await b.Round(3);
+        Again(4); // the device does not take it yet
+        Assert.False(b.Client.SendAgain(b.Crew, unclear.Id)); // the same words are on their way
+        b.Crew.Texts[^1].Declined = GroupClient.MostDeclined - 1;
+        await b.Round(301);
+        Assert.Equal(GroupFailure.NotTaken, b.Crew.Texts[^1].Failure);
+        Assert.True(b.Client.SendAgain(b.Crew, unclear.Id));
+        Again(4);
+    });
+
+    [Fact]
     public Task The_queue_has_ten_places_and_only_waiting_texts_change() => With(async b =>
     {
         b.Groups.Reached = (0, 0);

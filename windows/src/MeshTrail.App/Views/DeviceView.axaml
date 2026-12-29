@@ -36,7 +36,7 @@
         <StackPanel Grid.Column="1" Spacing="14">
           <StackPanel IsVisible="{Binding HasRecent}">
             <TextBlock Classes="head" Text="Recent messages" />
-            <Grid ColumnDefinitions="88,264,*,56,60,60" Margin="0,1">
+            <Grid ColumnDefinitions="88,276,*,56,60,60" Margin="0,1">
               <TextBlock Classes="column" Text="TIME" />
               <TextBlock Grid.Column="1" Classes="column" Text="STATUS" />
               <TextBlock Grid.Column="2" Classes="column" Text="TO" />
@@ -47,9 +47,9 @@
             <ItemsControl ItemsSource="{Binding Recent}">
               <ItemsControl.ItemTemplate>
                 <DataTemplate DataType="v:Line">
-                  <Grid ColumnDefinitions="88,264,*,56,60,60" Margin="0,1">
+                  <Grid ColumnDefinitions="88,276,*,56,60,60" Margin="0,1">
                     <TextBlock Text="{Binding Time}" />
-                    <TextBlock Grid.Column="1" Classes.accent="{Binding Good}" Classes.quiet="{Binding !Good}" Text="{Binding Status}" />
+                    <TextBlock Grid.Column="1" Classes.accent="{Binding Good}" Classes.quiet="{Binding !Good}" Text="{Binding Status}" TextWrapping="Wrap" Margin="0,0,12,0" />
                     <TextBlock Grid.Column="2" Text="{Binding From}" TextTrimming="CharacterEllipsis" />
                     <TextBlock Grid.Column="3" Classes="number" Text="{Binding Bytes}" />
                     <TextBlock Grid.Column="4" Classes="number" Text="{Binding Tries}" />

@@ -44,8 +44,9 @@ public sealed partial class AppTests
         b.Board.Groups.Reached = (0, 0);
         await Write(b, "Anyone up there?");
         await Write(b, "Turning back");
-        await b.Until(() => b.Text.Contains("Sending…") && b.Text.Contains("Queued"), "the second waits");
-        Assert.Equal(("Queue", 2), (Chat(b).SendLabel, b.Board.Groups.Sent.Count));
+        // It says Sending… from the start, also before the device has it.
+        await b.Until(() => b.Board.Groups.Sent.Count == 2 && b.Text.Contains("Sending…") && b.Text.Contains("Queued"), "the second waits");
+        Assert.Equal("Queue", Chat(b).SendLabel);
         b.Click("Edit");
         await b.Until(() => b.Shell is { Typing: true, Page: MessagesPage { Editing: true } }, "it is changed");
         b.Type("Going home");
@@ -62,32 +63,142 @@ public sealed partial class AppTests
     }, WithCrew);
 
     [Fact]
-    public Task A_message_that_may_be_out_is_sent_again_or_removed_by_the_person() => Run(async b =>
+    public Task A_message_that_may_be_out_is_sent_again_or_deleted_by_the_person() => Run(async b =>
     {
         await InCrew(b);
         b.Board.Groups.SendStatus = GroupStatus.Uncertain;
         await Write(b, "Lunch at the lake");
-        await b.Until(() => b.Text.Contains("Delivery not confirmed"), "not confirmed");
+        await b.Until(() => b.Text.Contains("Your device didn't confirm this message."), "not confirmed");
         Assert.Equal("Send", Chat(b).SendLabel);
         await Write(b, "Turning back");
-        await b.Until(() => Chat(b).Lines.Count(l => l.CanAgain) == 2 && b.Text.Contains("New ones wait until you choose"), "two are not");
+        await b.Until(() => Chat(b).Lines.Count(l => l.CanAgain) == 2 && b.Text.Contains("Queued messages wait until you send or delete the ones your device didn't confirm."), "two are not");
         b.Board.Groups.SendStatus = GroupStatus.Ok;
         Assert.Equal("Queue", Chat(b).SendLabel);
         await Write(b, "Anyone up there?");
         await b.Until(() => b.Text.Contains("Queued"), "it waits");
         Assert.Empty(b.Board.Groups.Sent);
         b.Click("Send again");
-        await b.Until(() => b.Text.Contains("the members get it twice"), "it warns");
+        await b.Until(() => b.Text.Contains("Your device may already have it. The group could then get it twice."), "it warns");
         Assert.Empty(b.Board.Groups.Sent);
         b.Main.Do("again-now");
         await b.Until(() => b.Board.Groups.Sent.Count == 2, "both went");
         Assert.Equal(["Lunch at the lake", "Anyone up there?"], b.Board.Groups.Sent.Select(s => s.Text));
-        b.Click("Remove");
-        await b.Until(() => b.Text.Contains("Remove this message?"), "it asks");
+        b.Click("Delete");
+        await b.Until(() => b.Text.Contains("Delete this message?"), "it asks");
         b.Main.Do("remove-now");
-        await b.Until(() => !b.Text.Contains("Turning back"), "removed");
+        await b.Until(() => !b.Text.Contains("Turning back"), "deleted");
         Assert.Equal(2, b.Computer.Kept().Groups[0].Texts.Count);
     }, WithCrew);
+
+    [Theory, InlineData(false), InlineData(true)]
+    public Task A_message_the_device_does_not_take_goes_later_or_is_tried_again_by_the_person(bool bubbles) => Run(async b =>
+    {
+        await InCrew(b);
+        await b.Until(() => b.Text.Contains("Not sent. Your device didn't take it."), "one was given up");
+        b.Board.Groups.SendStatus = GroupStatus.Stale;
+        b.Click("Try again");
+        await b.Until(() => b.Text.Contains("Queued. Your device can't take it yet. Will retry."), "it goes later");
+        Assert.False(b.Shell.HasDialog); // nobody has it, so there is nothing to ask
+        Assert.DoesNotContain("Try again", b.Window.GetVisualDescendants().OfType<Button>().Where(x => x.IsEffectivelyVisible).Select(x => x.Content));
+        b.Click("Edit");
+        await b.Until(() => b.Shell.Page is MessagesPage { Editing: true }, "it can still be changed");
+    }, GivenUp, bubbles);
+
+    [Fact]
+    public Task Members_that_did_not_get_a_message_are_counted() => Run(async b =>
+    {
+        await InCrew(b);
+        b.Board.Groups.Reached = (2, 1);
+        await Write(b, "Lunch at the lake");
+        await b.Until(() => b.Text.Contains("Sent to 2 of 3. 1 did not get it."), "one missed it");
+        b.Board.Groups.Reached = (0, 3);
+        await Write(b, "Turning back");
+        await b.Until(() => Chat(b).Lines[^1].Status == "Failed sending.", "nobody got it");
+    }, WithCrew);
+
+    [Theory]
+    [InlineData(1, 0, 1, 0, true, "Sent")]
+    [InlineData(2, 0, 2, 0, true, "Sent to all 2")]
+    [InlineData(2, 1, 2, 0, true, "Sent to all 2 · 1 member not connected yet")]
+    [InlineData(1, 2, 1, 0, true, "Sent · 2 members not connected yet")]
+    [InlineData(3, 1, 1, 0, false, "Sent to 1 of 3. Will retry. · 1 member not connected yet")]
+    [InlineData(3, 1, 2, 1, true, "Sent to 2 of 3. 1 did not get it. · 1 member not connected yet")]
+    [InlineData(2, 1, 0, 2, true, "Failed sending. · 1 member not connected yet")]
+    [InlineData(2, 1, 0, 0, false, "Sending… · 1 member not connected yet")]
+    public void Members_are_counted_as_on_the_phone(int total, int noPair, int reached, int failed, bool final, string words)
+    {
+        var t = new GroupText { Id = 1, Mine = true, Text = "Lunch at the lake", Total = total, NoPair = noPair, Reached = reached, Failed = failed, Final = final };
+        Assert.Equal(words, Words.Group(new Group { Id = Ridge, Texts = [t] }, t, false));
+    }
+
+    [Theory, InlineData(false), InlineData(true)]
+    public Task Need_assistance_goes_ahead_in_a_group_and_again_adds_nothing(bool bubbles) => Run(async b =>
+    {
+        await InCrew(b);
+        b.Board.Groups.Recipients = (2, 1);
+        b.Board.Groups.Reached = (0, 0);
+        await Write(b, "Lunch at the lake");
+        await b.Until(() => b.Board.Groups.Sent.Count == 1, "it is out");
+        for (var i = 0; i < 10; i++) await Write(b, $"Stop {i}");
+        await b.Until(() => Chat(b) is { CanSend: false, SendLabel: "Queue is full" }, "no place is left");
+        b.Type("Need assistance");
+        await b.Until(() => Chat(b) is { CanSend: true, SendLabel: "Send" }, "it may go all the same");
+        b.Press(PhysicalKey.Enter);
+        await b.Until(() => b.Board.Groups.Sent.Count == 2, "it goes at once");
+        Assert.Equal("Need assistance", b.Board.Groups.Sent[1].Text);
+        await Write(b, "Need assistance");
+        await b.Until(() => Chat(b).Draft.Text == "", "taken");
+        Assert.Single(Chat(b).Lines, l => l.Text == "Need assistance");
+        b.Board.Groups.Reached = (2, 0);
+        await b.Until(() => Chat(b).Lines.Single(l => l.Text == "Need assistance") is { Good: true, Status: "Sent to all 2 · 1 member not connected yet" }, "all it goes to have it");
+        await b.Until(() => b.Text.Contains("Sent to all 2 · 1 member not connected yet"), "the window says so");
+        await Write(b, "Need assistance");
+        await b.Until(() => b.Board.Groups.Sent.Count(s => s.Text == "Need assistance") == 2, "a new one goes");
+    }, WithCrew, bubbles);
+
+    [Theory, InlineData(false), InlineData(true)]
+    public Task Messages_wait_behind_need_assistance_the_device_does_not_take_yet(bool bubbles) => Run(async b =>
+    {
+        await InCrew(b);
+        b.Board.Groups.SendStatus = GroupStatus.Stale;
+        await Write(b, "Need assistance");
+        await b.Until(() => Chat(b).Lines is [.., { Status: "Queued. Your device can't take it yet. Will retry." }], "it goes later");
+        b.Board.Groups.SendStatus = GroupStatus.Ok; // a place is free, and its next try is some seconds away
+        await b.Until(() => Chat(b).SendLabel == "Queue", "the next one has to wait");
+        await Write(b, "Turning back");
+        await b.Until(() => Chat(b).Lines is [.., { Text: "Turning back", Status: "Queued" }], "it waits");
+        await b.Until(() => b.Board.Groups.Sent.Count == 2, "both go");
+        Assert.Equal(["Need assistance", "Turning back"], b.Board.Groups.Sent.Select(s => s.Text));
+    }, WithCrew, bubbles);
+
+    [Theory, InlineData(false), InlineData(true)]
+    public Task Messages_after_one_that_was_given_up_wait_for_the_person(bool bubbles) => Run(async b =>
+    {
+        const string Waits = "Queued messages wait until you try again or delete the one that wasn't sent.";
+        await InCrew(b);
+        await b.Until(() => b.Text.Contains(Waits), "it says why");
+        Assert.Equal("Queue", Chat(b).SendLabel);
+        await Write(b, "Turning back");
+        await b.Until(() => Chat(b).Lines[^1] is { Text: "Turning back", Status: "Queued" }, "it waits");
+        await Write(b, "Need assistance");
+        await b.Until(() => b.Board.Groups.Sent.Count == 1, "this one does not");
+        Assert.Equal("Need assistance", b.Board.Groups.Sent[0].Text);
+        b.Click("Try again");
+        await b.Until(() => b.Board.Groups.Sent.Count == 3, "the others follow");
+        Assert.Equal(["Lunch at the lake", "Turning back"], b.Board.Groups.Sent.Skip(1).Select(s => s.Text));
+        Assert.DoesNotContain(Waits, b.Text);
+    }, GivenUp, bubbles);
+
+    private static void GivenUp(FakeComputer computer)
+    {
+        WithCrew(computer);
+        computer.Chats.Save(new ChatBook
+        {
+            NextId = 5,
+            Groups = [new Group { Id = Ridge, Name = "Ridge Crew", Since = DateTimeOffset.UtcNow, Texts = [new GroupText
+                { Id = 1, Mine = true, Text = "Lunch at the lake", At = DateTimeOffset.UtcNow, Final = true, Failure = GroupFailure.NotTaken }] }],
+        });
+    }
 
     [Fact]
     public Task An_invite_code_is_pasted_and_the_group_opens() => Run(async b =>

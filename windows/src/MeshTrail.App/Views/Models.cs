@@ -77,7 +77,7 @@ public sealed record Conversation(string Peer, string Name, string Preview, stri
     public string New => $"{Unread} new";
 }
 
-/// <summary>The Android app's words next to a message this device sent (strings_direct_chat.xml).</summary>
+/// <summary>The Android app's words next to a message this device sent (strings_direct_chat.xml, strings_group_delivery.xml).</summary>
 public static class Delivery
 {
     public const string Queued = "Queued";
@@ -85,6 +85,9 @@ public static class Delivery
     public const string Retrying = "Failed sending. Retrying.";
     public const string WillRetry = "Failed sending. Will retry.";
     public const string Delivered = "Delivered";
+    public const string NotTakenYet = "Queued. Your device can't take it yet. Will retry.";
+    public const string NotTaken = "Not sent. Your device didn't take it.";
+    public const string NotConfirmed = "Your device didn't confirm this message.";
 }
 
 /// <param name="Day">A heading above the first message of another day.</param>
@@ -98,6 +101,7 @@ public sealed record Line(uint Id, string Time, string From, string Text, string
     public bool CanDelete { get; init; }
     /// <summary>It may be out, or never went: the person chooses.</summary>
     public bool CanAgain { get; init; }
+    public string AgainLabel { get; init; } = "Send again";
     public bool CanRemove { get; init; }
     /// <summary>What the person should know about this message.</summary>
     public string Remark { get; init; } = "";
