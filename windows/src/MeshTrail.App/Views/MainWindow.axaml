@@ -85,13 +85,6 @@
     <DataTemplate DataType="v:State">
       <TextBlock Classes.strong="{Binding Now}" Classes.quiet="{Binding !Now}" Text="{Binding Text}" />
     </DataTemplate>
-    <DataTemplate DataType="v:LaterPage">
-      <StackPanel Spacing="6">
-        <TextBlock Classes="head" Text="{Binding Name}" />
-        <TextBlock Classes="said" Text="{Binding Text}" />
-        <TextBlock Classes="said quiet" Text="Your device is set up and stays connected while this window is open. The Device page shows how it is doing." />
-      </StackPanel>
-    </DataTemplate>
     <DataTemplate DataType="v:NameDialog">
       <HeaderedContentControl Classes="frame" Header="Change name">
         <StackPanel Spacing="12" Margin="6,4">
@@ -109,7 +102,7 @@
       <HeaderedContentControl Classes="frame" Header="Forget this device">
         <StackPanel Spacing="12" Margin="6,4">
           <TextBlock Classes="said" Text="This computer forgets the device and the pairing. You can't use the device here until you set it up again." />
-          <TextBlock Classes="said quiet" Text="The device keeps its owner. Before anyone can set it up again, it has to be reset." />
+          <TextBlock Classes="said quiet" Text="The device keeps its owner. Before anyone can set it up again, it has to be reset. Your messages and contacts stay on this computer." />
           <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right">
             <Button Classes="first" Tag="cancel" Content="Cancel" />
             <Button Classes="danger" Tag="forget-now" Content="Forget this device" />
@@ -138,22 +131,60 @@
           <TextBlock Classes="said" Text="Ask the other person to choose Enter code and type this code." />
           <TextBlock Classes="head" FontSize="46" HorizontalAlignment="Center" Text="{Binding Code}" />
           <TextBlock Classes="said quiet" Text="When the devices find each other, the chat opens by itself. Keep both devices close." />
-          <Button Content="Cancel" HorizontalAlignment="Right" />
+          <TextBlock Classes="said" Text="{Binding Status}" AutomationProperties.LiveSetting="Polite" />
+          <Button Classes="first" Tag="cancel" Content="Cancel" HorizontalAlignment="Right" />
         </StackPanel>
       </HeaderedContentControl>
     </DataTemplate>
-    <DataTemplate DataType="v:JoinGroupDialog">
-      <HeaderedContentControl Classes="frame" Header="Join a group">
+    <DataTemplate DataType="v:EnterCodeDialog">
+      <HeaderedContentControl Classes="frame" Header="Type their code">
         <StackPanel Spacing="12" Margin="6,4">
-          <TextBlock Classes="said" Text="Paste the invite code you were given." />
-          <TextBox Text="{Binding Invite}" TextWrapping="Wrap" Height="76" />
-          <StackPanel Spacing="2">
-            <TextBlock Classes="head" Text="{Binding Group}" />
-            <TextBlock Classes="said quiet" Text="{Binding Rule}" />
-          </StackPanel>
+          <TextBlock Classes="said" Text="The other person chooses Start a chat. Type the 6 digits their device or computer shows." />
+          <TextBox Text="{Binding Code.Text}" MaxLength="7" IsEnabled="{Binding !Connecting}" AutomationProperties.Name="Code" />
+          <TextBlock Classes="said quiet" Text="Typing the code is your agreement to chat. The chat opens by itself; nobody has to accept. Keep both devices close." />
+          <TextBlock Classes="said" Text="{Binding Status}" IsVisible="{Binding Connecting}" AutomationProperties.LiveSetting="Polite" />
           <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right">
-            <Button Content="Cancel" />
-            <Button Classes="main" Content="Join group" />
+            <Button Tag="cancel" Content="Cancel" />
+            <Button Classes="main" Tag="connect" Content="Connect" IsEnabled="{Binding !Connecting}" />
+          </StackPanel>
+        </StackPanel>
+      </HeaderedContentControl>
+    </DataTemplate>
+    <DataTemplate DataType="v:NicknameDialog">
+      <HeaderedContentControl Classes="frame" Header="{Binding Title}">
+        <StackPanel Spacing="12" Margin="6,4">
+          <TextBox Text="{Binding Name.Text}" MaxLength="32" AutomationProperties.Name="Nickname" />
+          <TextBlock Classes="said quiet" Text="A nickname stays on this computer. Leave the box empty to use their own name." />
+          <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right">
+            <Button Tag="cancel" Content="Cancel" />
+            <Button Classes="main" Tag="save-nickname" Content="Save nickname" />
+          </StackPanel>
+        </StackPanel>
+      </HeaderedContentControl>
+    </DataTemplate>
+    <DataTemplate DataType="v:OptionsDialog">
+      <HeaderedContentControl Classes="frame" Header="Chat options">
+        <StackPanel Spacing="12" Margin="6,4">
+          <TextBlock Classes="head" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+          <ItemsControl ItemsSource="{Binding Facts}" />
+          <DockPanel>
+            <Button DockPanel.Dock="Right" Classes="first" Tag="cancel" Content="Close" />
+            <StackPanel Orientation="Horizontal" Spacing="10">
+              <Button Tag="nickname" Content="{Binding NicknameLabel}" />
+              <Button Classes="danger" Tag="end" Content="End chat" />
+              <Button Classes="danger" Tag="block" Content="Block" />
+            </StackPanel>
+          </DockPanel>
+        </StackPanel>
+      </HeaderedContentControl>
+    </DataTemplate>
+    <DataTemplate DataType="v:AskDialog">
+      <HeaderedContentControl Classes="frame" Header="{Binding Title}">
+        <StackPanel Spacing="12" Margin="6,4">
+          <TextBlock Classes="said" Text="{Binding Text}" />
+          <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right">
+            <Button Classes="first" Tag="cancel" Content="{Binding No}" />
+            <Button Classes="danger" Tag="{Binding Action}" Content="{Binding Yes}" />
           </StackPanel>
         </StackPanel>
       </HeaderedContentControl>

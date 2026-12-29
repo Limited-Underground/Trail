@@ -28,9 +28,9 @@ public sealed record ShellModel(object Page, string Device = "", string Id = "",
     public bool Light { get; init; }
     public bool HasNotice => Notice.Length > 0;
     public bool HasId => Id.Length > 0;
-    public string PageName => Page switch { MessagesPage => "Messages", ContactsPage => "Contacts", DevicePage => "Device", LaterPage p => p.Name, _ => "Set up" };
+    public string PageName => Page switch { MessagesPage => "Messages", ContactsPage => "Contacts", DevicePage => "Device", _ => "Set up" };
     /// <summary>When this changes, the writing cursor or the main button gets the keyboard.</summary>
-    public string Place => $"{Dialog?.GetType().Name} {(Page as SetupPage)?.Step} {(Page as SetupPage)?.AskDigits} {PageName}";
+    public string Place => $"{Dialog?.GetType().Name} {(Page as SetupPage)?.Step} {(Page as SetupPage)?.AskDigits} {(Page as MessagesPage)?.Editing} {PageName}";
     /// <summary>The Messages page shows this itself and needs the room for its shortcuts.</summary>
     public string Note => Page is MessagesPage ? "" : Last;
     public bool HasDevice => Device.Length > 0;
@@ -43,17 +43,19 @@ public sealed record ShellModel(object Page, string Device = "", string Id = "",
 
     public IReadOnlyList<Key> Keys => (Dialog, Page) switch
     {
-        (JoinGroupDialog, _) => [new("Enter", "join group"), new("Esc", "cancel")],
-        (NameDialog, _) => [new("Enter", "save"), new("Esc", "cancel")],
+        (EnterCodeDialog { Connecting: false }, _) => [new("Enter", "connect"), new("Esc", "cancel")],
+        (NameDialog or NicknameDialog, _) => [new("Enter", "save"), new("Esc", "cancel")],
         (HelpDialog, _) => [new("Esc", "close")],
         (not null, _) => [new("Esc", "cancel")],
+        (_, MessagesPage { Editing: true }) when Typing => [new("Enter", "save"), new("Esc", "leave it as it was")],
         (_, MessagesPage m) when Typing => [new("Enter", m.SendLabel.ToLowerInvariant()), new("Esc", "stop writing"), new("Ctrl+1-3", "pages"), new("PgUp PgDn", "scroll")],
+        (_, MessagesPage { HasChat: false }) => [new("1-3", "pages"), new("n", "start a chat"), new("e", "enter code"), new("t", "theme"), new("?", "help")],
         (_, MessagesPage) => [new("1-3", "pages"), new("↑↓", "choose"), new("m", "write"), new("n", "start a chat"), new("e", "enter code"),
-            new("j", "join"), new("g", "create group"), new("o", "options"), new("t", "theme"), new("?", "help")],
+            new("o", "options"), new("t", "theme"), new("?", "help")],
+        (_, ContactsPage { HasPeople: false }) => [new("1-3", "pages"), new("n", "start a chat"), new("e", "enter code"), new("t", "theme"), new("?", "help")],
         (_, ContactsPage) => [new("1-3", "pages"), new("↑↓", "choose"), new("Enter", "open chat"), new("k", "nickname"),
             new("n", "start a chat"), new("e", "enter code"), new("t", "theme"), new("?", "help")],
         (_, DevicePage) => [new("1-3", "pages"), new("r", "refresh"), new("c", "change name"), new("t", "theme"), new("?", "help")],
-        (_, LaterPage) => [new("1-3", "pages"), new("t", "theme"), new("?", "help")],
         (_, SetupPage { Step: SetupStep.Find }) => [new("↑↓", "choose"), new("Enter", "this is my device"), new("F1", "help")],
         (_, SetupPage { Step: SetupStep.Pair, AskDigits: false }) => [new("Esc", "back"), new("F1", "help")],
         (_, SetupPage { Step: SetupStep.Pair }) => [new("Enter", "pair"), new("Esc", "back"), new("F1", "help")],
@@ -61,40 +63,28 @@ public sealed record ShellModel(object Page, string Device = "", string Id = "",
     };
 }
 
-public sealed record Conversation(string Name, string Kind, string Preview, string Time, int Unread = 0)
+public sealed record Conversation(string Peer, string Name, string Preview, string Time, int Unread, bool Chosen)
 {
     public bool HasUnread => Unread > 0;
     public string New => $"{Unread} new";
 }
 
-/// <summary>The Android app's words under a message this device sent (strings_direct_chat.xml, strings_group_delivery.xml).</summary>
+/// <summary>The Android app's words next to a message this device sent (strings_direct_chat.xml).</summary>
 public static class Delivery
 {
     public const string Queued = "Queued";
     public const string Sending = "Sending…";
     public const string Retrying = "Failed sending. Retrying.";
     public const string WillRetry = "Failed sending. Will retry.";
-    public const string Failed = "Failed sending.";
     public const string Delivered = "Delivered";
-    public static string ToAll(int members) => $"Delivered to all {members}";
 }
 
-/// <summary>Times as Windows is set: a 12- or 24-hour clock.</summary>
-public static class Clock
+/// <param name="Day">A heading above the first message of another day.</param>
+public sealed record Line(uint Id, string Time, string From, string Text, string Status = "", string Took = "", bool Mine = false,
+    string Bytes = "", string Tries = "", string Day = "")
 {
-    public static string Text(int hour, int minute) =>
-        new TimeOnly(hour, minute).ToString("t", System.Globalization.CultureInfo.CurrentCulture);
-}
-
-public sealed record Line(string Time, string From, string Text, string Status = "", string Took = "", bool Mine = false,
-    string Bytes = "", string Tries = "")
-{
-    public bool Good => Status.StartsWith(Delivery.Delivered, StringComparison.Ordinal);
-    /// <summary>Given up. One that goes again by itself is not shown as trouble.</summary>
-    public bool Trouble => Status == Delivery.Failed;
-    public bool Pending => !Good && !Trouble;
-    /// <summary>In a private chat only one message is on its way; later ones wait behind it.</summary>
-    public bool Waits => Status is Delivery.Queued or Delivery.Sending or Delivery.Retrying or Delivery.WillRetry;
+    public bool HasDay => Day.Length > 0;
+    public bool Good => Status == Delivery.Delivered;
     public bool CanEdit => Status == Delivery.Queued;
     public bool CanDelete => Status is Delivery.Queued or Delivery.WillRetry;
 }
@@ -105,32 +95,49 @@ public sealed record Fill(string Label, string Text, IReadOnlyList<double> Share
 
 public sealed record Fact(string Name, string Value);
 
-public sealed record MessagesPage(IReadOnlyList<Conversation> Conversations, int Selected, string Places, string Title, string Subtitle,
-    IReadOnlyList<Card> Cards, IReadOnlyList<Line> Lines, string Draft, string Counter, bool Group = false)
+public sealed record MessagesPage(IReadOnlyList<Conversation> Conversations, IReadOnlyList<Line> Lines, string Places)
 {
-    public string OptionsLabel => Group ? "Group options" : "Chat options";
-    /// <summary>Private chats only: Queue while an earlier message is not delivered.</summary>
-    public string SendLabel => !Group && Lines.Any(l => l.Waits) ? "Queue" : "Send";
+    /// <summary>The open chat; empty when there is none.</summary>
+    public string Peer { get; init; } = "";
+    public string Title { get; init; } = "";
+    public string Subtitle { get; init; } = "";
+    public IReadOnlyList<Card> Cards { get; init; } = [];
+    /// <summary>What the person has to know before writing.</summary>
+    public string Note { get; init; } = "";
+    public Field Draft { get; init; } = "";
+    public string Counter { get; init; } = "";
+    /// <summary>Queue while an earlier message is not delivered.</summary>
+    public string SendLabel { get; init; } = "Send";
+    public bool CanSend { get; init; } = true;
+    public bool Editing { get; init; }
+    public bool HasChat => Peer.Length > 0;
+    public bool HasNote => Note.Length > 0;
+    public bool NoLines => HasChat && Lines.Count == 0;
 }
 
-public sealed record Person(string Name, string DeviceId, string State, string Groups, string Sent, string Received, string Last);
+public sealed record Person(string Peer, string Name, string DeviceId, string State, string Sent, string Received, string Last, bool Chosen);
 
-public sealed record ContactsPage(IReadOnlyList<Person> People, int Selected, IReadOnlyList<Card> Cards, IReadOnlyList<Fact> Facts, IReadOnlyList<Line> Recent)
+public sealed record ContactsPage(IReadOnlyList<Person> People)
 {
-    public Person Chosen => People[Selected];
+    public string Name { get; init; } = "";
+    public IReadOnlyList<Card> Cards { get; init; } = [];
+    public IReadOnlyList<Fact> Facts { get; init; } = [];
+    public IReadOnlyList<Line> Recent { get; init; } = [];
+    public bool Known { get; init; }
+    public bool CanOpen { get; init; }
+    public bool Blocked { get; init; }
+    public string NicknameLabel { get; init; } = "Set nickname";
+    public bool HasPeople => People.Count > 0;
+    public bool HasRecent => Recent.Count > 0;
 }
 
 public sealed record DevicePage(IReadOnlyList<State> States, IReadOnlyList<Card> Cards, IReadOnlyList<Fill> Fills, IReadOnlyList<Fact> Facts,
     IReadOnlyList<Line> Recent)
 {
-    /// <summary>Shown until there are messages to list.</summary>
     public IReadOnlyList<Fact> More { get; init; } = [];
     public bool HasRecent => Recent.Count > 0;
-    public bool HasMore => !HasRecent && More.Count > 0;
+    public bool HasMore => More.Count > 0;
 }
-
-/// <summary>A page whose work is not in this version.</summary>
-public sealed record LaterPage(string Name, string Text);
 
 /// <summary>Something that changes in place, so the control that shows it stays.</summary>
 public abstract class Changing : INotifyPropertyChanged
@@ -204,12 +211,21 @@ public sealed record SetupPage(IReadOnlyList<State> Steps, double Done, IReadOnl
     public bool Pairing => ChosenCode is not null;
 }
 
-public sealed record YourCodeDialog(string Code);
+public sealed record YourCodeDialog(string Code, string Status);
+
+public sealed record EnterCodeDialog(Field Code, bool Connecting, string Status);
 
 public sealed record NameDialog(Field Name);
+
+public sealed record NicknameDialog(string Peer, string Title, Field Name);
+
+/// <summary>What can be done with one chat.</summary>
+public sealed record OptionsDialog(string Peer, string Name, IReadOnlyList<Fact> Facts, string NicknameLabel);
+
+/// <summary>Asks before something that can't be undone. The keyboard is on No.</summary>
+/// <param name="Action">What <see cref="Main.Do"/> gets when the person says yes.</param>
+public sealed record AskDialog(string Title, string Text, string No, string Yes, string Action, string Peer, uint Id = 0);
 
 public sealed record ForgetDialog;
 
 public sealed record HelpDialog(IReadOnlyList<Key> Keys);
-
-public sealed record JoinGroupDialog(string Invite, string Group, string Rule);

@@ -5,39 +5,43 @@
       <TextBlock Classes="head" Text="Contacts" />
       <TextBlock Classes="quiet" Text="People your device has had a chat with. Kept on this computer only." />
     </StackPanel>
-    <Grid Grid.Row="1" ColumnDefinitions="140,210,90,*,70,100,110" Margin="8,8,8,2">
+    <Grid Grid.Row="1" ColumnDefinitions="*,220,110,70,100,110" Margin="8,8,20,2">
       <TextBlock Classes="column" Text="NAME" />
       <TextBlock Grid.Column="1" Classes="column" Text="DEVICE ID" />
       <TextBlock Grid.Column="2" Classes="column" Text="CHAT" />
-      <TextBlock Grid.Column="3" Classes="column" Text="GROUPS" />
-      <TextBlock Grid.Column="4" Classes="column number" Text="SENT" />
-      <TextBlock Grid.Column="5" Classes="column number" Text="RECEIVED" />
-      <TextBlock Grid.Column="6" Classes="column number" Text="LAST" />
+      <TextBlock Grid.Column="3" Classes="column number" Text="SENT" />
+      <TextBlock Grid.Column="4" Classes="column number" Text="RECEIVED" />
+      <TextBlock Grid.Column="5" Classes="column number" Text="LAST" />
     </Grid>
-    <ListBox Grid.Row="2" ItemsSource="{Binding People}" SelectedIndex="{Binding Selected, Mode=OneWay}">
-      <ListBox.ItemTemplate>
-        <DataTemplate DataType="v:Person">
-          <Grid ColumnDefinitions="140,210,90,*,70,100,110">
-            <TextBlock Classes="strong" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
-            <TextBlock Grid.Column="1" Classes="quiet" Text="{Binding DeviceId}" />
-            <TextBlock Grid.Column="2" Text="{Binding State}" />
-            <TextBlock Grid.Column="3" Classes="quiet" Text="{Binding Groups}" TextTrimming="CharacterEllipsis" />
-            <TextBlock Grid.Column="4" Classes="number" Text="{Binding Sent}" />
-            <TextBlock Grid.Column="5" Classes="number" Text="{Binding Received}" />
-            <TextBlock Grid.Column="6" Classes="quiet number" Text="{Binding Last}" />
-          </Grid>
-        </DataTemplate>
-      </ListBox.ItemTemplate>
-    </ListBox>
-    <StackPanel Grid.Row="3" Margin="0,18,0,0" Spacing="8">
+    <TextBlock Grid.Row="2" Margin="8,0" Text="No contacts yet. People you have a chat with are added here." IsVisible="{Binding !HasPeople}" />
+    <ScrollViewer Grid.Row="2" MaxHeight="232">
+      <ItemsControl ItemsSource="{Binding People}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate DataType="v:Person">
+            <Button Classes="row" Padding="8,3,20,3" Classes.on="{Binding Chosen}" Tag="choose" AutomationProperties.Name="{Binding Name}">
+              <Grid ColumnDefinitions="*,220,110,70,100,110">
+                <TextBlock Classes="strong" Text="{Binding Name}" TextTrimming="CharacterEllipsis" Margin="0,0,12,0" />
+                <TextBlock Grid.Column="1" Classes="quiet" Text="{Binding DeviceId}" />
+                <TextBlock Grid.Column="2" Text="{Binding State}" />
+                <TextBlock Grid.Column="3" Classes="number" Text="{Binding Sent}" />
+                <TextBlock Grid.Column="4" Classes="number" Text="{Binding Received}" />
+                <TextBlock Grid.Column="5" Classes="quiet number" Text="{Binding Last}" />
+              </Grid>
+            </Button>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </ScrollViewer>
+    <StackPanel Grid.Row="3" Margin="0,18,0,0" Spacing="8" IsVisible="{Binding HasPeople}">
       <DockPanel>
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8">
-          <Button Classes="main" Content="Open chat" />
-          <Button Content="Set nickname" />
-          <Button Classes="danger" Content="Remove" />
-          <Button Classes="danger" Content="Block" />
+          <Button Classes="main" Tag="open-chat" Content="Open chat" IsVisible="{Binding CanOpen}" />
+          <Button Tag="nickname" Content="{Binding NicknameLabel}" IsVisible="{Binding Known}" />
+          <Button Classes="danger" Tag="remove" Content="Remove" IsVisible="{Binding Known}" />
+          <Button Classes="danger" Tag="block" Content="Block" IsVisible="{Binding !Blocked}" />
+          <Button Tag="unblock" Content="Unblock" IsVisible="{Binding Blocked}" />
         </StackPanel>
-        <TextBlock Classes="head" Text="{Binding Chosen.Name}" VerticalAlignment="Center" />
+        <TextBlock Classes="head" Text="{Binding Name}" VerticalAlignment="Center" />
       </DockPanel>
       <ItemsControl ItemsSource="{Binding Cards}" Margin="0,0,0,6">
         <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" ColumnSpacing="10" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
@@ -47,16 +51,16 @@
           <ItemsControl ItemsSource="{Binding Facts}" />
           <TextBlock Classes="said quiet" Text="A nickname stays on this computer. The other device still sends its own name." />
         </StackPanel>
-        <StackPanel Grid.Column="1">
+        <StackPanel Grid.Column="1" IsVisible="{Binding HasRecent}">
           <TextBlock Classes="head" Text="Last messages" />
           <ItemsControl ItemsSource="{Binding Recent}">
             <ItemsControl.ItemTemplate>
               <DataTemplate DataType="v:Line">
-                <Grid ColumnDefinitions="86,74,*,100" Margin="0,1">
+                <Grid ColumnDefinitions="86,74,*,Auto" ColumnSpacing="8" Margin="0,1">
                   <TextBlock Classes="quiet" Text="{Binding Time}" />
                   <TextBlock Grid.Column="1" Classes="strong" Classes.accent="{Binding !Mine}" Text="{Binding From}" />
                   <TextBlock Grid.Column="2" Text="{Binding Text}" TextTrimming="CharacterEllipsis" />
-                  <TextBlock Grid.Column="3" Classes="number" Classes.accent="{Binding Good}" Classes.quiet="{Binding Pending}" Text="{Binding Status}" />
+                  <TextBlock Grid.Column="3" Classes="number" Classes.accent="{Binding Good}" Classes.quiet="{Binding !Good}" Text="{Binding Status}" />
                 </Grid>
               </DataTemplate>
             </ItemsControl.ItemTemplate>

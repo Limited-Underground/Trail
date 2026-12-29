@@ -27,7 +27,8 @@ public sealed class Readings
         Last = value;
     }
 
-    public IReadOnlyList<Card> Cards(TimeSpan now, TimeSpan sinceRead)
+    /// <param name="messages">The last card: it is about the messages, not the device.</param>
+    public IReadOnlyList<Card> Cards(TimeSpan now, TimeSpan sinceRead, Card messages)
     {
         var p = Last;
         string heard = p?.Packet is { } packet ? $"last packet {Words.Ago(packet.Age + sinceRead)}" : "no packet yet";
@@ -43,7 +44,7 @@ public sealed class Readings
             new("Radio sent", Words.Count(p?.Radio?.Sent), p?.Radio is { } r ? $"{Words.Count(r.NotSentBusy)} not sent, channel busy" : "", Changes(h => h.Radio?.Sent)),
             new("Radio received", Words.Count(p?.Radio?.Received), p?.Radio is { } t ? $"{Words.Count(t.ReceiveErrors)} receive errors" : "", Changes(h => h.Radio?.Received)),
             new("Free memory", Words.Bytes(p?.Memory?.Now), p?.Memory is { } m ? $"lowest {Words.Bytes(m.Lowest)}" : "", Levels(h => h.Memory?.Now * 0.8 / most)),
-            new("Channel waits", Words.Count(p?.ChannelWaits), "for a clear channel", Changes(h => h.ChannelWaits)),
+            messages,
         ];
 
         double[] Levels(Func<DeviceParameters, double?> level)
@@ -74,6 +75,7 @@ public sealed class Readings
     public IReadOnlyList<Fact> More => Last is not { } p ? [] :
     [
         new("Frequency", p.Packet is { } packet ? Words.Megahertz(packet.FrequencyHz) : Words.None),
+        new("Waits for a clear channel", Words.Count(p.ChannelWaits)),
         new("Send attempts", Words.Count(p.Radio?.SendAttempts)),
         new("Send refused", Words.Count(p.Radio?.SendRefused)),
         new("Not sent, dropped before sending", Words.Count(p.Radio?.NotSentDropped)),

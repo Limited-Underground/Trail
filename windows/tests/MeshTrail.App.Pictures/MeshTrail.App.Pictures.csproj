@@ -8,7 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia.Headless" />
-    <Compile Include="../MeshTrail.Core.Tests/FakeBoard.cs;../MeshTrail.App.Tests/FakeComputer.cs" Link="%(Filename)%(Extension)" />
+    <Compile Include="../MeshTrail.Core.Tests/FakeBoard.cs;../MeshTrail.Core.Tests/FakeChats.cs;../MeshTrail.App.Tests/FakeComputer.cs" Link="%(Filename)%(Extension)" />
     <ProjectReference Include="../../src/MeshTrail.App/MeshTrail.App.csproj" />
   </ItemGroup>
 </Project>

@@ -1,4 +1,5 @@
 using MeshTrail.App;
+using MeshTrail.Core.Chats;
 using MeshTrail.Core.Connection;
 using MeshTrail.Core.Tests;
 using MeshTrail.Platform;
@@ -19,10 +20,14 @@ internal sealed class FakeComputer : IComputer, IDisposable
     public string? Typed;
     public bool Paired;
 
-    public FakeComputer() => Boards = new SavedBoards(ListPath);
+    public FakeComputer() => (Boards, Chats) = (new SavedBoards(ListPath), new SavedChats(ChatsPath));
 
     public string ListPath => Path.Combine(folder.FullName, "boards.dat");
+    public string ChatsPath => Path.Combine(folder.FullName, "chats.dat");
     public SavedBoards Boards { get; }
+    public SavedChats Chats { get; }
+    /// <summary>What another start of the app reads.</summary>
+    public ChatBook Kept() => new SavedChats(ChatsPath).Load();
     public bool Light { get; set; }
 
     public async Task ScanAsync(Action<FoundBoard> found, CancellationToken cancel)

@@ -9,16 +9,20 @@ public sealed record Compatibility(CompatibilityStatus Status, ushort DeviceStep
     public const ushort OldestDeviceStep = 1;
 
     /// <summary>
-    /// Only what this app can do, so the board keeps its older ways for the rest: names (7) and radio region (8).
-    /// Messages, groups and chats add their bits in the same change as their code.
+    /// Only what this app can do, so the board keeps its older ways for the rest: private chats (5), names (7), radio
+    /// region (8), the blocked list (13) and chats by code (20). Groups and location add their bits in the same change as their code.
     /// </summary>
-    public const ulong AppFeatures = 1UL << (int)Feature.PublicProfile | 1UL << (int)Feature.RegionConfiguration;
+    public const ulong AppFeatures = 1UL << (int)Feature.DirectMessages | 1UL << (int)Feature.PublicProfile |
+        1UL << (int)Feature.RegionConfiguration | 1UL << (int)Feature.ContactsOnlyAndBlocked | 1UL << (int)Feature.ChatCodeProof;
 
     // One per line, with the names and numbers of the registry in COMPATIBILITY.md: the version tracker reads them.
     public enum Feature
     {
+        DirectMessages = 5,
         PublicProfile = 7,
         RegionConfiguration = 8,
+        ContactsOnlyAndBlocked = 13,
+        ChatCodeProof = 20,
     }
 
     public bool AppTooOld => Status == CompatibilityStatus.AppUpdateNeeded || AppStep < OldestAppStep;

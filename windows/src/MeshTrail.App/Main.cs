@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Reflection;
 using Avalonia.Threading;
 using MeshTrail.App.Views;
+using MeshTrail.Core.Chats;
 using MeshTrail.Core.Connection;
 using MeshTrail.Core.Protocol;
 using MeshTrail.Platform;
@@ -20,19 +21,20 @@ public sealed record MainTimings
     /// <summary>A board that sent nothing for this long leaves the list.</summary>
     public TimeSpan Gone { get; init; } = TimeSpan.FromSeconds(15);
     public SessionTimings Session { get; init; } = new();
+    public ChatTimings Chats { get; init; } = new();
 }
 
 /// <summary>
 /// The running app: finds and sets up a device, keeps the connection, reads it, and says what the window shows. All of it
 /// runs on the window's thread; what Bluetooth calls from elsewhere is posted there first.
 /// </summary>
-public sealed class Main(IComputer computer, ISessionLog log, MainTimings? timings = null) : IAsyncDisposable
+public sealed partial class Main(IComputer computer, ISessionLog log, MainTimings? timings = null, TimeProvider? time = null) : IAsyncDisposable
 {
     private enum Screen { Messages, Contacts, Device }
 
     private readonly MainTimings times = timings ?? new();
-    private readonly TimeProvider clock = TimeProvider.System;
-    private readonly long started = TimeProvider.System.GetTimestamp();
+    private readonly TimeProvider clock = time ?? TimeProvider.System;
+    private readonly long started = (time ?? TimeProvider.System).GetTimestamp();
     private readonly CancellationTokenSource closing = new();
     private readonly ObservableCollection<NearbyDevice> nearby = [];
     private readonly Dictionary<BoardAddress, (NearbyDevice Row, TimeSpan At)> found = [];
@@ -88,6 +90,7 @@ public sealed class Main(IComputer computer, ISessionLog log, MainTimings? timin
             computer.Boards.SetAside();
             notice = $"{e.Message} Set up your device again.";
         }
+        LoadChats();
         if (board is null) StartFinding();
         else StartConnecting();
         Run(TickAsync);
@@ -106,7 +109,9 @@ public sealed class Main(IComputer computer, ISessionLog log, MainTimings? timin
                 break;
             case "cancel":
                 if (saving) return;
-                if (dialog is not null) dialog = null;
+                if (dialog is YourCodeDialog or EnterCodeDialog) StopStarting();
+                else if (dialog is not null) dialog = null;
+                else if (editing is not null) editing = null;
                 else if (pairing is not null) CancelPairing();
                 else if (step == SetupStep.Pair) LeaveSetup(); // paired, but it doesn't answer
                 break;
@@ -144,6 +149,9 @@ public sealed class Main(IComputer computer, ISessionLog log, MainTimings? timin
                 break;
             case "forget" when OnDevicePage:
                 dialog = new ForgetDialog();
+                break;
+            default:
+                DoChats(action, about);
                 break;
         }
         Show();
@@ -356,7 +364,9 @@ public sealed class Main(IComputer computer, ISessionLog log, MainTimings? timin
             connectedAt = Now;
             savedName = region = null; // read again: the device may have been reset meanwhile
             readAt = TimeSpan.MinValue;
+            chats.LinkChanged();
             Read();
+            Round();
         }
         else if (state is ConnectionState.Refused or ConnectionState.PairingLost)
         {
@@ -398,6 +408,7 @@ public sealed class Main(IComputer computer, ISessionLog log, MainTimings? timin
                 else row.Seen = Words.Ago(Now - at);
             }
             Read();
+            Round();
             Show();
         }
     }
@@ -545,15 +556,16 @@ public sealed class Main(IComputer computer, ISessionLog log, MainTimings? timin
     {
         if (closing.IsCancellationRequested) return;
         var link = Link;
+        SeeChat();
         object page = step is { } at ? Setup(at) : screen switch
         {
-            Screen.Messages => new LaterPage("Messages", "Chats and groups are not in this version of the app yet."),
-            Screen.Contacts => new LaterPage("Contacts", "Contacts are not in this version of the app yet."),
+            Screen.Messages => Messages(link),
+            Screen.Contacts => Contacts(),
             _ => Device(link),
         };
         var firmware = readings.Last?.FirmwareVersion;
         Shell = new ShellModel(page, step is null ? savedName ?? board?.Name ?? "" : "", "", firmware is null ? "" : $"Firmware {firmware}",
-            Words.Link(link), link == ConnectionState.Connected, "", dialog, typing) { Notice = notice, Light = computer.Light };
+            Words.Link(link), link == ConnectionState.Connected, LastMessage(), dialog, typing) { Notice = notice, Light = computer.Light };
         Changed?.Invoke(Shell);
     }
 
@@ -581,8 +593,13 @@ public sealed class Main(IComputer computer, ISessionLog log, MainTimings? timin
         var sinceRead = readAt == TimeSpan.MinValue ? TimeSpan.Zero : Now - readAt;
         ConnectionState[] states = [ConnectionState.Connected, ConnectionState.Connecting, ConnectionState.Reconnecting, ConnectionState.Disconnected];
         return new DevicePage([.. states.Select(s => new State(Words.Link(s), Words.Link(s) == Words.Link(link)))],
-            readings.Cards(Now, sinceRead),
-            p?.Storage is { } s ? [new Fill("Storage", $"{Words.Count(s.Used)} of {Words.Count(s.Total)}", [(double)s.Used / s.Total])] : [],
+            readings.Cards(Now, sinceRead, MessagesToday()),
+            [
+                // Always there, so the buttons below don't move when the answer comes.
+                chats.Listed ? new Fill("Chats", $"{PlacesUsed} of {DirectCommand.Conversations}", [(double)PlacesUsed / DirectCommand.Conversations])
+                    : new Fill("Chats", Words.None, [0]),
+                .. p?.Storage is { } s ? [new Fill("Storage", $"{Words.Count(s.Used)} of {Words.Count(s.Total)}", [(double)s.Used / s.Total])] : Array.Empty<Fill>(),
+            ],
             [
                 new("Your name", savedName is null or "" ? Words.None : savedName),
                 new("Radio region", region ?? Words.None),
@@ -592,7 +609,7 @@ public sealed class Main(IComputer computer, ISessionLog log, MainTimings? timin
                 new("Readings", p is null ? Words.None : Words.Ago(sinceRead)),
                 new("App version", Version),
                 new("Works together", session?.Compatibility is null ? Words.None : session.UpdateText ?? "Yes"),
-            ], []) { More = readings.More };
+            ], RecentlySent()) { More = readings.More };
     }
 
     /// <summary>Closes the link to the board properly, so it is free at once.</summary>
@@ -603,6 +620,7 @@ public sealed class Main(IComputer computer, ISessionLog log, MainTimings? timin
         digitsAsked?.TrySetResult(null);
         await DisconnectAsync();
         await findTask;
+        await CloseChatsAsync();
         log.Write("app_end");
     }
 }

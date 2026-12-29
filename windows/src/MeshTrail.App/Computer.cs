@@ -12,6 +12,7 @@ public interface IComputer
     Task UnpairAsync(BoardAddress address, CancellationToken cancel);
     OpenLink LinkTo(BoardAddress address);
     SavedBoards Boards { get; }
+    SavedChats Chats { get; }
     bool Light { get; set; }
 }
 
@@ -28,6 +29,7 @@ public sealed class WindowsComputer(string folder) : IComputer
     public Task UnpairAsync(BoardAddress address, CancellationToken cancel) => WindowsBoardPairing.ForgetAsync(address, cancel);
     public OpenLink LinkTo(BoardAddress address) => (onFrame, onLost) => new WindowsBoardLink(address, onFrame, onLost);
     public SavedBoards Boards { get; } = new(Path.Combine(folder, "boards.dat"));
+    public SavedChats Chats { get; } = new(Path.Combine(folder, "chats.dat"));
 
     public bool Light
     {
