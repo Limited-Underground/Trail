@@ -261,6 +261,80 @@ void test_capacity_forget_and_clear() {
     EXPECT(in.missing(member(4)) == 0);
 }
 
+// D-481: an urgent text may arrive before older ones. The next regular text
+// tells what is missing before it, once.
+void test_urgent_passes_older_texts() {
+    const GroupMemberId bob = member(2);
+    const auto told = [&](GroupInbox& in, std::uint32_t number, std::string_view body) {
+        const auto r = text_in(in, bob, number, std::string(body));
+        EXPECT(r.outcome == GroupReceive::shown);
+        return r.missing_before;
+    };
+    constexpr std::string_view urgent = kGroupUrgentText;
+    EXPECT(urgent == "Need assistance");
+    {   // Passed texts all follow.
+        GroupInbox in;
+        EXPECT(told(in, 1, "a") == 0 && told(in, 5, urgent) == 0 && in.missing(bob) == 3);
+        EXPECT(told(in, 2, "b") == 0 && told(in, 3, "c") == 0 && told(in, 4, "d") == 0 && in.missing(bob) == 0);
+        EXPECT(told(in, 6, "e") == 0);
+    }
+    {   // 2 is lost: 3 tells it, 4 does not again. A late 2 fills its gap silently.
+        GroupInbox in;
+        EXPECT(told(in, 1, "a") == 0 && told(in, 5, urgent) == 0 && told(in, 3, "c") == 1 && told(in, 4, "d") == 0);
+        EXPECT(told(in, 6, "e") == 0 && told(in, 2, "b") == 0 && in.missing(bob) == 0);
+    }
+    {   // Two urgent texts, losses around both.
+        GroupInbox in;
+        EXPECT(told(in, 1, "a") == 0 && told(in, 4, urgent) == 0 && told(in, 7, urgent) == 0);
+        EXPECT(told(in, 9, "i") == 5);  // 2, 3, 5, 6 and 8
+        EXPECT(told(in, 11, "k") == 1);
+    }
+    {   // An urgent text that arrives late tells nothing either.
+        GroupInbox in;
+        EXPECT(told(in, 1, "a") == 0 && told(in, 6, urgent) == 0 && told(in, 4, urgent) == 0 && told(in, 7, "g") == 3);
+    }
+    {   // Almost the same words are a regular text.
+        GroupInbox in;
+        EXPECT(told(in, 1, "a") == 0 && told(in, 4, "Need assistance ") == 2 && told(in, 7, "need assistance") == 2);
+    }
+    // The first number seen starts the count, urgent or not.
+    {
+        GroupInbox in;
+        EXPECT(told(in, 9, urgent) == 0 && told(in, 8, "h") == 0 && told(in, 10, "j") == 0);
+    }
+    // Every loss is told exactly once, whatever the jump.
+    for (std::uint32_t jump = 1; jump <= 80; ++jump) {
+        GroupInbox in;
+        EXPECT(told(in, 1, "a") == 0 && told(in, 4, urgent) == 0);
+        const std::uint32_t number = 4 + jump;
+        const auto with = told(in, number, urgent);
+        EXPECT(with == (number <= kGroupInboxWindow + 1 ? 0 : number - kGroupInboxWindow - 1 - (number - kGroupInboxWindow >= 4 ? 1 : 0)));
+        EXPECT(with + told(in, number + 1, "z") == number - 3);
+    }
+}
+
+// A board from before D-481 that hears an urgent text first: it shows every
+// text once, like the new one, but its count on the urgent text is false.
+void test_urgent_at_an_older_receiver() {
+    struct Older {  // the counting rule before D-481
+        std::uint32_t highest{0};
+        std::uint32_t count(std::uint32_t number) {
+            const auto missing = highest != 0 && number > highest ? number - highest - 1 : 0;
+            highest = std::max(highest, number);
+            return missing;
+        }
+    } older;
+    GroupInbox in;
+    const std::array<std::uint32_t, 5> order{1, 5, 2, 3, 4};  // as the new sender sends them
+    const std::array<std::uint32_t, 5> counts{0, 3, 0, 0, 0};
+    for (std::size_t i = 0; i < order.size(); ++i) {
+        const auto r = text_in(in, member(2), order[i], std::string(order[i] == 5 ? kGroupUrgentText : "regular"));
+        EXPECT(r.outcome == GroupReceive::shown && r.missing_before == 0);
+        EXPECT(older.count(order[i]) == counts[i]);
+    }
+    EXPECT(in.missing(member(2)) == 0);
+}
+
 // Window boundaries and number limits (review of step 3a).
 void test_window_boundaries() {
     for (const std::uint32_t distance : {31U, 32U, 33U}) {
@@ -378,12 +452,14 @@ int main() {
     test_conflict_and_window();
     test_capacity_forget_and_clear();
     test_window_boundaries();
+    test_urgent_passes_older_texts();
+    test_urgent_at_an_older_receiver();
     test_delivery_counts();
     test_delivery_eviction();
     if (failures != 0) {
         std::cerr << failures << " group frame assertion(s) failed\n";
         return EXIT_FAILURE;
     }
-    std::cout << "PASS: 10 group frame, receive and delivery scenario groups\n";
+    std::cout << "PASS: 12 group frame, receive and delivery scenario groups\n";
     return EXIT_SUCCESS;
 }

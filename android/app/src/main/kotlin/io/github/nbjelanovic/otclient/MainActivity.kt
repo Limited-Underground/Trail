@@ -127,6 +127,7 @@ open class MainActivity : ComponentActivity() {
             bluetoothRetryRefusalObserver = operationLog::recordBluetoothRetryRefusal,
             backgroundChoice = AndroidBackgroundConnectionChoice(applicationContext),
             stayDisconnected = AndroidStayDisconnectedChoice(applicationContext),
+            disconnectConfirmed = operationLog::recordDisconnectConfirmed,
         ).also { retained.controller = it }
         val qr = ZxingInviteQr(slot = ViewModelProvider(this)[ScannedInviteSlot::class.java]) { inviteScan.launch(it) }.also { inviteQr = it; V1InviteQrBinding.current = it }
         // I-200: the invitation scanner covers MeshTrail; it is not the app going to the background.
@@ -399,6 +400,15 @@ fun TrailApp(controller: TrailUiController, additionalTools: @Composable () -> U
                 V1BluetoothOffPanel(onTurnOn = turnOnBluetooth, onOpenSettings = openBluetoothSettings)
                 openSettings()
             }
+          } else if (state == TrailAppUiState.ChooseMode && controller.disconnectedByPerson) {
+            // I-589: the app was restarted after a Disconnect; the device is set up, so this is not setup.
+            Column(
+                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                V1DisconnectedCard(onConnect = controller::connectSavedDevice)
+                openSettings()
+            }
           } else if (state == TrailAppUiState.ChooseMode) {
             V1OnboardingScreen(
                 state = V1OnboardingScreenState(statusMessage =
@@ -488,6 +498,8 @@ private fun BluetoothDevicePanel(
                 Text("Open app settings")
             }
         }
+        state.serviceState == ConnectedDeviceServiceUiState.START_REQUIRED && controller.disconnectedByPerson ->
+            V1DisconnectedCard(onConnect = controller::connectSavedDevice)
         state.serviceState == ConnectedDeviceServiceUiState.START_REQUIRED -> {
             // I-208: this button starts the connection, so it says so; background connection is part of it.
             StatusCard(
@@ -529,8 +541,10 @@ private fun BluetoothDevicePanel(
                     Text("Allow notifications")
                 }
             }
-            if (state.serviceState == ConnectedDeviceServiceUiState.RUNNING ||
-                state.serviceState == ConnectedDeviceServiceUiState.BOUND_ONLY
+            // I-589: after a Disconnect there is no connection to keep, and "messages reach you" would be wrong.
+            val leftByPerson = state.runtimeState == BleRuntimeState.Idle && controller.disconnectedByPerson
+            if (!leftByPerson && (state.serviceState == ConnectedDeviceServiceUiState.RUNNING ||
+                    state.serviceState == ConnectedDeviceServiceUiState.BOUND_ONLY)
             ) {
                 V1BackgroundConnectionRow(
                     on = state.serviceState == ConnectedDeviceServiceUiState.RUNNING,
@@ -668,7 +682,9 @@ private fun BluetoothRuntimePanel(
             "Bluetooth paused",
             "MeshTrail isn't using Bluetooth right now.",
         )
-        BleRuntimeState.Idle -> {
+        BleRuntimeState.Idle -> if (controller.disconnectedByPerson) {
+            V1DisconnectedCard(onConnect = controller::connectSavedDevice)
+        } else {
             StatusCard(
                 "Bluetooth disconnected",
                 if (savedBoardRetryPending) "No device is connected.\n$SAVED_BOARD_RETRY_PUBLIC_TEXT"
@@ -977,9 +993,7 @@ private fun BluetoothReadyPanel(
     if (session.snapshot.pendingCriticalAlertId != 0uL) {
         AcknowledgeAlertButton(session.snapshot.pendingCriticalAlertId) { controller.submitBluetoothAction(it) }
     }
-    OutlinedButton(onClick = controller::disconnectBluetoothDevice, modifier = Modifier.fillMaxWidth()) {
-        Text("Disconnect")
-    }
+    V1DisconnectButton(session.sessionNonce, onDisconnect = controller::disconnectBluetoothDevice)
 }
 
 /** One Settings page (D-221 Q-11): this device when one is connected, then this app. */

@@ -317,6 +317,19 @@ class TrailAppController(
         }
     }
 
+    override fun connectSavedDevice() {
+        requireOwnerThread()
+        if (
+            mode == TrailConnectionMode.BLUETOOTH_DEVICE &&
+            canMutate() &&
+            !permissionRequestInFlight &&
+            permissionState == NearbyDevicesPermissionState.GRANTED
+        ) {
+            releaseAuthorization(DeviceAuthorizationUiState.None)
+            bluetoothRuntime.connectSavedBoard()
+        }
+    }
+
     override fun submitText(recipient: V1QuickStatusRecipient, text: String): Boolean {
         requireOwnerThread()
         return mode == TrailConnectionMode.BLUETOOTH_DEVICE && canMutate() && bluetoothRuntime.submitText(recipient, text)

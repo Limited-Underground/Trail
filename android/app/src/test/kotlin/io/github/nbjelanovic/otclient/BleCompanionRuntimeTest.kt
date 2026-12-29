@@ -6654,6 +6654,46 @@ class BleCompanionRuntimeTest {
     }
 
     @Test
+    fun connectAfterDisconnectLooksForTheSavedDeviceAtOnce() {
+        // I-589 (D-480)
+        val kept = KeptStayDisconnected()
+        val f = SavedBoardFixture(stayDisconnected = kept)
+        // Stopping a search is not a Disconnect from a device.
+        f.runtime.disconnectAndStay()
+        assertTrue(kept.on)
+        assertFalse(kept.device)
+        f.runtime.connectSavedBoard()
+        assertIs<BleRuntimeState.FindingReturningOwner>(f.runtime.state)
+        assertFalse(kept.on)
+        f.connect(f.findBoard(), sessionNonce = 17)
+
+        // While connected there is nothing to look for.
+        val scans = f.facade.returningOwnerScans.size
+        f.runtime.connectSavedBoard()
+        assertIs<BleRuntimeState.Ready>(f.runtime.state)
+        assertEquals(scans, f.facade.returningOwnerScans.size)
+
+        f.runtime.disconnectAndStay()
+        assertTrue(kept.on && kept.device)
+        f.runtime.connectSavedBoard()
+        assertIs<BleRuntimeState.FindingReturningOwner>(f.runtime.state)
+        assertEquals(scans + 1, f.facade.returningOwnerScans.size)
+        // Stopped before it was found: still the Disconnect of before.
+        f.runtime.disconnectAndStay()
+        assertTrue(kept.on && kept.device)
+
+        // Connected again, then a link that is lost and given up on is not a Disconnect.
+        f.runtime.connectSavedBoard()
+        f.connect(f.findBoard(), sessionNonce = 19)
+        assertFalse(kept.device)
+        f.facade.connections.last().emit(BleGattEvent.Disconnected)
+        assertIs<BleRuntimeState.Reconnecting>(f.runtime.state)
+        f.runtime.disconnectAndStay()
+        assertTrue(kept.on)
+        assertFalse(kept.device)
+    }
+
+    @Test
     fun disconnectIsRememberedUntilThePersonAsksToConnect() {
         // D-309 (I-249)
         val kept = KeptStayDisconnected()
@@ -6900,9 +6940,11 @@ class BleCompanionRuntimeTest {
         }
     }
 
-    private class KeptStayDisconnected(var on: Boolean = false) : StayDisconnectedChoice {
+    private class KeptStayDisconnected(var on: Boolean = false, var device: Boolean = false) : StayDisconnectedChoice {
         override fun load() = on
         override fun save(on: Boolean) { this.on = on }
+        override fun fromDevice() = device
+        override fun saveFromDevice(on: Boolean) { device = on }
     }
 
     private class SavedBoardFixture(

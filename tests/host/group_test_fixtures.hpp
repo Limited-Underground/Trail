@@ -34,6 +34,7 @@ public:
     std::map<std::string, unsigned> reads;  // per space, tried reads included
     bool fail_writes{false}, fail_reads{false};
     unsigned fail_after_writes{~0U};
+    std::string lose_commit_answer;  // commits to this space land, but report a failure
 
     static std::string name(const char* space, const char* key) { return std::string(space) + "/" + key; }
 
@@ -71,7 +72,7 @@ public:
                 ++it;
             }
         }
-        return Error::none;
+        return space == lose_commit_answer ? Error::io_failure : Error::none;
     }
     std::size_t count(const char* space) const {
         std::size_t n = 0;

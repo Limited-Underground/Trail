@@ -345,6 +345,11 @@ void send_and_delivery() {
     CHECK(b.port.send(g, "x", d) == Code::busy && b.port.delivery(g, 18, d) == Code::not_found);
     b.platform.messages = companion::GroupConfigurationStatus::unavailable;
     CHECK(b.port.send(g, "x", d) == Code::unavailable);
+    // I-564: a text the board did not take may be sent again; an unsure one may not.
+    b.platform.messages = companion::GroupConfigurationStatus::stale;
+    CHECK(b.port.send(g, "x", d) == Code::busy);
+    b.platform.messages = companion::GroupConfigurationStatus::uncertain;
+    CHECK(b.port.send(g, "x", d) == Code::uncertain);
 }
 
 void end_and_forget() {

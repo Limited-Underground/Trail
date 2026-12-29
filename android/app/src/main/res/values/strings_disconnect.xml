@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- I-589 (D-480): Disconnect asks first and says so afterwards. -->
+<resources>
+    <string name="disconnect_button">Disconnect</string>
+    <string name="disconnect_question_title">Disconnect from your device?</string>
+    <string name="disconnect_question_body">Messages and alerts stop until you connect again.</string>
+    <string name="disconnected_title">You disconnected this device</string>
+    <string name="disconnected_body">You won\'t get messages or alerts until you connect again.</string>
+</resources>
