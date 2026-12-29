@@ -109,6 +109,74 @@ class V1GroupQueueTest {
         assertTrue(V1GroupChatState(messages = store.messages).queue(5uL).let { it.full && it.allows(help) && !it.allows("x") })
     }
 
+    private fun calls() = store.messages.count { it.text == help }
+
+    @Test fun eightQuickPressesOfNeedAssistanceGiveOneText() {
+        repeat(8) { assertTrue(session.sendText(5uL, help)) }
+        assertEquals(V1GroupHold.SENDING, hold(help))
+        taken()
+        repeat(8) { assertTrue(session.sendText(5uL, help), "on the device, and nobody has it") }
+        assertEquals(1, calls())
+        assertEquals(listOf(help), sent)
+        // Another group has its own, and a regular text is never taken for a repeat.
+        assertTrue(session.sendText(6uL, help))
+        assertEquals(2, calls())
+        repeat(2) { session.sendText(5uL, "Same") }
+        assertEquals(2, store.messages.count { it.text == "Same" })
+    }
+
+    @Test fun needAssistanceStillOnThePhoneIsTriedAtOnceInsteadOfAddedAgain() {
+        session.sendText(5uL, "One", laneFree = false)
+        repeat(3) { assertTrue(session.sendText(5uL, help, laneFree = false)) }
+        assertEquals(1, calls(), "queued")
+        assertTrue(session.sendWaiting())
+        repeat(8) {
+            answer(3)
+            assertFalse(session.waiting)
+            assertTrue(session.sendText(5uL, help))
+        }
+        assertEquals(1, calls(), "not taken yet")
+        assertEquals(List(9) { help }, sent)
+        // The presses do not make the next try by itself wait longer.
+        answer(3)
+        now += 15_000
+        assertTrue(session.sendWaiting())
+        answer(3)
+        repeat(5) { now += 60_000; if (session.sendWaiting()) answer(3) }
+        assertEquals(V1GroupHold.REFUSED, hold(help))
+        assertTrue(session.sendText(5uL, help))
+        assertEquals(1, calls(), "not taken for a while")
+        assertEquals(help, sent.last())
+    }
+
+    @Test fun needAssistanceIsAddedAgainOnceTheEarlierOneIsWithSomeoneOrOver() {
+        val over = mapOf<String, () -> Unit>(
+            "one member has it" to { taken(); got(delivered = 1) },
+            "all have it" to { taken(); got(delivered = 3) },
+            "the device gave up" to { taken(); got(delivered = 0, failed = 3) },
+            "no clear answer" to { answer(4) },
+            "refused for good" to { answer(2) },
+        )
+        for ((name, end) in over) {
+            store = V1GroupChatStore { now }
+            session = connect()
+            session.sendText(5uL, help)
+            end()
+            val before = sent.size
+            assertTrue(session.sendText(5uL, help), name)
+            assertEquals(2, calls(), name)
+            assertEquals(listOf(help), sent.drop(before), name)
+        }
+    }
+
+    @Test fun aStoppedNeedAssistanceDoesNotMakeTheButtonSayQueue() {
+        session.sendText(5uL, help); answer(2)
+        assertEquals(V1GroupHold.STOPPED, hold(help))
+        assertFalse(waits())
+        assertTrue(session.sendText(5uL, "One"))
+        assertEquals(listOf(help, "One"), sent)
+    }
+
     @Test fun aTextNotTakenGoesAgainByItselfLaterEachTimeAndStopsAfterADay() {
         session.sendText(5uL, "One")
         session.sendText(5uL, "Two")

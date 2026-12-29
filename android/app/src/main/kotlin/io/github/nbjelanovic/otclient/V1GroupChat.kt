@@ -102,6 +102,9 @@ internal data class V1GroupRetry(
     fun refused(now: Long) =
         V1GroupRetry(waitedMs + (if (refusedAtMillis == null) 0L else wait), step + 1, now)
 
+    /** The person pressed it again: tried at once, then from the shortest wait on. */
+    fun asked() = copy(step = 0, refusedAtMillis = null)
+
     /** This phone could not hand it over: not at once again, so other questions get their turn. */
     fun later(now: Long) = copy(step = maxOf(step, 1), refusedAtMillis = now)
 
@@ -139,11 +142,16 @@ internal object V1GroupQueue {
     /** Surely not with the device, and it goes by itself. */
     fun goes(m: V1GroupChatMessage) = m.hold == V1GroupHold.QUEUED || m.hold == V1GroupHold.REFUSED
 
+    /** A Need assistance still on its way that nobody has yet; pressing it again adds nothing, as in a private chat. */
+    fun calling(m: V1GroupChatMessage) =
+        !m.incoming && urgent(m.text) && (goes(m) || m.hold == V1GroupHold.SENDING || nobodyYet(m))
+
     /** [messages]: one group's, oldest first. */
     fun of(messages: List<V1GroupChatMessage>): V1GroupQueueState {
         val held = messages.count { goes(it) || it.hold == V1GroupHold.STOPPED }
         val undecided = undecided(messages)
-        return V1GroupQueueState(held > 0 || undecided || messages.any { nobodyYet(it) || it.hold == V1GroupHold.SENDING },
+        return V1GroupQueueState(
+            undecided || messages.any { goes(it) || stopped(it) || nobodyYet(it) || it.hold == V1GroupHold.SENDING },
             held, undecided && messages.any(::goes), messages.any(::stopped) && messages.any(::goes))
     }
 
@@ -789,6 +797,14 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
         add(V1GroupChatMessage(nextId++, groupId, false, "", text, nowMillis(), 0u, hold = V1GroupHold.QUEUED, traced = traced))
     }
 
+    /** Need assistance pressed while one is on its way that nobody has: true, and one still on this phone is tried now. */
+    internal fun callsAlready(groupId: ULong, text: String): Boolean {
+        if (!V1GroupQueue.urgent(text)) return false
+        val call = messages.lastOrNull { it.groupId == groupId && V1GroupQueue.calling(it) } ?: return false
+        if (V1GroupQueue.goes(call)) replace(call.id) { it.held(checkNotNull(it.hold), it.retry?.asked()) }
+        return true
+    }
+
     /** What goes to the device next, over all [groups]: Need assistance first, then the text written first. */
     internal fun nextToSend(groups: List<ULong>): V1GroupChatMessage? {
         if (messages.none(V1GroupQueue::goes)) return null
@@ -986,10 +1002,12 @@ internal class BleGroupMessageSession(
         if (store.available == false) return refuse(groupId, V1GroupSendGuard.UNAVAILABLE)
         V1GroupChatRules.refusal(text)?.let { return refuse(groupId, V1GroupSendGuard.INVALID_TEXT, it) }
         CompanionGroupConfigurationCodec.sendGroupText(groupId, text) ?: return refuse(groupId, V1GroupSendGuard.NOT_ENCODABLE)
-        if (!V1GroupQueue.of(store.messages.filter { it.groupId == groupId }).allows(text)) {
-            return refuse(groupId, V1GroupSendGuard.QUEUE_FULL)
+        if (!store.callsAlready(groupId, text)) {
+            if (!V1GroupQueue.of(store.messages.filter { it.groupId == groupId }).allows(text)) {
+                return refuse(groupId, V1GroupSendGuard.QUEUE_FULL)
+            }
+            store.queue(groupId, text)
         }
-        store.queue(groupId, text)
         store.notify(groupId, null)
         changed()
         if (laneFree) sendWaiting()
