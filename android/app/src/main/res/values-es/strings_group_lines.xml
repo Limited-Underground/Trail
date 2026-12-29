@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-29 (D-192, I-598 who joined and left). Needs a native speaker's review before release. -->
+<resources>
+    <string name="group_line_joined">%1$s se unió al grupo</string>
+    <string name="group_line_left">%1$s salió del grupo</string>
+    <string name="group_line_you_joined">Te uniste al grupo</string>
+    <string name="group_line_someone">Alguien</string>
+</resources>

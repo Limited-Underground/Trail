@@ -4226,6 +4226,37 @@ class BleCompanionRuntimeTest {
         owner.close()
     }
 
+    @Test fun aMemberGoneFromTheDevicesListIsToldInTheGroupChat() {
+        // I-598: compared with the list an earlier run of the app kept.
+        val wire = GroupRosterResponseFixture
+        val names = object : V1GroupNameStore {
+            var members = listOf(V1BoardGroupMember("Admin", true, "23".repeat(8)), V1BoardGroupMember("Paul", false, "44".repeat(8)))
+            override fun name(groupId: ULong): String? = null
+            override fun administrator(groupId: ULong) = false
+            override fun save(groupId: ULong, name: String, administrator: Boolean) = false
+            override fun members(groupId: ULong) = members
+            override fun keepMembers(groupId: ULong, members: List<V1BoardGroupMember>) { this.members = members }
+        }
+        val f = ConfigurationFixture(profile = 5, withSessionOwner = true, groupChat = {}, groupNames = names)
+        f.name(); f.clock()
+        var served: UInt? = null
+        repeat(80) {
+            f.scheduler.advanceBy(250)
+            val frame = f.last()
+            if (frame.kind != CompanionGroupConfigurationCodec.REQUEST_KIND || served == frame.exchangeId) return@repeat
+            served = frame.exchangeId
+            f.respond(0x8f, when (val op = frame.payload[5].toInt()) {
+                wire.DISCOVER -> wire.message(op)
+                wire.READ_ROSTER -> wire.rosterAnswer(frame.payload)
+                else -> wire.message(op, wire.MISSING)
+            })
+        }
+        val line = f.runtime.groupChatState().lines.single()
+        assertEquals(listOf(wire.GROUP_ID, V1GroupLineKind.LEFT, "Paul"), listOf(line.groupId, line.kind, line.name))
+        assertEquals(listOf("Admin"), names.members.map { it.alias })
+        f.owner?.close()
+    }
+
     @Test
     fun aGroupGoneFromTheDeviceLeavesAnOldChatWithItsOwnNameThatCanBeDeleted() {
         // I-583 (2026-12-28, Galaxy S24): after leaving, the chat took the invitation's label (the name of the
@@ -6089,6 +6120,7 @@ class BleCompanionRuntimeTest {
             }, benchTextRecord=benchTextRecord, directChatStore=directStore, groupChatStore=groupStore,
             groupAdministratorKnown=groupAdministratorKnown, serverChatStore=serverStore, groupNearbyStore=nearbyStore, appSide=appSide,
             groupMembersRead={ id, members -> groupNames?.keepMembers(id, members) },
+            groupMembersKnown={ id -> groupNames?.members(id).orEmpty() },
             groupNameRead={ id, name -> groupNames?.keepName(id, name) }).also { runtime -> outboxStorage?.let { runtime.attachTextOutbox(it, onReceived) }
                 groupChat?.let { runtime.attachGroupChat(it) }
                 directChat?.let { runtime.attachDirectChat(it) }

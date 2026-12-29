@@ -165,6 +165,7 @@ class TrailConnectedDeviceService : Service() {
                 groupAdministratorKnown = { groupNames.administrator(it) != null },
                 // I-542: the group chat names senders while the device is not connected too.
                 groupMembersRead = groupNames::keepMembers,
+                groupMembersKnown = groupNames::members,
                 // I-583: an old group's chat keeps the group's own name.
                 groupNameRead = groupNames::keepName,
                 // D-426: chats with a group's server, in a build that has them.

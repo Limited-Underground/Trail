@@ -46,6 +46,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -263,8 +264,10 @@ internal fun V1GroupConversationScreen(
             .padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (left == null) Text(V1GroupChatRules.reachText(entry.administrator), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (messages.isEmpty() && left == null) Text("No messages yet. Write the first one below.", style = MaterialTheme.typography.bodyMedium)
+            val lines = chat.lines.filter { it.groupId == entry.groupId }
+            var told = 0
             messages.forEach { message ->
+                while (told < lines.size && lines[told].id < message.id) V1GroupLine(lines[told++])
                 val held = message.hold.takeIf { left == null && editing == null }
                 V1GroupMessageBubble(message, entry, nowMillis(),
                     onEdit = { editText = message.text; editing = message.id; editMissed = false }
@@ -277,6 +280,8 @@ internal fun V1GroupConversationScreen(
                     onDelete = { onQueue(V1GroupQueueAction.Delete(entry.groupId, message.id)); Unit }
                         .takeIf { held != null && held != V1GroupHold.SENDING })
             }
+            while (told < lines.size) V1GroupLine(lines[told++])
+            if (messages.isEmpty() && left == null) Text("No messages yet. Write the first one below.", style = MaterialTheme.typography.bodyMedium)
             // D-377 part 3: texts from a member the device knows were sent but has not received yet.
             chat.coming[entry.groupId]?.takeIf { left == null }?.forEach { (tag, count) ->
                 Text(pluralStringResource(R.plurals.group_texts_coming, count, count,
@@ -354,6 +359,18 @@ internal fun V1GroupConversationScreen(
             }
         }
     }
+}
+
+/** I-598, D-493: "Megan joined the group", as the name lines of a private chat look. */
+@Composable
+private fun V1GroupLine(line: V1GroupChatLine) {
+    val name = line.name.ifEmpty { stringResource(R.string.group_line_someone) }
+    Text(when (line.kind) {
+        V1GroupLineKind.JOINED -> stringResource(R.string.group_line_joined, name)
+        V1GroupLineKind.LEFT -> stringResource(R.string.group_line_left, name)
+        V1GroupLineKind.YOU_JOINED -> stringResource(R.string.group_line_you_joined)
+    }, Modifier.fillMaxWidth().padding(vertical = 4.dp), style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
 }
 
 @Composable

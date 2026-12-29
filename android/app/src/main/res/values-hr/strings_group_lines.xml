@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-29 (D-192, I-598 who joined and left). Needs a native speaker's review before release. -->
+<resources>
+    <string name="group_line_joined">%1$s je sada u grupi</string>
+    <string name="group_line_left">%1$s više nije u grupi</string>
+    <string name="group_line_you_joined">Sada ste u grupi</string>
+    <string name="group_line_someone">Netko</string>
+</resources>
