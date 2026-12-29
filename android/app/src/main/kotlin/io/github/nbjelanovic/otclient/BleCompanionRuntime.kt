@@ -748,6 +748,15 @@ class BleCompanionRuntime(
         return V1ServerChatState(store.chats, session?.serverChatsDescribed().orEmpty(), store.notKept)
     }
 
+    /** D-481: edits, deletes or sends a group text still on this phone; connected or not. */
+    fun submitGroupQueue(action: V1GroupQueueAction): Boolean {
+        requireOwnerThread()
+        if (!groupChatStore.act(action)) return false
+        // What the change lets go goes at once.
+        if (configurationSession?.groupSendWaiting == true && state is BleRuntimeState.Ready) pumpAutomaticConfiguration()
+        return true
+    }
+
     /** I-583: deletes an old group's chat from this phone, connected or not. False for a group the device still uses. */
     fun deleteGroupChat(groupId: ULong): Boolean {
         requireOwnerThread()

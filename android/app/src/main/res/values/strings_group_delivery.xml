@@ -2,40 +2,40 @@
 <!-- English is the base language. The group chat's line under a sent text: what happened to it (D-377);
      every string here must also be in each values-*/strings_group_delivery.xml. See android/docs/LANGUAGES.md. -->
 <resources>
-    <string name="group_delivery_sending">Sending</string>
+    <string name="group_delivery_sending">Sending…</string>
     <string name="group_delivery_no_one_else">Not sent: there\'s no one else in this group</string>
     <string name="group_delivery_no_member_connected">Not sent: no member is connected with your device yet</string>
-    <string name="group_delivery_delivered">Delivered</string>
-    <string name="group_delivery_not_delivered">Not delivered</string>
-    <string name="group_delivery_not_confirmed">Delivery not confirmed</string>
-    <string name="group_delivery_rest_not_confirmed">not confirmed for the rest</string>
-    <string name="group_delivery_not_delivered_yet">Not delivered yet</string>
-    <plurals name="group_delivery_to_all">
-        <item quantity="one">Delivered to all %d</item>
-        <item quantity="other">Delivered to all %d</item>
+    <string name="group_delivery_sent">Sent</string>
+    <plurals name="group_delivery_sent_to_all">
+        <item quantity="one">Sent to all %d</item>
+        <item quantity="other">Sent to all %d</item>
     </plurals>
-    <plurals name="group_delivery_of">
-        <item quantity="one">Delivered to %1$d of %2$d</item>
-        <item quantity="other">Delivered to %1$d of %2$d</item>
+    <plurals name="group_delivery_sent_to">
+        <item quantity="one">Sent to %1$d of %2$d.</item>
+        <item quantity="other">Sent to %1$d of %2$d.</item>
     </plurals>
-    <plurals name="group_delivery_of_still_sending">
-        <item quantity="one">Delivered to %1$d of %2$d, still sending</item>
-        <item quantity="other">Delivered to %1$d of %2$d, still sending</item>
+    <string name="group_delivery_will_retry">Will retry.</string>
+    <plurals name="group_delivery_missed">
+        <item quantity="one">%d did not get it.</item>
+        <item quantity="other">%d did not get it.</item>
     </plurals>
-    <plurals name="group_delivery_sending_to">
-        <item quantity="one">Sending to %d</item>
-        <item quantity="other">Sending to %d</item>
-    </plurals>
-    <plurals name="group_delivery_failed">
-        <item quantity="one">%d not delivered</item>
-        <item quantity="other">%d not delivered</item>
-    </plurals>
-    <plurals name="group_delivery_waiting">
-        <item quantity="one">%d waiting</item>
-        <item quantity="other">%d waiting</item>
-    </plurals>
+    <string name="group_delivery_failed_retry">Failed sending. Will retry.</string>
+    <string name="group_delivery_failed_final">Failed sending.</string>
     <plurals name="group_delivery_not_connected">
         <item quantity="one">%d member not connected yet</item>
         <item quantity="other">%d members not connected yet</item>
     </plurals>
+    <!-- D-481: texts still on this phone. -->
+    <string name="group_delivery_queued">Queued</string>
+    <string name="group_delivery_refused">Queued. Your device can\'t take it yet. Will retry.</string>
+    <string name="group_delivery_stopped">Not sent. Your device didn\'t take it.</string>
+    <string name="group_delivery_unconfirmed">Your device didn\'t confirm this message.</string>
+    <string name="group_send_again">Send again</string>
+    <string name="group_try_again">Try again</string>
+    <string name="group_send_again_spoken">Send again: %1$s</string>
+    <string name="group_try_again_spoken">Try again: %1$s</string>
+    <string name="group_send_again_title">Send this message again?</string>
+    <string name="group_send_again_body">Your device may already have it. The group could then get it twice.</string>
+    <string name="group_queue_undecided">Queued messages wait until you send or delete the ones your device didn\'t confirm.</string>
+    <string name="group_queue_stopped">Queued messages wait until you try again or delete the one that wasn\'t sent.</string>
 </resources>

@@ -8,7 +8,6 @@ import io.github.nbjelanovic.otprotocol.CompanionDirectResult
 import io.github.nbjelanovic.otprotocol.CompanionDirectState
 import io.github.nbjelanovic.otprotocol.CompanionDirectStatus
 import io.github.nbjelanovic.otprotocol.CompanionDirectText
-import io.github.nbjelanovic.otprotocol.CompanionGroupDelivery
 import io.github.nbjelanovic.otprotocol.CompanionQuickStatus
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -17,7 +16,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** D-276: the sender-side pause in the paired-device queue, group chats and chats outside a group. */
+/** D-276: the sender-side pause in the paired-device queue and chats outside a group. */
 class V1SendPauseTest {
     private val help = V1QuickStatusComposer.label(CompanionQuickStatus.NEED_ASSISTANCE)
     private val ok = V1QuickStatusComposer.label(CompanionQuickStatus.OK)
@@ -167,100 +166,6 @@ class V1SendPauseTest {
         assertEquals("Three", outbox.pause.retryText, "later silence pauses again; the oldest since the lift")
     }
 
-    // ---- Group chat ----
-
-    @Test
-    fun groupPausesOnlyWhenNoMemberAcknowledged() {
-        val h = GroupHarness()
-        h.sent("One", total = 2, delivered = 1)
-        h.sent("Two", total = 2, delivered = 1)
-        assertFalse(h.pause().paused, "one member away does not pause the group")
-        h.sent("Three", total = 0)
-        h.sent("Four", total = 0)
-        assertFalse(h.pause().paused, "nobody connected: nothing went on air")
-        h.sent("Five", total = 2, failed = 2)
-        h.sent("Six", total = 2, delivered = 0, final = true)
-        // D-309 (I-354): the oldest message no member acknowledged.
-        assertEquals(V1SendPauseState(paused = true, trying = false, retryText = "Five"), h.pause())
-        assertEquals(h.pause(), V1GroupChatState(messages = h.store.messages).pause(GROUP), "the screen reads the same")
-        assertFalse(V1GroupChatState(messages = h.store.messages).pause(OTHER_GROUP).paused, "per group")
-    }
-
-    @Test
-    fun groupWhilePausedOnlyNeedAssistanceAndOneTryAgainGo() {
-        val h = GroupHarness()
-        h.sent("One", total = 2, delivered = 0, final = true)
-        h.sent("Two", total = 2, delivered = 0, final = true)
-        assertFalse(h.session.sendText(GROUP, "On my way"))
-        assertFalse(h.session.sendText(GROUP, "Two"), "only the oldest unanswered text (D-309)")
-        assertTrue(h.session.sendText(OTHER_GROUP, "On my way"), "another group is not paused")
-        h.session.lost(h.exchange)
-        assertTrue(h.session.sendText(GROUP, help), "Need assistance is never paused")
-        h.session.lost(h.exchange)
-        assertTrue(h.session.sendText(GROUP, ok), "nor any other quick status")
-        h.session.lost(h.exchange)
-        assertTrue(h.session.sendText(GROUP, "One"), "Try again")
-        h.session.lost(h.exchange)
-
-        h.sent("One", total = 2, delivered = 0, final = false)
-        assertTrue(h.pause().trying)
-        assertFalse(h.session.sendText(GROUP, "One"), "one Try again at a time")
-        assertTrue(h.session.sendText(GROUP, help), "Need assistance still goes while trying")
-        h.session.lost(h.exchange)
-
-        h.store.delivery(CompanionGroupDelivery(GROUP, h.number, 2, 0, delivered = 1), GROUP, h.number)
-        assertFalse(h.pause().paused, "one member's acknowledgement lifts it")
-    }
-
-    @Test
-    fun groupAQuickStatusAcceptedWhileTryAgainIsOutDoesNotAllowASecondTryAgain() {
-        // I-305 (audit A-5): "trying" looked at the newest sent entry. A quick status the device took after the Try
-        // again probe hid the probe, so Try again could be tapped again before the first one had an answer.
-        val h = GroupHarness()
-        h.sent("One", total = 2, delivered = 0, final = true)
-        h.sent("Two", total = 2, delivered = 0, final = true)
-        h.sent("One", total = 2, delivered = 0, final = false)  // the Try again probe, still on its way
-        assertTrue(h.pause().trying)
-        h.sent(help, total = 2, delivered = 0, final = false)   // a quick status the device took after it
-        val pause = h.pause()
-        assertTrue(pause.paused)
-        assertTrue(pause.trying, "the probe is still out")
-        assertFalse(h.session.sendText(GROUP, "One"), "one Try again at a time")
-    }
-
-    @Test
-    fun groupLateAcknowledgementOfAnOlderMessageLiftsThePause() {
-        val h = GroupHarness()
-        h.sent("One", total = 2)
-        val one = h.number
-        h.sent("Two", total = 2, delivered = 0, final = true)
-        h.sent("Three", total = 2, delivered = 0, final = true)
-        assertTrue(h.pause().paused)
-        h.store.delivery(CompanionGroupDelivery(GROUP, one, 2, 0, delivered = 1), GROUP, one)
-        assertFalse(h.pause().paused)
-        h.sent("Four", total = 2, failed = 2)
-        assertFalse(h.pause().paused, "the earlier silence no longer counts")
-        h.sent("Five", total = 2, failed = 2)
-        assertTrue(h.pause().paused, "new silence does")
-    }
-
-    @Test
-    fun groupMessageFromAnyMemberLiftsThePauseAndARestartClearsIt() {
-        val h = GroupHarness()
-        h.sent("One", total = 3, failed = 3)
-        h.sent("Two", total = 3, failed = 3)
-        assertTrue(h.pause().paused)
-        h.store.restarted(4u)
-        assertNotNull(h.store.received(4u, 1u, GROUP, "0102030405060708", 1u, "Back in range", 0, false))
-        assertFalse(h.pause().paused)
-
-        h.sent("Three", total = 3, failed = 3)
-        h.sent("Four", total = 3, failed = 3)
-        assertTrue(h.pause().paused)
-        // Group history lives in the app's memory: a new process starts unpaused.
-        assertFalse(V1GroupChatRules.pause(V1GroupChatStore().messages).paused)
-    }
-
     // ---- Helpers ----
 
     private fun pairedOutbox(storage: MemoryStorage = MemoryStorage()): V1TextOutbox {
@@ -272,22 +177,6 @@ class V1SendPauseTest {
     private fun sendPaired(outbox: V1TextOutbox, text: String, result: V1TextOutboxResult) {
         assertTrue(outbox.enqueue(assertNotNull(outbox.recipient), text))
         outbox.finishAttempt(assertNotNull(outbox.beginAttempt()).id, result)
-    }
-
-    private class GroupHarness {
-        val store = V1GroupChatStore { 1_000L }
-        var exchange = 0u
-        var number = 0u
-        val session = BleGroupMessageSession(store, isCurrent = { true }, allocate = { ++exchange },
-            send = { _, _ -> true }, changed = {})
-
-        fun sent(text: String, total: Int, delivered: Int = 0, failed: Int = 0, final: Boolean = false) {
-            val d = CompanionGroupDelivery(GROUP, ++number, total, 0, delivered, failed)
-            store.sent(GROUP, text, d)
-            if (final) store.delivery(null, GROUP, number) else store.delivery(d, GROUP, number)
-        }
-
-        fun pause() = V1GroupChatRules.pause(store.messages.filter { it.groupId == GROUP })
     }
 
     private class MemoryStorage : V1TextOutboxStorage {
@@ -302,7 +191,5 @@ class V1SendPauseTest {
     private companion object {
         val RECIPIENT = "01".repeat(32)
         val OTHER_RECIPIENT = "23".repeat(32)
-        const val GROUP = 5uL
-        const val OTHER_GROUP = 6uL
     }
 }

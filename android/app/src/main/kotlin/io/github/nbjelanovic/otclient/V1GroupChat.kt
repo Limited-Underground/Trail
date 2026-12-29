@@ -29,36 +29,36 @@ class V1GroupChatMessage internal constructor(
     /** Texts from this sender the board reports as skipped before this one. */
     val missingBefore: Int = 0,
     val conflict: Boolean = false,
-    /** D-276: unanswered, but an acknowledgement for this group arrived later, so it no longer counts. */
-    internal val pauseCleared: Boolean = false,
     /**
      * D-377 part 2: past [V1GroupChatRules.DELIVERY_WATCH_MS] with members still unconfirmed. The device keeps the
      * text and sends it again when such a member is heard, so those members are waiting, not failed, until the
      * device says failed (24 h of its running time) or no longer knows the text (evicted).
      */
     internal val waiting: Boolean = false,
+    /** D-481: why the text is on this phone only; null: the device has it. */
+    internal val hold: V1GroupHold? = null,
+    /** D-481: the device has not taken this text yet; null once it did, and before the first try. */
+    internal val retry: V1GroupRetry? = null,
+    /** When the device took it; 0 when not known, then [atMillis] counts. Not kept over an app restart. */
+    internal val takenAtMillis: Long = 0L,
+    /** OT-0664: its number in the store's trace, 0 without one. */
+    internal val traced: Int = 0,
 ) {
     internal val assistance: Boolean get() = incoming && text == V1QuickStatusComposer.label(CompanionQuickStatus.NEED_ASSISTANCE)
 
-    internal fun with(delivery: CompanionGroupDelivery, final: Boolean) = V1GroupChatMessage(
-        id, groupId, incoming, senderTag, text, atMillis, number, delivery, final, missingBefore, conflict, pauseCleared,
-        waiting,
-    )
+    private fun copy(id: Long = this.id, text: String = this.text, number: UInt = this.number,
+        delivery: CompanionGroupDelivery? = this.delivery, deliveryFinal: Boolean = this.deliveryFinal,
+        waiting: Boolean = this.waiting, hold: V1GroupHold? = this.hold, retry: V1GroupRetry? = this.retry,
+        takenAtMillis: Long = this.takenAtMillis) = V1GroupChatMessage(id, groupId, incoming, senderTag, text, atMillis,
+        number, delivery, deliveryFinal, missingBefore, conflict, waiting, hold, retry, takenAtMillis, traced)
 
-    internal fun withId(id: Long) = V1GroupChatMessage(
-        id, groupId, incoming, senderTag, text, atMillis, number, delivery, deliveryFinal, missingBefore, conflict,
-        pauseCleared, waiting,
-    )
-
-    internal fun pauseCleared() = V1GroupChatMessage(
-        id, groupId, incoming, senderTag, text, atMillis, number, delivery, deliveryFinal, missingBefore, conflict, true,
-        waiting,
-    )
-
-    internal fun waiting() = V1GroupChatMessage(
-        id, groupId, incoming, senderTag, text, atMillis, number, delivery, deliveryFinal, missingBefore, conflict,
-        pauseCleared, true,
-    )
+    internal fun with(delivery: CompanionGroupDelivery, final: Boolean) = copy(delivery = delivery, deliveryFinal = final)
+    internal fun withId(id: Long) = copy(id = id)
+    internal fun waiting() = copy(waiting = true)
+    internal fun held(hold: V1GroupHold, retry: V1GroupRetry? = this.retry) = copy(hold = hold, retry = retry)
+    internal fun edited(text: String) = copy(text = text)
+    internal fun taken(delivery: CompanionGroupDelivery, now: Long) = copy(number = delivery.number, delivery = delivery,
+        deliveryFinal = delivery.total == 0, hold = null, retry = null, takenAtMillis = now)
 
     override fun toString() = "V1GroupChatMessage(id=$id, incoming=$incoming, text=redacted)"
 }
@@ -66,11 +66,144 @@ class V1GroupChatMessage internal constructor(
 /** I-583: why a group's chat is only for reading now. [GONE]: left, removed or cleared. */
 enum class V1GroupLeft { GONE, ENDED }
 
+/** D-481: a sent text that is still on this phone only, and why. */
+enum class V1GroupHold {
+    /** Waits for the text before it, which nobody has yet. */
+    QUEUED,
+    /** The device said it did not take it; the app offers it again by itself. */
+    REFUSED,
+    /** Not taken for a whole day: the person decides. */
+    STOPPED,
+    /** No clear answer: the device may have it, so the app never sends it again by itself. */
+    UNCONFIRMED,
+    /** Handed to the device, its answer still to come. Found after an app restart, it is [UNCONFIRMED]. */
+    SENDING,
+}
+
+/**
+ * D-481: a text the device surely did not take is offered again by itself, waiting longer each time. A device whose
+ * places are all held by Need assistance answers like that for up to 24 hours, and so does one whose storage is broken
+ * or full; so the tries go on for [LIMIT_MS] and then stop until the person decides.
+ */
+internal data class V1GroupRetry(
+    /** The waits between tries so far, together: only time spent trying with a device connected counts. */
+    val waitedMs: Long = 0L,
+    val step: Int = 0,
+    /** When the device last said no; null: the next try is due now (a new connection, an app restart). */
+    val refusedAtMillis: Long? = null,
+) {
+    private val wait: Long get() = WAITS_MS[(step - 1).coerceIn(WAITS_MS.indices)]
+
+    fun due(now: Long): Boolean {
+        val at = refusedAtMillis ?: return true
+        return now < at || now - at >= wait
+    }
+
+    fun refused(now: Long) =
+        V1GroupRetry(waitedMs + (if (refusedAtMillis == null) 0L else wait), step + 1, now)
+
+    /** The person pressed it again: tried at once, then from the shortest wait on. */
+    fun asked() = copy(step = 0, refusedAtMillis = null)
+
+    /** This phone could not hand it over: not at once again, so other questions get their turn. */
+    fun later(now: Long) = copy(step = maxOf(step, 1), refusedAtMillis = now)
+
+    val hold: V1GroupHold get() = when {
+        waitedMs >= LIMIT_MS -> V1GroupHold.STOPPED
+        waitedMs >= TELL_MS -> V1GroupHold.REFUSED
+        else -> V1GroupHold.QUEUED
+    }
+
+    companion object {
+        val WAITS_MS = listOf(15_000L, 30_000L, 60_000L, 120_000L, 300_000L, 600_000L)
+        /** The chat says that the device can't take it yet; before that it is only Queued. */
+        const val TELL_MS = 45_000L
+        const val LIMIT_MS = 24 * 60 * 60_000L
+    }
+}
+
+/**
+ * D-481: the message queue of a group, read from the group's own texts. A new text waits only while nobody has the one
+ * before it; one member is enough to go on. Need assistance never waits.
+ */
+internal object V1GroupQueue {
+    const val LIMIT = 10
+    /** With this many unconfirmed texts the queue waits for the person, or it would all go out unconfirmed. */
+    const val UNCONFIRMED_LIMIT = 2
+
+    fun urgent(text: String) = text == V1QuickStatusComposer.label(CompanionQuickStatus.NEED_ASSISTANCE)
+
+    /** The device has it and is still trying, and no member has it yet. */
+    fun nobodyYet(m: V1GroupChatMessage): Boolean {
+        val d = m.delivery ?: return false
+        return !m.incoming && m.hold == null && !m.deliveryFinal && d.total > 0 && d.delivered == 0 && d.failed < d.total
+    }
+
+    /** Surely not with the device, and it goes by itself. */
+    fun goes(m: V1GroupChatMessage) = m.hold == V1GroupHold.QUEUED || m.hold == V1GroupHold.REFUSED
+
+    /** A Need assistance still on its way that nobody has yet; pressing it again adds nothing, as in a private chat. */
+    fun calling(m: V1GroupChatMessage) =
+        !m.incoming && urgent(m.text) && (goes(m) || m.hold == V1GroupHold.SENDING || nobodyYet(m))
+
+    /** [messages]: one group's, oldest first. */
+    fun of(messages: List<V1GroupChatMessage>): V1GroupQueueState {
+        val held = messages.count { goes(it) || it.hold == V1GroupHold.STOPPED }
+        val undecided = undecided(messages)
+        return V1GroupQueueState(
+            undecided || messages.any { goes(it) || stopped(it) || nobodyYet(it) || it.hold == V1GroupHold.SENDING },
+            held, undecided && messages.any(::goes), messages.any(::stopped) && messages.any(::goes))
+    }
+
+    /** Not taken for a day: the texts after it wait for the person's decision. Need assistance holds up none. */
+    private fun stopped(m: V1GroupChatMessage) = m.hold == V1GroupHold.STOPPED && !urgent(m.text)
+
+    private fun undecided(messages: List<V1GroupChatMessage>) =
+        messages.count { it.hold == V1GroupHold.UNCONFIRMED } >= UNCONFIRMED_LIMIT
+
+    /** What goes next in this group now: Need assistance before all others, else the first queued when nothing holds it. */
+    fun next(messages: List<V1GroupChatMessage>, now: Long): V1GroupChatMessage? {
+        messages.firstOrNull { goes(it) && urgent(it.text) && it.retry?.due(now) != false }?.let { return it }
+        // One still to be tried again keeps the others back, or they could take the place on the device it waits for.
+        if (undecided(messages) || messages.any { nobodyYet(it) || stopped(it) || goes(it) && urgent(it.text) }) return null
+        return messages.firstOrNull { goes(it) && !urgent(it.text) }?.takeIf { it.retry?.due(now) != false }
+    }
+
+    /** The newest [limit] texts; one the person still waits for is never among those left out. */
+    fun newest(messages: List<V1GroupChatMessage>, limit: Int): List<V1GroupChatMessage> {
+        var over = messages.size - limit
+        if (over <= 0) return messages
+        return messages.filter { it.hold != null || over-- <= 0 }.takeLast(limit)
+    }
+}
+
+internal data class V1GroupQueueState(
+    /** A new text is queued, and the button says so. */
+    val waits: Boolean = false,
+    val held: Int = 0,
+    /** Queued texts wait until the person decides about the unconfirmed ones. */
+    val undecided: Boolean = false,
+    /** Queued texts wait until the person decides about the one that was not sent. */
+    val stopped: Boolean = false,
+) {
+    val full: Boolean get() = held >= V1GroupQueue.LIMIT
+    fun allows(text: String) = !full || V1GroupQueue.urgent(text)
+}
+
+/** D-481: what a person does with a text still on this phone. */
+sealed interface V1GroupQueueAction {
+    val groupId: ULong
+    val id: Long
+    data class Edit(override val groupId: ULong, override val id: Long, val text: String) : V1GroupQueueAction
+    data class Delete(override val groupId: ULong, override val id: Long) : V1GroupQueueAction
+    /** Send again (unconfirmed) or Try again (not taken for a day). */
+    data class SendAgain(override val groupId: ULong, override val id: Long) : V1GroupQueueAction
+}
+
 data class V1GroupChatState(
     /** Null until the device answered once; false when its software has no group messages. */
     val available: Boolean? = null,
     val messages: List<V1GroupChatMessage> = emptyList(),
-    val sending: Boolean = false,
     val notice: String? = null,
     val noticeGroup: ULong? = null,
     /** #450 review: every group's own notice; [notice] is the newest of them. */
@@ -83,9 +216,9 @@ data class V1GroupChatState(
     val left: Map<ULong, V1GroupLeft> = emptyMap(),
 ) {
     internal fun conversation(groupId: ULong) = messages.filter { it.groupId == groupId }
-    /** D-276: whether sending to this group is paused. */
-    internal fun pause(groupId: ULong) = V1GroupChatRules.pause(conversation(groupId))
-    override fun toString() = "V1GroupChatState(available=$available, count=${messages.size}, sending=$sending)"
+    /** D-481: this group's queue. */
+    internal fun queue(groupId: ULong) = V1GroupQueue.of(conversation(groupId))
+    override fun toString() = "V1GroupChatState(available=$available, count=${messages.size})"
 }
 
 /**
@@ -118,8 +251,8 @@ enum class V1GroupReadStep {
 }
 
 /**
- * I-331: the check that turned a group Send away. The person sees [notice] in the group chat (the D-276 pause also
- * shows its own notice with Try again); the support log keeps only the name, never the text.
+ * I-331: the check that turned a group Send away. The person sees [notice] in the group chat; the support log keeps
+ * only the name, never the text.
  */
 enum class V1GroupSendGuard(val notice: String) {
     /** The app has no ready connection to its device. */
@@ -132,20 +265,12 @@ enum class V1GroupSendGuard(val notice: String) {
     NO_GROUP("Not sent: your device doesn't have this group right now."),
     /** The device's software has no group messages. */
     UNAVAILABLE("Not sent: this device's software can't send group messages."),
-    /** An earlier text of the person's is still waiting or on its way (one waits at a time). */
-    REQUEST_OUT("Your device is still answering. Try again in a moment."),
-    /** D-276: sending to this group is paused; only Try again and quick statuses go. */
-    PAUSED("Not sent: sending is paused. Use Try again, or send a quick status."),
-    /** D-276: Try again is already on its way. */
-    TRYING("Not sent: MeshTrail is already trying again."),
+    /** D-481: [V1GroupQueue.LIMIT] texts of this group already wait. */
+    QUEUE_FULL("Not sent: the queue is full."),
     /** Empty, too long or unreadable text: the chat's own reason is shown instead. */
     INVALID_TEXT("Not sent: this message can't be sent."),
     /** The text didn't fit a request to the device. */
     NOT_ENCODABLE("Not sent: your device can't take this message."),
-    /** The request couldn't be handed to the device. */
-    WRITE_FAILED("Couldn't send. Your message is still in the box."),
-    /** The link closed while the text waited its turn: it never left this phone. */
-    LINK_CLOSED("Not sent: your device disconnected before your message went."),
     /** D-354: the version check found the app or the device must be updated first. */
     UPDATE_NEEDED("Not sent: the app or your device needs an update first."),
 }
@@ -186,13 +311,6 @@ internal object V1GroupChatRules {
         (state.notices[groupId] ?: state.notice?.takeIf { state.noticeGroup == groupId })
             ?: V1DirectChatRules.NOT_SENT.takeIf { sendRefused }
 
-    /**
-     * I-331: a text that waited its turn left the box when it was tapped. If it then can't go, the notice repeats it so
-     * the person can send it again.
-     */
-    fun unsent(reason: String, texts: List<String>): String =
-        reason + (if (texts.size == 1) " Your message: " else " Your messages: ") + texts.joinToString(", ") { "“$it”" }
-
     fun refusal(text: String): String? = when {
         text.isBlank() -> "Enter a message before sending."
         text.any { it.isISOControl() && it != '\n' } -> "This message contains text MeshTrail can't read."
@@ -218,64 +336,42 @@ internal object V1GroupChatRules {
 
     /** What happened to a sent text, in plain words, in the app's language (strings_group_delivery.xml). */
     fun deliveryText(message: V1GroupChatMessage, words: V1GroupDeliveryWords): String {
+        when (message.hold) {
+            // Need assistance does not wait for the texts before it.
+            V1GroupHold.QUEUED -> return words.text(if (V1GroupQueue.urgent(message.text)) R.string.group_delivery_sending
+                else R.string.group_delivery_queued)
+            V1GroupHold.REFUSED -> return words.text(R.string.group_delivery_refused)
+            V1GroupHold.STOPPED -> return words.text(R.string.group_delivery_stopped)
+            V1GroupHold.UNCONFIRMED -> return words.text(R.string.group_delivery_unconfirmed)
+            V1GroupHold.SENDING -> return words.text(R.string.group_delivery_sending)
+            null -> Unit
+        }
         val d = message.delivery ?: return words.text(R.string.group_delivery_sending)
         // I-446: with every other member gone there is no one to send to; say so, not that no one is connected.
         if (d.total == 0 && d.noPair == 0) return words.text(R.string.group_delivery_no_one_else)
         if (d.total == 0) return words.text(R.string.group_delivery_no_member_connected)
-        fun of() = words.plural(R.plurals.group_delivery_of, d.total, d.delivered, d.total)
-        fun failed() = words.plural(R.plurals.group_delivery_failed, d.failed, d.failed)
-        val parts = when {
-            d.delivered == d.total -> listOf(if (d.total == 1) words.text(R.string.group_delivery_delivered)
-                else words.plural(R.plurals.group_delivery_to_all, d.total, d.total))
-            d.failed == d.total -> listOf(words.text(R.string.group_delivery_not_delivered))
-            d.delivered + d.failed == d.total -> listOf(of(), failed())
-            message.deliveryFinal && d.delivered == 0 -> listOf(words.text(R.string.group_delivery_not_confirmed))
-            message.deliveryFinal -> listOf(of(), words.text(R.string.group_delivery_rest_not_confirmed))
-            message.waiting -> listOfNotNull(
-                if (d.delivered > 0) of() else words.text(R.string.group_delivery_not_delivered_yet),
-                failed().takeIf { d.failed > 0 },
-                (d.total - d.delivered - d.failed).let { words.plural(R.plurals.group_delivery_waiting, it, it) })
-            d.delivered > 0 -> listOf(words.plural(R.plurals.group_delivery_of_still_sending, d.total, d.delivered, d.total))
-            else -> listOf(words.plural(R.plurals.group_delivery_sending_to, d.total, d.total))
-        }
+        // D-481: a member counts once their device has the text; "Delivered" waits until phones confirm.
+        val over = message.deliveryFinal || d.delivered + d.failed >= d.total
+        val missed = d.total - d.delivered
+        val parts = listOf(when {
+            d.delivered >= d.total -> if (d.total == 1) words.text(R.string.group_delivery_sent)
+                else words.plural(R.plurals.group_delivery_sent_to_all, d.total, d.total)
+            over && d.delivered == 0 -> words.text(R.string.group_delivery_failed_final)
+            over -> words.plural(R.plurals.group_delivery_sent_to, d.total, d.delivered, d.total) + " " +
+                words.plural(R.plurals.group_delivery_missed, missed, missed)
+            d.delivered > 0 -> words.plural(R.plurals.group_delivery_sent_to, d.total, d.delivered, d.total) + " " +
+                words.text(R.string.group_delivery_will_retry)
+            message.waiting -> words.text(R.string.group_delivery_failed_retry)
+            else -> words.text(R.string.group_delivery_sending)
+        })
         val noPair = if (d.noPair == 0) null else words.plural(R.plurals.group_delivery_not_connected, d.noPair, d.noPair)
         return (parts + listOfNotNull(noPair)).joinToString(" · ")
     }
 
-    /**
-     * D-276: a group message counts as unanswered only when no member acknowledged it (one member away
-     * must not pause the group); one that reached nobody connected never went on air and doesn't count.
-     * Anything received from anyone in the group lifts the pause. [messages]: one group, oldest first.
-     */
-    fun pause(messages: List<V1GroupChatMessage>): V1SendPauseState {
-        if (!V1SendPause.paused(messages.asReversed().asSequence().map(::outcome))) return V1SendPauseState()
-        // I-305 (audit A-5): the Try again probe is the newest typed text, not the newest sent entry. A quick status
-        // sent after it (never paused, D-276) must not hide a probe still on its way, or a second Try again could go.
-        val probe = messages.lastOrNull { !it.incoming && !V1SendPause.alwaysSent(it.text) }
-        val trying = probe != null && outcome(probe) == V1SendPause.Outcome.OPEN && probe.delivery?.total != 0
-        // D-309 (I-354): Try again sends the oldest unanswered text, so held texts keep their order.
-        return V1SendPauseState(true, trying,
-            messages.firstOrNull { !it.incoming && outcome(it) == V1SendPause.Outcome.UNANSWERED }?.text)
-    }
-
-    fun unanswered(message: V1GroupChatMessage) = outcome(message) == V1SendPause.Outcome.UNANSWERED
-
-    private fun outcome(message: V1GroupChatMessage): V1SendPause.Outcome {
-        if (message.incoming) return V1SendPause.Outcome.HEARD
-        val d = message.delivery ?: return V1SendPause.Outcome.OPEN
-        return when {
-            d.total == 0 -> V1SendPause.Outcome.OPEN
-            d.delivered > 0 -> V1SendPause.Outcome.ACKNOWLEDGED
-            message.pauseCleared -> V1SendPause.Outcome.OPEN
-            // D-276 is kept: no member's acknowledgement within the watch still pauses the group (part 2 waiting too).
-            message.deliveryFinal || message.waiting || d.failed >= d.total -> V1SendPause.Outcome.UNANSWERED
-            else -> V1SendPause.Outcome.OPEN
-        }
-    }
-
     fun failed(message: V1GroupChatMessage): Boolean {
+        if (message.hold == V1GroupHold.STOPPED || message.hold == V1GroupHold.UNCONFIRMED) return true
         val d = message.delivery ?: return false
-        return d.total == 0 || d.failed > 0 || (message.deliveryFinal && d.delivered < d.total)
+        return d.total == 0 || (d.delivered < d.total && (message.deliveryFinal || d.delivered + d.failed >= d.total))
     }
 
     /**
@@ -320,7 +416,11 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
     }
 
     /** A new connection: a device that said "unavailable" on the last one is asked again at once. */
-    internal fun connectionStarted() { unavailableAtMillis = null }
+    internal fun connectionStarted() {
+        unavailableAtMillis = null
+        unconfirmed()
+        retryNow()
+    }
 
     /** A new connection: the last device's counts no longer hold; the texts are read first, the first question later. */
     internal fun comingCleared() { coming = emptyMap(); comingAskedAt = nowMillis() }
@@ -369,6 +469,8 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
         private set
     /** What the file holds now. */
     private var saved: ByteArray? = null
+    /** D-481: the texts the file holds as not sent yet. An app restart would send them. */
+    private var savedToGo: Set<Long> = emptySet()
     /** A new setup while the kept file could not be read yet: its texts belong to the earlier device. */
     private var dropKept = false
     /** I-583: the groups with messages that this device is no longer in; kept, so it holds without a connection. */
@@ -413,6 +515,7 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
             is V1GroupChatLoad.Found -> {
                 restore(result.snapshot)
                 saved = V1GroupChatSnapshotCodec.encode(result.snapshot)
+                savedToGo = toGo(result.snapshot.messages)
             }
             V1GroupChatLoad.Unreadable -> if (!runCatching { target.keepAside() }.getOrDefault(false)) return false
             V1GroupChatLoad.Failed -> return false
@@ -427,7 +530,9 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
         val before = if (dropKept) emptyList() else kept.messages
         val now = messages.filterNot { m -> m.incoming && m.number != 0u &&
             before.any { it.incoming && it.groupId == m.groupId && it.senderTag == m.senderTag && it.number == m.number } }
-        messages = (before + now.map { it.withId(it.id + shift) }).takeLast(V1GroupChatRules.HISTORY_LIMIT)
+        // D-481: a text that was with the device when the app stopped may have been taken: never sent again by itself.
+        messages = V1GroupQueue.newest(before.map { if (it.hold == V1GroupHold.SENDING) it.held(V1GroupHold.UNCONFIRMED) else it } +
+            now.map { it.withId(it.id + shift) }, V1GroupChatRules.HISTORY_LIMIT)
         nextId += shift
         if (!dropKept) {
             left = kept.left + left
@@ -464,8 +569,15 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
             left.filterKeys { it in groups }, deleted)
         val bytes = V1GroupChatSnapshotCodec.encode(snapshot) ?: return false
         if (saved?.contentEquals(bytes) == true) return true
-        return runCatching { target.save(snapshot) }.getOrDefault(false).also { if (it) saved = bytes }
+        return runCatching { target.save(snapshot) }.getOrDefault(false).also {
+            if (!it) return@also
+            saved = bytes
+            savedToGo = toGo(snapshot.messages)
+        }
     }
+
+    private fun toGo(messages: List<V1GroupChatMessage>) =
+        messages.filter { V1GroupQueue.goes(it) || it.hold == V1GroupHold.STOPPED }.mapTo(HashSet()) { it.id }
 
     /**
      * The next read asks past [serial], which lets the board drop that text, so the phone must have it saved first.
@@ -523,6 +635,8 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
             // A group that ended stays "ended" after it was cleared.
             id to (if (left[id] == V1GroupLeft.ENDED) V1GroupLeft.ENDED else why)
         }.toMap()
+        // D-481: nothing goes to a group this device is not in.
+        messages = messages.map { if (it.groupId in now && V1GroupQueue.goes(it)) it.held(V1GroupHold.STOPPED) else it }
         return (now != left).also { left = now }
     }
 
@@ -677,33 +791,118 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
         released()
     }
 
-    /** [traced]: its number in the [trace], 0 without one. */
-    fun sent(groupId: ULong, text: String, delivery: CompanionGroupDelivery, traced: Int = 0): V1GroupChatMessage {
-        if (traced > 0) trace.tell { groupAccepted(traced, groupId, delivery.number) }
-        val message = V1GroupChatMessage(nextId++, groupId, false, "", text, nowMillis(), delivery.number,
-            delivery, deliveryFinal = delivery.total == 0)
-        add(message)
-        return message
+    /** D-481: the person's text, on this phone until its turn comes. */
+    internal fun queue(groupId: ULong, text: String) {
+        var traced = 0
+        trace.tell { traced = groupSent() }
+        add(V1GroupChatMessage(nextId++, groupId, false, "", text, nowMillis(), 0u, hold = V1GroupHold.QUEUED, traced = traced))
+    }
+
+    /** Need assistance pressed while one is on its way that nobody has: true, and one still on this phone is tried now. */
+    internal fun callsAlready(groupId: ULong, text: String): Boolean {
+        if (!V1GroupQueue.urgent(text)) return false
+        val call = messages.lastOrNull { it.groupId == groupId && V1GroupQueue.calling(it) } ?: return false
+        if (V1GroupQueue.goes(call)) replace(call.id) { it.held(checkNotNull(it.hold), it.retry?.asked()) }
+        return true
+    }
+
+    /** What goes to the device next, over all [groups]: Need assistance first, then the text written first. */
+    internal fun nextToSend(groups: List<ULong>): V1GroupChatMessage? {
+        if (messages.none(V1GroupQueue::goes)) return null
+        val now = nowMillis()
+        return messages.groupBy { it.groupId }.filterKeys { it in groups }.values.mapNotNull { V1GroupQueue.next(it, now) }
+            .minWithOrNull(compareBy({ !V1GroupQueue.urgent(it.text) }, { it.id }))
+    }
+
+    private fun replace(id: Long, new: (V1GroupChatMessage) -> V1GroupChatMessage) {
+        messages = messages.map { if (it.id == id) new(it) else it }
+    }
+
+    /**
+     * D-481: [message] is about to go. That is saved first, or an app restart would send it a second time; false when
+     * the phone can't save it. Need assistance goes all the same.
+     */
+    internal fun sending(message: V1GroupChatMessage): Boolean {
+        replace(message.id) { it.held(V1GroupHold.SENDING) }
+        if (save() || message.id !in savedToGo || V1GroupQueue.urgent(message.text)) return true
+        replace(message.id) { message.held(checkNotNull(message.hold), (message.retry ?: V1GroupRetry()).later(nowMillis())) }
+        return false
+    }
+
+    private fun sendingNow() = messages.firstOrNull { it.hold == V1GroupHold.SENDING }
+
+    /** The device took the text that was sent. */
+    internal fun taken(delivery: CompanionGroupDelivery) {
+        val message = sendingNow() ?: return
+        if (message.traced > 0) trace.tell { groupAccepted(message.traced, message.groupId, delivery.number) }
+        val now = nowMillis()
+        replace(message.id) { it.taken(delivery, now) }
+        save()
+    }
+
+    /** It never left this phone, so it goes a little later. */
+    internal fun notWritten() {
+        val message = sendingNow() ?: return
+        val retry = (message.retry ?: V1GroupRetry()).later(nowMillis())
+        replace(message.id) { it.held(retry.hold, retry) }
+        save()
+    }
+
+    /** The device surely did not take it. [forGood]: trying again by itself would not help. */
+    internal fun refusedByDevice(forGood: Boolean = false) {
+        val message = sendingNow() ?: return
+        val retry = (message.retry ?: V1GroupRetry()).refused(nowMillis())
+        replace(message.id) { it.held(if (forGood) V1GroupHold.STOPPED else retry.hold, retry) }
+        save()
+    }
+
+    /** No clear answer: it may be with the device, so it is never sent again by itself. */
+    internal fun unconfirmed() {
+        val message = sendingNow() ?: return
+        if (message.traced > 0) trace.tell { groupNotSent(message.traced) }
+        replace(message.id) { it.held(V1GroupHold.UNCONFIRMED) }
+        save()
+    }
+
+    /** A new connection: a text the last device state refused is offered again at once. */
+    private fun retryNow() {
+        messages = messages.map { m -> m.retry?.takeIf { V1GroupQueue.goes(m) }
+            ?.let { m.held(checkNotNull(m.hold), it.copy(refusedAtMillis = null)) } ?: m }
+    }
+
+    /** D-481: what the person did with a text still on this phone. False when its turn came meanwhile. */
+    internal fun act(action: V1GroupQueueAction): Boolean {
+        val message = messages.firstOrNull { it.id == action.id && it.groupId == action.groupId } ?: return false
+        when (action) {
+            is V1GroupQueueAction.Edit -> {
+                if (!V1GroupQueue.goes(message) || V1GroupChatRules.refusal(action.text) != null) return false
+                replace(message.id) { it.edited(action.text) }
+            }
+            is V1GroupQueueAction.Delete -> {
+                if (message.hold == null || message.hold == V1GroupHold.SENDING) return false
+                if (message.traced > 0 && message.hold != V1GroupHold.UNCONFIRMED) trace.tell { groupNotSent(message.traced) }
+                messages = messages.filter { it.id != message.id }
+            }
+            is V1GroupQueueAction.SendAgain -> {
+                if (message.hold != V1GroupHold.UNCONFIRMED && message.hold != V1GroupHold.STOPPED ||
+                    message.groupId in left) return false
+                // It keeps its place, so it goes before the texts written after it.
+                replace(message.id) { it.held(V1GroupHold.QUEUED, null) }
+            }
+        }
+        save()
+        return true
     }
 
     fun delivery(delivery: CompanionGroupDelivery?, groupId: ULong, number: UInt) {
-        val before = messages
         messages = messages.map { m ->
-            if (m.incoming || m.groupId != groupId || m.number != number) m
+            if (m.incoming || m.delivery == null || m.groupId != groupId || m.number != number) m
             // D-377 part 2: "missing" = the device no longer keeps the text (evicted): the rest did not get it.
             else if (delivery == null) checkNotNull(m.delivery).let { d ->
                 m.with(d.copy(failed = maxOf(d.failed, d.total - d.delivered)), final = true)
             }
             else m.with(delivery.copy(noPair = m.delivery?.noPair ?: delivery.noPair),
                 final = delivery.delivered + delivery.failed >= delivery.total)
-        }
-        // D-276: a member's first acknowledgement of this text, even a late one for an older text, shows the
-        // group can be reached: the texts already unanswered no longer count toward a send pause.
-        fun acked(list: List<V1GroupChatMessage>) = list.any {
-            !it.incoming && it.groupId == groupId && it.number == number && (it.delivery?.delivered ?: 0) > 0
-        }
-        if (!acked(before) && acked(messages)) messages = messages.map {
-            if (!it.incoming && it.groupId == groupId && V1GroupChatRules.unanswered(it)) it.pauseCleared() else it
         }
         save()
     }
@@ -715,7 +914,7 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
         // again, in turn, until the device says delivered, failed or missing.
         messages = messages.map {
             if (!it.incoming && !it.deliveryFinal && !it.waiting && it.delivery != null &&
-                now - it.atMillis > V1GroupChatRules.DELIVERY_WATCH_MS) it.waiting() else it
+                now - maxOf(it.atMillis, it.takenAtMillis) > V1GroupChatRules.DELIVERY_WATCH_MS) it.waiting() else it
         }
         save()
         val open = messages.filter { !it.incoming && !it.deliveryFinal && it.delivery != null }
@@ -729,14 +928,14 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
     }
 
     private fun add(message: V1GroupChatMessage) {
-        messages = (messages + message).takeLast(V1GroupChatRules.HISTORY_LIMIT)
+        messages = V1GroupQueue.newest(messages + message, V1GroupChatRules.HISTORY_LIMIT)
         if (!message.incoming) save()
     }
 }
 
 /**
- * Runs on the protected configuration owner and shares its one request at a time. A send is never
- * repeated: an unanswered send stays "not confirmed".
+ * Runs on the protected configuration owner and shares its one request at a time. D-481: the person's texts wait in the
+ * store's queue. One the device surely did not take goes again by itself; one without a clear answer never does.
  */
 internal class BleGroupMessageSession(
     private val store: V1GroupChatStore,
@@ -747,21 +946,12 @@ internal class BleGroupMessageSession(
     private val onReceived: (V1GroupChatMessage) -> Unit = {},
     /** D-377 part 3: the active groups to ask Group Coming about; empty when the device lacks the feature. */
     private val comingGroups: () -> List<ULong> = { emptyList() },
+    /** D-481: the groups a queued text can go to now. */
+    private val activeGroups: () -> List<ULong>,
 ) {
     private class Pending(val exchange: UInt, val operation: CompanionGroupOperation, val groupId: ULong = 0uL,
-        val number: UInt = 0u, val text: String = "", val waited: Boolean = false,
-        /** OT-0664: its number in the store's trace, 0 without one. */
-        val traced: Int = 0)
+        val number: UInt = 0u)
     private var pending: Pending? = null
-    /** I-331: a text the person tapped while it couldn't go at once; it left the box and goes before any poll. */
-    private class Waiting(val groupId: ULong, val text: String, val payload: ByteArray, var traced: Int = 0)
-    /**
-     * I-331: the person's texts waiting for the shared lane, in tap order. I-334: up to [V1_TEXTS_WAITING_MAX] wait,
-     * also behind a text still on its way, so Send never greys out while the app is busy.
-     */
-    private val textNext = ArrayDeque<Waiting>()
-    /** I-331 (D-276): quick statuses tapped while an earlier text of the person's waits or is out; they go first. */
-    private val statusNext = ArrayDeque<Waiting>()
     private var closed = false
     /**
      * I-210: false until this connection's board has named its boot. A board restart always drops
@@ -788,11 +978,12 @@ internal class BleGroupMessageSession(
         else -> CompanionFeature.GROUP_MESSAGES
     }
     val available get() = store.available
-    /** I-331: a text of the person's waits for the lane; the runtime sends it as soon as the lane is free. */
-    val waiting get() = !closed && (textNext.isNotEmpty() || statusNext.isNotEmpty())
+    /** I-331: a text of the person's can go now; the runtime sends it as soon as the lane is free. */
+    val waiting get() = next() != null
+
+    private fun next() = if (closed || !store.askable()) null else store.nextToSend(activeGroups())
 
     fun state() = V1GroupChatState(store.available, store.messages,
-        sending = pending?.operation == CompanionGroupOperation.SEND_GROUP_TEXT || waiting,
         notice = store.notice, noticeGroup = store.noticeGroup, notices = store.noticesByGroup, coming = store.coming,
         notKept = store.notKept, left = store.left)
 
@@ -804,59 +995,39 @@ internal class BleGroupMessageSession(
     }
 
     /**
-     * [laneFree] false: another request holds the shared lane (I-331); the text waits its turn and goes out first
-     * when the lane is free. Up to [V1_TEXTS_WAITING_MAX] typed texts wait (I-334); quick statuses always wait
-     * their turn (D-276).
+     * D-481: the text joins its group's queue and goes at once when nothing holds it back. [laneFree] false: another
+     * request holds the shared lane (I-331), and it goes when the lane is free.
      */
     fun sendText(groupId: ULong, text: String, laneFree: Boolean = true): Boolean {
         if (closed || !isCurrent()) return refuse(groupId, V1GroupSendGuard.LINK_CHANGED)
         if (store.available == false) return refuse(groupId, V1GroupSendGuard.UNAVAILABLE)
         V1GroupChatRules.refusal(text)?.let { return refuse(groupId, V1GroupSendGuard.INVALID_TEXT, it) }
-        // D-276: while paused only quick statuses and one Try again (the oldest unanswered text, D-309) go.
-        val pause = V1GroupChatRules.pause(store.messages.filter { it.groupId == groupId })
-        if (pause.paused && !V1SendPause.alwaysSent(text)) {
-            if (text != pause.retryText) return refuse(groupId, V1GroupSendGuard.PAUSED)
-            if (pause.trying) return refuse(groupId, V1GroupSendGuard.TRYING)
+        CompanionGroupConfigurationCodec.sendGroupText(groupId, text) ?: return refuse(groupId, V1GroupSendGuard.NOT_ENCODABLE)
+        if (!store.callsAlready(groupId, text)) {
+            if (!V1GroupQueue.of(store.messages.filter { it.groupId == groupId }).allows(text)) {
+                return refuse(groupId, V1GroupSendGuard.QUEUE_FULL)
+            }
+            store.queue(groupId, text)
         }
-        val payload = CompanionGroupConfigurationCodec.sendGroupText(groupId, text)
-            ?: return refuse(groupId, V1GroupSendGuard.NOT_ENCODABLE)
-        val send = Waiting(groupId, text, payload)
-        if (textNext.isNotEmpty() || pending?.operation == CompanionGroupOperation.SEND_GROUP_TEXT) {
-            // I-322 (D-276): a quick status is never turned away; it waits its turn and goes first.
-            // I-334: a typed text waits its turn too, after the texts typed before it.
-            if (V1SendPause.alwaysSent(text)) statusNext.addLast(send)
-            else if (textNext.size < V1_TEXTS_WAITING_MAX) textNext.addLast(send)
-            else return refuse(groupId, V1GroupSendGuard.REQUEST_OUT)
-            store.trace.tell { send.traced = groupSent() }
-            // #450 review: the text was taken, so an older notice of this group (say, one listing it as not sent)
-            // goes, as it does when a text goes at once.
-            store.notify(groupId, null)
-            changed()
-            return true
-        }
-        store.trace.tell { send.traced = groupSent() }
         store.notify(groupId, null)
-        // Statuses keep their tap order in statusNext; a typed text never goes ahead of statuses still waiting.
-        if (busy || !laneFree || statusNext.isNotEmpty()) {
-            if (V1SendPause.alwaysSent(text)) statusNext.addLast(send) else textNext.addLast(send)
-            changed()
-            return true
-        }
-        return request(Pending(0u, CompanionGroupOperation.SEND_GROUP_TEXT, groupId, text = text,
-            traced = send.traced), payload)
+        changed()
+        if (laneFree) sendWaiting()
+        return true
     }
 
-    /**
-     * I-331: sends the person's waiting text, quick statuses first. False when none could go now.
-     * #450 review: the D-276 pause is checked again when a typed text's turn comes. A group that paused while its texts
-     * waited (texts sent before them went unanswered) keeps them back: they are listed in that group's notice, as the
-     * pause allows only quick statuses and one Try again.
-     */
+    /** Sends the text whose turn it is. False when none could go now. */
     fun sendWaiting(): Boolean {
         if (closed || busy || !isCurrent()) return false
-        val next = statusNext.removeFirstOrNull() ?: nextTypedText() ?: return false
-        return request(Pending(0u, CompanionGroupOperation.SEND_GROUP_TEXT, next.groupId, text = next.text,
-            waited = true, traced = next.traced), next.payload)
+        val next = next() ?: return false
+        val payload = CompanionGroupConfigurationCodec.sendGroupText(next.groupId, next.text) ?: return false
+        if (!store.sending(next)) return false
+        changed()
+        val written = request(Pending(0u, CompanionGroupOperation.SEND_GROUP_TEXT, next.groupId), payload)
+        if (!written) {
+            store.notWritten()
+            changed()
+        }
+        return written
     }
 
     /**
@@ -865,7 +1036,7 @@ internal class BleGroupMessageSession(
      */
     fun poll(): Boolean {
         if (busy || !isCurrent() || !store.askable()) return false
-        if (waiting) return sendWaiting()
+        if (waiting && sendWaiting()) return true
         if (readNext) return readTexts()
         val open = store.pendingDelivery()
         if (open != null) {
@@ -907,7 +1078,7 @@ internal class BleGroupMessageSession(
         }
         if (result.status == CompanionGroupStatus.UNAVAILABLE) {
             store.markUnavailable()
-            notSent(request.traced)
+            if (request.operation == CompanionGroupOperation.SEND_GROUP_TEXT) store.notWritten()
             changed()
             return true
         }
@@ -915,16 +1086,14 @@ internal class BleGroupMessageSession(
         when (request.operation) {
             CompanionGroupOperation.SEND_GROUP_TEXT -> {
                 val delivery = result.delivery
-                val taken = result.status == CompanionGroupStatus.OK && delivery != null && delivery.groupId == request.groupId
-                if (!taken) notSent(request.traced)
-                when {
-                    taken && delivery != null ->
-                        store.sent(request.groupId, request.text, delivery, request.traced)
-                    result.status == CompanionGroupStatus.MISSING -> setNotice(request.groupId,
-                        "Not sent: your device doesn't have this group's member list yet. Try again in a minute.")
-                    result.status == CompanionGroupStatus.REFUSED -> setNotice(request.groupId,
-                        "Not sent: your device refused this message.")
-                    else -> setNotice(request.groupId, "Not sent. Try again.")
+                when (result.status) {
+                    CompanionGroupStatus.OK -> if (delivery != null && delivery.groupId == request.groupId) store.taken(delivery)
+                        else store.unconfirmed()
+                    // Surely not taken: no place or number for it (stale), or the group's member list is still missing.
+                    // Firmware before OT-0732 never answers stale here; it says uncertain.
+                    CompanionGroupStatus.STALE, CompanionGroupStatus.MISSING -> store.refusedByDevice()
+                    CompanionGroupStatus.REFUSED -> store.refusedByDevice(forGood = true)
+                    else -> store.unconfirmed()
                 }
             }
             CompanionGroupOperation.GROUP_DELIVERY -> {
@@ -974,85 +1143,25 @@ internal class BleGroupMessageSession(
         finish(request)
     }
 
+    /** What waits stays in the store's queue and goes with the next connection. */
     fun close() {
         closed = true
-        pending?.let { notSent(it.traced) }
+        if (pending?.operation == CompanionGroupOperation.SEND_GROUP_TEXT) store.unconfirmed()
         pending = null
-        dropWaiting(V1GroupSendGuard.LINK_CLOSED)
-    }
-
-    /**
-     * I-331: texts still waiting for the lane never left this phone, and they left the box when tapped: the notice
-     * repeats them so the person can send them again (the link closed, or an update is needed first).
-     */
-    fun dropWaiting(guard: V1GroupSendGuard) {
-        val lost = statusNext.toList() + textNext
-        statusNext.clear()
-        textNext.clear()
-        lost.forEach { notSent(it.traced) }
-        // #450 review: one notice per group, listing only the texts meant for it.
-        lost.groupBy { it.groupId }.forEach { (groupId, texts) ->
-            store.refuse(guard, groupId, V1GroupChatRules.unsent(guard.notice, texts.map { it.text }))
-        }
-        if (lost.isNotEmpty() && !closed) changed()
-    }
-
-    private fun nextTypedText(): Waiting? {
-        while (true) {
-            val next = textNext.firstOrNull() ?: return null
-            val pause = V1GroupChatRules.pause(store.messages.filter { it.groupId == next.groupId })
-            if (!pause.paused) return textNext.removeFirst()
-            // Paused: the one Try again (the oldest unanswered text, D-309) still goes; the group's other texts are held
-            // and named in its notice. They are not sent by themselves once the pause lifts.
-            val retry = pause.retryText.takeIf { !pause.trying }
-            val group = textNext.filter { it.groupId == next.groupId }
-            val goes = group.firstOrNull { it.text == retry }
-            val held = group.filter { it !== goes }
-            textNext.removeAll { it.groupId == next.groupId && it !== goes }
-            held.forEach { notSent(it.traced) }
-            if (held.isNotEmpty()) refuse(next.groupId, V1GroupSendGuard.PAUSED,
-                V1GroupChatRules.unsent(V1GroupSendGuard.PAUSED.notice, held.map { it.text }))
-            if (goes != null) {
-                textNext.remove(goes)
-                return goes
-            }
-        }
-    }
-
-    private fun notSent(traced: Int) {
-        if (traced > 0) store.trace.tell { groupNotSent(traced) }
     }
 
     private fun finish(request: Pending) {
-        notSent(request.traced)
-        if (request.operation == CompanionGroupOperation.SEND_GROUP_TEXT) {
-            // It may have reached the board: never send it again by itself.
-            setNotice(request.groupId, "Your device didn't confirm this message. Check the conversation before sending it again.")
-        }
+        // It may have reached the board: never send it again by itself.
+        if (request.operation == CompanionGroupOperation.SEND_GROUP_TEXT) store.unconfirmed()
         changed()
     }
 
-    private fun setNotice(groupId: ULong, text: String) = store.notify(groupId, text)
-
     private fun request(template: Pending, payload: ByteArray): Boolean {
-        val isSend = template.operation == CompanionGroupOperation.SEND_GROUP_TEXT
-        val exchange = allocate() ?: run { if (isSend) notWritten(template); return false }
-        val request = Pending(exchange, template.operation, template.groupId, template.number, template.text,
-            traced = template.traced)
+        val exchange = allocate() ?: return false
+        val request = Pending(exchange, template.operation, template.groupId, template.number)
         pending = request
-        if (isSend) changed()
         val written = try { send(exchange, payload) } catch (_: Exception) { false }
-        if (!written && pending === request) {
-            pending = null
-            if (isSend) notWritten(template)
-        }
+        if (!written && pending === request) pending = null
         return written
-    }
-
-    /** The text never reached the device. A text that waited is no longer in the box (I-331), so the notice repeats it. */
-    private fun notWritten(template: Pending) {
-        notSent(template.traced)
-        refuse(template.groupId, V1GroupSendGuard.WRITE_FAILED, if (!template.waited) V1GroupSendGuard.WRITE_FAILED.notice
-            else V1GroupChatRules.unsent("Not sent: your device didn't take it.", listOf(template.text)))
     }
 }

@@ -28,3 +28,10 @@ internal object EnglishDeliveryWords : V1GroupDeliveryWords {
 
 /** The English delivery line, as a person reading the app in English sees it. */
 internal fun V1GroupChatRules.deliveryText(message: V1GroupChatMessage): String = deliveryText(message, EnglishDeliveryWords)
+
+/** A text the device already took, as the session records it. */
+internal fun V1GroupChatStore.sent(groupId: ULong, text: String, delivery: io.github.nbjelanovic.otprotocol.CompanionGroupDelivery) {
+    queue(groupId, text)
+    check(sending(messages.last()))
+    taken(delivery)
+}

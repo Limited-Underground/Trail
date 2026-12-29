@@ -22,7 +22,8 @@ class V1GroupChatOwnerRestartTest {
         val notified = mutableListOf<V1GroupChatMessage>()
         private var next = 1u
         val session = BleGroupMessageSession(store, isCurrent = { true }, allocate = { next++ },
-            send = { exchange, _ -> sent += exchange; true }, changed = {}, onReceived = { notified += it })
+            send = { exchange, _ -> sent += exchange; true }, changed = {}, onReceived = { notified += it },
+            activeGroups = { emptyList() })
 
         fun read(reply: ByteArray) {
             session.poll()

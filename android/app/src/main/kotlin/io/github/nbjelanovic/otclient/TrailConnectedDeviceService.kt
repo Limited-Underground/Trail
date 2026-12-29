@@ -482,6 +482,10 @@ class TrailConnectedDeviceService : Service() {
             assertMainThread()
             return attached?.submitGroupText(groupId, text) == true
         }
+        override fun submitGroupQueue(action: V1GroupQueueAction): Boolean {
+            assertMainThread()
+            return attached?.submitGroupQueue(action) == true
+        }
         override fun deleteGroupChat(groupId: ULong): Boolean {
             assertMainThread()
             return attached?.deleteGroupChat(groupId) == true

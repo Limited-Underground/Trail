@@ -72,22 +72,22 @@ class V1GroupChatScreenTest {
 
     @Test
     fun quickStatusesStayOnWhileATextIsOnItsWay() {
-        // I-331 (D-276): a quick status, Need assistance included, always sends; one tapped while a text is on its
-        // way waits its turn. Other choices and Send wait for the text.
+        // D-481: while nobody has a text yet, everything stays on. Need assistance is sent, the rest is queued.
         val sent = mutableListOf<String>()
         compose.setContent {
             MaterialTheme {
-                V1GroupConversationScreen(entry, V1GroupChatState(available = true, sending = true), onBack = {},
+                V1GroupConversationScreen(entry, V1GroupChatState(true, listOf(V1GroupChatMessage(1, 5uL, false, "",
+                    "One", 0L, 0u, hold = V1GroupHold.SENDING))), onBack = {},
                     nowMillis = { 0L }, choices = listOf("On my way") + statuses, templatesReadable = true,
                     onCustomize = {}, draft = "Hello", onDraftChange = {}, onSend = { sent += it; true })
             }
         }
-        statuses.forEach { compose.onNodeWithContentDescription("Send: $it").assertIsEnabled() }
-        // I-334: typed texts and quick messages stay on too; they wait their turn behind the earlier request.
-        compose.onNodeWithContentDescription("Send: On my way").assertIsEnabled()
-        compose.onNodeWithText("Send").assertIsEnabled()
+        (statuses - "Need assistance" + "On my way").forEach {
+            compose.onNodeWithContentDescription("Queue: $it").assertIsEnabled()
+        }
+        compose.onNodeWithText("Queue").assertIsEnabled()
         compose.onNodeWithContentDescription("Send: Need assistance").performClick()
-        compose.onNodeWithText("Send").performClick()
+        compose.onNodeWithText("Queue").performClick()
         assertEquals(listOf("Need assistance", "Hello"), sent)
     }
 }

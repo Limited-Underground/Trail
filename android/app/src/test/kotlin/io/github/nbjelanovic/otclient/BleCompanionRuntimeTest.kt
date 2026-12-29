@@ -4216,8 +4216,9 @@ class BleCompanionRuntimeTest {
         val sends = f.gatt.commands.count { groupFrameCodec.decodeFrame(it, 5)?.payload?.getOrNull(5) == 10.toByte() }
         f.scheduler.advanceBy(6_000)
         assertEquals(sends, f.gatt.commands.count { groupFrameCodec.decodeFrame(it, 5)?.payload?.getOrNull(5) == 10.toByte() })
-        assertTrue(owner.state.groupChat.notice.orEmpty().contains("didn't confirm"))
-        assertEquals(listOf("On my way"), owner.state.groupChat.messages.filter { !it.incoming }.map { it.text })
+        // D-481: it stays in the chat, and the person decides whether it goes again.
+        assertEquals(listOf("On my way" to null, "Camp at 6" to V1GroupHold.UNCONFIRMED),
+            owner.state.groupChat.messages.filter { !it.incoming }.map { it.text to it.hold })
         owner.close()
     }
 
@@ -4828,32 +4829,40 @@ class BleCompanionRuntimeTest {
         assertEquals(1, f.last().kind, "the status read holds the shared lane")
         val typed = "Camp at 6"
         assertTrue(owner.submitGroupText(wire.GROUP_ID, typed), "kept to go next, not turned away")
-        assertTrue(owner.submitGroupText(wire.GROUP_ID, help), "D-276: quick statuses always go")
+        assertTrue(owner.submitGroupText(wire.GROUP_ID, help), "Need assistance always goes")
         assertNull(owner.state.groupChat.notice)
-        assertTrue(owner.state.groupChat.sending, "the chat shows it is sending")
+        assertEquals(listOf(V1GroupHold.QUEUED, V1GroupHold.QUEUED), owner.state.groupChat.messages.map { it.hold })
         assertTrue(taken.isEmpty(), "nothing is written while the read holds the lane")
         // The read ends: what waited goes at once, Need assistance first, each once.
         holdStatus = false
         f.readySession().snapshot.let { f.statusReply(it.copy(revision = it.revision + 1)) }
         serve()
-        assertEquals(listOf(help, typed), taken)
-        assertEquals(listOf(help, typed), owner.state.groupChat.messages.filter { !it.incoming }.map { it.text })
-        assertFalse(owner.state.groupChat.sending)
+        assertEquals(help, taken.first(), "Need assistance goes first")
+        // The typed one goes once a member has Need assistance.
         runFor(10_000)
+        assertEquals(listOf(typed, help), owner.state.groupChat.messages.filter { !it.incoming }.map { it.text }, "in the order written")
+        assertTrue(owner.state.groupChat.messages.all { it.hold == null })
         assertEquals(listOf(help, typed), taken, "never sent twice")
         assertTrue(refused.isEmpty(), "nothing was turned away")
 
-        // A text still waiting when the link drops never left the phone: the chat names it and the check is logged.
+        // D-481: a text still waiting when the link drops never left the phone: it stays queued there.
         holdStatus = true
         repeat(40) { if (f.last().kind != 1) runFor(1_000) }
         assertTrue(owner.submitGroupText(wire.GROUP_ID, "Late text"))
         f.facade.connections.last().emit(BleGattEvent.Disconnected)
-        assertEquals(V1GroupChatRules.unsent(V1GroupSendGuard.LINK_CLOSED.notice, listOf("Late text")),
-            f.runtime.groupChatState().notice)
+        val late = f.runtime.groupChatState().messages.last()
+        assertEquals("Late text" to V1GroupHold.QUEUED, late.text to late.hold)
+        assertNull(f.runtime.groupChatState().notice)
+        // It can be changed and deleted without a connection; one the device has can't.
+        assertTrue(f.runtime.submitGroupQueue(V1GroupQueueAction.Edit(wire.GROUP_ID, late.id, "Later text")))
+        assertEquals("Later text", f.runtime.groupChatState().messages.last().text)
+        assertTrue(f.runtime.submitGroupQueue(V1GroupQueueAction.Delete(wire.GROUP_ID, late.id)))
+        assertFalse(f.runtime.submitGroupQueue(V1GroupQueueAction.Delete(wire.GROUP_ID, f.runtime.groupChatState().messages.last().id)))
+        assertEquals(2, f.runtime.groupChatState().messages.size)
         // With no connection a Send says why, and that is logged too; nothing went.
         assertFalse(f.runtime.submitGroupText(wire.GROUP_ID, ok))
         assertEquals(V1GroupSendGuard.NOT_CONNECTED.notice, f.runtime.groupChatState().notice)
-        assertEquals(listOf(V1GroupSendGuard.LINK_CLOSED, V1GroupSendGuard.NOT_CONNECTED), refused)
+        assertEquals(listOf(V1GroupSendGuard.NOT_CONNECTED), refused)
         assertEquals(listOf(help, typed), taken)
         observation.close()
         owner.close()

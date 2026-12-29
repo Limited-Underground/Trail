@@ -1,48 +1,44 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-23 (group delivery lines, D-377). Needs a native speaker's review before release.
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-29 (D-192, I-564 group words and queue; the lines on members not connected are from 2026-12-23). Needs a native speaker's review before release.
      When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
 <resources>
-    <string name="group_delivery_sending">Šalje se</string>
+    <string name="group_delivery_sending">Šalje se…</string>
     <string name="group_delivery_no_one_else">Nije poslano: u ovoj grupi nema nikoga drugog</string>
     <string name="group_delivery_no_member_connected">Nije poslano: nijedan član još nije povezan s vašim uređajem</string>
-    <string name="group_delivery_delivered">Dostavljeno</string>
-    <string name="group_delivery_not_delivered">Nije dostavljeno</string>
-    <string name="group_delivery_not_confirmed">Dostava nije potvrđena</string>
-    <string name="group_delivery_rest_not_confirmed">za ostale nije potvrđeno</string>
-    <string name="group_delivery_not_delivered_yet">Još nije dostavljeno</string>
-    <plurals name="group_delivery_to_all">
-        <item quantity="one">Dostavljeno svima (%d)</item>
-        <item quantity="few">Dostavljeno svima (%d)</item>
-        <item quantity="other">Dostavljeno svima (%d)</item>
+    <string name="group_delivery_sent">Poslano</string>
+    <plurals name="group_delivery_sent_to_all">
+        <item quantity="one">Poslano svima (%d)</item>
+        <item quantity="few">Poslano svima (%d)</item>
+        <item quantity="other">Poslano svima (%d)</item>
     </plurals>
-    <plurals name="group_delivery_of">
-        <item quantity="one">Dostavljeno %1$d od %2$d</item>
-        <item quantity="few">Dostavljeno %1$d od %2$d</item>
-        <item quantity="other">Dostavljeno %1$d od %2$d</item>
+    <plurals name="group_delivery_sent_to">
+        <item quantity="one">Poslano %1$d od %2$d.</item>
+        <item quantity="few">Poslano %1$d od %2$d.</item>
+        <item quantity="other">Poslano %1$d od %2$d.</item>
     </plurals>
-    <plurals name="group_delivery_of_still_sending">
-        <item quantity="one">Dostavljeno %1$d od %2$d, još se šalje</item>
-        <item quantity="few">Dostavljeno %1$d od %2$d, još se šalje</item>
-        <item quantity="other">Dostavljeno %1$d od %2$d, još se šalje</item>
+    <string name="group_delivery_will_retry">Pokušat će se ponovno.</string>
+    <plurals name="group_delivery_missed">
+        <item quantity="one">Nije dobilo: %d.</item>
+        <item quantity="few">Nije dobilo: %d.</item>
+        <item quantity="other">Nije dobilo: %d.</item>
     </plurals>
-    <plurals name="group_delivery_sending_to">
-        <item quantity="one">Šalje se (%d)</item>
-        <item quantity="few">Šalje se (%d)</item>
-        <item quantity="other">Šalje se (%d)</item>
-    </plurals>
-    <plurals name="group_delivery_failed">
-        <item quantity="one">%d nije dostavljeno</item>
-        <item quantity="few">%d nisu dostavljena</item>
-        <item quantity="other">%d nije dostavljeno</item>
-    </plurals>
-    <plurals name="group_delivery_waiting">
-        <item quantity="one">%d čeka</item>
-        <item quantity="few">%d čekaju</item>
-        <item quantity="other">%d čeka</item>
-    </plurals>
+    <string name="group_delivery_failed_retry">Slanje nije uspjelo. Pokušat će se ponovno.</string>
+    <string name="group_delivery_failed_final">Slanje nije uspjelo.</string>
     <plurals name="group_delivery_not_connected">
         <item quantity="one">%d član još nije povezan</item>
         <item quantity="few">%d člana još nisu povezana</item>
         <item quantity="other">%d članova još nije povezano</item>
     </plurals>
+    <string name="group_delivery_queued">U redu za slanje</string>
+    <string name="group_delivery_refused">U redu za slanje. Vaš uređaj je još ne može preuzeti. Pokušat će se ponovno.</string>
+    <string name="group_delivery_stopped">Nije poslano. Vaš uređaj nije preuzeo poruku.</string>
+    <string name="group_delivery_unconfirmed">Vaš uređaj nije potvrdio ovu poruku.</string>
+    <string name="group_send_again">Pošalji ponovno</string>
+    <string name="group_try_again">Pokušaj ponovno</string>
+    <string name="group_send_again_spoken">Pošalji ponovno: %1$s</string>
+    <string name="group_try_again_spoken">Pokušaj ponovno: %1$s</string>
+    <string name="group_send_again_title">Poslati ovu poruku ponovno?</string>
+    <string name="group_send_again_body">Vaš je uređaj možda već ima. Grupa bi je tada mogla dobiti dvaput.</string>
+    <string name="group_queue_undecided">Poruke u redu čekaju dok ne pošaljete ili izbrišete one koje vaš uređaj nije potvrdio.</string>
+    <string name="group_queue_stopped">Poruke u redu čekaju dok ne pokušate ponovno ili izbrišete onu koja nije poslana.</string>
 </resources>

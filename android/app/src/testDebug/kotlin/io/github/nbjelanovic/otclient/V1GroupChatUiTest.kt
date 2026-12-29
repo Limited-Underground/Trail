@@ -4,6 +4,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -87,7 +91,7 @@ class V1GroupChatUiTest {
         ui.onNodeWithText("Member 2").assertExists()
         ui.onNodeWithText("Late 8").assertExists()
         ui.onNodeWithText("You").assertExists()
-        ui.onNodeWithText("Delivered", substring = true).assertExists()
+        ui.onNodeWithText("Sent", substring = true).assertExists()
         ui.onNodeWithText(V1GroupChatRules.reachText(true)).assertExists()
         ui.runOnIdle {
             assertEquals(mapOf(GROUP to 1L), V1GroupChatReadMarks.seen.value)
@@ -212,6 +216,72 @@ class V1GroupChatUiTest {
         }
         ui.onNodeWithText("9/80").assertDoesNotExist()
         ui.onNodeWithText("0/80").assertExists()
+    }
+
+    /** D-481: the button says Queue only while nobody has the text before; texts still on this phone have buttons. */
+    @Test fun aQueuedTextIsEditedAndAnUnconfirmedOneIsSentAgainOnlyAfterTheQuestion() {
+        val done = mutableListOf<V1GroupQueueAction>()
+        val chat = androidx.compose.runtime.mutableStateOf(V1GroupChatState(true, listOf(
+            V1GroupChatMessage(1, GROUP, false, "", "Lunch", earlier, 0u, hold = V1GroupHold.UNCONFIRMED),
+            V1GroupChatMessage(2, GROUP, false, "", "Left path", earlier, 0u, hold = V1GroupHold.QUEUED))))
+        ui.setContent {
+            CompositionLocalProvider(LocalV1GroupNames provides names) { MaterialTheme {
+                V1MessagesScreen("Device connected", {}, groupChat = chat.value, groups = groups,
+                    onGroupQueue = { done += it; true })
+            } }
+        }
+        ui.onNodeWithText("Crew").performClick()
+        ui.onNodeWithText("Queue").assertExists()
+        ui.onNodeWithContentDescription("Queue: I'm OK").assertExists()
+        ui.onNodeWithContentDescription("Send: Need assistance").assertExists()
+        ui.onNodeWithContentDescription("Send again: Lunch").performScrollTo().performClick()
+        ui.runOnIdle { assertEquals(emptyList<V1GroupQueueAction>(), done) }
+        ui.onNodeWithText("Your device may already have it. The group could then get it twice.").assertExists()
+        ui.onNodeWithText("Cancel").performClick()
+        ui.onNodeWithContentDescription("Send again: Lunch").performScrollTo().performClick()
+        ui.onAllNodesWithText("Send again").onLast().performClick()
+        ui.onNodeWithContentDescription("Edit: Left path").performScrollTo().performClick()
+        ui.onNode(hasSetTextAction()).performTextReplacement("Right path")
+        ui.onNodeWithText("Save").performClick()
+        ui.onNodeWithContentDescription("Delete: Left path").performScrollTo().performClick()
+        ui.runOnIdle {
+            assertEquals(listOf(V1GroupQueueAction.SendAgain(GROUP, 1), V1GroupQueueAction.Edit(GROUP, 2, "Right path"),
+                V1GroupQueueAction.Delete(GROUP, 2)), done)
+            chat.value = V1GroupChatState(true, listOf(mine))
+        }
+        ui.onNodeWithText("Send").assertExists()
+        ui.onNodeWithText("Queue").assertDoesNotExist()
+    }
+
+    /** D-481: with a stopped or two unconfirmed texts, the chat says what the queued ones wait for; Need assistance still sends. */
+    @Test fun theChatSaysWhatQueuedTextsWaitFor() {
+        val stopped = "Queued messages wait until you try again or delete the one that wasn't sent."
+        val undecided = "Queued messages wait until you send or delete the ones your device didn't confirm."
+        fun held(id: Long, text: String, hold: V1GroupHold) = V1GroupChatMessage(id, GROUP, false, "", text, earlier, 0u, hold = hold)
+        val chat = androidx.compose.runtime.mutableStateOf(V1GroupChatState(true, listOf(
+            held(1, "Lunch", V1GroupHold.STOPPED), held(2, "Left path", V1GroupHold.QUEUED))))
+        val sent = mutableListOf<String>()
+        ui.setContent {
+            CompositionLocalProvider(LocalV1GroupNames provides names) { MaterialTheme {
+                V1MessagesScreen("Device connected", {}, groupChat = chat.value, groups = groups,
+                    onSubmitGroupText = { _, text -> sent += text; true })
+            } }
+        }
+        ui.onNodeWithText("Crew").performClick()
+        ui.onNodeWithText(stopped).assertExists()
+        ui.onNodeWithText(undecided).assertDoesNotExist()
+        ui.onNodeWithContentDescription("Try again: Lunch").assertExists()
+        ui.onNodeWithContentDescription("Send: Need assistance").performScrollTo().performClick()
+        ui.runOnIdle { chat.value = V1GroupChatState(true, listOf(held(1, "Lunch", V1GroupHold.UNCONFIRMED),
+            held(2, "Left path", V1GroupHold.UNCONFIRMED), held(3, "Ice", V1GroupHold.QUEUED))) }
+        ui.onNodeWithText(undecided).assertExists()
+        ui.onNodeWithText(stopped).assertDoesNotExist()
+        ui.onNodeWithContentDescription("Send: Need assistance").performScrollTo().performClick()
+        ui.runOnIdle {
+            assertEquals(listOf("Need assistance", "Need assistance"), sent)
+            chat.value = V1GroupChatState(true, listOf(held(1, "Lunch", V1GroupHold.STOPPED)))
+        }
+        ui.onNodeWithText(stopped).assertDoesNotExist()
     }
 
     @Test fun groupChatShowsOnlyWhenTheDeviceHasIt() {

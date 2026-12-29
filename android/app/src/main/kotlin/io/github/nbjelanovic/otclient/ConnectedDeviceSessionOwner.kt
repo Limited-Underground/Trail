@@ -99,6 +99,7 @@ class ConnectedDeviceSessionOwner(
     override fun submitGroupText(groupId: ULong, text: String): Boolean =
         !closed && controller.submitGroupText(groupId, text)
     override fun deleteGroupChat(groupId: ULong): Boolean = !closed && controller.deleteGroupChat(groupId)
+    override fun submitGroupQueue(action: V1GroupQueueAction): Boolean = !closed && controller.submitGroupQueue(action)
     override fun submitDirectAction(action: V1DirectAction): Boolean =
         !closed && controller.submitDirectAction(action)
     override fun submitServerChat(action: V1ServerChatAction): Boolean =

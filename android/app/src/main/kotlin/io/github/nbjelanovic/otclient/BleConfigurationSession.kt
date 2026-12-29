@@ -161,6 +161,7 @@ internal class BleConfigurationSession(
                 !compatibility.has(CompanionFeature.GROUP_COMING)) emptyList()
             else boardGroupState().groups.filter { it.active }.map { it.groupId }
         },
+        activeGroups = { boardGroupState().groups.filter { it.active }.map { it.groupId } },
     ) else null
     private val direct: BleDirectSession? = if (groups != null && directChat != null) BleDirectSession(
         store = directChat,
@@ -276,8 +277,8 @@ internal class BleConfigurationSession(
         return messages.sendText(groupId, text, laneFree = laneFree && !busy)
     }
 
-    /** I-331: a text of the person's waits for the lane; the runtime sends it before any automatic question. */
-    val groupSendWaiting: Boolean get() = !closed && groupMessages?.waiting == true
+    /** I-331: a text of the person's can go now; the runtime sends it before any automatic question. */
+    val groupSendWaiting: Boolean get() = !closed && !updateNeeded && groupMessages?.waiting == true
     fun sendWaitingGroupText(): Boolean = !closed && !busy && groupMessages?.sendWaiting() == true
 
     fun pollGroupMessages(): Boolean {
@@ -474,10 +475,10 @@ internal class BleConfigurationSession(
 
     /**
      * #581 review: what the person tapped while the version check was out never goes once an update is needed. Each
-     * says so where it was tapped, as when the link closes; nothing waits for the whole session.
+     * says so where it was tapped, as when the link closes; nothing waits for the whole session. A group text stays in
+     * its queue on this phone (D-481).
      */
     private fun dropWaitingForUpdate() {
-        groupMessages?.dropWaiting(V1GroupSendGuard.UPDATE_NEEDED)
         serverChats?.dropWaiting()
         groups?.dropWaiting(GROUP_ACTION_UPDATE_NEEDED)
         direct?.dropWaiting(V1DirectChatRules.ACTION_UPDATE_NEEDED)
