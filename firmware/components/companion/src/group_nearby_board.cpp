@@ -344,6 +344,42 @@ GroupNearbyResult GroupNearbyBoard::execute(const DeviceNameContext& context, co
     return {command.operation, Status::refused};
 }
 
+GroupNearbyResult GroupNearbyBoard::serve(const GroupNearbyCommand& command) {
+    switch (command.operation) {
+    case Op::discoverable: return discoverable(command);
+    case Op::read_request: return read_request(command);
+    case Op::approve: return approve(command);
+    case Op::deny: return deny(command);
+    default: return {command.operation, Status::refused};
+    }
+}
+
+std::optional<bool> GroupNearbyBoard::discoverable_now(GroupId group) const {
+    if (!loaded_ || group == 0) return std::nullopt;
+    return std::any_of(choices_.begin(), choices_.end(), [&](const Choice& c) { return c.id == group; });
+}
+
+JoinRequestId GroupNearbyBoard::waiting_request(std::size_t index) {
+    const auto card = desk_.waiting(index, latest_ms_);
+    return card ? card->id : 0;
+}
+
+GroupNearbyBoard::JoinState GroupNearbyBoard::join_state(JoinRequestId request) {
+    const auto outcome = desk_.outcome(request, latest_ms_);
+    switch (outcome.how) {
+    case JoinOutcome::open: return JoinState::open;
+    case JoinOutcome::denied: return JoinState::denied;
+    case JoinOutcome::expired: return JoinState::expired;
+    case JoinOutcome::replaced: return JoinState::replaced;
+    case JoinOutcome::started: break;
+    case JoinOutcome::unknown:
+    case JoinOutcome::failed: return JoinState::failed;
+    }
+    if (ports_.admin_join() == outcome.group) return JoinState::open;
+    GroupNearbyName name{};
+    return ports_.member_name(outcome.group, outcome.device, name) ? JoinState::joined : JoinState::failed;
+}
+
 GroupNearbyResult GroupNearbyBoard::discoverable(const GroupNearbyCommand& command) {
     GroupNearbyResult result{command.operation, Status::ok};
     result.group = command.group;

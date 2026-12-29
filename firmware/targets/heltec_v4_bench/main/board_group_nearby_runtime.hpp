@@ -13,6 +13,10 @@
 #include "opentrail/companion_configuration_dispatcher.hpp"
 #include "opentrail/secure_random.hpp"
 
+namespace opentrail::companion::discovery {
+class GroupNearbyBoard;
+}
+
 namespace opentrail::target::heltec_v4_bench {
 
 // The largest frame this owner sends.
@@ -38,5 +42,9 @@ void group_nearby_groups_changed();
 // This board's admin removed that member (never for a member's own Leave), so
 // a later request from it can say so (D-400).
 void group_nearby_removed_by_admin(std::uint64_t group, const std::array<std::uint8_t, 32>& member);
+#if OPENTRAIL_GATEWAY
+// For the server's join commands; null until the board identity can be read.
+companion::discovery::GroupNearbyBoard* group_nearby_board();
+#endif
 
 }  // namespace opentrail::target::heltec_v4_bench
