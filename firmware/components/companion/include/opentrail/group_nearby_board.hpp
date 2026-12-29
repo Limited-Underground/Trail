@@ -97,6 +97,19 @@ public:
 
     [[nodiscard]] GroupNearbyResult execute(const DeviceNameContext&, const GroupNearbyCommand&) noexcept override;
 
+    // A gateway's server in the phone's place: only discoverable, read_request,
+    // approve and deny, also with no phone connected. For the gateway link
+    // alone, which takes them over a secure link only; a phone goes through
+    // execute().
+    [[nodiscard]] GroupNearbyResult serve(const GroupNearbyCommand&);
+    // Without reading storage: whether the group is chosen (nothing while the
+    // choices are unread), and the waiting requests, oldest first (0: no more).
+    [[nodiscard]] std::optional<bool> discoverable_now(GroupId group) const;
+    [[nodiscard]] JoinRequestId waiting_request(std::size_t index);
+    enum class JoinState : std::uint8_t { open, joined, denied, expired, replaced, failed };
+    // `open` until it is over. An approved one is over when its join is.
+    [[nodiscard]] JoinState join_state(JoinRequestId request);
+
     // For the log: counts only.
     struct Counters {
         std::uint32_t probes{0}, answered{0}, requests{0}, checks{0}, cards{0}, approved{0}, denied{0};

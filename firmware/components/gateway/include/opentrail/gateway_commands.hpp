@@ -7,7 +7,9 @@
 // Host-testable: no sockets, no clock, no allocation. The groups themselves are
 // behind GroupPort; on the board that is the phone's own group owner
 // (gateway_group_port.hpp). Private texts with one member (direct.*) are behind
-// DirectPort, only in builds with OPENTRAIL_SERVER_DIRECT.
+// DirectPort, only in builds with OPENTRAIL_SERVER_DIRECT. Requests to join from
+// people nearby are behind JoinPort, only in builds with
+// OPENTRAIL_GROUPS_NEARBY, and only over a secure link.
 
 #include <array>
 #include <cstddef>
@@ -29,6 +31,9 @@ inline constexpr std::size_t kInviteBytes = 287;
 
 enum class CommandKind : std::uint8_t {
     unsupported, list, create, invite, roster, remove, send, delivery, end, forget,
+#if OPENTRAIL_GROUPS_NEARBY
+    discoverable, join_list, join_approve, join_deny,
+#endif
 #if OPENTRAIL_SERVER_DIRECT
     direct_send, direct_delivery, direct_cancel, direct_status, direct_check
 #endif
@@ -48,7 +53,15 @@ struct Command {
 #if OPENTRAIL_SERVER_DIRECT
     std::uint32_t chat{0};  // valid commands never have 0
 #endif
-    // The group's name, the invite's label or the text to send, as UTF-8.
+#if OPENTRAIL_GROUPS_NEARBY
+    std::uint64_t request{0};
+    bool on{false};
+    // It came over a link whose certificate was checked and whose server took
+    // our key (LinkGuard::secure). Set by the link, never read from the JSON.
+    bool secure{false};
+#endif
+    // The group's name, the invite's label, the joining person's name or the
+    // text to send, as UTF-8.
     std::array<char, kSendBytes> text{};
     std::uint8_t text_size{0};
     [[nodiscard]] std::string_view id_view() const { return {id.data(), id_size}; }
@@ -99,6 +112,9 @@ struct GroupInfo {
     std::uint32_t version{0};
     std::array<MemberInfo, kMembers> members{};
     std::uint8_t member_count{0};
+#if OPENTRAIL_GROUPS_NEARBY
+    std::optional<bool> discoverable;  // this board's own active group, over a secure link
+#endif
     [[nodiscard]] std::string_view name_view() const { return {name.data(), name_size}; }
 };
 struct DeliveryInfo {
@@ -177,6 +193,76 @@ struct DirectText {
                                                 std::uint64_t group, const MemberKey& member, DirectState direct);
 #endif
 
+#if OPENTRAIL_GROUPS_NEARBY
+inline constexpr std::size_t kJoinRequests = 3;  // waiting at one time
+
+// A person nearby who asks to join, as the administrator sees them.
+struct JoinRequest {
+    std::uint64_t request{0};
+    std::uint64_t group{0};
+    std::array<char, kNameBytes> name{};
+    std::uint8_t name_size{0};
+    std::array<char, 4> code{};
+    std::uint32_t expires_in_s{0};
+    bool removed_before{false};
+    [[nodiscard]] std::string_view name_view() const { return {name.data(), name_size}; }
+};
+enum class JoinState : std::uint8_t { open, joined, denied, expired, replaced, failed };
+
+// Groups nearby on this board, for the server's administrator. App task only.
+// The desk has checked the link, and for `discoverable` the group.
+class JoinPort {
+public:
+    virtual ~JoinPort() = default;
+    [[nodiscard]] virtual Code discoverable(std::uint64_t group, bool on) = 0;
+    [[nodiscard]] virtual Code requests(std::array<JoinRequest, kJoinRequests>& out, std::size_t& count) = 0;
+    // An empty name keeps the one the request shows.
+    [[nodiscard]] virtual Code approve(std::uint64_t request, std::string_view name, std::uint64_t& group) = 0;
+    [[nodiscard]] virtual Code deny(std::uint64_t request, std::uint64_t& group) = 0;
+    // The rest is asked often and reads no storage while nothing changes.
+    // Nothing while the board cannot tell.
+    [[nodiscard]] virtual std::optional<bool> is_discoverable(std::uint64_t group) = 0;
+    // The waiting requests, oldest first; 0: no more.
+    [[nodiscard]] virtual std::uint64_t waiting(std::size_t index) = 0;
+    [[nodiscard]] virtual JoinState state(std::uint64_t request) = 0;
+    // That exact invite can still be used.
+    [[nodiscard]] virtual bool invite_lives(const InviteInfo& invite) = 0;
+};
+
+// Tells the server about requests that come and end, and about an invite it
+// was given that stopped working early. Each is told once; what the sink has no
+// room for is offered again at the next look.
+class JoinWatch {
+public:
+    class Sink {
+    public:
+        virtual ~Sink() = default;
+        // A message still waiting for the server leaves; nothing when it is gone.
+        virtual void drop(std::string_view id) = 0;
+        [[nodiscard]] virtual bool push(std::string_view id, const char* json, std::size_t size) = 0;
+    };
+    // The server got this invite of the group just now.
+    void invited(std::uint64_t group, const InviteInfo& invite, std::uint64_t now_ms, Sink& sink);
+    // True when nothing is left to tell.
+    [[nodiscard]] bool look(JoinPort& port, Sink& sink, std::uint64_t now_ms);
+
+private:
+    // Three waiting, one approved, and some that ended while there was no room.
+    static constexpr std::size_t kTold = 8;
+    struct Told {
+        std::uint64_t request{0}, group{0};
+    };
+    struct Invite {
+        std::uint64_t group{0};
+        InviteInfo info{};
+        std::uint64_t until_ms{0};
+    };
+    std::array<Told, kTold> told_{};
+    std::array<Invite, kGroups> invites_{};
+    std::array<JoinRequest, kJoinRequests> cards_{};
+};
+#endif
+
 [[nodiscard]] std::size_t encode_failure(char* out, std::size_t capacity, std::string_view id, Code code);
 // The invite as the text a phone shows and scans (V1InviteCodeText).
 [[nodiscard]] std::size_t invite_code(char* out, std::size_t capacity, const std::uint8_t* invite, std::size_t size);
@@ -196,8 +282,19 @@ public:
     // Without one, direct.* is unsupported.
     void serve_direct(DirectPort* direct) { direct_ = direct; }
 #endif
+#if OPENTRAIL_GROUPS_NEARBY
+    // Without one, group.discoverable and join.* are unsupported.
+    void serve_joins(JoinPort* joins) { joins_ = joins; }
+    // The invite of the last group.invite that was ok.
+    [[nodiscard]] const InviteInfo& last_invite() const { return invite_; }
+#endif
 
 private:
+#if OPENTRAIL_GROUPS_NEARBY
+    [[nodiscard]] Code run_join(const Command& command, GroupPort& port, class Writer& w);
+    JoinPort* joins_{nullptr};
+    std::array<JoinRequest, kJoinRequests> requests_{};
+#endif
 #if OPENTRAIL_SERVER_DIRECT
     [[nodiscard]] Code run_direct(const Command& command, GroupPort& port, class Writer& w);
     DirectPort* direct_{nullptr};

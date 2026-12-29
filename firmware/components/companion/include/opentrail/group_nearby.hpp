@@ -188,6 +188,18 @@ struct WaitingJoin {
     qr::ApprovedJoiner device{};  // to recognise a member that asks again
 };
 
+// What became of a request that was on a card. `started`: the approved device's
+// join began; whether it ended well is not the desk's to know.
+enum class JoinOutcome : std::uint8_t {
+    unknown,   // never on a card, or too long ago
+    open,      // on a card, or approved and still answered
+    started,
+    denied,
+    expired,   // not answered in time, or approved and the device never came
+    replaced,  // made under the group's old name or location rule
+    failed,    // the group stopped taking requests, the device was blocked, or the board's owner changed
+};
+
 class GroupJoinDesk {
 public:
     GroupJoinDesk(security::SecureRandomSource& random, GroupResponder& responder, NearbyPolicy& policy,
@@ -211,6 +223,14 @@ public:
     [[nodiscard]] std::optional<WaitingJoin> waiting(std::size_t index, std::uint64_t now_ms);
     [[nodiscard]] ApproveStatus approve(JoinRequestId id, std::uint64_t now_ms);
     bool deny(JoinRequestId id, std::uint64_t now_ms);
+
+    struct Outcome {
+        JoinOutcome how{JoinOutcome::unknown};
+        GroupId group{0};
+        qr::ApprovedJoiner device{};  // of one that has ended or started
+    };
+    // The last kNewJoinsPerWindow that ended are remembered.
+    [[nodiscard]] Outcome outcome(JoinRequestId id, std::uint64_t now_ms);
 
     // The approved device's Start was accepted: the answer stops.
     void join_started(GroupId group);
@@ -252,7 +272,9 @@ private:
     static void clear(Entry& entry);
     static void retire(Entry& entry);  // over, but its copies are still ignored
     bool draw_id(JoinRequestId& id);
-    void end_requests(GroupId group);
+    void end_requests(GroupId group, JoinOutcome how);
+    // Before the entry goes. Only for one that was on a card; the first word stays.
+    void note(const Entry& entry, JoinOutcome how);
     Entry* find(JoinRequestId id, State state);
     bool finish(Entry& entry, JoinVerdict verdict, const std::uint8_t* body, std::size_t size, std::uint64_t now_ms);
 
@@ -267,6 +289,12 @@ private:
     std::array<std::optional<std::uint64_t>, kNewJoinsPerWindow> taken_{};
     std::uint32_t next_order_{1};
     std::uint64_t latest_ms_{0};
+    struct Over {
+        JoinRequestId id{0};
+        Outcome outcome{};
+    };
+    std::array<Over, kNewJoinsPerWindow> over_{};
+    std::size_t next_over_{0};
 };
 
 // The person's search for groups. The board's probe limits are the prober's.
