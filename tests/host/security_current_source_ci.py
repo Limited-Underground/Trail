@@ -662,6 +662,10 @@ def run(output, cached_component=None, part="all"):
             board_includes = [*base, *[ROOT / "firmware/components" / name / "include" for name in
                                        ("companion", "identity", "protocol", "time", "radio", "location", "delivery")]]
             board_defines = ("-DOPENTRAIL_GROUPS_NEARBY=1",)
+            suite("companion_group_nearby_vectors_tests",
+                  [f5_components / "companion/src/companion_group_nearby_configuration.cpp",
+                   ROOT / "tests/host/companion_group_nearby_vectors_tests.cpp"], board_includes, (),
+                  " groups nearby command vectors", arguments=(ROOT / "tests/fixtures/companion_group_nearby_v1.tsv",))
             suite("group_nearby_board_tests", board_sources, board_includes, (), " groups nearby board scenario groups",
                   defines=board_defines)
 

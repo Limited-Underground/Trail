@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-29 (D-192, groups nearby). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="group_nearby_title">Групи поруч</string>
+    <string name="group_nearby_tap">Торкніться групи, до якої хочете приєднатися. Вирішує її адміністратор.</string>
+    <string name="group_nearby_searching">Триває пошук груп поруч</string>
+    <string name="group_nearby_none">Поруч не знайдено жодної групи. Підійдіть ближче до адміністратора й попросіть увімкнути «Показувати групу людям поруч» у налаштуваннях групи.</string>
+    <string name="group_nearby_search">Шукати знову</string>
+    <string name="group_nearby_rule_off">Передача місцезнаходження: вимкнена</string>
+    <string name="group_nearby_rule_preferred">Передача місцезнаходження: бажана</string>
+    <string name="group_nearby_rule_required">Передача місцезнаходження: обов’язкова</string>
+    <string name="group_nearby_same_name">Інша група поруч має таку саму або схожу назву. Перш ніж приєднатися, запитайте адміністратора.</string>
+    <string name="group_nearby_footer">Групу видно тут, лише якщо її адміністратор показує її людям поруч.</string>
+    <string name="group_nearby_other">Інші способи</string>
+    <string name="group_nearby_invitation">Використати запрошення</string>
+    <string name="group_nearby_invitation_text">Відскануйте QR-код або вставте код запрошення.</string>
+    <string name="group_nearby_ask_title">Попроситися до групи %1$s?</string>
+    <string name="group_nearby_share">Передавати моє місцезнаходження після приєднання</string>
+    <string name="group_nearby_own_name">Адміністратор бачить ваше ім’я: %1$s.</string>
+    <string name="group_nearby_request">Попроситися до групи</string>
+    <string name="group_nearby_sending">Запит до групи %1$s надсилається</string>
+    <string name="group_nearby_sent">Запит до групи %1$s надіслано</string>
+    <string name="group_nearby_sent_unknown">Запит надіслано</string>
+    <string name="group_nearby_reaching">Очікується відповідь пристрою адміністратора.</string>
+    <string name="group_nearby_tell">Якщо адміністратор запитає, ось ваш код.</string>
+    <string name="group_nearby_left">Залишилося %1$s. Цей екран можна закрити.</string>
+    <string name="group_nearby_cancel">Скасувати запит</string>
+    <string name="group_nearby_approved">Запит схвалено</string>
+    <string name="group_nearby_approved_text">Пристрої завершують приєднання. Тримайте їх поруч. Чат групи %1$s відкриється сам.</string>
+    <string name="group_nearby_ended">Запит завершено. Запитайте адміністратора групи.</string>
+    <string name="group_nearby_already_in">Ваш пристрій уже в цій групі.</string>
+    <string name="group_nearby_ok">OK</string>
+    <string name="group_nearby_join_failed">Приєднання не завершилося. Тримайте свій пристрій поруч із пристроєм адміністратора й надішліть запит знову.</string>
+    <string name="group_nearby_try_again">Ваш пристрій не відповів. Спробуйте ще раз.</string>
+    <string name="group_nearby_search_later">Ваш пристрій поки не може шукати знову. Спробуйте за кілька хвилин.</string>
+    <string name="group_nearby_group_gone">Ваш пристрій більше не знаходить цю групу. Пошукайте знову.</string>
+    <string name="group_nearby_join_running">Інше приєднання ще не завершилося. Спробуйте знову не пізніше ніж за 3 хвилини.</string>
+    <string name="group_nearby_no_place">На вашому пристрої немає місця для ще однієї групи. Очистьте непотрібну групу й спробуйте знову.</string>
+    <string name="group_nearby_name_missing">Спочатку дайте пристрою ім’я, щоб адміністратор бачив, хто проситься до групи. Це можна зробити на вкладці «Пристрій».</string>
+    <string name="group_nearby_request_gone">Цей запит завершено.</string>
+    <string name="group_nearby_member_name">Виберіть інше ім’я. Таке вже має хтось у групі, або його не можна показати.</string>
+    <string name="group_nearby_not_saved">Ваш пристрій не зміг це зберегти. Спробуйте ще раз.</string>
+    <string name="group_nearby_switch">Показувати групу людям поруч</string>
+    <string name="group_nearby_switch_text">Люди поруч бачать назву групи та правило місцезнаходження. Вони не бачать, хто в ній і хто де перебуває. Вони можуть попроситися до групи, а ви схвалюєте кожного.</string>
+    <string name="group_nearby_full_hidden">Група заповнена, тому люди поруч зараз її не бачать.</string>
+    <string name="group_nearby_name_hidden">Назву цієї групи не можна показати людям поруч, тому вони не можуть її знайти.</string>
+    <string name="group_nearby_invite_hint">Хтось не може знайти групу? Запросіть за допомогою коду.</string>
+    <string name="group_nearby_show_qr">Показати QR-запрошення</string>
+    <string name="group_nearby_group_full">Група заповнена.</string>
+    <string name="group_nearby_wants">%1$s хоче приєднатися до групи %2$s</string>
+    <string name="group_nearby_compare">Це точно %1$s? Запитайте код на телефоні цієї людини. Він має збігатися з цим.</string>
+    <string name="group_nearby_name_label">Ім’я в цій групі</string>
+    <string name="group_nearby_approve">Схвалити</string>
+    <string name="group_nearby_deny">Відхилити</string>
+    <string name="group_nearby_answer_left">Залишилося на відповідь: %1$s.</string>
+    <string name="group_nearby_asks_lock">Щоб схвалити, потрібно розблокувати телефон.</string>
+    <string name="group_nearby_removed">Ви вже видаляли цей пристрій раніше.</string>
+    <string name="group_nearby_already">Уже в цій групі. Після схвалення пристрій зможе приєднатися знову.</string>
+    <string name="group_nearby_many">Багато запитів? У налаштуваннях групи можна вимкнути «Показувати групу людям поруч».</string>
+    <string name="group_nearby_same_asking">Є ще один запит із таким самим або схожим іменем. Їх можна розрізнити за кодом.</string>
+    <string name="group_nearby_unlock_title">Схвалити: %1$s</string>
+    <string name="group_nearby_notice_text">Торкніться, щоб відповісти. У вас 5 хвилин.</string>
+    <string name="group_nearby_notice_locked">Хтось хоче приєднатися до групи</string>
+    <string name="group_nearby_notice_locked_text">Розблокуйте, щоб відповісти.</string>
+</resources>

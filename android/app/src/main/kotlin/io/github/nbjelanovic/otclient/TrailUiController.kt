@@ -61,6 +61,8 @@ interface TrailUiController {
     fun writeRadioRegion(selectionId: Int): Boolean = false
     fun readPublicProfile(): Boolean = false
     fun submitBoardGroupAction(action: V1BoardGroupAction): Boolean = false
+    /** D-398: groups nearby and requests to join. */
+    fun submitGroupNearby(action: V1GroupNearbyAction): Boolean = false
     fun submitGroupText(groupId: ULong, text: String): Boolean = false
     /** I-583: deletes an old group's chat from this phone. */
     fun deleteGroupChat(groupId: ULong): Boolean = false

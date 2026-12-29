@@ -169,6 +169,8 @@ class TrailConnectedDeviceService : Service() {
                 groupNameRead = groupNames::keepName,
                 // D-426: chats with a group's server, in a build that has them.
                 serverChatStore = V1ServerChatStore.process.takeIf { BuildConfig.SERVER_DIRECT },
+                // D-398: a request to join outlives a short Bluetooth drop.
+                groupNearbyStore = V1GroupNearbyStore.process,
             ).apply {
                 // Task 3 (D-221 Q-8): one notification per newly received message or status.
                 val notifications = AndroidV1MessageNotifications(applicationContext)
@@ -178,6 +180,9 @@ class TrailConnectedDeviceService : Service() {
                 // Task 6: one notification per text received in a chat outside a group.
                 attachDirectChat { chat, message -> notifications.showDirect(chat, message) }
                 attachServerChat { groupId, message -> notifications.showServer(groupId, message, boardGroupState(), groupNames) }
+                // D-398: someone asks to join a group this device administers.
+                V1GroupNearbyStore.process.shown = { card -> notifications.showGroupRequest(card, boardGroupState(), groupNames) }
+                V1GroupNearbyStore.process.gone = notifications::clearGroupRequest
                 // I-415: a chat request the device holds also comes as a notification ("chat popup").
                 V1DirectChatStore.process.requests.shown = notifications::showRequest
                 V1DirectChatStore.process.requests.gone = notifications::clearRequest
@@ -473,6 +478,10 @@ class TrailConnectedDeviceService : Service() {
         override fun writeRadioRegion(selectionId: Int): Boolean {
             assertMainThread()
             return attached?.writeRadioRegion(selectionId) == true
+        }
+        override fun submitGroupNearby(action: V1GroupNearbyAction): Boolean {
+            assertMainThread()
+            return attached?.submitGroupNearby(action) == true
         }
         override fun submitBoardGroupAction(action: V1BoardGroupAction): Boolean {
             assertMainThread()

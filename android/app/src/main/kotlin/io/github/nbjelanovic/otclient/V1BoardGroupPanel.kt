@@ -77,6 +77,11 @@ internal fun V1BoardGroupPanel(
     endProgressSupported: Boolean = false,
     /** I-583: this phone has messages of the group, so Clear offers to delete its chat too. */
     hasChat: (ULong) -> Boolean = { false },
+    /** D-398, D-400, D-488: groups nearby and requests to join; not available: nothing of it shows. */
+    nearby: V1GroupNearbyState = V1GroupNearbyState(),
+    onNearby: (V1GroupNearbyAction) -> Boolean = { false },
+    /** The name the administrator sees when this device asks to join. */
+    ownName: String? = null,
     confirmationContent: @Composable () -> Unit = {},
 ) {
     val canRead = connected && !state.busy
@@ -103,6 +108,11 @@ internal fun V1BoardGroupPanel(
     // D-360: whoever creates a Required group agrees to share first, then shares from the start like every member.
     var agreeingToCreate by rememberSaveable { mutableStateOf(false) }
     var shareAfterCreate by rememberSaveable { mutableStateOf(false) }
+    // D-489: people nearby can find a new group from the start, unless its creator turns that off first. The device makes
+    // every group without it, so it is turned on once the device confirms the group.
+    var newFindable by rememberSaveable { mutableStateOf(true) }
+    var findableAfterCreate by rememberSaveable { mutableStateOf(false) }
+    var makeFindable by rememberSaveable { mutableStateOf<Long?>(null) }
     // After a join with sharing chosen, sharing starts once the group shows on the device.
     var shareAfterJoin by rememberSaveable { mutableStateOf<Long?>(null) }
     // A confirmation never moves to a different attachment or roster snapshot.
@@ -138,6 +148,11 @@ internal fun V1BoardGroupPanel(
         if (id != null && shareAfterCreate) {
             shareAfterJoin = id.toLong()
             shareAfterCreate = false
+        }
+        if (id != null) {
+            if (findableAfterCreate) makeFindable = id.toLong()
+            findableAfterCreate = false
+            newFindable = true
         }
     }
     val latestLocationAuthority by rememberUpdatedState(locationAuthority)
@@ -243,7 +258,6 @@ internal fun V1BoardGroupPanel(
         if (noticePage == pageKey) noticePage = target.key
         pageKey = target.key
     }
-    BackHandler(enabled = page != V1GroupPage.List) { open(page.parent) }
     val listed = page.owner?.let { target -> groups.firstOrNull(target::matches) }
     // 2026-12-21 bench: each action (Invite, Accept, Leave, Refresh) empties the groups until the device answers. The
     // page keeps showing its group meanwhile, with every action off, and never closes for that; Invite then left the
@@ -288,6 +302,110 @@ internal fun V1BoardGroupPanel(
             openChat(joinedChat)
         }
     }
+    // D-398, D-488: joining starts with the groups nearby. A device in no group shows them on the list itself; the answer
+    // to "in no group" is kept while the device is busy, so the list does not come and go.
+    var inNoGroup by remember(connected) { mutableStateOf(false) }
+    LaunchedEffect(currentRoster, state.busy, groups) { if (currentRoster && !state.busy) inNoGroup = groups.isEmpty() }
+    // The join an approval started here: the group and its name, until the group's chat opens or the join ends.
+    var approvedGroup by rememberSaveable { mutableStateOf<Long?>(null) }
+    var approvedName by rememberSaveable { mutableStateOf<String?>(null) }
+    val approvedProgress = state.joinProgress?.takeIf { !it.admin && it.groupId.toLong() == approvedGroup }
+    val approvedFailed = approvedProgress?.step == CompanionGroupJoinStep.FAILED ||
+        approvedProgress?.step == CompanionGroupJoinStep.CANCELLED
+    val approvedListed = approvedGroup?.let { id -> groups.any { it.groupId.toLong() == id && it.active } } == true
+    LaunchedEffect(approvedListed) { if (approvedListed) approvedGroup = null }
+    LaunchedEffect(approvedGroup) {
+        if (approvedGroup == null) return@LaunchedEffect
+        // The devices end a join themselves well before this.
+        delay(JOIN_WATCH_MS)
+        approvedGroup = null
+    }
+    var chosenGroup by rememberAcrossRotation<V1GroupNearby?> { null }
+    val chosen = chosenGroup?.takeIf { it in nearby.groups }
+    val ask = nearby.ask
+    // From the invitation back to where the groups nearby were, and from the question back to the groups.
+    val backTarget = if (page == V1GroupPage.Invitation && inNoGroup) V1GroupPage.List else page.parent
+    fun back() { if (page == V1GroupPage.Join && chosen != null && ask == null) chosenGroup = null else open(backTarget) }
+    BackHandler(enabled = page != V1GroupPage.List) { back() }
+    val latestNearby by rememberUpdatedState(onNearby)
+    val latestNearbyState by rememberUpdatedState(nearby)
+    LaunchedEffect(makeFindable) {
+        val id = makeFindable?.toULong() ?: return@LaunchedEffect
+        // Tried again through a short Bluetooth drop. What the device can't do, Group settings says.
+        for (attempt in 1..FINDABLE_TRIES) {
+            val now = latestNearbyState
+            val refused = now.settingNotice?.takeIf { it.first == id }?.second
+            if (now.discoverable[id]?.on == true || refused == V1GroupNearbyNotice.GROUP_NAME ||
+                refused == V1GroupNearbyNotice.NOT_SAVED) break
+            if (now.available && now.saving == null) latestNearby(V1GroupNearbyAction.Discoverable(id, true))
+            delay(FINDABLE_RETRY_MS)
+        }
+        makeFindable = null
+    }
+    LaunchedEffect(ask?.step, ask?.groupId) {
+        val id = ask?.groupId
+        if (ask?.step != V1GroupAskStep.JOINING || id == null) return@LaunchedEffect
+        // Never relabel a group this phone's device administers.
+        val name = ask.name
+        if (name != null && V1GroupNameRules.administrator(id, names, state) != true &&
+            names.save(id, name, administrator = false)) namesChanged++
+        shareAfterJoin = if (ask.share) id.toLong() else null
+        watchJoinUntil = System.currentTimeMillis() + JOIN_WATCH_MS
+        approvedGroup = id.toLong()
+        approvedName = name
+        chosenGroup = null
+        // D-416, D-418: the chat opens by itself for someone who stayed where the request left them.
+        if (page == V1GroupPage.Join) move(V1GroupPage.List)
+        if (page == V1GroupPage.Join || page == V1GroupPage.List) openAfterJoin = id
+        // The device keeps saying "approved" until its request is put away; the join itself goes on.
+        latestNearby(V1GroupNearbyAction.Close)
+    }
+    val joiningNearby = approvedGroup != null || joinedGroupMissing(state) || state.joinProgress?.let { !it.admin && it.active } == true
+    val listShowsNearby = nearby.available && page == V1GroupPage.List && inNoGroup && ask == null && !joiningNearby
+    val showsNearby = listShowsNearby || nearby.available && page == V1GroupPage.Join && ask == null && chosen == null
+    LaunchedEffect(showsNearby) { if (showsNearby) latestNearby(V1GroupNearbyAction.Look) }
+    val awaitsNearby = nearby.available && (nearby.searching && showsNearby || ask?.step?.open == true)
+    LaunchedEffect(awaitsNearby) {
+        while (awaitsNearby) {
+            delay(GROUP_NEARBY_POLL_MS)
+            latestNearby(V1GroupNearbyAction.Poll)
+        }
+    }
+    val approval = rememberV1GroupApproval(onNearby) { watchJoinUntil = System.currentTimeMillis() + JOIN_WATCH_MS }
+    val requests: @Composable () -> Unit = {
+        if (nearby.available) V1GroupRequestCards(nearby,
+            groupName = { id -> groups.firstOrNull { it.groupId == id }?.let(::nameOf) ?: names.name(id) ?: V1GroupNameRules.FALLBACK },
+            canAnswer = connected, phoneHasLock = approval.phoneHasLock, onApprove = approval.approve,
+            onDeny = { onNearby(V1GroupNearbyAction.Deny(it.request)) })
+    }
+    val nearbyList: @Composable () -> Unit = {
+        V1GroupsNearbyList(nearby, canAsk = canChange && state.canCreate,
+            onSearch = { onNearby(V1GroupNearbyAction.Search) },
+            onChoose = { chosenGroup = it; open(V1GroupPage.Join) },
+            onInvitation = { open(V1GroupPage.Invitation) })
+    }
+    val ownAsk: @Composable () -> Unit = {
+        // Once approved, the join's own card says so.
+        if (nearby.available) ask?.takeUnless { it.step == V1GroupAskStep.JOINING && approvedGroup != null }?.let {
+            V1GroupAskCard(it) { onNearby(V1GroupNearbyAction.Close) }
+        }
+    }
+    fun joinWith(request: V1GroupJoinRequest) {
+        // Never relabel a group this phone's device administers.
+        if (V1GroupNameRules.administrator(request.invite.groupId, names, state) != true &&
+            names.save(request.invite.groupId, request.invite.label, administrator = false)
+        ) namesChanged++
+        // Each join sets the choice afresh, so an earlier "Share and join" never carries over.
+        shareAfterJoin = if (request.share) request.invite.groupId.toLong() else null
+        watchJoinUntil = System.currentTimeMillis() + JOIN_WATCH_MS
+        approvedGroup = null
+        send(V1BoardGroupAction.Join(request.bytes))
+        // The join's progress and then the new group show on the list.
+        if (!actionDidNotStart) {
+            openAfterJoin = request.invite.groupId
+            move(V1GroupPage.List)
+        }
+    }
     // While the groups cannot be read, the reason shows on every page.
     val ownNotice = state.notice?.takeIf { !currentRoster || noticePage == null || noticePage == pageKey }
     val notice = ownNotice ?: when {
@@ -295,7 +413,7 @@ internal fun V1BoardGroupPanel(
         state.busy -> "Waiting for your device."
         !currentRoster -> "Reading groups from your device."
         readingJoined && joinedGroupMissing(state) -> "Reading the new group from your device."
-        groups.isEmpty() && page == V1GroupPage.List -> stringResource(R.string.group_list_empty)
+        groups.isEmpty() && page == V1GroupPage.List && !nearby.available -> stringResource(R.string.group_list_empty)
         else -> null
     }
     val notices: @Composable () -> Unit = {
@@ -303,6 +421,10 @@ internal fun V1BoardGroupPanel(
         if (actionDidNotStart) Text(GROUP_ACTION_NOT_STARTED)
     }
     val joinNote: @Composable () -> Unit = {
+        // D-398: an approved request says what happens now, or how to ask again.
+        if (approvedGroup != null && approvedFailed) V1GroupNearbyFailedCard { approvedGroup = null }
+        else if (approvedGroup != null && approvedProgress?.finished != true) V1GroupApprovedCard(approvedName)
+        else
         state.joinProgress?.takeIf { currentRoster && joinNoteShown(state, readingJoined) }?.let { V1BoardGroupJoinProgressCard(it) }
     }
     val canJoinCreate = currentRoster && state.canCreate
@@ -318,6 +440,13 @@ internal fun V1BoardGroupPanel(
             V1GroupPage.List -> {
                 Text("Groups", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.semantics { heading() })
                 notices()
+                requests()
+                ownAsk()
+                if (listShowsNearby) {
+                    Text(stringResource(R.string.group_nearby_title), style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.semantics { heading() })
+                    nearbyList()
+                }
                 V1GroupListButtons(
                     canRefresh = canRead,
                     showJoinCreate = canJoinCreate,
@@ -325,6 +454,8 @@ internal fun V1BoardGroupPanel(
                     onRefresh = { send(V1BoardGroupAction.Refresh) },
                     onJoin = { open(V1GroupPage.Join) },
                     onCreate = { open(V1GroupPage.Create) },
+                    nearby = nearby.available,
+                    showJoin = !listShowsNearby,
                 )
                 confirmationContent()
                 // A live invitation's QR shows here too, for whoever comes back to the list.
@@ -344,24 +475,25 @@ internal fun V1BoardGroupPanel(
             }
             V1GroupPage.Join -> {
                 V1PageHeader(stringResource(R.string.group_join_title), stringResource(R.string.group_back_to_groups),
-                    onBack = { open(V1GroupPage.List) })
+                    onBack = ::back)
                 notices()
                 joinNote()
-                if (canJoinCreate) V1BoardGroupJoin(canChange, heading = false) { request ->
-                    // Never relabel a group this phone's device administers.
-                    if (V1GroupNameRules.administrator(request.invite.groupId, names, state) != true &&
-                        names.save(request.invite.groupId, request.invite.label, administrator = false)
-                    ) namesChanged++
-                    // Each join sets the choice afresh, so an earlier "Share and join" never carries over.
-                    shareAfterJoin = if (request.share) request.invite.groupId.toLong() else null
-                    watchJoinUntil = System.currentTimeMillis() + JOIN_WATCH_MS
-                    send(V1BoardGroupAction.Join(request.bytes))
-                    // The join's progress and then the new group show on the list.
-                    if (!actionDidNotStart) {
-                        openAfterJoin = request.invite.groupId
-                        move(V1GroupPage.List)
+                when {
+                    !nearby.available -> if (canJoinCreate) V1BoardGroupJoin(canChange, heading = false, onJoin = ::joinWith)
+                    ask != null -> ownAsk()
+                    chosen != null -> V1GroupAskForm(chosen, ownName, canAsk = canChange && state.canCreate && !nearby.busy,
+                        onCancel = { chosenGroup = null }) { share ->
+                        chosenGroup = null
+                        onNearby(V1GroupNearbyAction.Ask(chosen, share))
                     }
+                    canJoinCreate -> nearbyList()
                 }
+            }
+            V1GroupPage.Invitation -> {
+                V1PageHeader(stringResource(R.string.group_nearby_invitation), stringResource(R.string.group_back_to_groups),
+                    onBack = ::back)
+                notices()
+                if (canJoinCreate) V1BoardGroupJoin(canChange, heading = false, onJoin = ::joinWith)
             }
             V1GroupPage.Create -> {
                 V1PageHeader(stringResource(R.string.group_create_title), stringResource(R.string.group_back_to_groups),
@@ -373,7 +505,10 @@ internal fun V1BoardGroupPanel(
                     rule = rule,
                     onRuleChange = { rule = it },
                     canChange = canChange,
+                    findable = newFindable.takeIf { nearby.available },
+                    onFindableChange = { newFindable = it },
                 ) {
+                    findableAfterCreate = nearby.available && newFindable
                     if (rule == V1BoardGroupLocation.REQUIRED) agreeingToCreate = true else {
                         pendingName = V1GroupNameRules.clean(newName)
                         shareAfterCreate = false
@@ -401,6 +536,7 @@ internal fun V1BoardGroupPanel(
                     stringResource(R.string.group_back_to_groups), onBack = { open(V1GroupPage.List) })
                 // What the device said about this group's last action (Invite, Accept, End, Leave) shows here too.
                 notices()
+                requests()
                 if (group != null) {
                     V1BoardGroupScreen(
                         group,
@@ -416,6 +552,10 @@ internal fun V1BoardGroupPanel(
                                 locations = state.locations.filter { it.groupId == group.groupId }), base)
                         },
                         onInvite = { send(V1BoardGroupAction.Invite(group, nameOf(group))) },
+                        // D-488: Group settings has the switch first and the QR second.
+                        onAddPeople = if (nearby.available && administratorOf(group) == true) {
+                            { open(V1GroupPage.Settings(page)) }
+                        } else null,
                         onRemove = { removingKey = V1GroupDialogKey(group) },
                         // D-340: while the leave waits for the administrator's device, stop here at once (Stop Trust);
                         // the device keeps sending the leave, so the administrator still removes this one when next in range.
@@ -453,11 +593,18 @@ internal fun V1BoardGroupPanel(
                 V1PageHeader(stringResource(R.string.group_settings), stringResource(R.string.group_back_to, name),
                     onBack = { open(page.group) })
                 notices()
+                requests()
                 if (group != null) V1GroupSettingsScreen(
                     group, name, canChange,
                     invite = state.invite?.takeIf { currentRoster && it.groupId == group.groupId },
                     onInvite = { send(V1BoardGroupAction.Invite(group, name)) },
                     onEnd = { removingKey = V1GroupDialogKey(group) },
+                    discoverable = if (nearby.available) {
+                        { V1GroupDiscoverableCard(group, nearby) {
+                            makeFindable = null
+                            onNearby(V1GroupNearbyAction.Discoverable(group.groupId, it))
+                        } }
+                    } else null,
                 )
             }
             is V1GroupPage.Member -> {
@@ -619,6 +766,7 @@ private fun V1BoardGroupScreen(
     onOpenMember: (Int) -> Unit,
     endProgress: V1GroupEndProgress? = null,
     onReadEndProgress: (() -> Unit)? = null,
+    onAddPeople: (() -> Unit)? = null,
     locationContent: @Composable () -> Unit,
 ) {
     if (group.distrusted) {
@@ -692,7 +840,9 @@ private fun V1BoardGroupScreen(
                 }
                 // Only the administrator's device can invite; a member's phone hides the button.
                 if (administrator != false) {
-                    if (group.members.size < MAX_GROUP_MEMBERS) {
+                    if (group.members.size < MAX_GROUP_MEMBERS && onAddPeople != null) {
+                        OutlinedButton(onClick = onAddPeople) { Text("Invite someone") }
+                    } else if (group.members.size < MAX_GROUP_MEMBERS) {
                         Button(enabled = canChange, onClick = onInvite) { Text("Invite someone") }
                     } else {
                         Text("This group is full.")
@@ -720,6 +870,9 @@ private fun V1BoardGroupCreate(
     rule: V1BoardGroupLocation,
     onRuleChange: (V1BoardGroupLocation) -> Unit,
     canChange: Boolean,
+    /** D-489: whether people nearby can find the new group; null: the device has no groups nearby. */
+    findable: Boolean? = null,
+    onFindableChange: (Boolean) -> Unit = {},
     onCreate: () -> Unit,
 ) {
     val tooLong = V1GroupNameRules.tooLong(name)
@@ -757,6 +910,7 @@ private fun V1BoardGroupCreate(
             }
         }
     }
+    findable?.let { V1GroupFindableChoice(it, enabled = canChange, onChange = onFindableChange) }
     Text("You will be the group's administrator. A group holds up to six people.")
     Button(enabled = canChange && V1GroupNameRules.clean(name) != null, onClick = onCreate) { Text("Create group") }
 }
@@ -770,6 +924,9 @@ internal const val LEAVE_POLL_MS = 10_000L
 /** I-158: an ended group's end progress is asked this often while its page is open. */
 private const val END_PROGRESS_POLL_MS = 5_000L
 private const val JOIN_WATCH_MS = 300_000L
+/** D-489: turning a new group's switch on is tried for two minutes, as long as the device waits for its phone. */
+private const val FINDABLE_TRIES = 24
+private const val FINDABLE_RETRY_MS = 5_000L
 private const val AUTO_REFRESH_TRIES = 5
 private const val AUTO_REFRESH_RETRY_MS = 1_000L
 private const val JOINED_REFRESH_TRIES = 45
@@ -963,7 +1120,7 @@ internal fun V1BoardGroupJoin(canChange: Boolean, heading: Boolean = true, onJoi
 
 /** A Required group's phone GPS check, for joining and for creating (D-360). */
 @Composable
-private fun V1RequiredShareGps(gps: V1PhoneGpsReading) {
+internal fun V1RequiredShareGps(gps: V1PhoneGpsReading) {
     when (gps.state) {
         V1PhoneGpsState.ALLOW -> {
             Text("Allow phone location to continue.")

@@ -84,6 +84,8 @@ internal class BleConfigurationSession(
     /** D-426: the chats with group servers, kept by the runtime across reconnects; null in a build without them. */
     private val serverChat: V1ServerChatStore? = null,
     private val onServerReceived: (ULong, V1ServerMessage) -> Unit = { _, _ -> },
+    /** D-398: groups nearby, kept by the runtime across a short Bluetooth drop. */
+    private val groupsNearby: V1GroupNearbyStore? = null,
     /** What this app says about itself in the version check. */
     private val appSide: CompanionCompatibilitySide = V1ServerDirect.appSide,
 ) {
@@ -228,6 +230,33 @@ internal class BleConfigurationSession(
     fun refreshServerChat(groupId: ULong) { if (!closed) serverChats?.refresh(groupId) }
     fun pollServerChats(): Boolean = !closed && !busy && serverChats?.next() == true
 
+    private val nearbyGroups: BleGroupNearbySession? = if (groups != null && groupsNearby != null) BleGroupNearbySession(
+        store = groupsNearby,
+        isCurrent = isCurrent,
+        allocate = allocate,
+        send = { exchange, payload -> transmit(CompanionGroupConfigurationCodec.REQUEST_KIND, exchange, payload) },
+        changed = { update(state.copy(busy = busy)) },
+        enabled = {
+            state.compatibility?.let {
+                it.verdict != V1CompatibilityVerdict.CHECKING && it.has(CompanionFeature.GROUPS_NEARBY)
+            } == true
+        },
+        groups = {
+            boardGroupState().takeIf { it.available && !it.busy }?.groups?.filter { it.active }?.map { it.groupId }
+        },
+        onJoining = { groups.nearbyJoinStarted() },
+    ) else null
+
+    fun groupNearbyState(): V1GroupNearbyState = if (closed) V1GroupNearbyState() else nearbyGroups?.state() ?: V1GroupNearbyState()
+    /** [laneFree] false: the runtime's shared lane is held for a moment; what was tapped waits its turn. */
+    fun submitGroupNearby(action: V1GroupNearbyAction, laneFree: Boolean = true): Boolean =
+        !closed && nearbyGroups?.submit(action, laneFree && !busy) == true
+    val groupNearbyPollable: Boolean get() = !closed && nearbyGroups?.pollable == true
+    val groupNearbyTapWaiting: Boolean get() = !closed && nearbyGroups?.tapWaiting == true
+    val groupNearbyWaiting: Boolean get() = !closed && nearbyGroups?.waiting == true
+    fun groupNearbyTick() { if (!closed) nearbyGroups?.tick() }
+    fun pollGroupNearby(): Boolean = !closed && !busy && nearbyGroups?.next() == true
+
     // I-212: the members' positions the board received, read while a group shares location.
     private val groupLocations: BleGroupLocationSession? = if (groups != null) BleGroupLocationSession(
         isCurrent = isCurrent,
@@ -252,7 +281,8 @@ internal class BleConfigurationSession(
 
     val busy: Boolean get() = compatibilityExchange != null || namePending != null || timeExchange != null || regionPending != null ||
         publicPending != null || groups?.laneBusy == true || locationPending != null || groupMessages?.busy == true ||
-            groupLocations?.busy == true || direct?.busy == true || serverChats?.busy == true
+            groupLocations?.busy == true || direct?.busy == true || serverChats?.busy == true ||
+            nearbyGroups?.busy == true
 
     fun groupChatState(): V1GroupChatState = groupMessages?.state() ?: V1GroupChatState(available = groupChat?.available,
         notice = groupChat?.notice, noticeGroup = groupChat?.noticeGroup,
@@ -480,6 +510,7 @@ internal class BleConfigurationSession(
      */
     private fun dropWaitingForUpdate() {
         serverChats?.dropWaiting()
+        nearbyGroups?.dropWaiting()
         groups?.dropWaiting(GROUP_ACTION_UPDATE_NEEDED)
         direct?.dropWaiting(V1DirectChatRules.ACTION_UPDATE_NEEDED)
         failWaitingWrite()
@@ -529,6 +560,7 @@ internal class BleConfigurationSession(
             ?: when {
                 groupLocations?.pendingExchange == exchange -> CompanionFeature.GROUP_LOCATIONS
                 serverChats?.pendingExchange == exchange -> CompanionFeature.SERVER_DIRECT
+                nearbyGroups?.pendingExchange == exchange -> CompanionFeature.GROUPS_NEARBY
                 regionPending?.exchange == exchange -> CompanionFeature.REGION_CONFIGURATION
                 publicPending?.exchange == exchange -> CompanionFeature.PUBLIC_PROFILE_NAME
                 else -> null
@@ -802,6 +834,7 @@ internal class BleConfigurationSession(
                     CompanionGroupConfigurationCodec.decodeResult(frame.payload)) { groupMessagesWaiting = it }
             }
             if (serverChats?.pendingExchange == frame.exchangeId) return serverChats.receive(frame.exchangeId, frame.payload)
+            if (nearbyGroups?.pendingExchange == frame.exchangeId) return nearbyGroups.receive(frame.exchangeId, frame.payload)
             if (groupLocations?.pendingExchange == frame.exchangeId) {
                 val taken = groupLocations.receive(frame.exchangeId,
                     CompanionGroupConfigurationCodec.decodeResult(frame.payload)) { groupLocationsWaiting = it }
@@ -930,6 +963,10 @@ internal class BleConfigurationSession(
             serverChats.lost(exchange)
             return
         }
+        if (nearbyGroups?.pendingExchange == exchange) {
+            nearbyGroups.lost(exchange)
+            return
+        }
         if(publicPending?.exchange==exchange) { publicPending=null;uncertainPublic();return }
         if(regionPending?.exchange==exchange) { regionPending=null;uncertainRegion();return }
         if(namePending?.exchangeId==exchange) {
@@ -941,7 +978,7 @@ internal class BleConfigurationSession(
     }
     fun pendingExchange(): UInt? = compatibilityExchange ?: namePending?.exchangeId ?: timeExchange ?: regionPending?.exchange ?:
         publicPending?.exchange ?: groups?.pendingExchange ?: locationPending?.exchange ?: groupMessages?.pendingExchange ?:
-        groupLocations?.pendingExchange ?: direct?.pendingExchange ?: serverChats?.pendingExchange
+        groupLocations?.pendingExchange ?: direct?.pendingExchange ?: serverChats?.pendingExchange ?: nearbyGroups?.pendingExchange
     fun close() {
         closed = true
         groups?.close()
@@ -949,6 +986,7 @@ internal class BleConfigurationSession(
         groupLocations?.close()
         direct?.close()
         serverChats?.close()
+        nearbyGroups?.close()
         val pending = locationPending
         locationPending = null
         write=null;failedWrite=null

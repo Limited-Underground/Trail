@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- English is the base language. Groups nearby and requests to join (D-398, D-400, D-488); every string here must
+     also be in each values-*/strings_group_nearby.xml. See android/docs/LANGUAGES.md. -->
+<resources>
+    <string name="group_nearby_title">Groups nearby</string>
+    <string name="group_nearby_tap">Tap the group you want to join. Its administrator decides.</string>
+    <string name="group_nearby_searching">Looking for groups nearby</string>
+    <string name="group_nearby_none">No groups found nearby. Go closer to the administrator, and ask them to turn on “Let people nearby find this group” in Group settings.</string>
+    <string name="group_nearby_search">Search again</string>
+    <string name="group_nearby_rule_off">Location sharing off</string>
+    <string name="group_nearby_rule_preferred">Location sharing preferred</string>
+    <string name="group_nearby_rule_required">Location sharing required</string>
+    <string name="group_nearby_same_name">Another group nearby has the same or a similar name. Ask the administrator before you join.</string>
+    <string name="group_nearby_footer">A group shows here only if its administrator lets people nearby find it.</string>
+    <string name="group_nearby_other">Other ways</string>
+    <string name="group_nearby_invitation">Use an invitation</string>
+    <string name="group_nearby_invitation_text">Scan a QR code or paste an invite code.</string>
+    <string name="group_nearby_ask_title">Ask to join %1$s?</string>
+    <string name="group_nearby_share">Share my location when I join</string>
+    <string name="group_nearby_own_name">The administrator sees your name: %1$s.</string>
+    <string name="group_nearby_request">Request to join</string>
+    <string name="group_nearby_sending">Sending your request to %1$s</string>
+    <string name="group_nearby_sent">Request sent to %1$s</string>
+    <string name="group_nearby_sent_unknown">Request sent</string>
+    <string name="group_nearby_reaching">Waiting for the administrator\'s device to answer.</string>
+    <string name="group_nearby_tell">If the administrator asks, this is your code.</string>
+    <string name="group_nearby_left">%1$s left. You can leave this screen.</string>
+    <string name="group_nearby_cancel">Cancel request</string>
+    <string name="group_nearby_approved">You\'re approved</string>
+    <string name="group_nearby_approved_text">Your devices are finishing the join. Keep them near each other. The chat of %1$s opens by itself.</string>
+    <string name="group_nearby_ended">Request ended. Ask the group\'s administrator.</string>
+    <string name="group_nearby_already_in">Your device is already in this group.</string>
+    <string name="group_nearby_ok">OK</string>
+    <string name="group_nearby_join_failed">The join didn\'t finish. Keep your device near the administrator\'s and ask again.</string>
+    <string name="group_nearby_try_again">Your device didn\'t answer. Try again.</string>
+    <string name="group_nearby_search_later">Your device can\'t search again yet. Try again in a few minutes.</string>
+    <string name="group_nearby_group_gone">Your device can\'t find that group any more. Search again.</string>
+    <string name="group_nearby_join_running">Another join is still finishing. Try again in up to 3 minutes.</string>
+    <string name="group_nearby_no_place">Your device has no place for another group. Clear a group you no longer need, then try again.</string>
+    <string name="group_nearby_name_missing">Your device needs a name first, so the administrator sees who asks. Set it on the Device tab.</string>
+    <string name="group_nearby_request_gone">That request has ended.</string>
+    <string name="group_nearby_member_name">Use another name. Someone in the group has this one, or it can\'t be shown.</string>
+    <string name="group_nearby_not_saved">Your device couldn\'t save this. Try again.</string>
+    <string name="group_nearby_switch">Let people nearby find this group</string>
+    <string name="group_nearby_switch_text">People nearby can see the group\'s name and location rule. They can\'t see who is in it or where anyone is. They can ask to join; you approve each one.</string>
+    <string name="group_nearby_full_hidden">This group is full, so people nearby can\'t see it now.</string>
+    <string name="group_nearby_name_hidden">People nearby can\'t be shown this group\'s name, so they can\'t find it.</string>
+    <string name="group_nearby_invite_hint">Someone can\'t find the group? Invite them with a code.</string>
+    <string name="group_nearby_show_qr">Show QR invitation</string>
+    <string name="group_nearby_group_full">This group is full.</string>
+    <string name="group_nearby_wants">%1$s wants to join %2$s</string>
+    <string name="group_nearby_compare">Not sure it\'s %1$s? Ask for the code on their phone. It should match this one.</string>
+    <string name="group_nearby_name_label">Name in this group</string>
+    <string name="group_nearby_approve">Approve</string>
+    <string name="group_nearby_deny">Deny</string>
+    <string name="group_nearby_answer_left">%1$s left to answer.</string>
+    <string name="group_nearby_asks_lock">Approve asks for your phone\'s lock.</string>
+    <string name="group_nearby_removed">You removed this device before.</string>
+    <string name="group_nearby_already">Already in this group. Approving lets their device join again.</string>
+    <string name="group_nearby_many">Many requests? You can turn off “Let people nearby find this group” in Group settings.</string>
+    <string name="group_nearby_same_asking">Someone else is asking with the same or a similar name. The code tells them apart.</string>
+    <string name="group_nearby_unlock_title">Approve %1$s</string>
+    <string name="group_nearby_notice_text">Tap to answer. You have 5 minutes.</string>
+    <string name="group_nearby_notice_locked">Someone wants to join a group</string>
+    <string name="group_nearby_notice_locked_text">Unlock to answer.</string>
+</resources>

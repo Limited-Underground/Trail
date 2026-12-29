@@ -27,9 +27,11 @@ enum class CompanionFeature(val bit: Int) {
     GROUP_COMING(16),
     /** I-501: Group Admin (operation 19) answers whether this board is a group's administrator. */
     GROUP_ADMIN(17),
-    /** I-538: End chat keeps location sharing on (OTDC 30, 31 and the state "ended"). Bit 18 is groups nearby. */
+    /** D-398: groups nearby and request to join (group operations 20 to 28). No normal device build has it yet. */
+    GROUPS_NEARBY(18),
+    /** I-538: End chat keeps location sharing on (OTDC 30, 31 and the state "ended"). */
     LOCATION_AFTER_END(19),
-    /** I-539: the two devices prove to each other that they know a chat's code. Bit 18 is groups nearby. */
+    /** I-539: the two devices prove to each other that they know a chat's code. */
     CODE_PROOF(20),
     /**
      * D-426: private texts between a member and their group's server (group operations 29 to 33). Not in [ALL]: an app
@@ -52,7 +54,7 @@ enum class CompanionFeature(val bit: Int) {
          */
         val BEFORE_VERSION_CHECK: ULong =
             ALL and GROUP_END_PROGRESS.mask.inv() and GROUP_COMING.mask.inv() and GROUP_ADMIN.mask.inv() and
-                LOCATION_AFTER_END.mask.inv() and CODE_PROOF.mask.inv() and SEND_FIRST.mask.inv()
+                GROUPS_NEARBY.mask.inv() and LOCATION_AFTER_END.mask.inv() and CODE_PROOF.mask.inv() and SEND_FIRST.mask.inv()
     }
 }
 
