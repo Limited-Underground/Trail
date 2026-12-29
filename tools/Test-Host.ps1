@@ -1207,6 +1207,16 @@ $builds = @(
         )
     },
     @{
+        Name = 'gateway link commands dev-1: decoding, results, repeats and events (D-374), with groups nearby'
+        Output = Join-Path $buildDirectory 'gateway_commands_nearby_tests.exe'
+        Arguments = @('-DOPENTRAIL_GROUPS_NEARBY=1')
+        Sources = @(
+            (Join-Path $projectRoot 'firmware\components\gateway\src\gateway_link_dev0.cpp'),
+            (Join-Path $projectRoot 'firmware\components\gateway\src\gateway_commands.cpp'),
+            (Join-Path $projectRoot 'tests\host\gateway_commands_tests.cpp')
+        )
+    },
+    @{
         Name = 'gateway link commands on the durable group owner (D-374)'
         Output = Join-Path $buildDirectory 'gateway_group_port_tests.exe'
         Sources = @(

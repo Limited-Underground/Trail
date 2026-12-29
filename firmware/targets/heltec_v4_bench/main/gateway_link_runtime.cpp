@@ -32,6 +32,9 @@
 #include "opentrail/gateway_direct.hpp"
 #endif
 #include "opentrail/gateway_group_port.hpp"
+#if OPENTRAIL_GROUPS_NEARBY
+#include "opentrail/gateway_join_port.hpp"
+#endif
 #include "opentrail/gateway_link_dev0.hpp"
 #include "opentrail/gateway_secure_link.hpp"
 #include "opentrail/gateway_tls.hpp"
@@ -57,6 +60,9 @@ constexpr std::uint64_t kPositionScanMs = 5000;
 constexpr std::size_t kReceiveBytes = 1024;
 constexpr std::size_t kFrameBytes = gw::kResultBytes + 14;
 constexpr std::uint64_t kRosterRetryMs = 5000;
+#if OPENTRAIL_GROUPS_NEARBY
+constexpr std::uint64_t kJoinLookMs = 500;
+#endif
 // How long a text or position of a member without a known name waits for a
 // roster that is still to be read: two retries. Then it goes with the ID form.
 constexpr std::uint64_t kNameWaitMs = 12000;
@@ -69,6 +75,11 @@ constexpr bool kDirectOnAnyLink = OPENTRAIL_SERVER_DIRECT_BENCH_LINK != 0;
 
 std::atomic<bool> g_have_ip{false};
 std::atomic<bool> g_welcomed{false};
+#if OPENTRAIL_GROUPS_NEARBY
+// The last welcome came over a secure link: the server is told who asks to
+// join. Stays through an outage, so nothing of it is lost.
+std::atomic<bool> g_join_link{false};
+#endif
 // The last welcome said dev-1: the server takes events.
 std::atomic<bool> g_server_dev1{false};
 // A welcome came: the app task gives every position and stop again (D-414).
@@ -103,6 +114,9 @@ struct CommandState {
     gw::RosterWatch watch{};
     gw::SignalBook signals{};
     gw::PositionBook positions{};
+#if OPENTRAIL_GROUPS_NEARBY
+    gw::JoinWatch joins{};
+#endif
 #if OPENTRAIL_SERVER_DIRECT
     // Both tasks, under g_lock.
     gw::DirectOutbox direct{};
@@ -243,6 +257,9 @@ bool take_command(gw::LinkStream& link, const char* json, std::size_t size) {
         ESP_LOGW(kTag, "command not readable bytes=%u", static_cast<unsigned>(size));
         return true;
     }
+#if OPENTRAIL_GROUPS_NEARBY
+    command.secure = g_guard.secure();
+#endif
     auto offer = gw::CommandQueue::Offer::busy;
     if (xSemaphoreTake(g_lock, portMAX_DELAY) == pdTRUE) {
         // The guard is of this link; g_server_dev1 is of the last welcome.
@@ -264,6 +281,9 @@ bool handle_text(gw::LinkStream& link, const char* json, std::size_t size) {
     case gw::ServerType::welcome:
         g_guard.welcomed();
         g_server_dev1.store(message.dev1);
+#if OPENTRAIL_GROUPS_NEARBY
+        g_join_link.store(g_guard.secure() && message.dev1);
+#endif
 #if OPENTRAIL_SERVER_DIRECT
         g_direct_link.store((g_guard.secure() || kDirectOnAnyLink) && message.direct);
         g_direct_word.store(g_direct_link.load() ? DirectWord::on : DirectWord::off);
@@ -614,6 +634,25 @@ public:
     }
 };
 
+#if OPENTRAIL_GROUPS_NEARBY
+std::uint64_t g_joins_at = 0;
+
+class JoinSink final : public gw::JoinWatch::Sink {
+public:
+    void drop(std::string_view id) override {
+        if (xSemaphoreTake(g_lock, portMAX_DELAY) != pdTRUE) return;
+        (void)g_outbox->ack(id);
+        xSemaphoreGive(g_lock);
+    }
+    bool push(std::string_view id, const char* json, std::size_t size) override {
+        if (xSemaphoreTake(g_lock, portMAX_DELAY) != pdTRUE) return false;
+        const bool kept = g_outbox->push(gw::Outbox::Kind::event, 0, {}, id, json, size);
+        xSemaphoreGive(g_lock);
+        return kept;
+    }
+};
+#endif
+
 // At most one command a pass, outside g_lock: it may write flash for a while,
 // and the link task must go on.
 void serve_commands(std::uint64_t now, companion::GroupMemberMessenger* messenger) {
@@ -627,7 +666,12 @@ void serve_commands(std::uint64_t now, companion::GroupMemberMessenger* messenge
     }
     xSemaphoreGive(g_lock);
     const bool look = g_rosters_changed && (g_rosters_at == 0 || now - g_rosters_at >= kRosterRetryMs);
-    if (!have && !look) return;
+#if OPENTRAIL_GROUPS_NEARBY
+    const bool look_joins = g_join_link.load() && now - g_joins_at >= kJoinLookMs;
+#else
+    constexpr bool look_joins = false;
+#endif
+    if (!have && !look && !look_joins) return;
     // As for a phone command: never while a factory reset runs. The command
     // keeps its place until then.
     if (!try_acquire_companion_factory_reset_serialization()) return;
@@ -635,6 +679,12 @@ void serve_commands(std::uint64_t now, companion::GroupMemberMessenger* messenge
     g_links_view.now = now;
     static gw::OwnerGroupPort port{*groups.backend, *groups.owner, *groups.authority, g_links_view,
                                    OPENTRAIL_GATEWAY_NAME};
+#if OPENTRAIL_GROUPS_NEARBY
+    static gw::OwnerJoinPort joins{*groups.owner};
+    joins.use(group_nearby_board());
+    g_commands->desk.serve_joins(&joins);
+    JoinSink join_sink;
+#endif
     if (have) {
         auto& command = g_commands->running;
         const auto started = esp_timer_get_time();
@@ -642,6 +692,12 @@ void serve_commands(std::uint64_t now, companion::GroupMemberMessenger* messenge
         const auto took = static_cast<unsigned>((esp_timer_get_time() - started) / 1000);
         // The messenger learns of a new group at once.
         if (command.kind == gw::CommandKind::create && messenger) messenger->invalidate();
+#if OPENTRAIL_GROUPS_NEARBY
+        // The code this server will show: it is told when the code stops working.
+        if (command.kind == gw::CommandKind::invite && command.secure &&
+            std::string_view(g_commands->answer.data(), size).find("\"ok\":true") != std::string_view::npos)
+            g_commands->joins.invited(command.group, g_commands->desk.last_invite(), now, join_sink);
+#endif
         g_commands_run.fetch_add(1);
         // Never the text, names, codes or keys.
         ESP_LOGI(kTag, "command kind=%u ok=%u bytes=%u ms=%u app_stack minimum_free_bytes=%u internal_minimum=%u",
@@ -660,10 +716,18 @@ void serve_commands(std::uint64_t now, companion::GroupMemberMessenger* messenge
             xSemaphoreGive(g_lock);
         }
     } else {
-        g_rosters_at = now;
-        g_rosters_changed = false;
-        EventSink sink;
-        if (!g_commands->watch.look(port, sink)) g_rosters_changed = true;
+        if (look) {
+            g_rosters_at = now;
+            g_rosters_changed = false;
+            EventSink sink;
+            if (!g_commands->watch.look(port, sink)) g_rosters_changed = true;
+        }
+#if OPENTRAIL_GROUPS_NEARBY
+        if (look_joins) {
+            g_joins_at = now;
+            (void)g_commands->joins.look(joins, join_sink, now);
+        }
+#endif
     }
     release_companion_factory_reset_serialization();
 }

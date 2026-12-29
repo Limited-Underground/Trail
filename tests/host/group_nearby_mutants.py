@@ -77,6 +77,7 @@ MUTANTS = (
 BOARD = "firmware/components/companion/src/group_nearby_board.cpp"
 REMOVED = "firmware/components/companion/src/group_nearby_removed.cpp"
 OWNER = "firmware/components/companion/src/companion_group_owner.cpp"
+GATEWAY = "firmware/components/gateway/src/gateway_commands.cpp"
 # The same for whole boards: group_nearby_board_tests must fail.
 BOARD_MUTANTS = (
     ("name-sent-in-the-join-wins", OWNER,
@@ -129,6 +130,10 @@ BOARD_MUTANTS = (
     ("stale-frame-goes", BOARD, "void GroupNearbyBoard::drop_queued() {\n    ++epoch_;", "void GroupNearbyBoard::drop_queued() {"),
     ("request-outlives-the-phone", BOARD, " || latest_ms_ - *lost_ms_ >= timing_.phone_grace_ms", ""),
     ("new-owner-sees-the-old-requests", BOARD, "            forget_phone();\n            desk_.reset();\n", ""),
+    ("server-joins-on-any-link", GATEWAY, "(!command.secure || !joins_)", "!joins_"),
+    ("server-searches-as-the-phone", BOARD, "    case Op::deny: return deny(command);\n    default:",
+     "    case Op::deny: return deny(command);\n    case Op::search: return search(command);\n    default:"),
+    ("broken-join-counts-as-joined", BOARD, "? JoinState::joined : JoinState::failed;", "? JoinState::joined : JoinState::joined;"),
     ("commands-of-another-session", BOARD, "    if (!had_owner_ || lost_ms_ || !same_owner(context, owner_)) return", "    if (false) return"),
 )
 

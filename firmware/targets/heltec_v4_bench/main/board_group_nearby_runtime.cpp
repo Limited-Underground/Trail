@@ -291,6 +291,10 @@ void group_nearby_removed_by_admin(std::uint64_t group, const std::array<std::ui
     runtime().removed_by_admin(group, member);
 }
 
+#if OPENTRAIL_GATEWAY
+companion::discovery::GroupNearbyBoard* group_nearby_board() { return runtime().board(); }
+#endif
+
 void group_nearby_groups_changed() {
     if (auto* board = runtime().board()) board->groups_changed();
 }

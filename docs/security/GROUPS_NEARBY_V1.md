@@ -229,9 +229,11 @@ The join's progress is the existing Join Progress. New results: `busy` (a join r
 
 ## MeshTrail Server as admin
 
-A gateway board is the group's admin, so it does everything above, with the server in the phone's place. The commands and events are in the gateway contract: [Asking to join (planned)](../firmware/GATEWAY_LINK_COMMANDS.md#asking-to-join-planned-not-built).
+A gateway board is the group's admin, so it does everything above, with the server in the phone's place. The commands and events are in the gateway contract: [Asking to join](../firmware/GATEWAY_LINK_COMMANDS.md#asking-to-join-built-not-yet-on-a-board).
 
 **Sign-in comes first.** The server must not offer any of these commands on a page that is open to everyone, and it must not offer Approve until both the gateway link and the admin page have sign-in. Before that, anyone on the network who opens the page could let a stranger in.
+
+**The board keeps its own part of that rule (OT-0744).** It takes these commands only over the secure link, and marks each one as it arrives. The server's way into groups nearby has only four doors: the switch, reading a request, Approve and Deny. It cannot search or ask in the name of the board's phone.
 
 What changes in the server's "asking to join" panel:
 
@@ -278,7 +280,7 @@ A tracker's first group could otherwise be a stranger's who approved faster. The
 1. **Done (OT-0651). Firmware, host only:** frames 3, 6, 7 and 11; commitment, code and sealing, with vectors from an independent implementation; the group responder and request owner; route 2 invites with the key check. Two simulated boards, with a third that attacks as in rows 1 to 8.
 2. **Built and host-tested (OT-0658), not yet on a board. Firmware, board:** storage, phone commands, feature bit, a build switch that is off by default.
 3. **App:** Groups nearby, the request screen with the code, the admin's card, the Discoverable switch, in all ten languages.
-4. **Gateway:** the commands and events above.
+4. **Board side built and host-tested (OT-0744), not yet on a board. Gateway:** the commands and events above. The server's side is still to do.
 5. **Bench:** two boards and two phones, then the gateway board as admin. Includes a deliberate wrong code, Deny, a blocked device, a full group, a restart during a request, and an existing V1 member in the group.
 
 ## What the next steps must handle
@@ -299,12 +301,11 @@ From the second review, checked against the code of 2026-12-23.
 - **A short Bluetooth drop must not cancel a request**, most likely while the person is calling the admin. The board allows 2 minutes (see [Phone commands](#phone-commands)); the app reads the request's state again when it reconnects.
 - Names with a joined or styled emoji are valid group names but cannot be shown nearby. The Discoverable switch says so.
 
-**Gateway**
+**Gateway** (board side handled in step 4)
 
-- **The board enforces sign-in too.** The link is plain, so anything that answers as the server could send `join.approve`. The board answers `unsupported` until the link is authenticated.
-- The request desk reports why a request ended, for `join.ended` and `invite.ended`.
-- The gateway's outbox holds 16 messages: texts, positions and group events. When it is full, a group event is offered again later instead of being lost. Join events should do the same, and a `join.requested` is dropped once its request has ended.
-- The command reader has to learn the fields `request` and `on`. `group.discoverable`, `join.approve` and `join.deny` belong to the commands whose results are remembered.
+- **The board enforces sign-in too.** On a plain link, anything that answers as the server could send `join.approve`. The board answers `unsupported` there.
+- **No phone is needed.** The switch and the waiting requests stay without a phone, and when the first phone connects. When another owner's phone takes over the gateway, the requests end, as on any board.
+- **Still to measure on a board:** free internal memory with the secure link, four groups and groups nearby together, and the free NVS entries (see [Storage and memory](#storage-and-memory)).
 
 ## Choices made
 

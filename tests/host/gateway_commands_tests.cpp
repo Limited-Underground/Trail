@@ -7,6 +7,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -351,14 +352,250 @@ void queue() {
     CHECK(!q.finish("7") && offer("7") == Offer::kept);
 }
 
-// Planned additions to dev-1 (docs/security/GROUPS_NEARBY_V1.md), not built.
-void not_built_yet() {
+// Asking to join (docs/security/GROUPS_NEARBY_V1.md): not in this build, or not
+// offered on this link.
+void joins_not_offered() {
     CommandDesk desk;
     Port port;
     for (const char* name : {"group.discoverable", "join.list", "join.approve", "join.deny"})
         CHECK(run(desk, port, command(name, R"(,"request":"1")", "n")) == failed("unsupported", "n"));
     CHECK(port.calls == 0);
 }
+
+#if OPENTRAIL_GROUPS_NEARBY
+struct Joins final : JoinPort {
+    Code next{Code::ok};
+    std::vector<JoinRequest> cards;
+    std::map<std::uint64_t, JoinState> over;
+    std::string name{"-"};
+    bool on{false}, lives{true};
+    std::optional<bool> known{false};
+    unsigned calls{0}, reads{0};
+    Code discoverable(std::uint64_t, bool value) override {
+        ++calls;
+        on = value;
+        return next;
+    }
+    Code requests(std::array<JoinRequest, kJoinRequests>& out, std::size_t& count) override {
+        ++reads;
+        count = cards.size();
+        std::copy(cards.begin(), cards.end(), out.begin());
+        return next;
+    }
+    Code approve(std::uint64_t, std::string_view as, std::uint64_t& group) override {
+        ++calls;
+        name = as;
+        group = 5;
+        return next;
+    }
+    Code deny(std::uint64_t, std::uint64_t& group) override {
+        ++calls;
+        group = 5;
+        return next;
+    }
+    std::optional<bool> is_discoverable(std::uint64_t) override { return known; }
+    std::uint64_t waiting(std::size_t i) override { return i < cards.size() ? cards[i].request : 0; }
+    JoinState state(std::uint64_t request) override {
+        const auto at = over.find(request);
+        return at == over.end() ? JoinState::open : at->second;
+    }
+    bool invite_lives(const InviteInfo&) override { return lives; }
+};
+JoinRequest card(std::uint64_t request, std::string_view name = "Ana") {
+    JoinRequest r{};
+    r.request = request;
+    r.group = 5;
+    r.name_size = static_cast<std::uint8_t>(name.size());
+    std::copy(name.begin(), name.end(), r.name.begin());
+    r.code = {'K', '7', '4', '2'};
+    r.expires_in_s = 290;
+    return r;
+}
+std::string run_on(bool secure, CommandDesk& desk, Port& port, const std::string& json) {
+    Command c{};
+    CHECK(decode(json, c) && !c.secure);  // never from the message itself
+    c.secure = secure;
+    std::array<char, kResultBytes> out{};
+    return {out.data(), desk.run(c, port, out.data(), out.size())};
+}
+
+void join_commands() {
+    CommandDesk desk;
+    Port port;
+    Joins joins;
+    port.held = {group(5)};
+    const auto ask = [&](const std::string& name, const std::string& fields, const std::string& id, bool secure = true) {
+        return run_on(secure, desk, port, command(name, fields, id));
+    };
+    const std::string on = R"(,"group":"5","on":"true")", request = R"(,"request":"18446744073709551615")";
+    // Without groups nearby running, and on a link that is not secure: nothing.
+    CHECK(ask("join.approve", request, "1") == failed("unsupported", "1"));
+    desk.serve_joins(&joins);
+    for (const auto& c : {std::pair<std::string, std::string>{"group.discoverable", on}, {"join.list", ""},
+                          {"join.approve", request}, {"join.deny", request}})
+        CHECK(ask(c.first, c.second, "1", false) == failed("unsupported", "1"));
+    CHECK(ask("join.approve", request + R"(,"secure":"true")", "1", false) == failed("unsupported", "1"));
+    CHECK(joins.calls == 0 && joins.reads == 0);
+    CHECK(ask("group.list", "", "1", false).find("discoverable") == std::string::npos);
+
+    CHECK(ask("group.discoverable", on, "2") ==
+          R"({"type":"result","id":"2","ok":true,"group":"5","on":true})" && joins.on && joins.calls == 1);
+    // Remembered, but not for whoever asks on another kind of link.
+    CHECK(ask("group.discoverable", on, "2") ==
+          R"({"type":"result","id":"2","ok":true,"group":"5","on":true})" && joins.calls == 1);
+    CHECK(ask("group.discoverable", on, "2", false) == failed("unsupported", "2"));
+    CHECK(ask("group.discoverable", R"(,"group":"5","on":"false")", "3").find(R"("on":false)") != std::string::npos && !joins.on);
+    for (const char* bad : {R"(,"group":"5")", R"(,"group":"5","on":true)", R"(,"group":"5","on":"yes")", R"(,"on":"true")"})
+        CHECK(ask("group.discoverable", bad, "b") == failed("invalid", "b"));
+    CHECK(ask("group.discoverable", R"(,"group":"6","on":"true")", "4") == failed("not_found", "4"));
+    port.held[0].state = GroupState::ended;
+    CHECK(ask("group.discoverable", on, "5") == failed("refused", "5"));
+    port.held[0].admin = false;
+    CHECK(ask("group.discoverable", on, "6") == failed("not_admin", "6") && joins.calls == 2);
+
+    // The group's switch, for this board's own active groups.
+    joins.known = true;
+    CHECK(ask("group.list", "", "7").find("discoverable") == std::string::npos);
+    port.held[0] = group(5);
+    CHECK(ask("group.list", "", "7").find(R"("version":7,"discoverable":true,"members":3)") != std::string::npos);
+    CHECK(ask("group.roster", R"(,"group":"5")", "7").find(R"("discoverable":true,"members":[)") != std::string::npos);
+    joins.known.reset();
+    CHECK(ask("group.list", "", "7").find("discoverable") == std::string::npos);
+
+    CHECK(ask("join.list", "", "8") == R"({"type":"result","id":"8","ok":true,"requests":[]})");
+    joins.cards = {card(18446744073709551615ULL, "A\"a"), card(7)};
+    joins.cards[1].removed_before = true;
+    CHECK(ask("join.list", "", "8") ==
+          R"({"type":"result","id":"8","ok":true,"requests":[{"request":"18446744073709551615","group":"5","name":"A\"a",)"
+          R"("code":"K742","expiresIn":290,"removedBefore":false},{"request":"7","group":"5","name":"Ana","code":"K742",)"
+          R"("expiresIn":290,"removedBefore":true}]})");
+    joins.cards = {card(1, std::string(kNameBytes, '"')), card(2, std::string(kNameBytes, '"')), card(3, std::string(kNameBytes, '"'))};
+    CHECK(ask("join.list", "", std::string(64, 'i')).find("\"ok\":true") != std::string::npos);
+
+    CHECK(ask("join.approve", request, "9") ==
+          R"({"type":"result","id":"9","ok":true,"request":"18446744073709551615","group":"5"})" && joins.name.empty());
+    CHECK(ask("join.approve", request + R"(,"name":"Dad")", "10").find("\"ok\":true") != std::string::npos && joins.name == "Dad");
+    const auto calls = joins.calls;
+    CHECK(ask("join.approve", request + R"(,"name":")" + std::string(32, 'n') + '"', "11").find("\"ok\":true") != std::string::npos);
+    CHECK(ask("join.approve", request + R"(,"name":")" + std::string(33, 'n') + '"', "12") == failed("invalid", "12"));
+    for (const char* bad : {"", R"(,"request":"0")", R"(,"request":"01")", R"(,"request":7)", R"(,"request":"18446744073709551616")",
+                            R"(,"request":"7","name":"")"})
+        CHECK(ask("join.approve", bad, "b") == failed("invalid", "b"));
+    CHECK(joins.calls == calls + 1);
+    // A failure is remembered: Approve again needs a new id.
+    joins.next = Code::busy;
+    CHECK(ask("join.approve", request, "13") == failed("busy", "13"));
+    joins.next = Code::ok;
+    CHECK(ask("join.approve", request, "13") == failed("busy", "13") && joins.calls == calls + 2);
+    const std::string longest(64, 'i');
+    const auto denied = ask("join.deny", request, longest);
+    CHECK(denied.find("\"ok\":true") != std::string::npos && ask("join.deny", request, longest) == denied &&
+          joins.calls == calls + 3);
+
+    // The largest list and roster still fit with the new field.
+    port.held.clear();
+    joins.known = false;
+    auto g = group(18446744073709551615ULL);
+    g.name.fill('"');
+    g.name_size = kGroupNameBytes;
+    g.version = 4294967295U;
+    g.member_count = kMembers;
+    for (std::size_t i = 0; i < kMembers; ++i) {
+        g.members[i] = person(static_cast<std::uint8_t>(i), std::string(kNameBytes, '\\'));
+        g.members[i].heard_ago_s = 4294967295U;
+        g.members[i].signal = Signal{-200, -159, 4294967295U};
+#if OPENTRAIL_SERVER_DIRECT
+        g.members[i].direct = DirectState::unknown;
+#endif
+    }
+    for (std::uint64_t i = 0; i < kGroups; ++i) {
+        g.group = 18446744073709551615ULL - i;
+        port.held.push_back(g);
+    }
+    CHECK(ask("group.list", "", std::string(64, 'l')).find(R"("discoverable":false)") != std::string::npos);
+    CHECK(ask("group.roster", R"(,"group":"18446744073709551615")", std::string(64, 'l')).find(R"("discoverable":false)") != std::string::npos);
+}
+
+struct JoinSink final : JoinWatch::Sink {
+    std::map<std::string, std::string> waiting;  // the outbox
+    std::vector<std::string> pushed;
+    bool room{true};
+    void drop(std::string_view id) override { waiting.erase(std::string(id)); }
+    bool push(std::string_view id, const char* json, std::size_t size) override {
+        if (!room) return false;
+        CHECK(waiting.emplace(id, std::string(json, size)).second);
+        pushed.emplace_back(json, size);
+        return true;
+    }
+};
+
+void join_events() {
+    JoinWatch watch;
+    Joins joins;
+    JoinSink sink;
+    CHECK(watch.look(joins, sink, 0) && joins.reads == 0 && sink.pushed.empty());
+    // No room: offered again. Told once, and names are not read again.
+    joins.cards = {card(255, "A\"a")};
+    sink.room = false;
+    CHECK(!watch.look(joins, sink, 0));
+    sink.room = true;
+    CHECK(watch.look(joins, sink, 0) && joins.reads == 2 && watch.look(joins, sink, 0) && joins.reads == 2);
+    CHECK(sink.pushed.size() == 1 && sink.pushed[0] ==
+          R"({"type":"event","id":"jr-00000000000000ff","event":"join.requested","group":"5","request":"255",)"
+          R"("name":"A\"a","code":"K742","expiresIn":290,"removedBefore":false})");
+    // Approved: off the list, but not over.
+    joins.cards.clear();
+    CHECK(watch.look(joins, sink, 0) && sink.pushed.size() == 1);
+    // Over: a request the server did not get yet leaves, also with no room for more.
+    joins.over[255] = JoinState::joined;
+    sink.room = false;
+    CHECK(!watch.look(joins, sink, 0) && sink.waiting.empty());
+    sink.room = true;
+    CHECK(watch.look(joins, sink, 0) && watch.look(joins, sink, 0) && sink.pushed.size() == 2 && sink.pushed[1] ==
+          R"({"type":"event","id":"je-00000000000000ff","event":"join.ended","group":"5","request":"255","reason":"joined"})");
+    // It ended before it was ever told: nothing is said.
+    joins.cards = {card(3)};
+    sink.room = false;
+    CHECK(!watch.look(joins, sink, 0));
+    joins.cards.clear();
+    joins.over[3] = JoinState::expired;
+    sink.room = true;
+    CHECK(watch.look(joins, sink, 0) && sink.pushed.size() == 2);
+    std::uint64_t request = 10;
+    for (const auto& r : {std::pair<JoinState, const char*>{JoinState::denied, "denied"}, {JoinState::expired, "expired"},
+                          {JoinState::replaced, "replaced"}, {JoinState::failed, "failed"}}) {
+        joins.cards = {card(++request)};
+        CHECK(watch.look(joins, sink, 0));
+        joins.cards.clear();
+        joins.over[request] = r.first;
+        CHECK(watch.look(joins, sink, 0));
+        CHECK(sink.pushed.back().find(std::string(R"("reason":")") + r.second + '"') != std::string::npos);
+    }
+
+    // An invite the server was given.
+    const auto count = sink.pushed.size();
+    InviteInfo first{};
+    first.size = kInviteBytes;
+    first.expires_in_s = 180;
+    first.bytes[kInviteBytes - 24] = 0xab;
+    auto second = first;
+    second.bytes[kInviteBytes - 24] = 0xcd;
+    watch.invited(5, first, 1000, sink);
+    CHECK(watch.look(joins, sink, 2000) && sink.pushed.size() == count);
+    joins.lives = false;
+    CHECK(watch.look(joins, sink, 3000) && watch.look(joins, sink, 4000) && sink.pushed.size() == count + 1);
+    CHECK(sink.pushed.back() == R"({"type":"event","id":"iv-ab00000000000000","event":"invite.ended","group":"5"})");
+    // The next code: a late word about the first would take it off the page.
+    CHECK(sink.waiting.count("iv-ab00000000000000") == 1);
+    watch.invited(5, second, 5000, sink);
+    CHECK(sink.waiting.count("iv-ab00000000000000") == 0);
+    // Run out in its own time: the server knew.
+    joins.lives = true;
+    CHECK(watch.look(joins, sink, 184999));
+    joins.lives = false;
+    CHECK(watch.look(joins, sink, 185000) && sink.pushed.size() == count + 1);
+}
+#endif
 
 void signals() {
     SignalBook book;
@@ -680,6 +917,11 @@ void not_in_this_build() {
 }  // namespace
 
 int main() {
+#if OPENTRAIL_GROUPS_NEARBY
+    join_commands();
+    join_events();
+    std::printf("2 groups nearby groups, ");
+#endif
 #if OPENTRAIL_SERVER_DIRECT
     direct_messages();
     direct_records();
@@ -694,7 +936,7 @@ int main() {
     repeats();
     new_boot();
     queue();
-    not_built_yet();
+    joins_not_offered();
     signals();
     events();
     names();
