@@ -19,6 +19,8 @@ class TrailActivityController(
     private val backgroundChoice: BackgroundConnectionChoice = NoSavedBackgroundConnection,
     /** D-309 (I-249): Device > Disconnect, remembered until the person asks to connect. */
     private val stayDisconnected: StayDisconnectedChoice = NoSavedStayDisconnected,
+    /** I-589: the person confirmed Disconnect; for the operation log. */
+    private val disconnectConfirmed: () -> Unit = {},
 ) : TrailUiController, TrailLifecycleController {
     override var state: TrailAppUiState = TrailAppUiState.ChooseMode
         private set
@@ -431,7 +433,30 @@ class TrailActivityController(
         }
     }
     override fun selectBluetoothDevice(endpointToken: String) = bluetoothOnly { it.authorize(endpointToken) }
+    override val disconnectedByPerson: Boolean
+        get() = runCatching { stayDisconnected.load() && stayDisconnected.fromDevice() }.getOrDefault(false)
+
+    override fun connectSavedDevice() {
+        requireOwnerThread()
+        if (!canMutate()) return
+        if (mode == TrailConnectionMode.BLUETOOTH_DEVICE && port != null) {
+            returningOwnerSuppressed = false
+            // Disconnect turned the saved choice off; the connection comes back the way it is shown.
+            if ((state as? TrailAppUiState.BluetoothDevice)?.serviceState == ConnectedDeviceServiceUiState.RUNNING) {
+                saveBackgroundChoice(true)
+            }
+            bluetoothOnly { it.connectSavedDevice() }
+            return
+        }
+        // The app was restarted, or nothing holds the connection any more: start it, as Connect on the setup card does.
+        chooseBluetoothDeviceMode()
+        if (permissionState == NearbyDevicesPermissionState.GRANTED) startBluetoothService()
+    }
+
     override fun disconnectBluetoothDevice() = bluetoothOnly {
+        if ((state as? TrailAppUiState.BluetoothDevice)?.runtimeState is BleRuntimeState.Ready) {
+            runCatching(disconnectConfirmed)
+        }
         returningOwnerSuppressed = true
         // D-258: after Disconnect a phone restart must not reconnect by itself (D-257).
         saveBackgroundChoice(false)

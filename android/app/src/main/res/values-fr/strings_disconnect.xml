@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-28 (D-192, I-589 Disconnect). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="disconnect_button">Se déconnecter</string>
+    <string name="disconnect_question_title">Se déconnecter de votre appareil ?</string>
+    <string name="disconnect_question_body">Les messages et les alertes s\'arrêtent jusqu\'à la prochaine connexion.</string>
+    <string name="disconnected_title">Vous avez déconnecté cet appareil</string>
+    <string name="disconnected_body">Vous ne recevrez ni messages ni alertes jusqu\'à la prochaine connexion.</string>
+</resources>

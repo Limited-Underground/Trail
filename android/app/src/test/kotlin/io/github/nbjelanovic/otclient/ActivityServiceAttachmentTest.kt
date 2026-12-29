@@ -712,9 +712,71 @@ class ActivityServiceAttachmentTest {
         service.owner.close()
     }
 
-    private class KeptDisconnect(var on: Boolean = false) : StayDisconnectedChoice {
+    private class KeptDisconnect(var on: Boolean = false, var device: Boolean = false) : StayDisconnectedChoice {
         override fun load() = on
         override fun save(on: Boolean) { this.on = on }
+        override fun fromDevice() = device
+        override fun saveFromDevice(on: Boolean) { device = on }
+    }
+
+    /** I-589 (D-480): the app says who ended the link, and Connect goes to the saved device, also after a restart. */
+    @Test
+    fun connectAfterDisconnectGoesToTheSavedDeviceAlsoAfterARestart() {
+        val kept = KeptDisconnect()
+        val choice = SavedChoice()
+        var confirmed = 0
+        val service = ServiceGraph(stayDisconnected = kept)
+        val activity = service.activity(backgroundChoice = choice, stayDisconnected = kept) { confirmed++ }
+        service.establishReady(activity)
+        assertFalse(activity.disconnectedByPerson)
+        assertEquals(0, confirmed)
+
+        activity.disconnectBluetoothDevice()
+        assertEquals(1, confirmed)
+        assertTrue(activity.disconnectedByPerson)
+        assertFalse(choice.on)
+        assertIs<BleRuntimeState.Idle>(bluetooth(activity).runtimeState)
+
+        service.facade.allowReturningOwnerScan = true
+        activity.connectSavedDevice()
+        assertIs<BleRuntimeState.FindingReturningOwner>(bluetooth(activity).runtimeState)
+        assertFalse(activity.disconnectedByPerson)
+        assertTrue(choice.on)
+        // Stop reconnecting is not a confirmed Disconnect, and the card of before comes back.
+        activity.disconnectBluetoothDevice()
+        assertEquals(1, confirmed)
+        assertTrue(activity.disconnectedByPerson)
+        activity.close()
+        service.owner.close()
+
+        val again = ServiceGraph(stayDisconnected = kept)
+        val reopened = again.activity(stayDisconnected = kept)
+        reopened.onLifecycleStart()
+        assertEquals(TrailAppUiState.ChooseMode, reopened.state)
+        assertTrue(reopened.disconnectedByPerson)
+        assertEquals(0, again.starts)
+        reopened.connectSavedDevice()
+        assertEquals(1, again.starts)
+        assertEquals(ConnectedDeviceServiceUiState.RUNNING, bluetooth(reopened).serviceState)
+        assertFalse(kept.on)
+        assertFalse(reopened.disconnectedByPerson)
+        reopened.close()
+        again.owner.close()
+    }
+
+    @Test
+    fun connectAfterARestartAsksForNearbyDevicesFirst() {
+        val kept = KeptDisconnect(on = true, device = true)
+        val service = ServiceGraph(stayDisconnected = kept)
+        service.permissions.value = NearbyDevicesPermissionState.MISSING
+        val activity = service.activity(stayDisconnected = kept)
+        activity.onLifecycleStart()
+        activity.connectSavedDevice()
+        assertEquals(0, service.starts)
+        assertEquals(NearbyDevicesPermissionState.MISSING, bluetooth(activity).permissionState)
+        assertEquals(ConnectedDeviceServiceUiState.START_REQUIRED, bluetooth(activity).serviceState)
+        activity.close()
+        service.owner.close()
     }
 
     /** D-309 (I-249): after Disconnect, opening the app again doesn't look for the device until Connect device. */
@@ -1477,6 +1539,7 @@ class ActivityServiceAttachmentTest {
             localController: CompanionAppController? = CompanionAppController(FakeCompanionTransport()),
             backgroundChoice: BackgroundConnectionChoice = NoSavedBackgroundConnection,
             stayDisconnected: StayDisconnectedChoice = NoSavedStayDisconnected,
+            disconnectConfirmed: () -> Unit = {},
         ): TrailActivityController {
             connectors += connector
             return TrailActivityController(
@@ -1484,6 +1547,7 @@ class ActivityServiceAttachmentTest {
                 NotificationPermissionReader { notificationState }, connector, scheduler,
                 backgroundChoice = backgroundChoice,
                 stayDisconnected = stayDisconnected,
+                disconnectConfirmed = disconnectConfirmed,
             )
         }
 

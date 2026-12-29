@@ -50,6 +50,9 @@ internal class MeshTrailOperationLogging private constructor(context: Context) {
     /** I-453: which check turned a device action away, by name only. */
     fun recordActionRefused(guard: V1ActionGuard) = record(MeshTrailLogKind.ACTION_REFUSED, guard.name)
 
+    /** I-589: the person confirmed Disconnect. */
+    fun recordDisconnectConfirmed() = record(MeshTrailLogKind.DISCONNECT, "confirmed on screen")
+
     /** I-373: a step of a chat started again, by name only. */
     fun recordChatRestart(step: V1RestartStep) = record(MeshTrailLogKind.CHAT_RESTART, step.name)
 

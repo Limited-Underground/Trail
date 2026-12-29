@@ -77,6 +77,10 @@ class ConnectedDeviceSessionOwner(
         if (!closed) controller.disconnectBluetoothDevice()
     }
 
+    override fun connectSavedDevice() {
+        if (!closed) controller.connectSavedDevice()
+    }
+
     override fun submitText(recipient: V1QuickStatusRecipient, text: String): Boolean =
         !closed && controller.submitText(recipient, text)
     override fun submitQuickStatus(recipient: V1QuickStatusRecipient, status: io.github.nbjelanovic.otprotocol.CompanionQuickStatus): Boolean =
