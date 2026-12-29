@@ -73,6 +73,10 @@ internal const val NEGOTIATION_STEP_TIMEOUT_MILLIS = 15_000L
 internal const val ACTION_RESULT_TIMEOUT_MILLIS = 10_000L
 /** The board works on one request for at most 5 s; the next one waits for its answer, or this long. */
 internal const val BOARD_REQUEST_TIMEOUT_MILLIS = 6_000L
+
+/** I-599: nothing at all heard for this long, over at least [LINK_SILENT_QUESTIONS] questions: the link is lost. */
+internal const val LINK_SILENT_MILLIS = 20_000L
+internal const val LINK_SILENT_QUESTIONS = 3
 /** I-558: how long a saved setting may wait for the lane before the screen says it was not saved. */
 internal const val SETTINGS_WRITE_WAIT_MILLIS = 20_000L
 /** I-523: the second page of the device's readings is asked only with this much of their 5 s left. */
@@ -312,8 +316,11 @@ interface BleGattLease : BleLease {
 interface AndroidBluetoothFacade {
     fun displayTimeSample(): Pair<UInt,Int> = java.time.LocalTime.now().toSecondOfDay().toUInt() to 2
     fun watchDisplayTimeChanges(callback: () -> Unit): BleReconnectLease? = null
-    /** Adapter-on hint only. The runtime must read current permission and adapter state. */
-    fun watchBluetoothEnabled(callback: () -> Unit): BleReconnectLease? = null
+    /**
+     * The phone's Bluetooth went on or off (or is going off). On is a hint only: the runtime must read current
+     * permission and adapter state. Off ends every connection, and Android may not tell the connection so (I-599).
+     */
+    fun watchBluetoothPower(changed: (on: Boolean) -> Unit): BleReconnectLease? = null
     fun preflight(): BlePreflight
     fun createScan(observer: (BleScanEvent) -> Unit): BleScanLease?
     /** Optional process-restart route; candidates must already be bonded and advertise owned D0 only. */
@@ -617,6 +624,12 @@ class BleCompanionRuntime(
     private var groupConfirmationTimeout: BleReconnectLease? = null
     private var matchedSetupLabel: V1SetupLabel? = null
     private var configurationTimeout: BleReconnectLease? = null
+    private var configurationTimeoutExchange: UInt? = null
+    /** Where the events of the connection now in use go. */
+    private var gattEvents: ((BleGattEvent) -> Unit)? = null
+    /** I-599: questions sent, or that could not be sent, since the device was last heard. */
+    private var silentQuestions = 0
+    private var silenceTimer: BleReconnectLease? = null
     private var displayTimeChanges: BleReconnectLease? = null
     private var automaticNameReadPending = false
     private var automaticTimeSyncPending = false
@@ -1074,7 +1087,9 @@ class BleCompanionRuntime(
         lifecycleActive = true
         val token = Any()
         bluetoothPowerToken = token
-        bluetoothPowerWatcher = facade.watchBluetoothEnabled { onBluetoothEnabled(token) }
+        bluetoothPowerWatcher = facade.watchBluetoothPower { on ->
+            if (on) onBluetoothEnabled(token) else onBluetoothDisabled(token)
+        }
         val resetTarget = factoryResetVerificationTarget ?: facade.loadPendingFactoryResetReceipt()?.let { receipt ->
             if (receipt == 0uL) null else FactoryResetVerificationTarget(receipt, companion = null)
         }
@@ -1208,6 +1223,16 @@ class BleCompanionRuntime(
         recoverBlockedDiscovery(explicit = false)
         // A saved-board retry waiting on its backoff tries at once when Bluetooth comes back.
         retrySavedBoardSoon()
+    }
+
+    /**
+     * I-599 (2026-12-29 bench): Android 13 closed the connection without a word, and the app went on showing it for
+     * minutes. Bluetooth going off is a lost connection like any other: what waits is kept, and it reconnects.
+     */
+    private fun onBluetoothDisabled(token: Any) {
+        requireOwnerThread()
+        if (bluetoothPowerToken !== token || closed || !lifecycleActive || gattLease == null) return
+        gattEvents?.invoke(BleGattEvent.Disconnected)
     }
 
     private fun observeRecovery(trigger: BluetoothRecoveryTrigger) {
@@ -1819,6 +1844,7 @@ class BleCompanionRuntime(
         val callbackGeneration = generation
         nextRequestId++
         pendingStatusRefresh = pending
+        questionOut()
         val written = runCatching { lease.writeCommandWithResponse(encoded) }.getOrDefault(false)
         if (!accepts(callbackGeneration) || pendingStatusRefresh !== pending) return
         if (!written) return finishStatusRefresh()
@@ -1910,7 +1936,7 @@ class BleCompanionRuntime(
         }
         val action = pendingAction
         if (action != null) armActionTimeout(generation, action.exchangeId)
-        else if (configurationSession?.pendingExchange() != null) armConfigurationTimeout()
+        else if (configurationSession?.pendingExchange() != null) armConfigurationTimeout(restart = true)
     }
 
     /** I-523: a board that stayed busy never took the command now out. It ends as unanswered; the link stays. */
@@ -2584,9 +2610,9 @@ class BleCompanionRuntime(
         // A first-use scan match belongs only to this exact connection attempt.
         matchedSetupLabel = if (purpose == BleConnectionPurpose.INITIAL_AUTHORIZATION)
             V1SetupLabel.create(companion.publicLabel) else null
-        val lease = facade.createConnection(companion.endpointToken, purpose) { event ->
-            onGattEvent(callbackGeneration, companion, purpose, event)
-        }
+        val events: (BleGattEvent) -> Unit = { event -> onGattEvent(callbackGeneration, companion, purpose, event) }
+        gattEvents = events
+        val lease = facade.createConnection(companion.endpointToken, purpose, events)
         if (lease == null) {
             handleConnectionFailure(
                 companion,
@@ -2683,6 +2709,9 @@ class BleCompanionRuntime(
             if (!deliveringObserver && !deliveringAuthorizationObserver) acceptPhoneSignal(event.rssiDbm)
             return
         }
+        if (event is BleGattEvent.StreamIndication || event is BleGattEvent.VersionCheckRefused ||
+            event is BleGattEvent.CommandNotSupported || event is BleGattEvent.CommandDelayed ||
+            event is BleGattEvent.CommandNotTaken) deviceHeard()
         if (event is BleGattEvent.VersionCheckRefused) {
             // #581 bench (2026-12-21, firmware 6e44e85f: "selected command refused kind=0x0d reason=3"): a device from
             // before the version check refuses it. It is served as before, at once (TRANSITION, D-353).
@@ -3426,6 +3455,7 @@ class BleCompanionRuntime(
                 if(info.minorVersion==6 && !currentPacketAuthority() || nextRequestId !in 1..0xffff_ffffL) null else nextRequestId.toUInt().also { nextRequestId++ }
             },
             send={ bytes ->
+                questionOut()
                 if(info.minorVersion==6 && !currentPacketAuthority()) false
                 else {
                     val sent=if(info.minorVersion==6) try { gattLease?.writeCommandWithResponse(bytes)==true } catch(_:Exception) { false } else gattLease?.writeCommandWithResponse(bytes)==true
@@ -3446,6 +3476,7 @@ class BleCompanionRuntime(
             groupsNearby = groupNearbyStore.takeIf { groupChatEnabled }?.also { it.connected(ready.session.companion.endpointToken) },
             appSide = appSide,
             sendImmediateLocation = { bytes ->
+                questionOut()
                 info.minorVersion == CompanionPublicProfileCodec.PROFILE &&
                     gattLease?.writeImmediateCommandWithResponse(bytes) == true
             },
@@ -3484,21 +3515,57 @@ class BleCompanionRuntime(
         automaticCompatibilityPending=info.minorVersion==CompanionPublicProfileCodec.PROFILE
         pumpAutomaticConfiguration()
     }
-    private fun armConfigurationTimeout() {
+    /**
+     * The question now out gets its time limit once. I-599 (2026-12-29 bench): the page of an open request to join asks
+     * for an update every two seconds, and each time the question already out got its full time again, so one that was
+     * never answered held the lane for good. Only [restart] (a busy device, I-523) gives it more time.
+     */
+    private fun armConfigurationTimeout(restart: Boolean = false) {
+        val session=configurationSession
+        val exchange=session?.pendingExchange()
+        if(!restart && configurationTimeout!=null && exchange!=null && exchange==configurationTimeoutExchange) return
         configurationTimeout?.close();configurationTimeout=null
-        val session=configurationSession ?: return
-        val exchange=session.pendingExchange() ?: return
+        if(session==null || exchange==null) return
+        configurationTimeoutExchange=exchange
         val callbackGeneration=generation
         configurationTimeout=scheduler.schedule(BOARD_REQUEST_TIMEOUT_MILLIS) {
             requireOwnerThread()
+            configurationTimeout=null
             if(accepts(callbackGeneration) && configurationSession===session) {
                 if(configurationInfo?.minorVersion==6 && !currentPacketAuthority()) {
                     retirePacket(BleRuntimeFailure.SECURITY_REQUIREMENT_FAILED,unknown=true);return@schedule
                 }
                 session.lost(exchange)
+                // I-599: a read of the groups starts again by itself (I-454); that question needs its time limit too.
+                armConfigurationTimeout()
                 pumpAutomaticConfiguration()
             }
         }
+    }
+
+    /**
+     * I-599: a question goes out now, or was refused by the phone. A device that is not heard at all for
+     * [LINK_SILENT_MILLIS] while the app keeps asking has no working connection, whatever Android says.
+     */
+    private fun questionOut() {
+        if (state !is BleRuntimeState.Ready || configurationInfo?.minorVersion != CompanionPublicProfileCodec.PROFILE) return
+        silentQuestions++
+        if (silenceTimer != null) return
+        val callbackGeneration = generation
+        silenceTimer = scheduler.schedule(LINK_SILENT_MILLIS) {
+            requireOwnerThread()
+            silenceTimer = null
+            // One or two may be questions this device doesn't know. Several in a row are not.
+            if (state is BleRuntimeState.Ready && accepts(callbackGeneration) && silentQuestions >= LINK_SILENT_QUESTIONS) {
+                gattEvents?.invoke(BleGattEvent.Disconnected)
+            }
+        }
+    }
+
+    private fun deviceHeard() {
+        silentQuestions = 0
+        silenceTimer?.close()
+        silenceTimer = null
     }
 
     private fun onProtocolInfo(companion: BleDiscoveredCompanion, value: ByteArray) {
@@ -4945,6 +5012,7 @@ class BleCompanionRuntime(
         configurationSession = null
         configurationTimeout?.close()
         configurationTimeout = null
+        deviceHeard()
         configurationInfo = null
         normalProfileConfirmedAfterPromotion = false
         gattOpenedObserved = false
