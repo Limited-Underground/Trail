@@ -14,8 +14,8 @@ Hardware support for MeshTrail, an open-source LoRa messaging project
 Hello `[CONTACT OR ORGANIZATION]`,
 
 I maintain MeshTrail, an open-source (Apache-2.0) project that lets groups share
-messages and location over LoRa when there is no cell signal. Each person pairs an
-Android phone with a small radio board.
+messages and location directly over LoRa radio. Each person pairs an Android phone
+with a small radio board.
 
 On the bench, with Heltec V4 boards and two Android phones, pairing, private chats,
 QR-code groups and location sharing work, encrypted between boards. The field test

@@ -10,7 +10,7 @@ read their rules first.
 ## 50-word summary
 
 MeshTrail is an open-source project that lets small groups share messages and
-location over LoRa radio when there is no cell signal. It works on the bench with
+location directly over LoRa radio, with no central server. It works on the bench with
 Heltec boards and Android phones. Support would fund the field test and a first full
 six-person group.
 
@@ -30,12 +30,11 @@ repeatable field sessions, and publish the results, including failures and limit
 
 ## Need statement
 
-Groups frequently operate where normal cellular coverage is absent, congested,
-or unreliable. Available systems can be closed, subscription-dependent,
-optimized for one activity, or difficult to inspect and
-modify. This project builds a transparent phone-and-radio pair that works locally
-first and treats repeaters, vehicle integration, larger displays, and remote
-backup as optional additions rather than prerequisites.
+Groups that travel, work or live spread out need a simple way to stay in touch and
+see where everyone is. Available systems can be closed, subscription-dependent,
+built for one activity, or difficult to inspect and modify. MeshTrail is an open
+phone-and-radio pair that works directly between group members. Repeaters, vehicle
+integration, larger displays and a server are optional additions, not requirements.
 
 ## Proposed use of support
 

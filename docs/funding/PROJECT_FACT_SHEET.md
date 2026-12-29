@@ -18,14 +18,16 @@ Status date: 2026-12-29
 ## One-sentence description
 
 MeshTrail is an open-source project for sharing messages, location and status
-between people who are out of cell coverage, using a phone paired with a small
-LoRa radio board.
+directly between the people in a group, using a phone paired with a small LoRa
+radio board.
 
 ## The problem
 
 Small groups on trails, at camps, on rural property, at outdoor events or in
-volunteer field work often lose cell coverage. MeshTrail lets them keep in touch
-without an internet service, an account or a central server.
+volunteer field work need to keep in touch and know where everyone is. MeshTrail
+does that directly between their radios. It does not depend on cell service and
+works the same with or without it. It needs no internet service, account or central
+server.
 
 ## Current evidence
 

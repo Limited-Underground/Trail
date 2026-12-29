@@ -9,6 +9,9 @@ written in Markdown so changes remain visible and reviewable on GitHub.
 ## Current rules
 
 - **Name:** use MeshTrail. `OpenTrail` and `OT-` stay in technical identifiers.
+- **Cell service:** do not present MeshTrail or LoRa as something for places without
+  cell signal. Mention cell service only to say that MeshTrail does not depend on it
+  and works with or without it.
 - **Umbrella identity and domain:** Limited Underground / `limitedunderground.com`.
 - **Legal applicant and payee:** to be confirmed before any submission that needs a
   legal entity, tax status, bank information or fiscal sponsor.
