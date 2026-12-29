@@ -126,8 +126,8 @@ class MeshTrailRecoveryLoggingTest {
         var enabled = false
         val watches = mutableListOf<Watch>()
 
-        override fun watchBluetoothEnabled(callback: () -> Unit): BleReconnectLease =
-            Watch(callback).also(watches::add)
+        override fun watchBluetoothPower(changed: (on: Boolean) -> Unit): BleReconnectLease =
+            Watch { changed(true) }.also(watches::add)
 
         override fun preflight() =
             BlePreflight(if (enabled) null else BleRuntimeBlock.BLUETOOTH_DISABLED)

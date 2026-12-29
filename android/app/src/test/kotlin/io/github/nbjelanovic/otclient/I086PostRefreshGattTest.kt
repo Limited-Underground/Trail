@@ -12,6 +12,7 @@ import android.bluetooth.BluetoothStatusCodes
 import android.bluetooth.le.ScanRecord
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Looper
 import io.github.nbjelanovic.otprotocol.CompanionAuthorizationProtocolInfo
@@ -98,6 +99,33 @@ class I086PostRefreshGattTest {
         )
         assertTerminal(owner, BleConnectionDiagnostic.GATT_PLATFORM_FAILURE, expectedConnections = 2)
         assertNull(successor.shadow.latestWrittenBytes)
+    }
+
+    /** I-599: Android 13 closes the connection when Bluetooth goes off and tells the connection's callback nothing. */
+    @Test
+    fun bluetoothTurningOffEndsTheConnectionAndTheSameDeviceComesBackWithItsToken() = withOwner { owner ->
+        attach(owner.device, owner.serviceUuid, expectedConnections = 1)
+        val before = assertIs<BleRuntimeState.Negotiating>(owner.runtime.state).companion.endpointToken
+        val app = RuntimeEnvironment.getApplication()
+        val adapter = assertNotNull(app.getSystemService(BluetoothManager::class.java)?.adapter)
+        fun power(state: Int) {
+            shadowOf(adapter).setState(state)
+            app.sendBroadcast(Intent(BluetoothAdapter.ACTION_STATE_CHANGED).putExtra(BluetoothAdapter.EXTRA_STATE, state))
+            owner.main.idle()
+        }
+        power(BluetoothAdapter.STATE_TURNING_OFF)
+        assertIs<BleRuntimeState.Reconnecting>(owner.runtime.state)
+        power(BluetoothAdapter.STATE_OFF)
+        owner.main.idleFor(Duration.ofSeconds(30))
+        assertEquals(BleRuntimeState.Blocked(BleRuntimeBlock.BLUETOOTH_DISABLED), owner.runtime.state)
+        power(BluetoothAdapter.STATE_ON)
+        assertEquals(BleRuntimeState.FindingReturningOwner, owner.runtime.state)
+        shadowOf(assertNotNull(adapter.bluetoothLeScanner)).scanCallbacks.single().onScanResult(
+            ScanSettings.CALLBACK_TYPE_ALL_MATCHES,
+            ScanResult(owner.device, returningOwnerAdvertisement(owner.serviceUuid), -42, 1L))
+        owner.main.idleFor(Duration.ofMillis(ANDROID_RETURNING_OWNER_SCAN_WINDOW_MILLIS))
+        attach(owner.device, owner.serviceUuid, expectedConnections = 2)
+        assertEquals(before, assertIs<BleRuntimeState.Negotiating>(owner.runtime.state).companion.endpointToken)
     }
 
     private fun successorAfterRefresh(owner: Owner): Link {
