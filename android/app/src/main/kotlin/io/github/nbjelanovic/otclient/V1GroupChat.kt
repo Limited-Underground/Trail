@@ -146,6 +146,13 @@ internal object V1GroupQueue {
     fun calling(m: V1GroupChatMessage) =
         !m.incoming && urgent(m.text) && (goes(m) || m.hold == V1GroupHold.SENDING || nobodyYet(m))
 
+    /**
+     * The person may send it once more. Not an older Need assistance while a newer one is on its way: that would be a
+     * second call. [messages]: one group's.
+     */
+    fun mayGoAgain(m: V1GroupChatMessage, messages: List<V1GroupChatMessage>) =
+        (m.hold == V1GroupHold.UNCONFIRMED || m.hold == V1GroupHold.STOPPED) && !(urgent(m.text) && messages.any(::calling))
+
     /** [messages]: one group's, oldest first. */
     fun of(messages: List<V1GroupChatMessage>): V1GroupQueueState {
         val held = messages.count { goes(it) || it.hold == V1GroupHold.STOPPED }
@@ -884,8 +891,8 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
                 messages = messages.filter { it.id != message.id }
             }
             is V1GroupQueueAction.SendAgain -> {
-                if (message.hold != V1GroupHold.UNCONFIRMED && message.hold != V1GroupHold.STOPPED ||
-                    message.groupId in left) return false
+                if (message.groupId in left ||
+                    !V1GroupQueue.mayGoAgain(message, messages.filter { it.groupId == message.groupId })) return false
                 // It keeps its place, so it goes before the texts written after it.
                 replace(message.id) { it.held(V1GroupHold.QUEUED, null) }
             }

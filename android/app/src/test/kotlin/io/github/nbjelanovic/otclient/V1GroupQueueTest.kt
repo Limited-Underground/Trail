@@ -181,6 +181,47 @@ class V1GroupQueueTest {
         }
     }
 
+    /** While a newer Need assistance is on its way, sending the older one again would be a second call. */
+    @Test fun anOlderNeedAssistanceIsNotSentAgainWhileANewerOneIsOnItsWay() {
+        fun again(id: Long) = store.messages.filter { it.groupId == 5uL }.let { all -> V1GroupQueue.mayGoAgain(all.first { it.id == id }, all) }
+        val ends = mapOf<String, () -> Unit>("a member has it" to { taken(); got(delivered = 1) },
+            "the device gave up" to { taken(); got(delivered = 0, failed = 3) },
+            "no clear answer" to { answer(4) }, "refused for good" to { answer(2) })
+        for (older in listOf(4, 2)) for ((name, end) in ends) {
+            val case = "$older, $name"
+            store = V1GroupChatStore { now }
+            session = connect()
+            session.sendText(5uL, "Lunch"); answer(4)
+            val other = id("Lunch")
+            session.sendText(6uL, help); answer(4)
+            val elsewhere = id(help)
+            session.sendText(5uL, help); answer(older)
+            val old = id(help)
+            assertTrue(again(old), case)
+            session.sendText(5uL, help)
+            assertFalse(again(old), "$case: being sent")
+            assertFalse(store.act(V1GroupQueueAction.SendAgain(5uL, old)), case)
+            assertTrue(again(other), "$case: other texts")
+            answer(3)
+            assertFalse(again(old), "$case: waits for a place")
+            now += 15_000
+            assertTrue(session.sendWaiting(), case)
+            end()
+            assertTrue(again(old), "$case: the newer one is over")
+            assertTrue(store.act(V1GroupQueueAction.SendAgain(6uL, elsewhere)), "$case: another group")
+            assertTrue(store.act(V1GroupQueueAction.SendAgain(5uL, old)), case)
+        }
+    }
+
+    @Test fun anOlderNeedAssistanceCanBeDeletedWhileNobodyHasTheNewerOne() {
+        session.sendText(5uL, help); answer(4)
+        val old = id(help)
+        session.sendText(5uL, help); taken()
+        assertFalse(store.act(V1GroupQueueAction.SendAgain(5uL, old)), "nobody has it")
+        assertTrue(store.act(V1GroupQueueAction.Delete(5uL, old)))
+        assertEquals(1, calls())
+    }
+
     @Test fun aStoppedNeedAssistanceDoesNotMakeTheButtonSayQueue() {
         session.sendText(5uL, help); answer(2)
         assertEquals(V1GroupHold.STOPPED, hold(help))
