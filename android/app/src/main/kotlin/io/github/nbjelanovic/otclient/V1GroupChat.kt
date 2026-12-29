@@ -770,6 +770,12 @@ internal class BleGroupMessageSession(
      * starts by reading from the start, and only trusts the kept serial once the boot matches.
      */
     private var bootConfirmed = false
+    /**
+     * I-590: a question about a sent text or about texts still coming went out, so new texts are read next. A member
+     * out of reach keeps a sent text open for [V1GroupChatRules.DELIVERY_WATCH_MS], and every text sent starts that
+     * again; without turns the other members' texts were not read all that time.
+     */
+    private var readNext = false
 
     init { store.connectionStarted(); store.comingCleared() }
 
@@ -853,19 +859,30 @@ internal class BleGroupMessageSession(
             waited = true, traced = next.traced), next.payload)
     }
 
-    /** One question to the board: the person's waiting text first, a delivery still under way, then the next text. */
+    /**
+     * One question to the board: the person's waiting text first, then a delivery still under way or the next text, in
+     * turn (I-590).
+     */
     fun poll(): Boolean {
         if (busy || !isCurrent() || !store.askable()) return false
         if (waiting) return sendWaiting()
+        if (readNext) return readTexts()
         val open = store.pendingDelivery()
         if (open != null) {
+            readNext = true
             val payload = CompanionGroupConfigurationCodec.groupDelivery(open.groupId, open.number) ?: return false
             return request(Pending(0u, CompanionGroupOperation.GROUP_DELIVERY, open.groupId, open.number), payload)
         }
         store.nextComingGroup(comingGroups())?.let { group ->
+            readNext = true
             val payload = CompanionGroupConfigurationCodec.groupComing(group) ?: return false
             return request(Pending(0u, CompanionGroupOperation.GROUP_COMING, group), payload)
         }
+        return readTexts()
+    }
+
+    private fun readTexts(): Boolean {
+        readNext = false
         return request(Pending(0u, CompanionGroupOperation.READ_GROUP_MESSAGES),
             CompanionGroupConfigurationCodec.readGroupMessages(if (store.boot == null || !bootConfirmed) 0u else store.lastSerial))
     }
@@ -885,6 +902,7 @@ internal class BleGroupMessageSession(
             store.comingAnswered(request.groupId,
                 coming?.members?.associate { V1GroupChatRules.tag(it.member) to it.count }.orEmpty())
             changed()
+            more(true)
             return true
         }
         if (result.status == CompanionGroupStatus.UNAVAILABLE) {
@@ -915,6 +933,8 @@ internal class BleGroupMessageSession(
                     delivery.number == request.number
                 ) store.delivery(delivery, request.groupId, request.number)
                 else if (result.status == CompanionGroupStatus.MISSING) store.delivery(null, request.groupId, request.number)
+                // I-590: the texts are read at once, not at the next poll.
+                more(true)
             }
             CompanionGroupOperation.READ_GROUP_MESSAGES -> {
                 val message = result.message
