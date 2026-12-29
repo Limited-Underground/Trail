@@ -24,6 +24,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <string_view>
 
 #include "opentrail/group_frame.hpp"
 
@@ -35,6 +36,11 @@ using GroupMemberId = std::array<std::uint8_t, kGroupMemberIdBytes>;  // member 
 inline constexpr std::size_t kGroupOtherMembers = 5;     // a group has at most 6 members
 inline constexpr std::uint32_t kGroupInboxWindow = 32;   // numbers remembered per sender
 inline constexpr std::size_t kGroupOutboxMessages = 16;  // recent sent messages tracked
+
+// D-481 (I-564): the group text that goes before the others and is never pushed
+// out by them. It is known by its exact words, as the app's alert knows it.
+inline constexpr std::string_view kGroupUrgentText = "Need assistance";
+[[nodiscard]] bool group_text_urgent(const std::uint8_t* body, std::size_t size);
 
 // This board's view of the group when a frame arrives.
 struct GroupView {
@@ -65,7 +71,12 @@ enum class GroupReceive : std::uint8_t {
 struct GroupReceiveResult {
     GroupReceive outcome{GroupReceive::not_member};
     bool sender_roster_older{false};  // sender should be offered this board's roster
-    std::uint32_t missing_before{0};  // numbers skipped since this sender's previous highest
+    // Numbers before this one that will not arrive any more, each told once. An
+    // urgent text may have passed older ones that still follow, so it leaves
+    // them to the next regular text; only those more than a window behind it
+    // (never shown, whatever comes) are told with the urgent text itself.
+    std::uint32_t missing_before{0};
+    bool skipped{false};  // the number is not the next one after the highest so far
 };
 
 class GroupInbox {
@@ -100,6 +111,8 @@ private:
     static void observe(Window& window, GroupContent content, const DecodedGroupFrame& frame,
                         GroupReceiveResult& result);
     static std::uint32_t count_missing(const Window& window);
+    // Missing numbers up to `last` that no regular text told about yet.
+    static std::uint32_t count_untold(const Window& window, std::uint32_t last);
     // D-377 part 3: the missing numbers themselves, newest first (at most
     // kGroupInboxWindow). Returns how many were written.
     static std::size_t list_missing(const Window& window, std::uint32_t* out, std::size_t capacity);

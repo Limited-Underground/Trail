@@ -27,6 +27,14 @@ object NoSavedBackgroundConnection : BackgroundConnectionChoice {
 interface StayDisconnectedChoice {
     fun load(): Boolean
     fun save(on: Boolean)
+
+    /**
+     * I-589: the person confirmed Disconnect on a connected device, and no device has connected since. Together with
+     * [load] the app then says so and offers Connect. It stays set while Connect looks for the device, so stopping
+     * that search doesn't look like a lost link.
+     */
+    fun fromDevice(): Boolean = false
+    fun saveFromDevice(on: Boolean) = Unit
 }
 
 /** Nothing kept (tests and composition that keep nothing). */
@@ -50,6 +58,14 @@ class AndroidStayDisconnectedChoice(context: Context) : StayDisconnectedChoice {
         // fails, the choice still holds for as long as the app runs.
         if (load() != on) {
             val edit = preferences.edit().putBoolean("stay-disconnected", on)
+            if (!edit.commit()) edit.apply()
+        }
+    }
+    override fun fromDevice(): Boolean =
+        runCatching { preferences.getBoolean("disconnected-device", false) }.getOrDefault(false)
+    override fun saveFromDevice(on: Boolean) {
+        if (fromDevice() != on) {
+            val edit = preferences.edit().putBoolean("disconnected-device", on)
             if (!edit.commit()) edit.apply()
         }
     }

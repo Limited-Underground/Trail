@@ -476,7 +476,9 @@ UTF-8, 1 to 80 bytes.
 
 Senders keep delivery state per member ("delivered to 4 of 5") for up to 24
 sent texts, 8 per group. When a new text needs room, the oldest one whose
-recipients all answered is dropped first, otherwise the oldest. A member removed from the roster stops counting. There is
+recipients all answered is dropped first, otherwise the oldest. "Need assistance" goes before older texts and gives its place
+only to another one ([GROUP_DELIVERY_V1.md](GROUP_DELIVERY_V1.md#need-assistance-goes-first-d-481-ot-0732)).
+A member removed from the roster stops counting. There is
 no relaying.
 
 **Delivery (D-377, [GROUP_DELIVERY_V1.md](GROUP_DELIVERY_V1.md)).** A receiving
@@ -1196,6 +1198,11 @@ Operation 9 is kept for I-158.
 - Send Group Text returns `missing` for a group this board holds no roster
   for (a joiner before the roster arrives), `refused` for bad UTF-8 or a
   board not on the roster.
+- Send Group Text returns `stale` for a text the board surely did not take:
+  the group's name cannot be read, no message number, or no place because all
+  are held by urgent texts. It is not kept and never goes later, so it may be
+  sent again. `uncertain` means only that storing it failed after a possible
+  write: a restart may still send it, so do not resend it unasked (I-564).
 - Ordinary builds answer `unavailable`.
 - The sender is matched to a member by the first 8 bytes of its key, from the
   roster the phone reads with Read Roster.
