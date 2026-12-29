@@ -291,6 +291,8 @@ internal fun V1GroupConversationScreen(
                 color = MaterialTheme.colorScheme.error)
             if (left == null && queue.undecided) Text(stringResource(R.string.group_queue_undecided),
                 style = MaterialTheme.typography.bodySmall)
+            if (left == null && queue.stopped) Text(stringResource(R.string.group_queue_stopped),
+                style = MaterialTheme.typography.bodySmall)
             if (left == null && editMissed) Text(stringResource(R.string.direct_edit_missed),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             when {

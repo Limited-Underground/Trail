@@ -1,41 +1,40 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-23 (group delivery lines, D-377). Needs a native speaker's review before release.
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-29 (D-192, I-564 group words and queue; the lines on members not connected are from 2026-12-23). Needs a native speaker's review before release.
      When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
 <resources>
-    <string name="group_delivery_sending">Wird gesendet</string>
+    <string name="group_delivery_sending">Wird gesendet…</string>
     <string name="group_delivery_no_one_else">Nicht gesendet: Sonst ist niemand in dieser Gruppe</string>
     <string name="group_delivery_no_member_connected">Nicht gesendet: Noch ist kein Mitglied mit deinem Gerät verbunden</string>
-    <string name="group_delivery_delivered">Zugestellt</string>
-    <string name="group_delivery_not_delivered">Nicht zugestellt</string>
-    <string name="group_delivery_not_confirmed">Zustellung nicht bestätigt</string>
-    <string name="group_delivery_rest_not_confirmed">für die übrigen nicht bestätigt</string>
-    <string name="group_delivery_not_delivered_yet">Noch nicht zugestellt</string>
-    <plurals name="group_delivery_to_all">
-        <item quantity="one">An %d zugestellt</item>
-        <item quantity="other">An alle %d zugestellt</item>
+    <string name="group_delivery_sent">Gesendet</string>
+    <plurals name="group_delivery_sent_to_all">
+        <item quantity="one">An alle %d gesendet</item>
+        <item quantity="other">An alle %d gesendet</item>
     </plurals>
-    <plurals name="group_delivery_of">
-        <item quantity="one">An %1$d von %2$d zugestellt</item>
-        <item quantity="other">An %1$d von %2$d zugestellt</item>
+    <plurals name="group_delivery_sent_to">
+        <item quantity="one">An %1$d von %2$d gesendet.</item>
+        <item quantity="other">An %1$d von %2$d gesendet.</item>
     </plurals>
-    <plurals name="group_delivery_of_still_sending">
-        <item quantity="one">An %1$d von %2$d zugestellt, wird noch gesendet</item>
-        <item quantity="other">An %1$d von %2$d zugestellt, wird noch gesendet</item>
+    <string name="group_delivery_will_retry">Wird erneut versucht.</string>
+    <plurals name="group_delivery_missed">
+        <item quantity="one">%d hat sie nicht erhalten.</item>
+        <item quantity="other">%d haben sie nicht erhalten.</item>
     </plurals>
-    <plurals name="group_delivery_sending_to">
-        <item quantity="one">Wird an %d gesendet</item>
-        <item quantity="other">Wird an %d gesendet</item>
-    </plurals>
-    <plurals name="group_delivery_failed">
-        <item quantity="one">%d nicht zugestellt</item>
-        <item quantity="other">%d nicht zugestellt</item>
-    </plurals>
-    <plurals name="group_delivery_waiting">
-        <item quantity="one">%d wartet</item>
-        <item quantity="other">%d warten</item>
-    </plurals>
+    <string name="group_delivery_failed_retry">Senden fehlgeschlagen. Wird erneut versucht.</string>
+    <string name="group_delivery_failed_final">Senden fehlgeschlagen.</string>
     <plurals name="group_delivery_not_connected">
         <item quantity="one">%d Mitglied noch nicht verbunden</item>
         <item quantity="other">%d Mitglieder noch nicht verbunden</item>
     </plurals>
+    <string name="group_delivery_queued">In der Warteschlange</string>
+    <string name="group_delivery_refused">In der Warteschlange. Dein Gerät kann sie noch nicht annehmen. Wird erneut versucht.</string>
+    <string name="group_delivery_stopped">Nicht gesendet. Dein Gerät hat sie nicht angenommen.</string>
+    <string name="group_delivery_unconfirmed">Dein Gerät hat diese Nachricht nicht bestätigt.</string>
+    <string name="group_send_again">Erneut senden</string>
+    <string name="group_try_again">Erneut versuchen</string>
+    <string name="group_send_again_spoken">Erneut senden: %1$s</string>
+    <string name="group_try_again_spoken">Erneut versuchen: %1$s</string>
+    <string name="group_send_again_title">Diese Nachricht erneut senden?</string>
+    <string name="group_send_again_body">Dein Gerät hat sie vielleicht schon. Die Gruppe könnte sie dann zweimal erhalten.</string>
+    <string name="group_queue_undecided">Nachrichten in der Warteschlange warten, bis du die von deinem Gerät nicht bestätigten sendest oder löschst.</string>
+    <string name="group_queue_stopped">Nachrichten in der Warteschlange warten, bis du die nicht gesendete erneut versuchst oder löschst.</string>
 </resources>

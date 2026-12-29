@@ -27,7 +27,7 @@ class V1GroupChatTest {
         val refused = mutableListOf<V1GroupSendGuard>().also { list -> store.sendRefused = { list += it } }
         val session = BleGroupMessageSession(store, isCurrent = { current }, allocate = { next++ },
             send = { exchange, payload -> sent += exchange to payload; writes }, changed = { changes++ },
-            onReceived = { received += it }, comingGroups = { comingGroups })
+            onReceived = { received += it }, comingGroups = { comingGroups }, activeGroups = { listOf(5uL, 6uL) })
 
         fun reply(payload: ByteArray) = session.receive(sent.last().first,
             CompanionGroupConfigurationCodec.decodeResult(payload)) { more = it }
@@ -182,16 +182,16 @@ class V1GroupChatTest {
         assertFalse(h.session.sendText(5uL, "x".repeat(81)))
         assertTrue(h.session.sendText(5uL, "Camp at 6"))
         assertEquals(10, h.lastOperation())
-        assertTrue(h.session.state().sending)
+        assertEquals("Sending…", V1GroupChatRules.deliveryText(h.store.messages.single()))
         h.reply(sendResult(group = 5uL, number = 9u, total = 2, noPair = 1))
         val mine = h.store.messages.single()
         assertFalse(mine.incoming)
-        assertEquals("Sending to 2 · 1 member not connected yet", V1GroupChatRules.deliveryText(mine))
+        assertEquals("Sending… · 1 member not connected yet", V1GroupChatRules.deliveryText(mine))
         // The next poll asks for its delivery before reading new texts.
         h.session.poll()
         assertEquals(12, h.lastOperation())
         h.reply(deliveryResult(5uL, 9u, total = 2, noPair = 1, delivered = 1, failed = 0))
-        assertEquals("Delivered to 1 of 2, still sending · 1 member not connected yet",
+        assertEquals("Sent to 1 of 2. Will retry. · 1 member not connected yet",
             V1GroupChatRules.deliveryText(h.store.messages.single()))
         // I-590: new texts are read before it is asked about again.
         h.readNothingNew()
@@ -199,29 +199,9 @@ class V1GroupChatTest {
         h.reply(deliveryResult(5uL, 9u, total = 2, noPair = 1, delivered = 2, failed = 0))
         val done = h.store.messages.single()
         assertTrue(done.deliveryFinal)
-        assertEquals("Delivered to all 2 · 1 member not connected yet", V1GroupChatRules.deliveryText(done))
+        assertEquals("Sent to all 2 · 1 member not connected yet", V1GroupChatRules.deliveryText(done))
         h.session.poll()
         assertEquals(11, h.lastOperation())
-    }
-
-    @Test fun aSendTheBoardCannotPlaceSaysSoAndIsNeverRepeated() {
-        val h = Harness()
-        h.session.sendText(5uL, "Hi")
-        h.reply(header(10, 5))
-        assertTrue(h.session.state().notice!!.contains("member list"))
-        assertEquals(5uL, h.session.state().noticeGroup)
-        h.session.sendText(5uL, "Hi")
-        h.reply(header(10, 2))
-        assertEquals("Not sent: your device refused this message.", h.session.state().notice)
-        h.session.sendText(5uL, "Hi")
-        h.session.lost(h.sent.last().first)
-        assertTrue(h.session.state().notice!!.contains("didn't confirm"))
-        assertEquals(3, h.sent.size)
-        assertTrue(h.store.messages.isEmpty())
-        // A write that never left the phone is refused at once.
-        h.writes = false
-        assertFalse(h.session.sendText(5uL, "Hi"))
-        assertFalse(h.session.busy)
     }
 
     @Test fun aDeliveryTheBoardNoLongerKeepsEndsAsNotDelivered() {
@@ -236,7 +216,7 @@ class V1GroupChatTest {
         h.reply(header(12, 5))
         val m = h.store.messages.single()
         assertTrue(m.deliveryFinal)
-        assertEquals("Delivered to 1 of 2 · 1 not delivered", V1GroupChatRules.deliveryText(m))
+        assertEquals("Sent to 1 of 2. 1 did not get it.", V1GroupChatRules.deliveryText(m))
         assertTrue(V1GroupChatRules.failed(m))
         // A text with no member to go to is final at once.
         h.session.sendText(5uL, "Hello?")
@@ -261,10 +241,8 @@ class V1GroupChatTest {
         val waiting = h.store.messages.single()
         assertTrue(waiting.waiting)
         assertFalse(waiting.deliveryFinal)
-        assertEquals("Not delivered yet · 2 waiting", V1GroupChatRules.deliveryText(waiting))
+        assertEquals("Failed sending. Will retry.", V1GroupChatRules.deliveryText(waiting))
         assertFalse(V1GroupChatRules.failed(waiting))
-        // D-276 still holds: no member answered within the watch, so it counts toward a send pause.
-        assertTrue(V1GroupChatRules.unanswered(waiting))
         // Until the next recheck the polls read new texts.
         h.session.poll()
         assertEquals(11, h.lastOperation())
@@ -273,7 +251,7 @@ class V1GroupChatTest {
         h.session.poll()
         assertEquals(12, h.lastOperation())
         h.reply(deliveryResult(5uL, 11u, total = 2, noPair = 0, delivered = 1, failed = 0))
-        assertEquals("Delivered to 1 of 2 · 1 waiting", V1GroupChatRules.deliveryText(h.store.messages.single()))
+        assertEquals("Sent to 1 of 2. Will retry.", V1GroupChatRules.deliveryText(h.store.messages.single()))
         h.readNothingNew()
         h.now += V1GroupChatRules.DELIVERY_RECHECK_MS
         h.session.poll()
@@ -281,7 +259,7 @@ class V1GroupChatTest {
         h.reply(deliveryResult(5uL, 11u, total = 2, noPair = 0, delivered = 1, failed = 1))
         val done = h.store.messages.single()
         assertTrue(done.deliveryFinal)
-        assertEquals("Delivered to 1 of 2 · 1 not delivered", V1GroupChatRules.deliveryText(done))
+        assertEquals("Sent to 1 of 2. 1 did not get it.", V1GroupChatRules.deliveryText(done))
         h.now += V1GroupChatRules.DELIVERY_RECHECK_MS
         h.session.poll()
         assertEquals(11, h.lastOperation())
@@ -334,8 +312,8 @@ class V1GroupChatTest {
         h.reply(sendResult(5uL, 1u, total = 1, noPair = 0))
         h.session.poll()
         assertEquals(12, h.lastOperation())
-        // A text typed meanwhile goes before the read that is due.
-        assertTrue(h.session.sendText(5uL, "Two", laneFree = false))
+        // Need assistance tapped meanwhile goes before the read that is due.
+        assertTrue(h.session.sendText(5uL, V1QuickStatusComposer.label(CompanionQuickStatus.NEED_ASSISTANCE), laneFree = false))
         h.session.lost(h.sent.last().first)
         h.session.poll()
         assertEquals(10, h.lastOperation())
@@ -351,8 +329,7 @@ class V1GroupChatTest {
         val h = Harness()
         h.session.sendText(5uL, "One")
         h.reply(sendResult(5uL, 1u, total = 1, noPair = 0))
-        h.session.sendText(5uL, "Two")
-        h.reply(sendResult(5uL, 2u, total = 1, noPair = 0))
+        h.store.sent(5uL, "Two", CompanionGroupDelivery(5uL, 2u, 1, 0))
         h.now += V1GroupChatRules.DELIVERY_WATCH_MS + 1
         h.session.poll()
         h.reply(deliveryResult(5uL, 1u, total = 1, noPair = 0, delivered = 0, failed = 0))
@@ -363,97 +340,8 @@ class V1GroupChatTest {
         h.session.poll()
         // The second text is asked about next (the first was asked last time); its answer is taken for it.
         h.reply(deliveryResult(5uL, 2u, total = 1, noPair = 0, delivered = 1, failed = 0))
-        assertEquals("Delivered", V1GroupChatRules.deliveryText(h.store.messages.last()))
-        assertEquals("Not delivered yet · 1 waiting", V1GroupChatRules.deliveryText(h.store.messages.first()))
-    }
-
-    @Test fun aTextTappedWhileTheLaneIsHeldWaitsItsTurnAndQuickStatusesGoFirst() {
-        // I-331: a group text tapped while another request held the shared lane was turned away with no word.
-        val h = Harness()
-        val help = V1QuickStatusComposer.label(CompanionQuickStatus.NEED_ASSISTANCE)
-        // A poll of the group's texts is out: the text waits (it is not refused) and nothing more is written.
-        assertTrue(h.session.poll())
-        val poll = h.sent.last().first
-        assertTrue(h.session.sendText(5uL, "Camp at 6"), "kept to go next, not turned away")
-        assertEquals(1, h.sent.size)
-        assertTrue(h.session.state().sending)
-        assertTrue(h.session.waiting)
-        // I-334: a second typed text waits too, after the first; a quick status always waits its turn (D-276).
-        assertTrue(h.session.sendText(5uL, "And again"))
-        assertTrue(h.session.sendText(5uL, help), "D-276: quick statuses always go")
-        h.session.receive(poll, CompanionGroupConfigurationCodec.decodeResult(header(11, 5)))
-        assertFalse(h.session.busy)
-        // The poll's answer is in: Need assistance goes first, then the texts in tap order, each once.
-        assertTrue(h.session.sendWaiting())
-        assertEquals(help, sentText(h.sent.last().second))
-        h.reply(sendResult(5uL, 1u, total = 1, noPair = 0))
-        assertTrue(h.session.poll(), "the next poll sends the waiting text before asking anything else")
-        assertEquals("Camp at 6", sentText(h.sent.last().second))
-        h.reply(sendResult(5uL, 2u, total = 1, noPair = 0))
-        assertTrue(h.session.sendWaiting())
-        assertEquals("And again", sentText(h.sent.last().second))
-        h.reply(sendResult(5uL, 3u, total = 1, noPair = 0))
-        assertFalse(h.session.waiting)
-        assertEquals(listOf(help, "Camp at 6", "And again"), h.store.messages.map { it.text })
-        assertTrue(h.refused.isEmpty())
-        // The lane held by the runtime (the board's status read, I-330's twin) makes a text wait the same way.
-        val idle = Harness()
-        assertTrue(idle.session.sendText(5uL, "Now", laneFree = false))
-        assertTrue(idle.sent.isEmpty(), "waits while the runtime holds the lane")
-        assertTrue(idle.session.sendWaiting())
-        assertEquals("Now", sentText(idle.sent.single().second))
-    }
-
-    @Test fun textsTypedWhileATextIsOnItsWayWaitInOrderUpToTheLimit() {
-        // I-334, 2026-12-11 bench: Send was greyed out for a few seconds after each Send; a tap then did nothing.
-        val h = Harness()
-        assertTrue(h.session.sendText(5uL, "first"))
-        assertEquals(1, h.sent.size)
-        val typed = (1..V1_TEXTS_WAITING_MAX).map { "next $it" }
-        typed.forEach { assertTrue(h.session.sendText(5uL, it), "$it waits its turn") }
-        assertEquals(1, h.sent.size, "nothing more is written while the first is out")
-        // One more than the limit is turned away and says why.
-        assertFalse(h.session.sendText(5uL, "too many"))
-        assertEquals(listOf(V1GroupSendGuard.REQUEST_OUT), h.refused)
-        h.reply(sendResult(5uL, 1u, total = 1, noPair = 0))
-        typed.forEachIndexed { i, text ->
-            assertTrue(h.session.sendWaiting())
-            assertEquals(text, sentText(h.sent.last().second))
-            h.reply(sendResult(5uL, (2 + i).toUInt(), total = 1, noPair = 0))
-        }
-        assertFalse(h.session.waiting)
-        assertEquals(listOf("first") + typed, h.store.messages.map { it.text })
-    }
-
-    @Test fun quickStatusesTappedWhileTheLaneIsHeldGoInTheOrderTapped() {
-        // I-331 review: the first status waited as the typed text and the second jumped ahead of it.
-        val help = V1QuickStatusComposer.label(CompanionQuickStatus.NEED_ASSISTANCE)
-        val ok = V1QuickStatusComposer.label(CompanionQuickStatus.OK)
-        val h = Harness()
-        assertTrue(h.session.poll())
-        val poll = h.sent.last().first
-        assertTrue(h.session.sendText(5uL, help))
-        assertTrue(h.session.sendText(5uL, ok))
-        assertTrue(h.session.sendText(5uL, "Camp at 6"), "a typed text waits behind the statuses")
-        h.session.receive(poll, CompanionGroupConfigurationCodec.decodeResult(header(11, 5)))
-        listOf(help to 1u, ok to 2u, "Camp at 6" to 3u).forEach { (text, number) ->
-            assertTrue(h.session.sendWaiting())
-            assertEquals(text, sentText(h.sent.last().second))
-            h.reply(sendResult(5uL, number, total = 1, noPair = 0))
-        }
-        assertFalse(h.session.waiting)
-        assertEquals(listOf(help, ok, "Camp at 6"), h.store.messages.map { it.text })
-        // The same with the runtime holding the lane, and nothing else out.
-        val idle = Harness()
-        assertTrue(idle.session.sendText(5uL, help, laneFree = false))
-        assertTrue(idle.session.sendText(5uL, ok, laneFree = false))
-        assertTrue(idle.session.sendText(5uL, "Now"), "the lane is free, but statuses still wait: it goes after them")
-        assertTrue(idle.sent.isEmpty())
-        listOf(help to 1u, ok to 2u, "Now" to 3u).forEach { (text, number) ->
-            assertTrue(idle.session.sendWaiting())
-            assertEquals(text, sentText(idle.sent.last().second))
-            idle.reply(sendResult(5uL, number, total = 1, noPair = 0))
-        }
+        assertEquals("Sent", V1GroupChatRules.deliveryText(h.store.messages.last()))
+        assertEquals("Failed sending. Will retry.", V1GroupChatRules.deliveryText(h.store.messages.first()))
     }
 
     @Test fun everyGroupSendTurnedAwaySaysWhyInItsChatAndLogsTheCheck() {
@@ -469,20 +357,10 @@ class V1GroupChatTest {
         }
         refusedWith(V1GroupSendGuard.INVALID_TEXT, " ", notice = "Enter a message before sending.")
         refusedWith(V1GroupSendGuard.NOT_ENCODABLE, group = 0uL)
-        // Two texts no member acknowledged: sending pauses (D-276); a new text is turned away and says so.
-        listOf("One" to 1u, "Two" to 2u).forEach { (text, number) ->
-            h.store.sent(5uL, text, CompanionGroupDelivery(5uL, number, 2, 0))
-            h.store.delivery(null, 5uL, number)
-        }
-        refusedWith(V1GroupSendGuard.PAUSED, "Three")
-        refusedWith(V1GroupSendGuard.PAUSED, "Two")
-        assertTrue(h.session.sendText(5uL, "One"), "Try again: the oldest (D-309)")
-        h.reply(sendResult(5uL, 3u, total = 2, noPair = 0))
-        refusedWith(V1GroupSendGuard.TRYING, "One")
-        // A write that never left the phone keeps the text in the box and says so.
-        h.writes = false
-        refusedWith(V1GroupSendGuard.WRITE_FAILED, V1QuickStatusComposer.label(CompanionQuickStatus.OK))
-        h.writes = true
+        // D-481: ten texts wait behind the first; one more is turned away.
+        assertTrue(h.session.sendText(5uL, "On its way"))
+        repeat(V1GroupQueue.LIMIT) { assertTrue(h.session.sendText(5uL, "Next $it")) }
+        refusedWith(V1GroupSendGuard.QUEUE_FULL)
         // The link changed under the tap.
         h.current = false
         refusedWith(V1GroupSendGuard.LINK_CHANGED, V1QuickStatusComposer.label(CompanionQuickStatus.OK))
@@ -490,102 +368,7 @@ class V1GroupChatTest {
         // The device's software has no group messages.
         h.store.available = false
         refusedWith(V1GroupSendGuard.UNAVAILABLE)
-        assertTrue(h.sent.none { sentText(it.second) == "Three" || sentText(it.second) == "hello" })
-    }
-
-    @Test fun textsLostWhenTheLinkClosesAreNamedOnlyInTheirOwnGroup() {
-        // #450 review: texts waiting for two groups were all listed in one group's notice, so the person could send
-        // one again into the wrong group.
-        val h = Harness()
-        assertTrue(h.session.sendText(5uL, "Camp at 6", laneFree = false))
-        assertTrue(h.session.sendText(6uL, "Bring water", laneFree = false))
-        assertTrue(h.session.sendText(5uL, "Late start", laneFree = false))
-        h.session.close()
-        val state = BleGroupMessageSession(h.store, { true }, { 1u }, { _, _ -> true }, {}).state()
-        assertEquals(V1GroupSendGuard.LINK_CLOSED.notice + " Your messages: “Camp at 6”, “Late start”",
-            V1GroupChatRules.notice(state, 5uL, false))
-        assertEquals(V1GroupSendGuard.LINK_CLOSED.notice + " Your message: “Bring water”",
-            V1GroupChatRules.notice(state, 6uL, false))
-        // A Send in one group clears only that group's notice.
-        val next = Harness(h.store)
-        assertTrue(next.session.sendText(5uL, "Again"))
-        val after = next.session.state()
-        assertNull(V1GroupChatRules.notice(after, 5uL, false))
-        assertEquals(V1GroupSendGuard.LINK_CLOSED.notice + " Your message: “Bring water”",
-            V1GroupChatRules.notice(after, 6uL, false))
-    }
-
-    @Test fun typedTextsWaitingWhenTheGroupPausesAreHeldBackAndNamed() {
-        // #450 review (D-276): texts that waited their turn were sent without the pause being checked again, so up to
-        // four could go after the group paused. The pause is checked when each one's turn comes.
-        val h = Harness()
-        val help = V1QuickStatusComposer.label(CompanionQuickStatus.NEED_ASSISTANCE)
-        assertTrue(h.session.sendText(5uL, "a", laneFree = false))
-        assertTrue(h.session.sendText(5uL, "b", laneFree = false))
-        assertTrue(h.session.sendText(6uL, "c", laneFree = false))
-        assertTrue(h.session.sendText(5uL, help, laneFree = false))
-        // While they waited, two earlier texts to group 5 went unanswered: group 5 is paused.
-        listOf("One" to 1u, "Two" to 2u).forEach { (text, number) ->
-            h.store.sent(5uL, text, CompanionGroupDelivery(5uL, number, 2, 0))
-            h.store.delivery(null, 5uL, number)
-        }
-        assertTrue(h.store.messages.filter { it.groupId == 5uL }.let { V1GroupChatRules.pause(it).paused })
-        // Need assistance still goes (D-276).
-        assertTrue(h.session.sendWaiting())
-        assertEquals(help, sentText(h.sent.last().second))
-        h.reply(sendResult(5uL, 3u, total = 2, noPair = 0))
-        // Group 5's typed texts are held back and named in its notice; group 6's goes.
-        assertTrue(h.session.sendWaiting())
-        assertEquals("c", sentText(h.sent.last().second))
-        h.reply(sendResult(6uL, 1u, total = 1, noPair = 0))
-        assertFalse(h.session.waiting)
-        assertEquals(listOf(help, "c"), h.sent.map { sentText(it.second) })
-        assertEquals(V1GroupSendGuard.PAUSED.notice + " Your messages: “a”, “b”",
-            V1GroupChatRules.notice(h.session.state(), 5uL, false))
-        assertEquals(listOf(V1GroupSendGuard.PAUSED), h.refused)
-    }
-
-    @Test fun theTryAgainTextStillGoesWhileTheRestOfItsGroupIsHeld() {
-        // #450 review (D-276): while paused only Try again (the oldest unanswered text, D-309) goes; a queued copy of it is
-        // not held with the others, even when other texts were queued before it.
-        val h = Harness()
-        assertTrue(h.session.sendText(5uL, "a", laneFree = false))
-        assertTrue(h.session.sendText(5uL, "One", laneFree = false))
-        assertTrue(h.session.sendText(5uL, "b", laneFree = false))
-        listOf("One" to 1u, "Two" to 2u).forEach { (text, number) ->
-            h.store.sent(5uL, text, CompanionGroupDelivery(5uL, number, 2, 0))
-            h.store.delivery(null, 5uL, number)
-        }
-        assertEquals("One", h.store.messages.filter { it.groupId == 5uL }.let { V1GroupChatRules.pause(it).retryText })
-        assertTrue(h.session.sendWaiting())
-        assertEquals(listOf("One"), h.sent.map { sentText(it.second) })
-        assertFalse(h.session.waiting)
-        assertEquals(V1GroupSendGuard.PAUSED.notice + " Your messages: “a”, “b”",
-            V1GroupChatRules.notice(h.session.state(), 5uL, false))
-    }
-
-    @Test fun aHeldTextCanBeSentAgainOnceThePauseLifts() {
-        // #450 review: held texts are not sent by themselves when the pause lifts; the notice asks the person to send
-        // them again, and sending one clears the notice.
-        val h = Harness()
-        assertTrue(h.session.sendText(5uL, "a", laneFree = false))
-        listOf("One" to 1u, "Two" to 2u).forEach { (text, number) ->
-            h.store.sent(5uL, text, CompanionGroupDelivery(5uL, number, 2, 0))
-            h.store.delivery(null, 5uL, number)
-        }
-        assertFalse(h.session.sendWaiting())
-        assertTrue(h.sent.isEmpty())
-        assertTrue(V1GroupChatRules.notice(h.session.state(), 5uL, false)!!.endsWith("Your message: “a”"))
-        // Anything heard from the group lifts the pause; nothing goes by itself.
-        h.store.restarted(4u)
-        assertNotNull(h.store.received(4u, 1u, 5uL, "0102030405060708", 1u, "Back in range", 0, false))
-        assertFalse(V1GroupChatRules.pause(h.store.messages.filter { it.groupId == 5uL }).paused)
-        assertFalse(h.session.waiting)
-        assertTrue(h.sent.isEmpty())
-        // Sent again by the person: it goes, and the old notice goes with it.
-        assertTrue(h.session.sendText(5uL, "a"))
-        assertEquals(listOf("a"), h.sent.map { sentText(it.second) })
-        assertNull(V1GroupChatRules.notice(h.session.state(), 5uL, false))
+        assertTrue(h.sent.none { sentText(it.second) == "hello" })
     }
 
     // D-377 part 1 (firmware #626): a text the phone read but had not yet confirmed to the board before it restarted
@@ -633,35 +416,12 @@ class V1GroupChatTest {
     @Test fun aTextTakenBehindAPendingSendClearsItsGroupsOldNotice() {
         // #450 review: the notice still listed a text the person had just sent again while another send was out.
         val h = Harness()
-        h.store.refuse(V1GroupSendGuard.PAUSED, 5uL, V1GroupChatRules.unsent(V1GroupSendGuard.PAUSED.notice, listOf("X")))
-        h.store.refuse(V1GroupSendGuard.LINK_CLOSED, 6uL, "other group")
+        h.store.refuse(V1GroupSendGuard.NOT_CONNECTED, 5uL)
+        h.store.refuse(V1GroupSendGuard.NO_GROUP, 6uL, "other group")
         assertTrue(h.session.sendText(5uL, "first"))
         assertTrue(h.session.sendText(5uL, "X"), "waits behind the send that is out")
         assertNull(V1GroupChatRules.notice(h.session.state(), 5uL, false))
         assertEquals("other group", V1GroupChatRules.notice(h.session.state(), 6uL, false))
-    }
-
-    @Test fun aWaitingTextThatNeverWentIsNamedInTheNotice() {
-        // I-331: a text that waited for the lane left the box when tapped. If the link closes first, or the device
-        // won't take it when its turn comes, the notice repeats it so the person can send it again.
-        val h = Harness()
-        assertTrue(h.session.sendText(5uL, "Camp at 6", laneFree = false))
-        h.session.close()
-        assertFalse(h.session.waiting)
-        assertEquals(V1GroupSendGuard.LINK_CLOSED.notice + " Your message: “Camp at 6”", h.store.notice)
-        assertEquals(5uL, h.store.noticeGroup)
-        assertEquals(listOf(V1GroupSendGuard.LINK_CLOSED), h.refused)
-        assertTrue(h.sent.isEmpty(), "never left this phone")
-        // The notice outlives the connection: the next one's session shows it.
-        assertEquals(h.store.notice, BleGroupMessageSession(h.store, { true }, { 1u }, { _, _ -> true }, {}).state().notice)
-
-        val w = Harness()
-        assertTrue(w.session.sendText(5uL, "Camp at 6", laneFree = false))
-        w.writes = false
-        assertFalse(w.session.sendWaiting())
-        assertEquals("Not sent: your device didn't take it. Your message: “Camp at 6”", w.session.state().notice)
-        assertEquals(listOf(V1GroupSendGuard.WRITE_FAILED), w.refused)
-        assertFalse(w.session.state().sending)
     }
 
     @Test fun anUnavailableAnswerWaitsAndThenAsksAgain() {
@@ -710,20 +470,20 @@ class V1GroupChatTest {
         assertEquals("Someone in the group", V1GroupChatRules.senderName("aa00000000000000", null, true))
         assertTrue(V1GroupChatRules.reachText(false).contains("administrator"))
         val sent = V1GroupChatMessage(1, 5uL, false, "", "x", 0L, 1u, CompanionGroupDelivery(5uL, 1u, 3, 0, 1, 2), true)
-        assertEquals("Delivered to 1 of 3 · 2 not delivered", V1GroupChatRules.deliveryText(sent))
-        assertEquals("Not delivered", V1GroupChatRules.deliveryText(
+        assertEquals("Sent to 1 of 3. 2 did not get it.", V1GroupChatRules.deliveryText(sent))
+        assertEquals("Failed sending.", V1GroupChatRules.deliveryText(
             sent.with(CompanionGroupDelivery(5uL, 1u, 1, 0, 0, 1), true)))
-        assertEquals("Delivered", V1GroupChatRules.deliveryText(sent.with(CompanionGroupDelivery(5uL, 1u, 1, 0, 1, 0), true)))
-        // Every delivery line comes from strings_group_delivery.xml; the English reads as before.
+        assertEquals("Sent", V1GroupChatRules.deliveryText(sent.with(CompanionGroupDelivery(5uL, 1u, 1, 0, 1, 0), true)))
+        // Every delivery line comes from strings_group_delivery.xml; in English.
         fun line(d: CompanionGroupDelivery?, final: Boolean) =
             V1GroupChatRules.deliveryText(if (d == null) V1GroupChatMessage(1, 5uL, false, "", "x", 0L, 1u) else sent.with(d, final))
-        assertEquals("Sending", line(null, false))
+        assertEquals("Sending…", line(null, false))
         assertEquals("Not sent: no member is connected with your device yet", line(CompanionGroupDelivery(5uL, 1u, 0, 2), true))
-        assertEquals("Delivered to all 3", line(CompanionGroupDelivery(5uL, 1u, 3, 0, 3, 0), true))
-        assertEquals("Delivery not confirmed", line(CompanionGroupDelivery(5uL, 1u, 3, 0, 0, 0), true))
-        assertEquals("Delivered to 1 of 3 · not confirmed for the rest", line(CompanionGroupDelivery(5uL, 1u, 3, 0, 1, 0), true))
-        assertEquals("Delivered to 1 of 3, still sending", line(CompanionGroupDelivery(5uL, 1u, 3, 0, 1, 0), false))
-        assertEquals("Sending to 3 · 2 members not connected yet", line(CompanionGroupDelivery(5uL, 1u, 3, 2), false))
+        assertEquals("Sent to all 3", line(CompanionGroupDelivery(5uL, 1u, 3, 0, 3, 0), true))
+        assertEquals("Failed sending.", line(CompanionGroupDelivery(5uL, 1u, 3, 0, 0, 0), true))
+        assertEquals("Sent to 1 of 3. 2 did not get it.", line(CompanionGroupDelivery(5uL, 1u, 3, 0, 1, 0), true))
+        assertEquals("Sent to 1 of 3. Will retry.", line(CompanionGroupDelivery(5uL, 1u, 3, 0, 1, 0), false))
+        assertEquals("Sending… · 2 members not connected yet", line(CompanionGroupDelivery(5uL, 1u, 3, 2), false))
         val help = V1GroupChatMessage(2, 5uL, true, "aa00000000000000", "Need assistance", 0L, 2u)
         assertTrue(help.assistance)
         assertEquals(help, V1GroupChatUnread.pendingAssistance(listOf(help), emptyMap()))

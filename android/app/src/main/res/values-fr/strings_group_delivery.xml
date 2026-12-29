@@ -1,48 +1,44 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-23 (group delivery lines, D-377). Needs a native speaker's review before release.
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-29 (D-192, I-564 group words and queue; the lines on members not connected are from 2026-12-23). Needs a native speaker's review before release.
      When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
 <resources>
-    <string name="group_delivery_sending">Envoi en cours</string>
+    <string name="group_delivery_sending">Envoi en cours…</string>
     <string name="group_delivery_no_one_else">Non envoyé : personne d’autre dans ce groupe</string>
     <string name="group_delivery_no_member_connected">Non envoyé : aucun membre n’est encore connecté à votre appareil</string>
-    <string name="group_delivery_delivered">Remis</string>
-    <string name="group_delivery_not_delivered">Non remis</string>
-    <string name="group_delivery_not_confirmed">Remise non confirmée</string>
-    <string name="group_delivery_rest_not_confirmed">non confirmé pour les autres</string>
-    <string name="group_delivery_not_delivered_yet">Pas encore remis</string>
-    <plurals name="group_delivery_to_all">
-        <item quantity="one">Remis à %d</item>
-        <item quantity="many">Remis aux %d</item>
-        <item quantity="other">Remis aux %d</item>
+    <string name="group_delivery_sent">Envoyé</string>
+    <plurals name="group_delivery_sent_to_all">
+        <item quantity="one">Envoyé à %d membre</item>
+        <item quantity="many">Envoyé aux %d membres</item>
+        <item quantity="other">Envoyé aux %d membres</item>
     </plurals>
-    <plurals name="group_delivery_of">
-        <item quantity="one">Remis à %1$d sur %2$d</item>
-        <item quantity="many">Remis à %1$d sur %2$d</item>
-        <item quantity="other">Remis à %1$d sur %2$d</item>
+    <plurals name="group_delivery_sent_to">
+        <item quantity="one">Envoyé à %1$d sur %2$d.</item>
+        <item quantity="many">Envoyé à %1$d sur %2$d.</item>
+        <item quantity="other">Envoyé à %1$d sur %2$d.</item>
     </plurals>
-    <plurals name="group_delivery_of_still_sending">
-        <item quantity="one">Remis à %1$d sur %2$d, envoi en cours</item>
-        <item quantity="many">Remis à %1$d sur %2$d, envoi en cours</item>
-        <item quantity="other">Remis à %1$d sur %2$d, envoi en cours</item>
+    <string name="group_delivery_will_retry">Nouvel essai plus tard.</string>
+    <plurals name="group_delivery_missed">
+        <item quantity="one">%d ne l’a pas reçu.</item>
+        <item quantity="many">%d ne l’ont pas reçu.</item>
+        <item quantity="other">%d ne l’ont pas reçu.</item>
     </plurals>
-    <plurals name="group_delivery_sending_to">
-        <item quantity="one">Envoi à %d</item>
-        <item quantity="many">Envoi à %d</item>
-        <item quantity="other">Envoi à %d</item>
-    </plurals>
-    <plurals name="group_delivery_failed">
-        <item quantity="one">%d non remis</item>
-        <item quantity="many">%d non remis</item>
-        <item quantity="other">%d non remis</item>
-    </plurals>
-    <plurals name="group_delivery_waiting">
-        <item quantity="one">%d en attente</item>
-        <item quantity="many">%d en attente</item>
-        <item quantity="other">%d en attente</item>
-    </plurals>
+    <string name="group_delivery_failed_retry">Échec de l’envoi. Nouvel essai plus tard.</string>
+    <string name="group_delivery_failed_final">Échec de l’envoi.</string>
     <plurals name="group_delivery_not_connected">
         <item quantity="one">%d membre pas encore connecté</item>
         <item quantity="many">%d membres pas encore connectés</item>
         <item quantity="other">%d membres pas encore connectés</item>
     </plurals>
+    <string name="group_delivery_queued">En file d’attente</string>
+    <string name="group_delivery_refused">En file d’attente. Votre appareil ne peut pas encore le prendre. Nouvel essai plus tard.</string>
+    <string name="group_delivery_stopped">Non envoyé. Votre appareil ne l’a pas pris.</string>
+    <string name="group_delivery_unconfirmed">Votre appareil n’a pas confirmé ce message.</string>
+    <string name="group_send_again">Renvoyer</string>
+    <string name="group_try_again">Réessayer</string>
+    <string name="group_send_again_spoken">Renvoyer : %1$s</string>
+    <string name="group_try_again_spoken">Réessayer : %1$s</string>
+    <string name="group_send_again_title">Renvoyer ce message ?</string>
+    <string name="group_send_again_body">Votre appareil l’a peut-être déjà. Le groupe pourrait alors le recevoir deux fois.</string>
+    <string name="group_queue_undecided">Les messages en file d’attente attendent que vous renvoyiez ou supprimiez ceux que votre appareil n’a pas confirmés.</string>
+    <string name="group_queue_stopped">Les messages en file d’attente attendent que vous réessayiez ou supprimiez celui qui n’a pas été envoyé.</string>
 </resources>

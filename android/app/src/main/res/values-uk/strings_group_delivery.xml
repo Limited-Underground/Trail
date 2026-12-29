@@ -1,55 +1,48 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-23 (group delivery lines, D-377). Needs a native speaker's review before release.
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-29 (D-192, I-564 group words and queue; the lines on members not connected are from 2026-12-23). Needs a native speaker's review before release.
      When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
 <resources>
-    <string name="group_delivery_sending">Надсилається</string>
+    <string name="group_delivery_sending">Надсилається…</string>
     <string name="group_delivery_no_one_else">Не надіслано: у цій групі більше нікого немає</string>
     <string name="group_delivery_no_member_connected">Не надіслано: жоден учасник ще не підключений до вашого пристрою</string>
-    <string name="group_delivery_delivered">Доставлено</string>
-    <string name="group_delivery_not_delivered">Не доставлено</string>
-    <string name="group_delivery_not_confirmed">Доставку не підтверджено</string>
-    <string name="group_delivery_rest_not_confirmed">для решти не підтверджено</string>
-    <string name="group_delivery_not_delivered_yet">Ще не доставлено</string>
-    <plurals name="group_delivery_to_all">
-        <item quantity="one">Доставлено всім (%d)</item>
-        <item quantity="few">Доставлено всім (%d)</item>
-        <item quantity="many">Доставлено всім (%d)</item>
-        <item quantity="other">Доставлено всім (%d)</item>
+    <string name="group_delivery_sent">Надіслано</string>
+    <plurals name="group_delivery_sent_to_all">
+        <item quantity="one">Надіслано всім (%d)</item>
+        <item quantity="few">Надіслано всім (%d)</item>
+        <item quantity="many">Надіслано всім (%d)</item>
+        <item quantity="other">Надіслано всім (%d)</item>
     </plurals>
-    <plurals name="group_delivery_of">
-        <item quantity="one">Доставлено %1$d з %2$d</item>
-        <item quantity="few">Доставлено %1$d з %2$d</item>
-        <item quantity="many">Доставлено %1$d з %2$d</item>
-        <item quantity="other">Доставлено %1$d з %2$d</item>
+    <plurals name="group_delivery_sent_to">
+        <item quantity="one">Надіслано %1$d з %2$d.</item>
+        <item quantity="few">Надіслано %1$d з %2$d.</item>
+        <item quantity="many">Надіслано %1$d з %2$d.</item>
+        <item quantity="other">Надіслано %1$d з %2$d.</item>
     </plurals>
-    <plurals name="group_delivery_of_still_sending">
-        <item quantity="one">Доставлено %1$d з %2$d, надсилання триває</item>
-        <item quantity="few">Доставлено %1$d з %2$d, надсилання триває</item>
-        <item quantity="many">Доставлено %1$d з %2$d, надсилання триває</item>
-        <item quantity="other">Доставлено %1$d з %2$d, надсилання триває</item>
+    <string name="group_delivery_will_retry">Спроба повториться.</string>
+    <plurals name="group_delivery_missed">
+        <item quantity="one">Не отримали: %d.</item>
+        <item quantity="few">Не отримали: %d.</item>
+        <item quantity="many">Не отримали: %d.</item>
+        <item quantity="other">Не отримали: %d.</item>
     </plurals>
-    <plurals name="group_delivery_sending_to">
-        <item quantity="one">Надсилається (%d)</item>
-        <item quantity="few">Надсилається (%d)</item>
-        <item quantity="many">Надсилається (%d)</item>
-        <item quantity="other">Надсилається (%d)</item>
-    </plurals>
-    <plurals name="group_delivery_failed">
-        <item quantity="one">%d не доставлено</item>
-        <item quantity="few">%d не доставлено</item>
-        <item quantity="many">%d не доставлено</item>
-        <item quantity="other">%d не доставлено</item>
-    </plurals>
-    <plurals name="group_delivery_waiting">
-        <item quantity="one">%d чекає</item>
-        <item quantity="few">%d чекають</item>
-        <item quantity="many">%d чекають</item>
-        <item quantity="other">%d чекають</item>
-    </plurals>
+    <string name="group_delivery_failed_retry">Не вдалося надіслати. Спроба повториться.</string>
+    <string name="group_delivery_failed_final">Не вдалося надіслати.</string>
     <plurals name="group_delivery_not_connected">
         <item quantity="one">%d учасник ще не підключений</item>
         <item quantity="few">%d учасники ще не підключені</item>
         <item quantity="many">%d учасників ще не підключені</item>
         <item quantity="other">%d учасника ще не підключені</item>
     </plurals>
+    <string name="group_delivery_queued">У черзі</string>
+    <string name="group_delivery_refused">У черзі. Ваш пристрій поки не може його прийняти. Спроба повториться.</string>
+    <string name="group_delivery_stopped">Не надіслано. Ваш пристрій його не прийняв.</string>
+    <string name="group_delivery_unconfirmed">Ваш пристрій не підтвердив це повідомлення.</string>
+    <string name="group_send_again">Надіслати знову</string>
+    <string name="group_try_again">Повторити</string>
+    <string name="group_send_again_spoken">Надіслати знову: %1$s</string>
+    <string name="group_try_again_spoken">Повторити: %1$s</string>
+    <string name="group_send_again_title">Надіслати це повідомлення знову?</string>
+    <string name="group_send_again_body">Можливо, воно вже є на вашому пристрої. Тоді група може отримати його двічі.</string>
+    <string name="group_queue_undecided">Повідомлення в черзі чекають, доки ви не надішлете або не видалите ті, які ваш пристрій не підтвердив.</string>
+    <string name="group_queue_stopped">Повідомлення в черзі чекають, доки ви не повторите спробу або не видалите ненадіслане.</string>
 </resources>

@@ -144,8 +144,11 @@ internal object V1GroupQueue {
         val held = messages.count { goes(it) || it.hold == V1GroupHold.STOPPED }
         val undecided = undecided(messages)
         return V1GroupQueueState(held > 0 || undecided || messages.any { nobodyYet(it) || it.hold == V1GroupHold.SENDING },
-            held, undecided && held > 0)
+            held, undecided && messages.any(::goes), messages.any(::stopped) && messages.any(::goes))
     }
+
+    /** Not taken for a day: the texts after it wait for the person's decision. Need assistance holds up none. */
+    private fun stopped(m: V1GroupChatMessage) = m.hold == V1GroupHold.STOPPED && !urgent(m.text)
 
     private fun undecided(messages: List<V1GroupChatMessage>) =
         messages.count { it.hold == V1GroupHold.UNCONFIRMED } >= UNCONFIRMED_LIMIT
@@ -153,7 +156,7 @@ internal object V1GroupQueue {
     /** What goes next in this group now: Need assistance before all others, else the first queued when nothing holds it. */
     fun next(messages: List<V1GroupChatMessage>, now: Long): V1GroupChatMessage? {
         messages.firstOrNull { goes(it) && urgent(it.text) && it.retry?.due(now) != false }?.let { return it }
-        if (undecided(messages) || messages.any { nobodyYet(it) || it.hold == V1GroupHold.STOPPED && !urgent(it.text) }) return null
+        if (undecided(messages) || messages.any { nobodyYet(it) || stopped(it) }) return null
         return messages.firstOrNull { goes(it) && !urgent(it.text) }?.takeIf { it.retry?.due(now) != false }
     }
 
@@ -171,13 +174,15 @@ internal data class V1GroupQueueState(
     val held: Int = 0,
     /** Queued texts wait until the person decides about the unconfirmed ones. */
     val undecided: Boolean = false,
+    /** Queued texts wait until the person decides about the one that was not sent. */
+    val stopped: Boolean = false,
 ) {
     val full: Boolean get() = held >= V1GroupQueue.LIMIT
     fun allows(text: String) = !full || V1GroupQueue.urgent(text)
 }
 
 /** D-481: what a person does with a text still on this phone. */
-internal sealed interface V1GroupQueueAction {
+sealed interface V1GroupQueueAction {
     val groupId: ULong
     val id: Long
     data class Edit(override val groupId: ULong, override val id: Long, val text: String) : V1GroupQueueAction

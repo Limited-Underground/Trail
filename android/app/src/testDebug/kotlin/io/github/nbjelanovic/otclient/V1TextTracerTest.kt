@@ -97,7 +97,7 @@ class V1TextTracerTest {
     private val asked = mutableListOf<UInt>()
     private var writes = true
     private val session = BleGroupMessageSession(group, { true }, { (asked.size + 1).toUInt() },
-        { exchange, _ -> asked += exchange; writes }, {})
+        { exchange, _ -> asked += exchange; writes }, {}, activeGroups = { listOf(5uL) })
     private fun reply(operation: Int, status: Int, vararg fields: Number) {
         val body = java.nio.ByteBuffer.allocate(64).order(java.nio.ByteOrder.LITTLE_ENDIAN)
             .put(byteArrayOf(0x4f, 0x54, 0x47, 0x43, 1, operation.toByte(), status.toByte(), 0))
@@ -127,20 +127,15 @@ class V1TextTracerTest {
     }
 
     @Test fun waitingGroupTextsKeepTheirNumbersAndTheOnesThatNeverWentSaySo() {
-        assertTrue(session.sendText(5uL, "One"))
-        assertTrue(session.sendText(5uL, "Two"))
-        assertTrue(session.sendText(5uL, "Three"))
+        listOf("One", "Two", "Three").forEach { assertTrue(session.sendText(5uL, it)) }
         assertEquals(listOf("SENT group 1", "SENT group 2", "SENT group 3"), events)
-        reply(10, 2)
+        reply(10, 4)
         assertEquals("GROUP n=1 NOT_SENT", rows.last())
         assertTrue(session.sendWaiting())
         taken(9, 1)
         assertEquals("ACCEPTED group 2", events.last())
-        session.dropWaiting(V1GroupSendGuard.LINK_CLOSED)
+        assertTrue(group.act(V1GroupQueueAction.Delete(5uL, group.messages.last().id)))
         assertEquals("GROUP n=3 NOT_SENT", rows.last())
-        writes = false
-        session.sendText(5uL, "Four")
-        assertEquals("GROUP n=4 NOT_SENT", rows.last())
     }
 
     @Test fun aGroupTextTheDeviceOffersAgainIsReceivedOnce() {

@@ -83,11 +83,11 @@ class MeshTrailOperationLogTest {
         val log = MeshTrailOperationLog(directory)
         val kind = MeshTrailLogKind.GROUP_SEND_REFUSED
         assertTrue(V1GroupSendGuard.entries.all { kind.accepts(it.name) })
-        assertTrue(log.append(1, kind, V1GroupSendGuard.LINK_CLOSED.name))
+        assertTrue(log.append(1, kind, V1GroupSendGuard.NOT_CONNECTED.name))
         assertFalse(log.append(2, kind, "Camp at 6"))
-        assertFalse(log.append(3, kind, "LINK_CLOSED Camp at 6"))
+        assertFalse(log.append(3, kind, "NOT_CONNECTED Camp at 6"))
         val records = MeshTrailOperationLog(directory).exportText().lines().filter { it.startsWith("+") }
-        assertEquals(listOf("+1s  Group send refused: LINK_CLOSED"), records)
+        assertEquals(listOf("+1s  Group send refused: NOT_CONNECTED"), records)
     }
 
     @Test fun chatRestartExportsOnlyTheStepName() {
