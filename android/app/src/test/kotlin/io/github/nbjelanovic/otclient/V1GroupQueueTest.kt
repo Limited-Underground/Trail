@@ -149,6 +149,18 @@ class V1GroupQueueTest {
         assertEquals(help, sent.last())
     }
 
+    @Test fun aRegularTextDoesNotTakeThePlaceNeedAssistanceWaitsFor() {
+        session.sendText(5uL, help); answer(3)
+        assertTrue(waits())
+        assertTrue(session.sendText(5uL, "One"))
+        assertEquals(listOf(help), sent)
+        now += 15_000
+        assertTrue(session.sendWaiting())
+        taken(); got(delivered = 1)
+        assertTrue(session.sendWaiting())
+        assertEquals(listOf(help, help, "One"), sent)
+    }
+
     @Test fun needAssistanceIsAddedAgainOnceTheEarlierOneIsWithSomeoneOrOver() {
         val over = mapOf<String, () -> Unit>(
             "one member has it" to { taken(); got(delivered = 1) },

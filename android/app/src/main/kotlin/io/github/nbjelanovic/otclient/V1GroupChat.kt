@@ -164,7 +164,8 @@ internal object V1GroupQueue {
     /** What goes next in this group now: Need assistance before all others, else the first queued when nothing holds it. */
     fun next(messages: List<V1GroupChatMessage>, now: Long): V1GroupChatMessage? {
         messages.firstOrNull { goes(it) && urgent(it.text) && it.retry?.due(now) != false }?.let { return it }
-        if (undecided(messages) || messages.any { nobodyYet(it) || stopped(it) }) return null
+        // One still to be tried again keeps the others back, or they could take the place on the device it waits for.
+        if (undecided(messages) || messages.any { nobodyYet(it) || stopped(it) || goes(it) && urgent(it.text) }) return null
         return messages.firstOrNull { goes(it) && !urgent(it.text) }?.takeIf { it.retry?.due(now) != false }
     }
 
