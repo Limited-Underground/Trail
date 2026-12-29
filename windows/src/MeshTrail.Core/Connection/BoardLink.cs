@@ -44,10 +44,12 @@ public enum BoardProblem
     BadAnswer,
     NotSaved,
     Pairing,
+    /// <summary>A chat could not be started, changed or written to.</summary>
+    Chat,
 }
 
 /// <summary>A failure with words that can be shown to the person.</summary>
-public sealed class BoardException(BoardProblem problem, string message, Exception? inner = null) : Exception(message, inner)
+public class BoardException(BoardProblem problem, string message, Exception? inner = null) : Exception(message, inner)
 {
     public BoardProblem Problem { get; } = problem;
 

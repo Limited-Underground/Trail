@@ -172,7 +172,7 @@ public class ProtocolTests
     public void Version_check_names_only_what_this_app_has()
     {
         var request = Compatibility.EncodeRequest();
-        Assert.Equal("4F544356010000000100010080010000000000" + "00", Convert.ToHexString(request));
+        Assert.Equal("4F5443560100000001000100A021100000000000", Convert.ToHexString(request));
         byte[] answer = [.. "OTCV"u8, 1, 9, 9, 9, 0, 2, 0, 1, 0, 0xff, 0, 0, 0, 0, 0, 0, 0, 0x55];
         var c = Compatibility.Decode(answer)!; // bytes 5 to 7 and the last one are from a later board
         Assert.Equal((CompatibilityStatus.Ok, (ushort)2), (c.Status, c.DeviceStep));
@@ -194,6 +194,29 @@ public class ProtocolTests
         Assert.Equal("4F5444510101000009000000", Convert.ToHexString(DeviceParameters.EncodeSecondPageRequest(9)));
         BinaryPrimitives.WriteUInt16LittleEndian(record.AsSpan(36), 5000);
         Assert.Null(DeviceParameters.Decode(record));
+    }
+
+    [Fact]
+    public void Radio_memory_storage_and_restart_are_read_and_checked()
+    {
+        var p = DeviceParameters.Decode(FakeBoard.AllParameters())!;
+        Assert.Equal(new LastPacket(-71, 38, 906_875_000, TimeSpan.FromSeconds(12)), p.Packet);
+        Assert.Equal(new RadioCounters(1209, 1204, 3377, 12, 4, 2, 3, 3), p.Radio);
+        Assert.Equal((87u, ResetReason.PowerOn, new FreeMemory(118_432, 96_208)), (p.ChannelWaits, p.LastRestart, p.Memory));
+        Assert.Equal((5_120u, 2_944u, new StorageUse(312, 1008)), (p.MainStackFree, p.BluetoothStackFree, p.Storage));
+        var none = DeviceParameters.Decode(FakeBoard.Parameters())!;
+        Assert.Null(none.Packet ?? none.Radio ?? none.Memory ?? (object?)none.Storage);
+        // One wrong value each: signal over 0, frequency, lowest memory over the free, stack, storage sum, reset reason, hidden data.
+        foreach (var (at, value) in new[] { (53, 0x01), (59, 0x00), (130, 0xff), (139, 0x01), (152, 0x00), (116, 0x09), (117, 0x01) })
+        {
+            var b = FakeBoard.AllParameters();
+            b[at] = (byte)value;
+            Assert.True(DeviceParameters.Decode(b) is null, $"byte {at}");
+        }
+        // The board answers 5 seconds after it measured.
+        var later = FakeBoard.AllParameters();
+        BinaryPrimitives.WriteUInt32LittleEndian(later.AsSpan(12), 5000);
+        Assert.Equal((TimeSpan.FromSeconds(17), TimeSpan.FromSeconds(187_205)), (DeviceParameters.Decode(later)!.Packet!.Age, DeviceParameters.Decode(later)!.Uptime));
     }
 
     [Fact]

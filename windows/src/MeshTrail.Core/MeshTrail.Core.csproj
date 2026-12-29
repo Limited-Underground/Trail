@@ -1,5 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <InternalsVisibleTo Include="MeshTrail.Core.Tests" />
+    <InternalsVisibleTo Include="MeshTrail.App.Tests" />
+    <InternalsVisibleTo Include="MeshTrail.App.Pictures" />
   </ItemGroup>
 </Project>

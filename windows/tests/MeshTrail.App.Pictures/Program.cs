@@ -1,0 +1,199 @@
+using Avalonia;
+using Avalonia.Headless;
+using Avalonia.Media.Imaging;
+using Avalonia.Styling;
+using Avalonia.Threading;
+using MeshTrail.App;
+using MeshTrail.App.Tests;
+using MeshTrail.App.Views;
+using MeshTrail.Core.Chats;
+using MeshTrail.Core.Protocol;
+using MeshTrail.Core.Tests;
+using MeshTrail.Platform;
+
+// Draws the real screens with made-up people, without opening a window: Pictures <folder>.
+// All come from the running app with a made-up board.
+var folder = Directory.CreateDirectory(args.Length == 1 ? args[0] : throw new ArgumentException("Give a folder.")).FullName;
+AppBuilder.Configure<App>().UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
+
+foreach (var look in new[] { ThemeVariant.Dark, ThemeVariant.Light })
+{
+    Application.Current!.RequestedThemeVariant = look;
+    SettingUp(look);
+    Talking(look);
+}
+Console.WriteLine($"{Directory.GetFiles(folder, "*.png").Length} pictures in {folder}");
+
+void Save(MainWindow window, string name, ThemeVariant look)
+{
+    using var frame = window.CaptureRenderedFrame() ?? throw new InvalidOperationException("No picture.");
+    frame.Save(Path.Combine(folder, $"{name}-{look.Key.ToString()!.ToLowerInvariant()}.png"), PngBitmapEncoderOptions.Default);
+}
+
+// From an empty list to a device that is set up, through the app itself.
+void SettingUp(ThemeVariant look)
+{
+    using var computer = new FakeComputer { Light = look == ThemeVariant.Light };
+    (computer.Board.Name, computer.Board.NameRevision, computer.Board.Others) = ("", 0, new PublicProfile(SettingKind.Current, 0, "", true));
+    computer.Board.Measured = () => FakeBoard.AllParameters();
+    var main = new Main(computer, new MemoryLog());
+    var window = new MainWindow(main);
+    window.Show();
+    main.Start();
+    Until(() => main.Shell.Page is SetupPage { Devices.Count: 2 });
+    Save(window, "1-find", look);
+    main.Do("pick", ((SetupPage)main.Shell.Page).Devices[0]);
+    Until(() => main.Shell.Page is SetupPage { AskDigits: true });
+    ((SetupPage)main.Shell.Page).Digits.Text = FakeComputer.Digits;
+    main.Do("pair");
+    Until(() => main.Shell.Page is SetupPage { Step: SetupStep.Name });
+    ((SetupPage)main.Shell.Page).Name.Text = "Nina";
+    Until(() => main.Shell.Typing);
+    Save(window, "2-name", look);
+    main.Do("save-name");
+    Until(() => main.Shell.Page is SetupPage { Step: SetupStep.Region, Saving: false });
+    Save(window, "3-region", look);
+    main.Do("save-region");
+    Until(() => main.Shell.Page is MessagesPage { Places.Length: > 0 });
+    Save(window, "4-no-chats", look);
+    Close(main, window);
+}
+
+// A day out with friends: chats, contacts and the device.
+void Talking(ThemeVariant look)
+{
+    using var computer = new FakeComputer { Light = look == ThemeVariant.Light };
+    computer.Boards.Save(new SavedBoard(FakeComputer.Near.Value, true, "Nina"));
+    computer.Board.Name = "Nina";
+    (computer.Board.Region, computer.Board.RegionRevision) = (1, 1);
+    computer.Board.Measured = () => FakeBoard.AllParameters();
+    var time = new At(new DateTime(2026, 12, 28, 14, 32, 0));
+    var people = new[] { "Ana", "Marko", "Luka", "Ivana", "Petra", "Stefan", "Tessa", "Will" }
+        .Select((name, i) => FakeChats.Someone(name, (byte)(17 + 13 * i))).ToArray();
+    foreach (var i in new[] { 0, 1, 2 }) computer.Board.Chats.Slots[i] = people[i];
+    uint number = 0;
+    var book = new ChatBook
+    {
+        Chats =
+        [
+            Chat(people[0], In(13, 31, "Loaded up. Leaving town now."), Out(13, 33, "See you at the trailhead.", 3), Out(13, 52, "Parked by the information board.", 5),
+                In(13, 55, "Ten minutes out."), In(14, 2, "We're at the second gate. Road is rough but dry."), Out(14, 4, "Good. We left the trailhead at two.", 4),
+                In(14, 11, "Fuel stop first or straight to camp?"), Out(14, 12, "Straight to camp, I have two full cans.", 3),
+                In(14, 17, "Perfect. Marko has the stove and the big tent."), Out(14, 19, "I have water for two days.", 4),
+                In(14, 26, "Marko is stuck in the wash below the ridge. Not bad, just needs a pull."), Out(14, 27, "On my way to him.", 0),
+                Out(14, 28, "Bring the spare tow strap", 0, waits: true)),
+            Chat(people[1], In(8, 40, "Checking the road now"), Out(8, 55, "Did the grader come through?", 4), In(9, 12, "Road to the pine is open again"),
+                Out(9, 20, "Leaving at noon, there by three", 3), In(12, 41, "Need anything from the store?"), Out(12, 48, "Bringing the big cooler and two chairs", 14),
+                In(13, 5, "Camp is set up by the big pine")),
+            Chat(people[2], In(17, 10, "Back at the trailhead at six", daysAgo: 2)),
+        ],
+        Contacts =
+        [
+            Person(0, 42, 38, 0), Person(1, 31, 27, 0), Person(2, 11, 14, 2), Person(3, 6, 9, 3), Person(4, 4, 3, 14), Person(5, 19, 22, 19), Person(6, 2, 5, 22),
+            Person(7, 8, 6, 29),
+        ],
+        NextId = 100,
+    };
+    book.Chats[1].Unread = 1;
+    book.Contacts[2].Nickname = "Luka (cabin)";
+    computer.Chats.Save(book);
+    computer.Board.Chats.Phase = DeliveryPhase.Failed; // nobody answers: Ana is behind the ridge
+    var main = new Main(computer, new MemoryLog(), time: time);
+    var window = new MainWindow(main);
+    window.Show();
+    main.Start();
+    Until(() => main.Shell.Page is MessagesPage { Conversations.Count: 3, Lines: [.., { Status: Delivery.WillRetry }, _], Places.Length: > 0 });
+    var page = (MessagesPage)main.Shell.Page;
+    page.Draft.Text = "See you at the ridge";
+    Until(() => main.Shell.Page is MessagesPage { Counter: "20 of 86" });
+    Save(window, "5-chat", look);
+    main.Do("edit", page.Lines[^1]);
+    Until(() => main.Shell.Typing);
+    Save(window, "6-edit-a-queued-message", look);
+    main.Do("cancel");
+    main.Do("delete", page.Lines[^2]);
+    Shown("7-delete-a-message");
+    computer.Board.Chats.ReviewBusy = int.MaxValue;
+    main.Do("start-chat");
+    Shown("8-your-code");
+    main.Do("enter-code");
+    ((EnterCodeDialog)main.Shell.Dialog!).Code.Text = "482 913";
+    Shown("9-enter-code");
+    main.Do("options");
+    Shown("10-chat-options");
+    main.Do("page2");
+    main.Do("down");
+    main.Do("down");
+    main.Do("down");
+    Until(() => main.Shell.Page is ContactsPage { Name: "Marko" });
+    Save(window, "11-contacts", look);
+    main.Do("nickname");
+    Until(() => main.Shell.Typing);
+    Shown("12-nickname");
+    main.Do("block");
+    Shown("13-block");
+    main.Do("page3");
+    Until(() => main.Shell.Page is DevicePage { Fills.Count: 2 });
+    Save(window, "14-device", look);
+    main.Do("change-name");
+    Shown("15-change-name");
+    main.Do("forget");
+    Shown("16-forget");
+    main.Do("page1");
+    main.Do("help");
+    Shown("17-help");
+    Close(main, window);
+
+    void Shown(string name)
+    {
+        Until(() => main.Shell.HasDialog);
+        Save(window, name, look);
+        main.Do("cancel");
+        Until(() => !main.Shell.HasDialog);
+    }
+
+    ChatText In(int hour, int minute, string text, int daysAgo = 0) => new() { Id = ++number, Text = text, At = time.On(hour, minute, daysAgo) };
+    ChatText Out(int hour, int minute, string text, int took, bool waits = false)
+    {
+        var at = time.On(hour, minute, 0);
+        return new()
+        {
+            Id = ++number, Mine = true, Text = text, At = at, Here = waits, Tries = waits ? 0 : 1, WentAt = waits ? null : at,
+            Phase = took > 0 ? DeliveryPhase.Collected : waits ? DeliveryPhase.None : DeliveryPhase.Failed, ArrivedAt = took > 0 ? at.AddSeconds(took) : null,
+        };
+    }
+    Chat Chat(FakeChats.Conversation with, params ChatText[] texts) =>
+        new() { Peer = Convert.ToHexString(with.Peer), Since = time.On(9, 0, 2), Texts = [.. texts] };
+    Contact Person(int i, int sent, int received, int daysAgo) => new()
+    {
+        Peer = Convert.ToHexString(people[i].Peer), Name = people[i].Name, FirstSeen = time.On(9, 0, 30 + i), Sent = sent, Received = received,
+        Delivered = i == 0 ? sent - 1 : sent, LastAt = time.On(i == 1 ? 13 : 14, i == 1 ? 5 : 26, daysAgo),
+    };
+}
+
+void Close(Main main, MainWindow window)
+{
+    var closing = main.DisposeAsync().AsTask();
+    Until(() => closing.IsCompleted);
+    window.Close();
+}
+
+void Until(Func<bool> done)
+{
+    for (var i = 0; !done(); i++)
+    {
+        if (i > 4000) throw new TimeoutException("The app did not get there.");
+        Dispatcher.UIThread.RunJobs();
+        Thread.Sleep(5);
+    }
+    Thread.Sleep(20);
+    Dispatcher.UIThread.RunJobs();
+}
+
+/// <summary>A clock that starts at a chosen time.</summary>
+internal sealed class At(DateTime start) : TimeProvider
+{
+    private readonly DateTimeOffset began = System.GetUtcNow();
+    public override DateTimeOffset GetUtcNow() => On(start.Hour, start.Minute, 0) + (System.GetUtcNow() - began);
+    public DateTimeOffset On(int hour, int minute, int daysAgo) => new DateTimeOffset(start.Date.AddDays(-daysAgo).AddHours(hour).AddMinutes(minute)).ToUniversalTime();
+}
