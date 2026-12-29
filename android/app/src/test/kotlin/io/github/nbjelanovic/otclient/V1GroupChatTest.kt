@@ -193,6 +193,8 @@ class V1GroupChatTest {
         h.reply(deliveryResult(5uL, 9u, total = 2, noPair = 1, delivered = 1, failed = 0))
         assertEquals("Delivered to 1 of 2, still sending · 1 member not connected yet",
             V1GroupChatRules.deliveryText(h.store.messages.single()))
+        // I-590: new texts are read before it is asked about again.
+        h.readNothingNew()
         h.session.poll()
         h.reply(deliveryResult(5uL, 9u, total = 2, noPair = 1, delivered = 2, failed = 0))
         val done = h.store.messages.single()
@@ -228,6 +230,7 @@ class V1GroupChatTest {
         h.reply(sendResult(5uL, 9u, total = 2, noPair = 0))
         h.session.poll()
         h.reply(deliveryResult(5uL, 9u, total = 2, noPair = 0, delivered = 1, failed = 0))
+        h.readNothingNew()
         h.session.poll()
         // D-377 part 2: "missing" means the device evicted the text; the member still waiting did not get it.
         h.reply(header(12, 5))
