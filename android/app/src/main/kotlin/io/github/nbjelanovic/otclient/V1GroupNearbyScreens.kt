@@ -58,6 +58,15 @@ internal const val GROUP_NEARBY_POLL_MS = 2_000L
 private const val APPROVE_TRIES = 20
 private const val APPROVE_RETRY_MS = 500L
 
+/** The words of the notification about a request to join; the names stay off the lock screen. */
+internal fun groupRequestNotification(context: Context, person: String, group: String) = V1MessageNotificationContent(
+    title = context.getString(R.string.group_nearby_wants, person, group),
+    text = context.getString(R.string.group_nearby_notice_text),
+    lockScreenText = context.getString(R.string.group_nearby_notice_locked_text),
+    urgent = false,
+    lockScreenTitle = context.getString(R.string.group_nearby_notice_locked),
+)
+
 /** "4:38" */
 internal fun groupNearbyClock(leftMs: Long): String {
     val seconds = ((leftMs + 999) / 1_000).coerceAtLeast(0)

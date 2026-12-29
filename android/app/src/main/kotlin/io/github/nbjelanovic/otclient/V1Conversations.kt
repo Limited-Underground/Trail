@@ -306,11 +306,8 @@ internal class AndroidV1MessageNotifications(
     fun showGroupRequest(card: V1GroupJoinCard, groups: V1BoardGroupState, names: V1GroupNameStore) {
         if (V1ConversationOnScreen.openKey == V1ConversationKey.GroupRequests.key) return
         val group = V1GroupNameRules.shown(groups.groups.firstOrNull { it.groupId == card.groupId }, card.groupId, names)
-        post(V1MessageNotificationContent(title = app.getString(R.string.group_nearby_wants, card.name, group),
-            text = app.getString(R.string.group_nearby_notice_text),
-            lockScreenText = app.getString(R.string.group_nearby_notice_locked_text), urgent = false,
-            lockScreenTitle = app.getString(R.string.group_nearby_notice_locked)),
-            V1ConversationKey.GroupRequests, GROUP_REQUEST_NOTIFICATION_TAG, card.request.toLong(), 0L)
+        post(groupRequestNotification(app, card.name, group), V1ConversationKey.GroupRequests,
+            GROUP_REQUEST_NOTIFICATION_TAG, card.request.toLong(), 0L)
     }
 
     /** D-398: the request was answered or ended. */
