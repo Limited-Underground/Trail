@@ -26,7 +26,7 @@ Code code_of(Status status) {
     case Status::ok: return Code::ok;
     case Status::unavailable: return Code::unavailable;
     case Status::refused: return Code::refused;
-    case Status::stale: return Code::busy;  // the roster moved on between two steps
+    case Status::stale: return Code::busy;  // the roster moved on between two steps, or a text was not taken
     case Status::uncertain: return Code::uncertain;
     case Status::missing: return Code::not_found;
     case Status::records_full: return Code::full;

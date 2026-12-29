@@ -282,7 +282,7 @@ class GroupVectorTests(unittest.TestCase):
             else:
                 results += 1
                 self.assertEqual(g.decode_result(data) is not None, accepted == '1', case)
-        self.assertEqual((commands, results), (16, 24))
+        self.assertEqual((commands, results), (16, 26))
 
     def test_coming_and_administrator(self):
         group = struct.pack('<Q', 7)

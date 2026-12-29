@@ -72,6 +72,9 @@ class CompanionGroupMessagesTest {
         assertNull(codec.decodeResult(hex("4f544743010c0000" + "0500000000000000" + "09000000" + "02000201")))
         assertNull(codec.decodeResult(hex("4f544743010a0000" + "0500000000000000" + "09000000" + "0501")))
         assertNull(codec.decodeResult(hex("4f544743010a0000" + "0500000000000000" + "09000000" + "02")))
+        // I-564: "stale" is a text the board did not take, "uncertain" one it may still send.
+        assertEquals(CompanionGroupStatus.STALE, assertNotNull(codec.decodeResult(hex("4f544743010a0300"))).status)
+        assertEquals(CompanionGroupStatus.UNCERTAIN, assertNotNull(codec.decodeResult(hex("4f544743010a0400"))).status)
         // Missing, refused and unavailable carry the header only.
         assertEquals(CompanionGroupStatus.MISSING, assertNotNull(codec.decodeResult(hex("4f544743010a0500"))).status)
         assertEquals(CompanionGroupStatus.REFUSED, assertNotNull(codec.decodeResult(hex("4f544743010a0200"))).status)

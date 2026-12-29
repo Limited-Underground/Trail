@@ -96,6 +96,8 @@ interface ConnectedDeviceSessionPort {
     fun retryDiscovery(): BluetoothRecoveryRefusal? = BluetoothRecoveryRefusal.OWNER_UNAVAILABLE
     fun authorize(endpointToken: String)
     fun disconnect()
+    /** I-589: look for the saved device after the person's Disconnect. */
+    fun connectSavedDevice() = Unit
     fun submitText(recipient: V1QuickStatusRecipient, text: String): Boolean = false
     fun submitQuickStatus(recipient: V1QuickStatusRecipient, status: io.github.nbjelanovic.otprotocol.CompanionQuickStatus): Boolean = false
     fun submitAction(request: CompanionActionRequest): Boolean

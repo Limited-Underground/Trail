@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-28 (D-192, I-589 Disconnect). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="disconnect_button">Scollega</string>
+    <string name="disconnect_question_title">Scollegare il dispositivo?</string>
+    <string name="disconnect_question_body">Messaggi e avvisi si fermano finché non ti colleghi di nuovo.</string>
+    <string name="disconnected_title">Hai scollegato questo dispositivo</string>
+    <string name="disconnected_body">Non riceverai messaggi né avvisi finché non ti colleghi di nuovo.</string>
+</resources>

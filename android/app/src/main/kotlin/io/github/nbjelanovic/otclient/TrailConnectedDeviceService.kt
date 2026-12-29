@@ -438,6 +438,10 @@ class TrailConnectedDeviceService : Service() {
             assertMainThread()
             attached?.disconnect()
         }
+        override fun connectSavedDevice() {
+            assertMainThread()
+            attached?.connectSavedDevice()
+        }
         override fun submitText(recipient: V1QuickStatusRecipient, text: String): Boolean {
             assertMainThread()
             return attached?.submitText(recipient, text) == true
