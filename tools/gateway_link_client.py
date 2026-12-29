@@ -242,6 +242,7 @@ class Desk:
         self.say, self.wait_s = say, wait_s
         self.relay: Optional[Relay] = None
         self.link: Optional[WebSocket] = None
+        self._taking = threading.Lock()
         self.hello: Optional[dict] = None
         self.groups: list[dict] = []
         self.members: dict[str, list[dict]] = {}
@@ -283,7 +284,8 @@ class Desk:
         link.send_json({**welcome, 'directMessages': True} if self.direct else welcome)
         if self.relay:
             self.relay.hello(hello)
-        self.link = link
+        with self._taking:
+            self.link = link
         level = hello.get('protocol', 'dev-0')
         self.say(f"gateway \"{hello.get('gateway')}\" connected ({hello.get('firmware')}, {level})")
         if level != 'dev-1':
@@ -292,7 +294,10 @@ class Desk:
             while True:
                 self._on_message(link, json.loads(link.receive()))
         finally:
-            self.link = None
+            # A new link may have replaced this one already: that one stays.
+            with self._taking:
+                if self.link is link:
+                    self.link = None
 
     def _on_message(self, link: WebSocket, message: Any) -> None:
         if not isinstance(message, dict):
