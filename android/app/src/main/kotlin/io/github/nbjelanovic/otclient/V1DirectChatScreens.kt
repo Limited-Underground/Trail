@@ -1,6 +1,7 @@
 package io.github.nbjelanovic.otclient
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,6 +27,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -47,14 +50,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -546,8 +555,8 @@ private fun DirectBubble(message: V1DirectMessage, nowMillis: Long, shown: V1Dir
     val failed = message.outgoing && shown == V1DirectDeliveryText.FAILED
     val side = if (!message.outgoing) Alignment.Start else Alignment.End
     Box(Modifier.fillMaxWidth(), contentAlignment = if (!message.outgoing) Alignment.CenterStart else Alignment.CenterEnd) {
-        Box(Modifier.fillMaxWidth(0.85f).wrapContentWidth(side)) {
-            Surface(shape = RoundedCornerShape(12.dp), color = when {
+        V1BubbleMenu(onEdit, onDelete, Modifier.fillMaxWidth(0.85f).wrapContentWidth(side)) { press ->
+            Surface(press, shape = RoundedCornerShape(12.dp), color = when {
                 urgent -> MaterialTheme.colorScheme.errorContainer
                 !message.outgoing -> MaterialTheme.colorScheme.surfaceVariant
                 else -> MaterialTheme.colorScheme.primaryContainer
@@ -560,17 +569,49 @@ private fun DirectBubble(message: V1DirectMessage, nowMillis: Long, shown: V1Dir
                     ).joinToString(" · ")
                     if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.bodySmall,
                         color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (onEdit != null || onDelete != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        onEdit?.let { DirectBubbleButton(R.string.direct_edit, R.string.direct_edit_spoken, message.text, it) }
-                        onDelete?.let { DirectBubbleButton(R.string.direct_delete, R.string.direct_delete_spoken, message.text, it) }
-                    }
                 }
             }
         }
     }
 }
 
-/** D-428: Edit or Delete under a queued message; spoken with the message it is about. */
+/**
+ * I-601, D-495: a long press on a sent message that can still be changed opens a menu with Edit and Delete; a screen
+ * reader has both as actions of the message. [bubble] gets the modifier that takes the press. The menu closes by itself
+ * when what may be done with the message changes, as when it goes out.
+ */
+@Composable
+internal fun V1BubbleMenu(onEdit: (() -> Unit)?, onDelete: (() -> Unit)?, modifier: Modifier = Modifier,
+    bubble: @Composable (Modifier) -> Unit) {
+    val any = onEdit != null || onDelete != null
+    var open by remember(onEdit != null, onDelete != null) { mutableStateOf(false) }
+    val haptics = LocalHapticFeedback.current
+    val edit = stringResource(R.string.direct_edit)
+    val delete = stringResource(R.string.direct_delete)
+    val both = stringResource(R.string.direct_edit_or_delete)
+    val press = if (!any) Modifier else Modifier
+        .pointerInput(onEdit != null, onDelete != null) {
+            detectTapGestures(onLongPress = {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                open = true
+            })
+        }
+        .semantics(mergeDescendants = true) {
+            onLongClick(if (onEdit == null) delete else if (onDelete == null) edit else both) { open = true; true }
+            customActions = listOfNotNull(
+                onEdit?.let { CustomAccessibilityAction(edit) { it(); true } },
+                onDelete?.let { CustomAccessibilityAction(delete) { it(); true } })
+        }
+    Box(modifier) {
+        bubble(press)
+        DropdownMenu(expanded = open && any, onDismissRequest = { open = false }) {
+            onEdit?.let { DropdownMenuItem(text = { Text(edit) }, onClick = { open = false; it() }) }
+            onDelete?.let { DropdownMenuItem(text = { Text(delete) }, onClick = { open = false; it() }) }
+        }
+    }
+}
+
+/** A button under a message, spoken with the message it is about. */
 @Composable
 internal fun DirectBubbleButton(label: Int, spoken: Int, text: String, onClick: () -> Unit) {
     val description = stringResource(spoken, text)

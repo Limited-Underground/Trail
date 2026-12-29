@@ -380,8 +380,8 @@ private fun V1GroupMessageBubble(message: V1GroupChatMessage, entry: V1GroupConv
     val failed = !message.incoming && V1GroupChatRules.failed(message)
     val side = if (message.incoming) Alignment.Start else Alignment.End
     Box(Modifier.fillMaxWidth(), contentAlignment = if (message.incoming) Alignment.CenterStart else Alignment.CenterEnd) {
-        Box(Modifier.fillMaxWidth(0.85f).wrapContentWidth(side)) {
-            Surface(shape = RoundedCornerShape(12.dp), color = when {
+        V1BubbleMenu(onEdit, onDelete, Modifier.fillMaxWidth(0.85f).wrapContentWidth(side)) { press ->
+            Surface(press, shape = RoundedCornerShape(12.dp), color = when {
                 urgent -> MaterialTheme.colorScheme.errorContainer
                 message.incoming -> MaterialTheme.colorScheme.surfaceVariant
                 else -> MaterialTheme.colorScheme.primaryContainer
@@ -397,14 +397,10 @@ private fun V1GroupMessageBubble(message: V1GroupChatMessage, entry: V1GroupConv
                     ).joinToString(" · ")
                     if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.bodySmall,
                         color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (onEdit != null || onAgain != null || onDelete != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        onEdit?.let { DirectBubbleButton(R.string.direct_edit, R.string.direct_edit_spoken, message.text, it) }
-                        onAgain?.let {
-                            if (message.hold == V1GroupHold.STOPPED)
-                                DirectBubbleButton(R.string.group_try_again, R.string.group_try_again_spoken, message.text, it)
-                            else DirectBubbleButton(R.string.group_send_again, R.string.group_send_again_spoken, message.text, it)
-                        }
-                        onDelete?.let { DirectBubbleButton(R.string.direct_delete, R.string.direct_delete_spoken, message.text, it) }
+                    onAgain?.let {
+                        if (message.hold == V1GroupHold.STOPPED)
+                            DirectBubbleButton(R.string.group_try_again, R.string.group_try_again_spoken, message.text, it)
+                        else DirectBubbleButton(R.string.group_send_again, R.string.group_send_again_spoken, message.text, it)
                     }
                     if (message.missingBefore > 0) Text(
                         if (message.missingBefore == 1) "1 earlier message from this person didn't arrive."

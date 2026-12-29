@@ -63,6 +63,5 @@
     <string name="direct_edit_missed">This message was already being sent, so it wasn\'t changed.</string>
     <string name="direct_send_quick">Send: %1$s</string>
     <string name="direct_queue_quick">Queue: %1$s</string>
-    <string name="direct_edit_spoken">Edit: %1$s</string>
-    <string name="direct_delete_spoken">Delete: %1$s</string>
+    <string name="direct_edit_or_delete">Edit or delete</string>
 </resources>

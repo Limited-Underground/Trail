@@ -3,7 +3,10 @@ package io.github.nbjelanovic.otclient
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.assertCountEquals
@@ -23,6 +26,7 @@ import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import android.Manifest
 import android.app.NotificationManager
+import androidx.compose.ui.test.performTouchInput
 import io.github.nbjelanovic.otprotocol.CompanionGroupDelivery
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -220,6 +224,13 @@ class V1GroupChatUiTest {
         ui.onNodeWithText("0/80").assertExists()
     }
 
+    /** I-601: a long press, then the menu. */
+    private fun choose(action: String, text: String) {
+        ui.onNodeWithText(action).assertDoesNotExist()
+        ui.onNodeWithText(text).performScrollTo().performTouchInput { longClick() }
+        ui.onNodeWithText(action).performClick()
+    }
+
     /** D-481: the button says Queue only while nobody has the text before; texts still on this phone have buttons. */
     @Test fun aQueuedTextIsEditedAndAnUnconfirmedOneIsSentAgainOnlyAfterTheQuestion() {
         val done = mutableListOf<V1GroupQueueAction>()
@@ -242,10 +253,10 @@ class V1GroupChatUiTest {
         ui.onNodeWithText("Cancel").performClick()
         ui.onNodeWithContentDescription("Send again: Lunch").performScrollTo().performClick()
         ui.onAllNodesWithText("Send again").onLast().performClick()
-        ui.onNodeWithContentDescription("Edit: Left path").performScrollTo().performClick()
+        choose("Edit", "Left path")
         ui.onNode(hasSetTextAction()).performTextReplacement("Right path")
         ui.onNodeWithText("Save").performClick()
-        ui.onNodeWithContentDescription("Delete: Left path").performScrollTo().performClick()
+        choose("Delete", "Left path")
         ui.runOnIdle {
             assertEquals(listOf(V1GroupQueueAction.SendAgain(GROUP, 1), V1GroupQueueAction.Edit(GROUP, 2, "Right path"),
                 V1GroupQueueAction.Delete(GROUP, 2)), done)
@@ -274,7 +285,9 @@ class V1GroupChatUiTest {
         ui.onNodeWithText(question).assertDoesNotExist()
         ui.onNodeWithContentDescription("Try again: Need assistance").assertDoesNotExist()
         ui.onNodeWithContentDescription("Send again: Need assistance").assertDoesNotExist()
-        ui.onAllNodesWithContentDescription("Delete: Need assistance").assertCountEquals(2)
+        ui.onAllNodes(hasText("Need assistance") and SemanticsMatcher("offers only Delete") { node ->
+            node.config.getOrNull(SemanticsActions.CustomActions).orEmpty().map { it.label } == listOf("Delete")
+        }).assertCountEquals(2)
         ui.runOnIdle { chat.value = V1GroupChatState(true, old + call(3, V1GroupHold.UNCONFIRMED)) }
         ui.onNodeWithContentDescription("Try again: Need assistance").assertExists()
         ui.onAllNodesWithContentDescription("Send again: Need assistance").assertCountEquals(2)
