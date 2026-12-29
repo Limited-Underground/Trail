@@ -54,12 +54,10 @@
     <string name="group_nearby_approve">Odobri</string>
     <string name="group_nearby_deny">Odbij</string>
     <string name="group_nearby_answer_left">Još %1$s za odgovor.</string>
-    <string name="group_nearby_asks_lock">Za odobravanje treba otključavanje tvog telefona.</string>
     <string name="group_nearby_removed">Ovaj uređaj je već jednom uklonjen iz grupe.</string>
     <string name="group_nearby_already">Već je u ovoj grupi. Ako odobriš, njegov uređaj može ponovo da se pridruži.</string>
     <string name="group_nearby_many">Previše zahteva? U Podešavanjima grupe možeš da isključiš „Neka ljudi u blizini mogu da nađu ovu grupu”.</string>
     <string name="group_nearby_same_asking">Još neko traži pridruživanje sa istim ili sličnim imenom. Razlikuješ ih po kodu.</string>
-    <string name="group_nearby_unlock_title">Odobri: %1$s</string>
     <string name="group_nearby_notice_text">Dodirni za odgovor. Imaš 5 minuta.</string>
     <string name="group_nearby_notice_locked">Neko želi da se pridruži grupi</string>
     <string name="group_nearby_notice_locked_text">Otključaj za odgovor.</string>

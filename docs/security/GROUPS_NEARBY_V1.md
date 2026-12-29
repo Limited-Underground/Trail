@@ -1,6 +1,6 @@
 # Groups nearby and request to join
 
-Status: design, 2026-12-23 (OT-0647, D-355, D-398). Steps 1 to 3 of the [build order](#build-order) exist as host-tested code (OT-0651, OT-0658, OT-0743). The board code is only in an image built with `OPENTRAIL_GROUPS_NEARBY`, which is off by default and refused in a V1 production build. It has not run on a board, and the gateway step is not built. The app shows nothing of it with a board that does not have it. It ships after bench testing and is off until then; the V1 scope does not change. The [choices](#choices-made) at the end are settled (D-400).
+Status: design, 2026-12-23 (OT-0647, D-355, D-398). Steps 1 to 3 of the [build order](#build-order) exist as host-tested code (OT-0651, OT-0658, OT-0743), and the gateway board's side of step 4 is written and host-tested too (OT-0744). The board code is only in an image built with `OPENTRAIL_GROUPS_NEARBY`, which is off by default and refused in a V1 production build. A first join from nearby worked with two boards and two phones on 2026-12-29; the full bench is still to come. The gateway step has not run on a board, and the server's side is not built. The app shows nothing of it with a board that does not have it. It ships after bench testing and is off until then; the V1 scope does not change. The [choices](#choices-made) at the end are settled (D-400).
 
 A person opens **Groups nearby**, sees the groups that can be found around them, and taps **Request to join**. The group's admin sees the name and a short code, can check the code with that person, and taps **Approve** or **Deny**. After Approve, the two boards finish the join over the radio by themselves. QR invites stay as they are.
 
@@ -21,7 +21,7 @@ It replaces two parts of [the older broadcast and PIN design](GROUP_BROADCAST_PI
 
 **Joiner.** Groups nearby lists group names. Picking one shows the name and the group's location rule, and the person makes the sharing choice before **Request to join**. Then: "If the administrator asks, this is your code. **K7-42**". After the approval the group's chat opens by itself. This is the first way to join in the app; the QR invitation is the second (D-488).
 
-**Admin again.** One notification and a card: "Eve wants to join Hike group. Not sure it's Eve? Ask for the code on their phone. It should match this one. **K7-42**". Checking is the admin's choice: Approve is always there, and the app asks nothing about the code (D-489). On the lock screen the notification says only "Someone wants to join a group". **Approve** (asks for the phone's own unlock, D-272) and **Deny**. When two waiting requests use the same or a look-alike name (compared as people nearby compares names), the card says so.
+**Admin again.** One notification and a card: "Eve wants to join Hike group. Not sure it's Eve? Ask for the code on their phone. It should match this one. **K7-42**". Checking is the admin's choice: Approve is always there, and the app asks nothing about the code (D-489). On the lock screen the notification says only "Someone wants to join a group". **Approve** works at the tap, without the phone's PIN, pattern or fingerprint (D-492), and **Deny** next to it. When two waiting requests use the same or a look-alike name (compared as people nearby compares names), the card says so.
 
 The codes are shown in the app and on the server's admin screen, never on a board's screen (D-388).
 
@@ -129,7 +129,7 @@ An invite that came by radio enters through `ConfigurationGroupOwner::join_appro
 
 **Repeats on the air.** The request repeats every 3 s until a check arrives, and stops after 5 minutes. The reveal goes 4 times 3 s apart, then every 30 s until there is an answer. The answer goes at most 4 times 3 s apart, and again for each reveal heard, until the Start arrives. A check goes once per copy of the request heard.
 
-**The two clocks.** The admin's 5 minutes start when its check goes out. The joiner waits from the check it received, plus 15 s for an answer given at the last moment.
+**The two clocks.** The admin's 5 minutes start when its check goes out. The joiner waits from the check it received, plus 15 s for an answer given at the last moment. The app takes those 15 s off, so both phones show the same time left.
 
 **A renamed group** (or a changed rule) forgets the answers it sent under the old name and ends the requests made under it. Someone who picked the old name searches again.
 
@@ -167,7 +167,7 @@ What the attacker can do: hear everything, send anything, repeat old frames, run
 | 8 | Racing a false check or answer | The attempt fails, or the codes differ. A stranger who is first can also end the request on the joiner's phone, hence the neutral wording. The person asks again, or uses QR. |
 | 9 | Wearing out the answer budget with probes | The group becomes slower to find, as people nearby already accepts. |
 | 10 | Following an admin or a joiner | The admin: tokens change every time, cannot be recognised even with the admin's key, and the invite is sealed. **The joiner is less protected.** The existing Start frame carries its identity key in clear, as in a QR join, and here the request before it carries the name. A listener learns that this key, using this name, joined this group, and can recognise that device's later searches and requests. Hiding the key in Start would change the QR join too, so it is a separate step. |
-| 11 | An admin's unlocked phone is picked up | Approve asks for the phone's unlock. |
+| 11 | An admin's unlocked phone is picked up | **Accepted risk (D-492).** Whoever holds the unlocked phone can approve a request, as they can already show a QR invitation. Approve does not ask for the phone's lock. The new member is in the member list. |
 | 12 | Someone opens the server's admin screen | They can approve. The link and the page have no sign-in during development, so server ownership and sign-in must come first (see [gateway build](../firmware/GATEWAY_BUILD_PROFILE.md), G-1). |
 
 The check protects the group only when the two people really compare, face to face or by voice. Reading the code over the group chat is also fine when a member asks for the newcomer. Sending it through an unknown contact proves nothing. **An admin who approves without checking relies on the name alone, and anyone can use any name.** That can be fine when the admin sees everyone who is joining; it is not when strangers are in range.
@@ -299,7 +299,7 @@ From the second review, checked against the code of 2026-12-23.
 
 - **The phone never sees this invite.** With QR it reads the group, its name and the location rule from the code. Here the board has to report the group ID, admin and rule in the request's state, and the app keeps the person's sharing choice until then.
 - `busy`, `full` and `invalid_name` each need their own words. After `invalid_name` the admin can type another name for the same request.
-- Approve asks for the phone's own lock. A phone without a lock approves at once.
+- Approve goes at the tap, once, also when it is tapped twice (D-492). It waits up to 10 s for another message to the device to finish.
 - **At most two searches in ten minutes** find anything, because the board limits what it sends. The app counts them and says when to try again.
 - **A short Bluetooth drop must not cancel a request**, most likely while the person is calling the admin. The board allows 2 minutes (see [Phone commands](#phone-commands)); the app reads the request's state again when it reconnects.
 - Names with a joined or styled emoji are valid group names but cannot be shown nearby. The Discoverable switch says so.

@@ -54,12 +54,10 @@
     <string name="group_nearby_approve">Bestätigen</string>
     <string name="group_nearby_deny">Ablehnen</string>
     <string name="group_nearby_answer_left">Noch %1$s zum Antworten.</string>
-    <string name="group_nearby_asks_lock">Zum Bestätigen wird deine Displaysperre abgefragt.</string>
     <string name="group_nearby_removed">Du hast dieses Gerät schon einmal entfernt.</string>
     <string name="group_nearby_already">Schon in dieser Gruppe. Wenn du bestätigst, kann das Gerät wieder beitreten.</string>
     <string name="group_nearby_many">Viele Anfragen? Du kannst „Diese Gruppe in der Nähe anzeigen“ in den Gruppeneinstellungen ausschalten.</string>
     <string name="group_nearby_same_asking">Noch jemand fragt mit dem gleichen oder einem ähnlichen Namen an. Der Code zeigt, wer es ist.</string>
-    <string name="group_nearby_unlock_title">%1$s bestätigen</string>
     <string name="group_nearby_notice_text">Tippe, um zu antworten. Du hast 5 Minuten.</string>
     <string name="group_nearby_notice_locked">Jemand möchte einer Gruppe beitreten</string>
     <string name="group_nearby_notice_locked_text">Zum Antworten entsperren.</string>

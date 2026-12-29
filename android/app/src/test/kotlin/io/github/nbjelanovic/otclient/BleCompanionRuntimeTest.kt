@@ -4509,6 +4509,223 @@ class BleCompanionRuntimeTest {
         assertEquals(emptyList(), groupsNearbyRun(device = false, store = V1GroupNearbyStore { 0L }).filter { it in 20..28 })
     }
 
+    /**
+     * I-599: a device with one group and groups nearby that answers everything until [silent]. A text is taken, and the
+     * device keeps this phone's request to join.
+     */
+    private inner class LostLink {
+        private val wire = GroupRosterResponseFixture
+        private var time: () -> Long = { 0L }
+        val nearby = V1GroupNearbyStore { time() }
+        val f = ConfigurationFixture(profile = 5, withSessionOwner = true, groupChat = {},
+            groupStore = V1GroupChatStore { time() }, answerCompatibility = false, nearbyStore = nearby, watchBluetooth = true)
+        var silent = false
+        /** The operation of each group question, and 1 for a status read. */
+        val asked = mutableListOf<Int>()
+        val texts = mutableListOf<String>()
+        private val token = ByteArray(10) { (it + 1).toByte() }
+        private var asking = false
+        private var served: UInt? = null
+
+        init {
+            time = { f.scheduler.nowMillis }
+            greet()
+            assertNotNull(assertNotNull(f.owner).observe {})
+            run(8_000)
+            assertEquals(wire.GROUP_ID, f.runtime.boardGroupState().groups.single().groupId)
+        }
+
+        private fun greet() {
+            val app = io.github.nbjelanovic.otprotocol.CompanionCompatibilityCodec.APP
+            f.compatible(io.github.nbjelanovic.otprotocol.CompanionCompatibilityReply(
+                io.github.nbjelanovic.otprotocol.CompanionCompatibilityStatus.OK, 1, 1,
+                app.features or io.github.nbjelanovic.otprotocol.CompanionFeature.GROUPS_NEARBY.mask))
+            f.name(); f.clock()
+            served = null
+        }
+
+        fun ready() = f.runtime.state is BleRuntimeState.Ready
+
+        fun run(millis: Long, each: () -> Unit = {}) {
+            val end = f.scheduler.nowMillis + millis
+            while (f.scheduler.nowMillis < end && ready()) {
+                f.scheduler.advanceBy(100)
+                if (ready()) { each(); answer() }
+            }
+        }
+
+        private fun answer() {
+            if (f.facade.connections.last().commands.isEmpty()) return
+            val frame = f.last()
+            if (served == frame.exchangeId) return
+            served = frame.exchangeId
+            val payload = frame.payload
+            asked += if (frame.kind == 0x0b) payload[5].toInt() else frame.kind
+            if (silent) return
+            when (frame.kind) {
+                1 -> f.readySession().snapshot.let { f.statusReply(it.copy(revision = it.revision + 1)) }
+                0x0b -> f.respond(0x8f, when (val op = payload[5].toInt()) {
+                    wire.DISCOVER -> wire.message(op)
+                    wire.READ_ROSTER -> wire.rosterAnswer(payload)
+                    10 -> { texts += payload.decodeToString().takeLast(9); wire.message(op, wire.UNCERTAIN) }
+                    20 -> wire.message(op) + wire.groupIdBytes() + byteArrayOf(1, 1)
+                    21 -> wire.message(op) + 1
+                    22 -> wire.message(op) + byteArrayOf(0, 1, 0, 1) + token + 1 + 5 + "Cabin".encodeToByteArray()
+                    23 -> { asking = true; wire.message(op) + token }
+                    24 -> wire.message(op) + if (!asking) ByteArray(58) else
+                        byteArrayOf(1, 1, 0, 0, 0, 0) + token + byteArrayOf(24, 1) + ByteArray(40)
+                    26 -> wire.message(op) + ByteArray(4)
+                    else -> wire.message(op, wire.MISSING)
+                })
+            }
+        }
+
+        fun askToJoin() {
+            assertTrue(f.runtime.submitGroupNearby(V1GroupNearbyAction.Look))
+            run(8_000)
+            val cabin = f.runtime.groupNearbyState().groups.single()
+            assertTrue(f.runtime.submitGroupNearby(V1GroupNearbyAction.Ask(cabin, false)))
+            run(4_000)
+            assertEquals(V1GroupAskStep.ASKING, f.runtime.groupNearbyState().ask?.step)
+        }
+
+        /** As the page of an open request does. */
+        fun poll() { if (f.scheduler.nowMillis % GROUP_NEARBY_POLL_MS == 0L) f.runtime.submitGroupNearby(V1GroupNearbyAction.Poll) }
+
+        fun bluetoothOff() {
+            f.facade.preflight = BlePreflight(BleRuntimeBlock.BLUETOOTH_DISABLED)
+            assertNotNull(f.facade.bluetoothTurnedOff).invoke()
+        }
+
+        /** Bluetooth comes back, the saved device is found, and it answers again. */
+        fun bluetoothOn() {
+            f.facade.preflight = BlePreflight()
+            val scans = f.facade.returningOwnerScans.size
+            assertNotNull(f.facade.bluetoothTurnedOn).invoke()
+            assertEquals(scans + 1, f.facade.returningOwnerScans.size)
+            f.facade.returningOwnerScans.last().emit(BleScanEvent.Candidate(CANDIDATE.copy(publicLabel="Trail-23ABCD")))
+            f.facade.returningOwnerScans.last().emit(BleScanEvent.Complete)
+            silent = false
+            f.negotiate(18u)
+            greet()
+        }
+    }
+
+    @Test
+    fun bluetoothOffIsALostConnectionAndARequestToJoinIsStillThereAfterwards() {
+        val link = LostLink()
+        link.askToJoin()
+        val old = link.f.facade.connections.last()
+        link.bluetoothOff()
+        assertIs<BleRuntimeState.Reconnecting>(link.f.runtime.state)
+        assertTrue(old.closed)
+        // Going off is said twice (turning off, off); the second one finds nothing to end.
+        assertNotNull(link.f.facade.bluetoothTurnedOff).invoke()
+        assertIs<BleRuntimeState.Reconnecting>(link.f.runtime.state)
+        link.f.scheduler.advanceBy(32_000)
+        assertEquals(BleRuntimeBlock.BLUETOOTH_DISABLED, assertIs<BleRuntimeState.Blocked>(link.f.runtime.state).reason)
+        link.asked.clear()
+        link.bluetoothOn()
+        link.run(10_000)
+        assertEquals(V1GroupAskStep.ASKING, link.f.runtime.groupNearbyState().ask?.step)
+        assertTrue(24 in link.asked && 23 !in link.asked, "it is read, not sent again: ${link.asked}")
+        link.f.owner?.close()
+    }
+
+    @Test
+    fun aTextWaitingWhenBluetoothGoesOffGoesOnceWhenItIsBack() {
+        val link = LostLink()
+        link.silent = true
+        val before = link.asked.size
+        // A question is out and unanswered, so the text has to wait.
+        repeat(400) { if (link.asked.size == before) link.run(100) }
+        assertTrue(link.asked.size > before)
+        assertTrue(link.f.runtime.submitGroupText(GroupRosterResponseFixture.GROUP_ID, "Meet here"))
+        assertTrue(link.texts.isEmpty())
+        link.bluetoothOff()
+        assertIs<BleRuntimeState.Reconnecting>(link.f.runtime.state)
+        link.f.scheduler.advanceBy(32_000)
+        assertTrue(link.texts.isEmpty())
+        link.bluetoothOn()
+        link.run(15_000)
+        assertEquals(listOf("Meet here"), link.texts)
+        link.f.owner?.close()
+    }
+
+    @Test
+    fun bluetoothOffAndOnLeavesADisconnectThePersonConfirmed() {
+        val f = SavedBoardFixture(watchBluetooth = true)
+        f.connect(f.findBoard(), 17)
+        f.runtime.disconnectAndStay()
+        val scans = f.facade.returningOwnerScans.size
+        f.facade.preflight = BlePreflight(BleRuntimeBlock.BLUETOOTH_DISABLED)
+        assertNotNull(f.facade.bluetoothTurnedOff).invoke()
+        f.facade.preflight = BlePreflight()
+        assertNotNull(f.facade.bluetoothTurnedOn).invoke()
+        f.scheduler.advanceBy(10 * 60_000L)
+        assertEquals(scans, f.facade.returningOwnerScans.size)
+        assertEquals(1, f.facade.connections.size)
+    }
+
+    @Test
+    fun theOpenRequestPageNeverKeepsAnUnansweredQuestionAlive() {
+        // 2026-12-29 bench: Android closed the connection without a word, and each Poll of the page gave the question
+        // that was out its full time again. Nothing more was asked, for minutes.
+        val link = LostLink()
+        link.askToJoin()
+        link.silent = true
+        link.asked.clear()
+        link.run(15_000) { link.poll() }
+        assertTrue(link.asked.size in 2..4, "each question has its own 6 s: ${link.asked}")
+        link.run(15_000) { link.poll() }
+        assertIs<BleRuntimeState.Reconnecting>(link.f.runtime.state)
+        link.f.owner?.close()
+    }
+
+    @Test
+    fun aGroupReadThatStartsAgainHasATimeLimitToo() {
+        val f = ConfigurationFixture(profile = 5, withSessionOwner = true, groupChat = {})
+        f.name(); f.clock()
+        f.scheduler.advanceBy(0)
+        f.respond(0x8f, GroupRosterResponseFixture.message(GroupRosterResponseFixture.DISCOVER))
+        assertEquals(GroupRosterResponseFixture.READ_ROSTER, f.last().payload[5].toInt())
+        f.scheduler.advanceBy(BOARD_REQUEST_TIMEOUT_MILLIS)  // read again by itself (I-454)
+        assertEquals(GroupRosterResponseFixture.READ_ROSTER, f.last().payload[5].toInt())
+        assertTrue(f.runtime.boardGroupState().busy)
+        f.scheduler.advanceBy(BOARD_REQUEST_TIMEOUT_MILLIS)
+        assertFalse(f.runtime.boardGroupState().busy)
+        f.owner?.close()
+    }
+
+    @Test
+    fun aDeviceNotHeardWhileTheAppKeepsAskingIsReconnected() {
+        for (refused in listOf(false, true)) {
+            val link = LostLink()
+            link.silent = true
+            // Refused: the phone takes no writes any more and gives no event for it.
+            if (refused) link.f.facade.connections.last().writeResult = false
+            link.run(LINK_SILENT_MILLIS / 2)
+            assertTrue(link.ready())
+            link.run(LINK_SILENT_MILLIS)
+            assertIs<BleRuntimeState.Reconnecting>(link.f.runtime.state, "refused: $refused")
+            link.f.owner?.close()
+        }
+    }
+
+    @Test
+    fun aDeviceThatAnswersNowAndThenIsNeverTakenForLost() {
+        val link = LostLink()
+        repeat(6) {
+            link.silent = true
+            link.run(15_000)
+            link.silent = false
+            link.run(8_000)
+            assertTrue(link.ready())
+        }
+        assertEquals(1, link.f.facade.connections.size)
+        link.f.owner?.close()
+    }
+
     /** D-426: a run with a group, the device answering every group question; returns the operations it was asked. */
     private fun serverChatRun(app: Boolean, device: Boolean, store: V1ServerChatStore?, unsupported: Boolean = false): List<Int> {
         val wire = GroupRosterResponseFixture
@@ -6099,8 +6316,10 @@ class BleCompanionRuntimeTest {
         serverStore: V1ServerChatStore? = null,
         nearbyStore: V1GroupNearbyStore = V1GroupNearbyStore { 0L },
         groupNames: V1GroupNameStore? = null,
-        appSide: io.github.nbjelanovic.otprotocol.CompanionCompatibilitySide = V1ServerDirect.appSide) {
+        appSide: io.github.nbjelanovic.otprotocol.CompanionCompatibilitySide = V1ServerDirect.appSide,
+        watchBluetooth: Boolean = false) {
         val facade=TestBluetoothFacade(returningOwnerScanSupported=true,enforceOperationGate=true)
+            .also { it.watchBluetooth = watchBluetooth }
         val scheduler=TestRuntimeScheduler()
         var now=100L
         var proofTransform: (BlePacketAuthority)->BlePacketAuthority? = { it }
@@ -7275,12 +7494,15 @@ class BleCompanionRuntimeTest {
         var pendingFactoryResetReceipt: ULong? = null
         var watchBluetooth = false
         var bluetoothTurnedOn: (() -> Unit)? = null
+        var bluetoothTurnedOff: (() -> Unit)? = null
 
-        override fun watchBluetoothEnabled(callback: () -> Unit): BleReconnectLease? {
+        override fun watchBluetoothPower(changed: (on: Boolean) -> Unit): BleReconnectLease? {
             if (!watchBluetooth) return null
-            bluetoothTurnedOn = callback
+            val on = { changed(true) }
+            bluetoothTurnedOn = on
+            bluetoothTurnedOff = { changed(false) }
             return object : BleReconnectLease {
-                override fun close() { if (bluetoothTurnedOn === callback) bluetoothTurnedOn = null }
+                override fun close() { if (bluetoothTurnedOn === on) { bluetoothTurnedOn = null; bluetoothTurnedOff = null } }
             }
         }
 

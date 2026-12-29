@@ -61,8 +61,6 @@ class V1GroupNearbyUiTest {
     private val opened = mutableListOf<ULong>()
     private var accepts = true
     private var gps = V1PhoneGpsReading(V1PhoneGpsState.READY)
-    /** What the phone's lock answers. */
-    private var unlock = Activity.RESULT_OK
     private var prompts = 0
 
     private fun show() {
@@ -70,7 +68,7 @@ class V1GroupNearbyUiTest {
         val registry = object : ActivityResultRegistry() {
             override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>, input: I, options: ActivityOptionsCompat?) {
                 prompts++
-                dispatchResult(requestCode, unlock, null)
+                dispatchResult(requestCode, Activity.RESULT_OK, null)
             }
         }
         val owner = object : ActivityResultRegistryOwner { override val activityResultRegistry = registry }
@@ -246,45 +244,62 @@ class V1GroupNearbyUiTest {
     }
 
     private val card = V1GroupJoinCard(7uL, CREW, "Megan", "K742", System.currentTimeMillis() + 252_000)
-    private fun lock(secure: Boolean) = shadowOf(ApplicationProvider.getApplicationContext<Application>()
-        .getSystemService(KeyguardManager::class.java)).setIsDeviceSecure(secure)
 
-    @Test fun approveAsksForThePhonesLockAndOnlyThenGoes() {
-        lock(true)
+    @Test fun approveGoesAtTheTapAlsoWithAPhoneLock() {
+        shadowOf(ApplicationProvider.getApplicationContext<Application>().getSystemService(KeyguardManager::class.java))
+            .setIsDeviceSecure(true)
         state = crew
         nearby = nearby.copy(requests = listOf(card))
-        unlock = Activity.RESULT_CANCELED
         show()
         shows("Megan wants to join Trail crew"); shows("K7-42")
         // D-489: checking the code is the administrator's choice.
         shows("Not sure it's Megan? Ask for the code on their phone. It should match this one.")
+        compose.onNodeWithText("lock", substring = true, ignoreCase = true).assertDoesNotExist()
         compose.onNodeWithText("Approve").assertIsEnabled()
-        compose.onNodeWithText("Approve asks for your phone's lock.", substring = true).assertExists()
         tap("Approve")
-        assertEquals(1, prompts)
-        assertTrue(taps().isEmpty())
-        // Unlocked, but the service comes back a moment later.
-        unlock = Activity.RESULT_OK
-        accepts = false
-        tap("Approve")
-        settle(1_200)
-        assertTrue(taps().isEmpty())
-        accepts = true
-        settle(1_200)
+        assertEquals(listOf(V1GroupNearbyAction.Approve(7uL, null)), taps())
+        assertEquals("nothing else opens", 0, prompts)
+    }
+
+    @Test fun aDoubleTapSendsOneApproval() {
+        state = crew
+        nearby = nearby.copy(requests = listOf(card))
+        show()
+        val button = compose.onNodeWithText("Approve")
+        button.performClick(); button.performClick()
+        settle(100)
+        button.assertIsNotEnabled()
+        button.performClick()
+        settle(5_000)
         assertEquals(listOf(V1GroupNearbyAction.Approve(7uL, null)), taps())
     }
 
-    @Test fun withoutAPhoneLockApproveGoesAtOnceWithTheChosenName() {
-        lock(false)
+    @Test fun approveWaitsForTheDeviceAndThenGoesOnce() {
+        state = crew
+        nearby = nearby.copy(requests = listOf(card))
+        accepts = false
+        show()
+        tap("Approve")
+        settle(1_200)
+        assertTrue(taps().isEmpty())
+        compose.onNodeWithText("Approve").assertIsNotEnabled()
+        compose.onNodeWithText("Deny").assertIsNotEnabled()
+        accepts = true
+        settle(5_000)
+        assertEquals(listOf(V1GroupNearbyAction.Approve(7uL, null)), taps())
+        // Still there, for example because another join runs: it can be answered again.
+        compose.onNodeWithText("Approve").assertIsEnabled()
+    }
+
+    @Test fun approveCarriesTheChosenName() {
         state = crew
         nearby = nearby.copy(requests = listOf(card.copy(removedBefore = true)))
         show()
         shows("You removed this device before.")
-        compose.onNodeWithText("Approve asks for your phone's lock.", substring = true).assertDoesNotExist()
         compose.onNode(hasSetTextAction()).performTextReplacement("Megan K"); settle()
         tap("Approve")
-        assertEquals(0, prompts)
         assertEquals(listOf(V1GroupNearbyAction.Approve(7uL, "Megan K")), taps())
+        settle(1_000)
         tap("Deny")
         assertEquals(V1GroupNearbyAction.Deny(7uL), taps().last())
     }

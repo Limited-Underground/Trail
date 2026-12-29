@@ -262,15 +262,18 @@ class AndroidBluetoothGattFacade(
     private var displayClockWatcher: BleReconnectLease? = null
     private var bluetoothEnabledWatcher: BleReconnectLease? = null
 
-    override fun watchBluetoothEnabled(callback: () -> Unit): BleReconnectLease? {
+    override fun watchBluetoothPower(changed: (on: Boolean) -> Unit): BleReconnectLease? {
         if (closed || !onMainThread() || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
         bluetoothEnabledWatcher?.close()
         var receiving = false
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
-                if (receiving && intent?.action == BluetoothAdapter.ACTION_STATE_CHANGED &&
-                    intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR) == BluetoothAdapter.STATE_ON
-                ) callback()
+                if (!receiving || intent?.action != BluetoothAdapter.ACTION_STATE_CHANGED) return
+                when (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)) {
+                    BluetoothAdapter.STATE_ON -> changed(true)
+                    // I-599: Android 13 closes the app's connections here without telling their callbacks.
+                    BluetoothAdapter.STATE_TURNING_OFF, BluetoothAdapter.STATE_OFF -> changed(false)
+                }
             }
         }
         val filter = IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED)
@@ -311,6 +314,11 @@ class AndroidBluetoothGattFacade(
     private val cccdUuid = UUID.fromString(CLIENT_CONFIGURATION_UUID)
     private val resetReceiptStore = AndroidFactoryResetReceiptStore(appContext, nowMillis, resetReceiptFactory)
     private val candidates = LinkedHashMap<BluetoothDevice, CandidateBinding>()
+    /**
+     * I-599: a saved device found again keeps its token until Add device, a reset or the end of the app: what the app
+     * holds for that device (a request to join, a setting still to be saved) belongs to the same one.
+     */
+    private val savedDeviceTokens = HashMap<BluetoothDevice, String>()
     private var activeScan: PlatformScanLease? = null
     private var activeGatt: PlatformGattLease? = null
     private val serviceChangedReconnectBudget = AndroidServiceChangedReconnectBudget()
@@ -336,6 +344,7 @@ class AndroidBluetoothGattFacade(
         if (!onMainThread() || closed || !preflight().isReady || activeScan != null || activeGatt != null) return null
         serviceChangedReconnectBudget.discardSuccessor()
         candidates.clear()
+        savedDeviceTokens.clear()
         return PlatformScanLease(observer, ScanPurpose.ADD_DEVICE, emptySet()).also { activeScan = it }
     }
 
@@ -398,6 +407,7 @@ class AndroidBluetoothGattFacade(
         if (!resetReceiptStore.completeVerified(receipt)) return FactoryResetLocalCleanupResult.FAILED
         verifiedResetReceipt = null
         candidates.clear()
+        savedDeviceTokens.clear()
         serviceChangedReconnectBudget.reset()
         // The post-reset RPA cannot be linked back to Android's stale bond without retaining private
         // identity. Prompt the user to remove the old system pairing instead of guessing or using
@@ -440,6 +450,7 @@ class AndroidBluetoothGattFacade(
         activeGatt?.close()
         serviceChangedReconnectBudget.discardSuccessor()
         candidates.clear()
+        savedDeviceTokens.clear()
     }
 
     private fun platformSnapshot(): AndroidBlePlatformSnapshot {
@@ -674,8 +685,8 @@ class AndroidBluetoothGattFacade(
             } else null
             val existing = candidates[result.device]
             val binding = existing ?: if (candidates.size < MAX_DISCOVERED_COMPANIONS) {
-                val endpointToken = OpaqueEndpointTokenPolicy.generate(
-                    existing = candidates.values.map(CandidateBinding::endpointToken),
+                val endpointToken = savedDeviceTokens[result.device] ?: OpaqueEndpointTokenPolicy.generate(
+                    existing = candidates.values.map(CandidateBinding::endpointToken) + savedDeviceTokens.values,
                     factory = tokenFactory,
                 ) ?: run {
                     // A distinct returning-owner device must never disappear behind token-factory
@@ -686,6 +697,7 @@ class AndroidBluetoothGattFacade(
                     }
                     return
                 }
+                if (purpose == ScanPurpose.RETURNING_OWNER) savedDeviceTokens[result.device] = endpointToken
                 CandidateBinding(
                     endpointToken = endpointToken,
                     publicLabel = if (purpose == ScanPurpose.ADD_DEVICE) {
