@@ -312,6 +312,8 @@ internal object V1GroupChatRules {
      * keep nearly all the questions.
      */
     const val DELIVERY_RECHECK_MS = 10_000L
+    /** I-595: the shortest time between two questions about one young text; under [GROUP_CHAT_POLL_MILLIS]. */
+    const val DELIVERY_ASK_MS = 4_000L
 
     /** I-331: what the group chat says under its messages: the app's reason, or a short one after a Send turned away. */
     fun notice(state: V1GroupChatState, groupId: ULong, sendRefused: Boolean): String? =
@@ -436,6 +438,8 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
     /** D-377 part 2: when each waiting text was last asked about. */
     private val deliveryAskedAt = HashMap<Long, Long>()
     private var waitingAskedAt: Long? = null
+    /** I-595: when a young text that somebody already has was last asked about. */
+    private var sharedAskedAt: Long? = null
 
     /** D-377 part 3: the device's last Group Coming answers, this connection only (counts above 0). */
     var coming: Map<ULong, Map<String, Int>> = emptyMap()
@@ -914,7 +918,11 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
         save()
     }
 
-    /** The oldest sent text whose counts may still change, if it is young enough to ask about. */
+    /**
+     * The sent text to ask the device about now. I-595: each text that nobody has yet is asked about in every turn, Need
+     * assistance first, because its group's queue waits for the answer; the others take turns. Before, the oldest open
+     * text was asked about for its whole watch, so one member out of reach held back the news about all later texts.
+     */
     fun pendingDelivery(): V1GroupChatMessage? {
         val now = nowMillis()
         // D-377 part 2: past the watch, the text is waiting (the device keeps it), not given up; it is asked about
@@ -924,15 +932,33 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
                 now - maxOf(it.atMillis, it.takenAtMillis) > V1GroupChatRules.DELIVERY_WATCH_MS) it.waiting() else it
         }
         save()
-        val open = messages.filter { !it.incoming && !it.deliveryFinal && it.delivery != null }
-        open.firstOrNull { !it.waiting }?.let { return it }
-        val last = waitingAskedAt
-        if (last != null && now - last >= 0 && now - last < V1GroupChatRules.DELIVERY_RECHECK_MS) return null
-        return open.minByOrNull { deliveryAskedAt[it.id] ?: Long.MIN_VALUE }?.also {
-            deliveryAskedAt[it.id] = now
-            waitingAskedAt = now
-        }
+        val next = dueDelivery(now) ?: return null
+        deliveryAskedAt[next.id] = now
+        if (!V1GroupQueue.nobodyYet(next)) if (next.waiting) waitingAskedAt = now else sharedAskedAt = now
+        return next
     }
+
+    /** I-595: another sent text is to be asked about in this same turn. */
+    internal fun deliveryDue() = dueDelivery(nowMillis()) != null
+
+    private fun openDeliveries() = messages.filter { !it.incoming && !it.deliveryFinal && it.delivery != null }
+
+    private fun dueDelivery(now: Long): V1GroupChatMessage? {
+        fun over(at: Long?, wait: Long) = at == null || now < at || now - at >= wait
+        fun wait(waiting: Boolean) =
+            if (waiting) V1GroupChatRules.DELIVERY_RECHECK_MS else V1GroupChatRules.DELIVERY_ASK_MS
+        val (nobody, reached) = openDeliveries().filter { over(deliveryAskedAt[it.id], wait(it.waiting)) }
+            .partition(V1GroupQueue::nobodyYet)
+        nobody.minWithOrNull(compareBy({ !V1GroupQueue.urgent(it.text) }, { deliveryAskedAt[it.id] ?: Long.MIN_VALUE }))
+            ?.let { return it }
+        // The ones somebody has: one of the waiting and one of the young at a time.
+        val (waiting, young) = reached.partition { it.waiting }
+        return longestUnasked(waiting).takeIf { over(waitingAskedAt, wait(true)) }
+            ?: longestUnasked(young).takeIf { over(sharedAskedAt, wait(false)) }
+    }
+
+    private fun longestUnasked(texts: List<V1GroupChatMessage>) =
+        texts.minByOrNull { deliveryAskedAt[it.id] ?: Long.MIN_VALUE }
 
     private fun add(message: V1GroupChatMessage) {
         messages = V1GroupQueue.newest(messages + message, V1GroupChatRules.HISTORY_LIMIT)
@@ -1135,6 +1161,8 @@ internal class BleGroupMessageSession(
                 if (result.status == CompanionGroupStatus.MISSING) {
                     store.catchingUp = false
                     store.readNoneLeft()
+                    // I-595: every text whose turn it is, each followed by a read (I-590).
+                    if (store.deliveryDue()) more(true)
                 }
             }
             else -> Unit
