@@ -20,7 +20,7 @@ internal sealed class FakeBoard
     public PublicProfile Others = new(SettingKind.Current, 4, "Ana", true);
     public ushort Region;
     public ulong RegionRevision;
-    public ulong Features = 0xffff | 1UL << 20;
+    public ulong Features = 0xffff | 1UL << 20 | 1UL << 22;
     public readonly FakeChats Chats = new();
     public readonly FakeGroups Groups = new();
     public readonly List<Fragment> Requests = [];

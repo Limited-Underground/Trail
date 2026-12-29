@@ -98,7 +98,7 @@ internal sealed class FakeChats
         var place = body[..12].ToArray();
         switch (op)
         {
-            case DirectOp.Send:
+            case DirectOp.Send or DirectOp.SendFirst:
                 Sent.Add((body[0], generation, number, Encoding.UTF8.GetString(body[16..])));
                 return Say(SendStatus);
             case DirectOp.Delivery:

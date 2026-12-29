@@ -21,8 +21,8 @@ public sealed record ChatTimings
 
 /// <summary>
 /// Private chats as the Android app and the PC test tool run them (V1DirectConversations.kt, tools/pc_member/direct.py).
-/// One text per chat is on its way and the others wait behind it. A text goes again with the same number until the other
-/// person's phone or computer has it, so it shows there once.
+/// One text per chat is on its way and the others wait behind it; an urgent one goes before all.
+/// A text goes again with the same number until the other person's phone or computer has it, so it shows there once.
 /// Everything runs on the thread that calls it, and continues there after each answer of the device.
 /// </summary>
 /// <param name="save">Saves the book. Called before the other side is told that its text arrived here.</param>
@@ -38,6 +38,7 @@ public sealed class ChatClient(ChatBook book, Action save, ISessionLog log, Time
     private static readonly TimeSpan RepeatGap = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan ReceiptGrace = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan BusyRetry = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan UrgentRetry = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan NoAnswer = TimeSpan.FromSeconds(60);
 
     private const string NotConnected = "The devices couldn't connect. Keep them close and start again with a new code.";
@@ -105,14 +106,21 @@ public sealed class ChatClient(ChatBook book, Action save, ISessionLog log, Time
         Wire.Bytes(text) is not { } said ? "This message has a character that can't be sent." :
         said.Length > DirectCommand.SendTextBytes ? "Shorten your message before sending." : null;
 
-    /// <summary>Puts a text into the chat. It goes with the next round when no other is on its way.</summary>
+    /// <summary>
+    /// Puts a text into the chat. It goes with the next round when no other is on its way. An urgent one is never too many,
+    /// and while one is still to arrive another adds nothing.
+    /// </summary>
     public void Write(Chat chat, string text)
     {
         if (!chat.Ready) throw Fail("Not sent: this chat isn't ready yet.");
         if (Refusal(text) is { } why) throw Fail(why);
-        if (chat.Full) throw Fail(QueueFull);
-        chat.Texts.Add(new ChatText { Id = book.TakeId(), Mine = true, Text = text, At = Wall, Here = true });
-        Trim(chat);
+        var urgent = Urgent.Is(text);
+        if (chat.Full && !urgent) throw Fail(QueueFull);
+        if (!urgent || !chat.Waiting.Any(t => t.Urgent))
+        {
+            chat.Texts.Add(new ChatText { Id = book.TakeId(), Mine = true, Text = text, At = Wall, Here = true });
+            Trim(chat);
+        }
         DueNow(chat); // the person is there now, so the one on its way is tried at once
     }
 
@@ -148,7 +156,7 @@ public sealed class ChatClient(ChatBook book, Action save, ISessionLog log, Time
             if (!Available) return;
             if (listedAt is null || Now - listedAt >= every) await ListAsync(board, cancel);
             if (!Available) return;
-            foreach (var chat in book.Chats.OrderBy(c => c.OnItsWay?.NextAt ?? TimeSpan.MaxValue).ToList())
+            foreach (var chat in book.Chats.OrderBy(c => c.OnItsWay is not { Urgent: true }).ThenBy(c => c.OnItsWay?.NextAt ?? TimeSpan.MaxValue).ToList())
             {
                 if (chat.Ready && !chat.EndedHere) await PumpAsync(board, chat, cancel);
                 if (chat.Ready && !chat.EndedHere) await ReceiveAsync(board, chat, cancel);
@@ -204,7 +212,7 @@ public sealed class ChatClient(ChatBook book, Action save, ISessionLog log, Time
             {
                 (chat.State, chat.Generation) = (ChatState.Empty, 0);
                 // Nobody can say any more how far it got.
-                if (chat.OnItsWay is { Here: false, Phase: DeliveryPhase.None or DeliveryPhase.Queued } t) (t.Phase, t.Missed) = (DeliveryPhase.Unconfirmed, true);
+                foreach (var t in chat.Waiting.Where(t => t is { Here: false, Phase: DeliveryPhase.None or DeliveryPhase.Queued })) (t.Phase, t.Missed) = (DeliveryPhase.Unconfirmed, true);
             }
         }
         foreach (var (peer, c) in now)
@@ -215,8 +223,9 @@ public sealed class ChatClient(ChatBook book, Action save, ISessionLog log, Time
             var again = ready && chat.State is not (ChatState.Ready or ChatState.Empty) && chat.Scope == c.Binding!.Scope && chat.Generation == 0;
             var newKeys = ready && chat.Generation != c.Generation;
             (chat.Scope, chat.State, chat.Slot, chat.Generation) = (c.Binding!.Scope, c.State, c.Slot, c.Generation);
-            if (again && chat.OnItsWay is { Here: false, Phase: DeliveryPhase.Queued } out1)
-                (out1.Phase, out1.NextAt) = (DeliveryPhase.Unconfirmed, Now); // taken while the chat was not ready: it goes again
+            if (again)
+                foreach (var t in chat.Waiting.Where(t => t is { Here: false, Phase: DeliveryPhase.Queued }))
+                    (t.Phase, t.NextAt) = (DeliveryPhase.Unconfirmed, Now); // taken while the chat was not ready: it goes again
             if (!ready) continue;
             if (newKeys)
             {
@@ -283,7 +292,7 @@ public sealed class ChatClient(ChatBook book, Action save, ISessionLog log, Time
         if (t.Phase == DeliveryPhase.Queued && overdue || t.Phase != DeliveryPhase.Delivered && now - t.HeldSince >= NoAnswer) t.Missed = true;
         if (now < t.NextAt || !t.Here && t.Phase == DeliveryPhase.Queued && !overdue) return;
         var repeat = !t.Here && t.HeldSince is null;
-        if (repeat && !chat.RepeatNow && now - lastRepeat < RepeatGap) return;
+        if (repeat && !t.Urgent && !chat.RepeatNow && now - lastRepeat < RepeatGap) return;
         await SendAsync(board, chat, t, repeat, cancel);
     }
 
@@ -291,10 +300,11 @@ public sealed class ChatClient(ChatBook book, Action save, ISessionLog log, Time
     {
         var (first, now) = (t.Here, Now);
         t.Here = false; // from here on the device may have it
+        var ahead = t.Urgent && board.Compatibility?.Has(Compatibility.Feature.SendFirst) == true;
         DirectReply reply;
         try
         {
-            reply = await AskAsync(board, DirectCommand.Send(chat.Slot, chat.Generation, t.Id, t.Text), cancel);
+            reply = await AskAsync(board, DirectCommand.Send(chat.Slot, chat.Generation, t.Id, t.Text, ahead), cancel);
         }
         catch (Exception e) when (e is BoardException or OperationCanceledException)
         {
@@ -315,7 +325,7 @@ public sealed class ChatClient(ChatBook book, Action save, ISessionLog log, Time
         (t.IssuedAt, t.Generation) = (now, chat.Generation);
         if (reply.Status == DirectStatus.Busy) // still sending an earlier text or receipt: this copy did not go
         {
-            (t.Here, t.HeldSince, t.NextAt) = (first, t.HeldSince ?? now, now + BusyRetry);
+            (t.Here, t.HeldSince, t.NextAt) = (first, t.HeldSince ?? now, now + (t.Urgent ? UrgentRetry : BusyRetry));
             if (t.Phase == DeliveryPhase.None) t.Phase = DeliveryPhase.Failed;
             return;
         }

@@ -91,6 +91,30 @@ public sealed partial class AppTests
         Assert.Equal("second", b.Board.Chats.Sent[1].Text);
     }, WithAna, bubbles);
 
+    [Theory, InlineData(false), InlineData(true)]
+    public Task Need_assistance_goes_ahead_in_a_chat_and_again_adds_nothing(bool bubbles) => Run(async b =>
+    {
+        await InChat(b);
+        b.Board.Chats.Phase = DeliveryPhase.Queued;
+        await Write(b, "On my way");
+        await b.Until(() => b.Board.Chats.Sent.Count == 1, "it is out");
+        for (var i = 0; i < 10; i++) await Write(b, $"Stop {i}");
+        await b.Until(() => Chat(b) is { CanSend: false, SendLabel: "Queue is full" }, "no place is left");
+        b.Type("Need assistance");
+        await b.Until(() => Chat(b) is { CanSend: true, SendLabel: "Send" }, "it may go all the same");
+        b.Press(PhysicalKey.Enter);
+        await b.Until(() => b.Board.Chats.Sent.Count == 2 && Chat(b).Cards[2].Value == "10 of 10", "it goes at once");
+        Assert.Equal(("Need assistance", "Sending…", "Queued"), (b.Board.Chats.Sent[1].Text, Chat(b).Lines[^1].Status, Chat(b).Lines[0].Status));
+        Assert.False(Chat(b).Lines[0].CanEdit); // the device already had it
+        await Write(b, "Need assistance");
+        await b.Until(() => Chat(b).Draft.Text == "", "taken");
+        Assert.Single(Chat(b).Lines, l => l.Text == "Need assistance");
+        b.Board.Chats.Phase = DeliveryPhase.Collected;
+        await b.Until(() => Chat(b).Lines.All(l => l.Good), "all arrive");
+        await Write(b, "Need assistance");
+        await b.Until(() => Chat(b).Lines.Count(l => l.Text == "Need assistance") == 2, "a new one goes");
+    }, WithAna, bubbles);
+
     [Fact]
     public Task Messages_that_come_in_are_new_until_the_person_sees_them() => Run(async b =>
     {
