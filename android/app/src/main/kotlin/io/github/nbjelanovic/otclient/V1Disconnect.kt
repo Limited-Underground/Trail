@@ -37,9 +37,25 @@ internal fun V1DisconnectButton(sessionNonce: Long, onDisconnect: () -> Unit) {
 
 /** After the person's Disconnect, also after a restart. A lost link and a phone without a device have their own cards. */
 @Composable
-internal fun V1DisconnectedCard(onConnect: () -> Unit) {
+internal fun V1DisconnectedCard(controller: TrailUiController) {
     StatusCard(stringResource(R.string.disconnected_title), stringResource(R.string.disconnected_body))
-    Button(onClick = onConnect, modifier = Modifier.fillMaxWidth()) {
+    V1ConnectChoices(controller)
+}
+
+/** I-593: after Stop reconnecting, also after a restart. A scan never shows a paired device, so Connect leads back. */
+@Composable
+internal fun V1SearchStoppedCard(controller: TrailUiController) {
+    StatusCard(stringResource(R.string.search_stopped_title), stringResource(R.string.search_stopped_body))
+    V1ConnectChoices(controller)
+}
+
+/** The person's own device, or a new one when that is lost or broken. */
+@Composable
+private fun V1ConnectChoices(controller: TrailUiController) {
+    Button(onClick = controller::connectSavedDevice, modifier = Modifier.fillMaxWidth()) {
         Text(stringResource(R.string.connect_card_button))
+    }
+    OutlinedButton(onClick = controller::addNewDevice, modifier = Modifier.fillMaxWidth()) {
+        Text(stringResource(R.string.search_stopped_add_device))
     }
 }

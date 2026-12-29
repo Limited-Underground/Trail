@@ -45,8 +45,12 @@ interface TrailUiController {
     fun disconnectBluetoothDevice()
     /** I-589: the person disconnected their device and has not asked to connect since; not a lost link. */
     val disconnectedByPerson: Boolean get() = false
+    /** I-593: the person stopped the search for their own device and has not asked to connect since. */
+    val searchStoppedByPerson: Boolean get() = false
     /** I-589: Connect after that: straight to the saved device, also when the app was restarted. */
     fun connectSavedDevice() = Unit
+    /** I-593: from the same cards, the scan for a new device. The saved device stays saved. */
+    fun addNewDevice() = Unit
     fun submitText(recipient: V1QuickStatusRecipient, text: String): Boolean = false
     fun submitQuickStatus(recipient: V1QuickStatusRecipient, status: io.github.nbjelanovic.otprotocol.CompanionQuickStatus): Boolean = false
     fun submitBluetoothAction(request: CompanionActionRequest): Boolean

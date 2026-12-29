@@ -27,10 +27,13 @@ class V1DisconnectUiTest {
     private class Recording(
         initial: TrailAppUiState,
         override var disconnectedByPerson: Boolean = false,
+        override val searchStoppedByPerson: Boolean = false,
         val base: P1UiController = P1UiController(initial),
     ) : TrailUiController by base {
         var disconnects = 0
         var connects = 0
+        var scans = 0
+        override fun addNewDevice() { scans++ }
         override fun disconnectBluetoothDevice() { disconnects++ }
         override fun connectSavedDevice() { connects++ }
     }
@@ -38,8 +41,10 @@ class V1DisconnectUiTest {
     private val question = "Disconnect from your device?"
     private val said = "You disconnected this device"
 
-    private fun open(state: TrailAppUiState, byPerson: Boolean = false): Recording {
-        val controller = Recording(state, byPerson)
+    private val stopped = "Your device isn't connected"
+
+    private fun open(state: TrailAppUiState, byPerson: Boolean = false, searchStopped: Boolean = false): Recording {
+        val controller = Recording(state, byPerson, searchStopped)
         ui.setContent { TrailTheme { TrailApp(controller) } }
         ui.mainClock.advanceTimeBy(2_000)
         ui.onAllNodesWithText("Device", useUnmergedTree = true).let { it[it.fetchSemanticsNodes().size - 1] }.performClick()
@@ -89,7 +94,9 @@ class V1DisconnectUiTest {
         ui.onNodeWithText("Set up your device").assertDoesNotExist()
         ui.onNodeWithText("Settings").assertExists()
         ui.onNodeWithText("Connect").performClick()
-        assertEquals(1, controller.connects)
+        assertEquals(1 to 0, controller.connects to controller.scans)
+        ui.onNodeWithText("Add a new device instead").performClick()
+        assertEquals(1 to 1, controller.connects to controller.scans)
     }
 
     @Test fun whenTheConnectionServiceIsGoneItStillSaysSo() {
@@ -104,6 +111,43 @@ class V1DisconnectUiTest {
         ui.onNodeWithText("Bluetooth disconnected").assertExists()
         ui.onNodeWithText("Background connection").assertExists()
         ui.onNodeWithText(said).assertDoesNotExist()
+    }
+
+    /** I-593: a scan never shows a paired device, so Stop reconnecting left no way back to it. */
+    @Test fun afterStopReconnectingConnectGoesToTheSavedDevice() {
+        val controller = open(p1BluetoothState(BleRuntimeState.Idle), searchStopped = true)
+        ui.onNodeWithText(stopped).assertExists()
+        ui.onNodeWithText("MeshTrail stopped looking for it. You won't get messages or alerts until you connect again.").assertExists()
+        ui.onNodeWithText("Bluetooth disconnected").assertDoesNotExist()
+        ui.onNodeWithText("Background connection").assertDoesNotExist()
+        ui.onNodeWithText("Connect").performClick()
+        assertEquals(1 to 0, controller.connects to controller.scans)
+        ui.onNodeWithText("Add a new device instead").performClick()
+        assertEquals(1 to 1, controller.connects to controller.scans)
+    }
+
+    @Test fun afterStopReconnectingAndARestartItIsNotSetup() {
+        val controller = open(TrailAppUiState.ChooseMode, searchStopped = true)
+        ui.onNodeWithText(stopped).assertExists()
+        ui.onNodeWithText("Set up your device").assertDoesNotExist()
+        ui.onNodeWithText("Settings").assertExists()
+        ui.onNodeWithText("Connect").performClick()
+        assertEquals(1 to 0, controller.connects to controller.scans)
+        ui.onNodeWithText("Add a new device instead").performClick()
+        assertEquals(1 to 1, controller.connects to controller.scans)
+    }
+
+    @Test fun afterStopReconnectingAndWithoutTheServiceItStillSaysSo() {
+        open(p1BluetoothState(BleRuntimeState.Idle).copy(serviceState = ConnectedDeviceServiceUiState.START_REQUIRED),
+            searchStopped = true)
+        ui.onNodeWithText(stopped).assertExists()
+        ui.onNodeWithText("Connect to your device").assertDoesNotExist()
+    }
+
+    @Test fun aFinishedScanCanBeLeft() {
+        val controller = open(p1BluetoothState(BleRuntimeState.ScanComplete(emptyList())))
+        ui.onNodeWithText("Cancel").performScrollTo().performClick()
+        assertEquals(1, controller.disconnects)
     }
 
     @Test fun aPhoneWithoutADeviceStillShowsSetup() {
@@ -121,6 +165,12 @@ class V1DisconnectUiTest {
         assertTrue(AndroidStayDisconnectedChoice(app).fromDevice())
         kept.saveFromDevice(false)
         assertFalse(AndroidStayDisconnectedChoice(app).fromDevice())
+        assertFalse(kept.stoppedSearch())
+        kept.saveStoppedSearch(true)
+        assertTrue(AndroidStayDisconnectedChoice(app).stoppedSearch())
+        assertFalse(kept.fromDevice())
+        kept.saveStoppedSearch(false)
+        assertFalse(AndroidStayDisconnectedChoice(app).stoppedSearch())
         assertTrue(MeshTrailLogKind.DISCONNECT.accepts("confirmed on screen"))
         assertFalse(MeshTrailLogKind.DISCONNECT.reading)
     }

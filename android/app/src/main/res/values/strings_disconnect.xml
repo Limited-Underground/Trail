@@ -6,4 +6,7 @@
     <string name="disconnect_question_body">Messages and alerts stop until you connect again.</string>
     <string name="disconnected_title">You disconnected this device</string>
     <string name="disconnected_body">You won\'t get messages or alerts until you connect again.</string>
+    <string name="search_stopped_title">Your device isn\'t connected</string>
+    <string name="search_stopped_body">MeshTrail stopped looking for it. You won\'t get messages or alerts until you connect again.</string>
+    <string name="search_stopped_add_device">Add a new device instead</string>
 </resources>

@@ -713,6 +713,9 @@ class ActivityServiceAttachmentTest {
     }
 
     private class KeptDisconnect(var on: Boolean = false, var device: Boolean = false) : StayDisconnectedChoice {
+        var search = false
+        override fun stoppedSearch() = search
+        override fun saveStoppedSearch(on: Boolean) { search = on }
         override fun load() = on
         override fun save(on: Boolean) { this.on = on }
         override fun fromDevice() = device
@@ -762,6 +765,61 @@ class ActivityServiceAttachmentTest {
         assertFalse(reopened.disconnectedByPerson)
         reopened.close()
         again.owner.close()
+    }
+
+    /** I-593: after Stop reconnecting and an app restart, Connect still goes to the person's own device. */
+    @Test
+    fun aStoppedSearchIsShownUntilThePersonConnectsAlsoAfterARestart() {
+        val kept = KeptDisconnect(on = true).apply { search = true }
+        val service = ServiceGraph(stayDisconnected = kept)
+        val activity = service.activity(stayDisconnected = kept)
+        activity.onLifecycleStart()
+        assertEquals(TrailAppUiState.ChooseMode, activity.state)
+        assertTrue(activity.searchStoppedByPerson)
+        assertFalse(activity.disconnectedByPerson)
+        // A Disconnect from the device goes first.
+        kept.device = true
+        assertFalse(activity.searchStoppedByPerson)
+        assertTrue(activity.disconnectedByPerson)
+        kept.device = false
+        activity.connectSavedDevice()
+        assertEquals(1, service.starts)
+        assertFalse(kept.on)
+        assertFalse(activity.searchStoppedByPerson)
+        activity.close()
+        service.owner.close()
+    }
+
+    /** I-593: with the own device lost or broken, the scan for a new one starts from the card, and backing out keeps the own one. */
+    @Test
+    fun addANewDeviceAfterARestartScansAndBackingOutKeepsTheSavedDevice() {
+        for (fromDevice in listOf(false, true)) for (late in listOf(false, true)) {
+            val case = "device=$fromDevice late=$late"
+            val kept = KeptDisconnect(on = true, device = fromDevice).apply { search = !fromDevice }
+            val service = ServiceGraph(stayDisconnected = kept)
+            service.facade.allowReturningOwnerScan = true
+            val connector = Connector(service).apply { delayed = late }
+            val activity = service.activity(connector, stayDisconnected = kept)
+            activity.onLifecycleStart()
+            activity.addNewDevice()
+            assertEquals(1, service.starts, case)
+            if (late) {
+                assertTrue(service.facade.scans.isEmpty(), case)
+                connector.callbacks.last()(ConnectedDeviceServiceConnection.Connected(service.port))
+            }
+            assertEquals(1, service.facade.scans.size, case)
+            assertIs<BleRuntimeState.Scanning>(bluetooth(activity).runtimeState, case)
+            // Backing out: the same card as before, and Connect looks for the saved device.
+            activity.disconnectBluetoothDevice()
+            assertTrue(kept.on, case)
+            assertEquals(fromDevice, activity.disconnectedByPerson, case)
+            assertEquals(!fromDevice, activity.searchStoppedByPerson, case)
+            activity.connectSavedDevice()
+            assertIs<BleRuntimeState.FindingReturningOwner>(bluetooth(activity).runtimeState, case)
+            assertEquals(1, service.facade.scans.size, case)
+            activity.close()
+            service.owner.close()
+        }
     }
 
     @Test
