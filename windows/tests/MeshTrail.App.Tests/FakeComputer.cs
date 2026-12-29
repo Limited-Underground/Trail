@@ -29,6 +29,8 @@ internal sealed class FakeComputer : IComputer, IDisposable
     /// <summary>What another start of the app reads.</summary>
     public ChatBook Kept() => new SavedChats(ChatsPath).Load();
     public bool Light { get; set; }
+    public bool Bubbles { get; set; }
+    public double TextSize { get; set; } = 1;
 
     public async Task ScanAsync(Action<FoundBoard> found, CancellationToken cancel)
     {

@@ -315,10 +315,10 @@ public class SessionTests
     public async Task Closing_ends_everything_and_waits_for_quiet()
     {
         var session = Session(Quick with { QuietBeforeClose = TimeSpan.FromMilliseconds(200) });
+        var start = DateTime.UtcNow; // the quiet counts from the last frame, which comes before the connection is ready
         await session.ConnectAsync();
-        var start = DateTime.UtcNow;
         await session.DisposeAsync();
-        Assert.InRange(DateTime.UtcNow - start, TimeSpan.FromMilliseconds(120), TimeSpan.FromSeconds(4));
+        Assert.InRange(DateTime.UtcNow - start, TimeSpan.FromMilliseconds(180), TimeSpan.FromSeconds(4));
         Assert.True(board.Links[0].Closed);
         board.Links[0].Drop();
         await Task.Delay(50);

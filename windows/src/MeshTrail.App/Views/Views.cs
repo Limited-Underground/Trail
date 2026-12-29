@@ -7,15 +7,40 @@ public sealed partial class ContactsView : UserControl { public ContactsView() =
 public sealed partial class DeviceView : UserControl { public DeviceView() => AvaloniaXamlLoader.Load(this); }
 public sealed partial class SetupView : UserControl { public SetupView() => AvaloniaXamlLoader.Load(this); }
 
-public sealed partial class MessagesView : UserControl
-{
-    private readonly ScrollViewer scroll;
-    private string peer = "";
-    private bool atEnd = true;
+public sealed partial class BubblesContactsView : UserControl { public BubblesContactsView() => AvaloniaXamlLoader.Load(this); }
+public sealed partial class BubblesDeviceView : UserControl { public BubblesDeviceView() => AvaloniaXamlLoader.Load(this); }
 
+/// <summary>Everything around a page, once for each look. Both have a "PagePlace" and a "DialogPlace".</summary>
+public sealed partial class TerminalShell : UserControl { public TerminalShell() => AvaloniaXamlLoader.Load(this); }
+public sealed partial class BubblesShell : UserControl { public BubblesShell() => AvaloniaXamlLoader.Load(this); }
+
+public sealed partial class MessagesView : ChatView
+{
     public MessagesView()
     {
         AvaloniaXamlLoader.Load(this);
+        Follow();
+    }
+}
+
+public sealed partial class BubblesMessagesView : ChatView
+{
+    public BubblesMessagesView()
+    {
+        AvaloniaXamlLoader.Load(this);
+        Follow();
+    }
+}
+
+/// <summary>The Messages page in either look: a "Scroll" with the messages and a box "Write".</summary>
+public abstract class ChatView : UserControl
+{
+    private ScrollViewer scroll = null!;
+    private string peer = "";
+    private bool atEnd = true;
+
+    protected void Follow()
+    {
         scroll = this.FindControl<ScrollViewer>("Scroll")!;
         // New messages come into view, unless the person has scrolled up to read.
         scroll.ScrollChanged += (_, e) =>

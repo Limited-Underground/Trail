@@ -13,13 +13,17 @@ public interface IComputer
     OpenLink LinkTo(BoardAddress address);
     SavedBoards Boards { get; }
     SavedChats Chats { get; }
+    /// <summary>How the window looks. Both are kept for the next start.</summary>
     bool Light { get; set; }
+    bool Bubbles { get; set; }
+    /// <summary>The text size of the Windows settings, from 1 to 2.25.</summary>
+    double TextSize { get; }
 }
 
 public sealed class WindowsComputer(string folder) : IComputer
 {
     private readonly string look = Path.Combine(folder, "look.txt");
-    private bool? light;
+    private string[]? chosen;
 
     public static string DefaultFolder => Path.GetDirectoryName(SavedBoards.DefaultPath)!;
 
@@ -33,13 +37,26 @@ public sealed class WindowsComputer(string folder) : IComputer
 
     public bool Light
     {
-        get => light ??= File.Exists(look) && File.ReadAllText(look).Trim() == "light";
-        set
-        {
-            light = value;
-            Directory.CreateDirectory(folder);
-            File.WriteAllText(look, value ? "light" : "dark");
-        }
+        get => Look.Contains("light");
+        set => Keep(value, Bubbles);
+    }
+
+    public bool Bubbles
+    {
+        get => Look.Contains("bubbles");
+        set => Keep(Light, value);
+    }
+
+    public double TextSize => new Windows.UI.ViewManagement.UISettings().TextScaleFactor;
+
+    /// <summary>Two words, such as "dark terminal". A file from before the second look has only the first.</summary>
+    private string[] Look => chosen ??= File.Exists(look) ? File.ReadAllText(look).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries) : [];
+
+    private void Keep(bool light, bool bubbles)
+    {
+        chosen = [light ? "light" : "dark", bubbles ? "bubbles" : "terminal"];
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(look, string.Join(' ', chosen));
     }
 }
 

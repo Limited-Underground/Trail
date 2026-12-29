@@ -441,14 +441,16 @@ public sealed partial class Main
             return new MessagesPage(conversations, lines, places);
         }
         Sync(lines, WithDays(chat.Texts, t => t.At, (t, day) => Row(chat, t, day)));
-        if (editing is { } id && !chat.Texts.Exists(t => t.Mine && t.Id == id)) editing = null;
+        if (editing is { } changing && !chat.Texts.Exists(t => t.Mine && t.Id == changing)) editing = null;
         var draft = editing is null ? Draft(chat.Peer) : changed;
         var full = editing is null && chat.Full;
+        var id = DeviceId.Of(Convert.FromHexString(chat.Peer)) ?? "";
         return new MessagesPage(conversations, lines, places)
         {
             Peer = chat.Peer,
             Title = Name(chat.Peer),
-            Subtitle = $"Chat · {State(chat, link)} · {DeviceId.Of(Convert.FromHexString(chat.Peer))}",
+            Subtitle = $"Chat · {State(chat, link)} · {id}",
+            Id = id,
             Cards = ChatCards(chat, link),
             Note = editing is not null ? "Edit queued message" : Note(chat, link),
             Draft = draft,
@@ -531,7 +533,10 @@ public sealed partial class Main
             .Select(x => x.Row with { Time = Words.When(Local(x.At), LocalNow), From = x.To, Bytes = $"{ChatClient.Size(x.Row.Text)}", Tries = x.Tries }),
     ];
 
-    private OptionsDialog Options(string peer) => new(peer, Name(peer), Who(peer), Book.Contact(peer)?.Nickname is null ? "Set nickname" : "Change nickname");
+    private OptionsDialog Options(string peer) => new(peer, Name(peer), Who(peer), Book.Contact(peer)?.Nickname is null ? "Set nickname" : "Change nickname")
+    {
+        AllFacts = [.. Who(peer), .. ChatCards(Book.Chat(peer)!, Link).Select(c => c.Row)],
+    };
 
     private Fact[] Who(string peer) => Book.Contact(peer) is not { } c ? [new("Device ID", DeviceId.Of(Convert.FromHexString(peer)) ?? "")] :
     [

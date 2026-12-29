@@ -37,8 +37,8 @@ public sealed partial class AppTests
         b.Press(PhysicalKey.Enter);
     }
 
-    [Fact]
-    public Task A_message_is_written_and_queued_with_the_keyboard() => Run(async b =>
+    [Theory, InlineData(false), InlineData(true)]
+    public Task A_message_is_written_and_queued_with_the_keyboard(bool bubbles) => Run(async b =>
     {
         await InChat(b);
         b.Board.Chats.Phase = DeliveryPhase.Queued;
@@ -57,10 +57,10 @@ public sealed partial class AppTests
         Assert.Equal("Send", Chat(b).SendLabel);
         Assert.Equal(2, b.Computer.Kept().Chats.Single().Texts.Count);
         Assert.DoesNotContain("On my way", b.Log.Text);
-    }, WithAna);
+    }, WithAna, bubbles);
 
-    [Fact]
-    public Task A_queued_message_can_be_changed_and_deleted() => Run(async b =>
+    [Theory, InlineData(false), InlineData(true)]
+    public Task A_queued_message_can_be_changed_and_deleted(bool bubbles) => Run(async b =>
     {
         await InChat(b);
         b.Board.Chats.Phase = DeliveryPhase.Queued;
@@ -89,7 +89,7 @@ public sealed partial class AppTests
         b.Board.Chats.Phase = DeliveryPhase.Collected;
         await b.Until(() => b.Board.Chats.Sent.Count == 2, "the rest goes");
         Assert.Equal("second", b.Board.Chats.Sent[1].Text);
-    }, WithAna);
+    }, WithAna, bubbles);
 
     [Fact]
     public Task Messages_that_come_in_are_new_until_the_person_sees_them() => Run(async b =>
@@ -191,8 +191,8 @@ public sealed partial class AppTests
         Assert.Single(b.Computer.Kept().Contacts);
     }, WithAna);
 
-    [Fact]
-    public Task Up_and_down_choose_a_chat_and_each_keeps_its_draft() => Run(async b =>
+    [Theory, InlineData(false), InlineData(true)]
+    public Task Up_and_down_choose_a_chat_and_each_keeps_its_draft(bool bubbles) => Run(async b =>
     {
         await b.Until(() => b.Shell.Page is MessagesPage { Conversations.Count: 2 }, "two chats");
         var first = Chat(b).Title;
@@ -212,7 +212,7 @@ public sealed partial class AppTests
     {
         WithAna(computer);
         computer.Board.Chats.Add(5, "Marko", 90);
-    });
+    }, bubbles);
 
     [Fact]
     public Task Without_the_device_a_message_waits_here() => Run(async b =>
@@ -228,8 +228,8 @@ public sealed partial class AppTests
         await b.Until(() => b.Text.Contains("Delivered |") && b.Board.Chats.Sent.Count == 1, "it goes by itself");
     }, WithAna);
 
-    [Fact]
-    public Task A_long_chat_opens_at_its_end_and_stays_where_the_person_reads() => Run(async b =>
+    [Theory, InlineData(false), InlineData(true)]
+    public Task A_long_chat_opens_at_its_end_and_stays_where_the_person_reads(bool bubbles) => Run(async b =>
     {
         await InChat(b);
         var scroll = b.Window.GetVisualDescendants().OfType<ScrollViewer>().Single(s => s.Name == "Scroll");
@@ -254,7 +254,7 @@ public sealed partial class AppTests
             Chats = [new Chat { Peer = AnasKey, Since = now, Texts = [.. Enumerable.Range(0, 60).Select(i =>
                 new ChatText { Id = (uint)i + 1, Text = $"text {i}", At = now.AddDays(-1).AddMinutes(i) })] }],
         });
-    });
+    }, bubbles);
 
     [Fact]
     public Task Chats_that_cannot_be_read_do_not_stop_the_app() => Run(async b =>

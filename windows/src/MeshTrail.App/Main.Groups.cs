@@ -262,6 +262,7 @@ public sealed partial class Main
         JoinGroupDialog => Joining(),
         GroupOptionsDialog o => Book.Group(o.Key) is { } group ? Options(group) : null,
         InviteDialog d => Inviting(d),
+        AppearanceDialog => new AppearanceDialog(computer.Bubbles, computer.Light),
         _ => open,
     };
 
@@ -302,12 +303,14 @@ public sealed partial class Main
     {
         var you = g.You;
         var current = g.Scope is not null && g.Left == GroupLeft.No;
-        return new GroupOptionsDialog(g.Key, g.Title,
+        Fact[] facts =
             [
                 new("Administrator", g.Members.Find(m => m.Administrator) is { } admin ? admin == you ? "You" : admin.Name : Words.None),
                 new("Location rule", $"{g.Rule}"),
                 new("In this group", g.Left switch { GroupLeft.Ended => "The group has ended", GroupLeft.Gone => "No longer in this group", _ => g.Leaving ? "Leaving" : "Yes" }),
-            ],
+            ];
+        var cards = GroupCards(g);
+        return new GroupOptionsDialog(g.Key, g.Title, facts,
             $"Members ({g.Members.Count} of {GroupCommand.Members})",
             [.. g.Members.Select(m => new Fact(m.Name, m == you ? "You" : !current ? "" : g.Pairs.GetValueOrDefault(m.Tag) switch
             {
@@ -318,6 +321,8 @@ public sealed partial class Main
                 _ => "Not connected yet",
             }))])
         {
+            // The members are listed below.
+            AllFacts = [facts[0], cards[1].Row, facts[2], cards[2].Row, cards[3].Row],
             CanInvite = g.Ready && g.Administers && g.Members.Count < GroupCommand.Members,
             CanEnd = g.Ready && g.Administers,
             CanLeave = g.Ready && !g.Administers,
@@ -345,6 +350,7 @@ public sealed partial class Main
             CanDelete = t.Mine && GroupClient.MayDelete(g, t, off),
             CanAgain = t.Choice && g.Left == GroupLeft.No && !g.Leaving,
             CanRemove = t.Choice,
+            Named = !t.Mine,
             Remark = string.Join(' ', remarks),
         };
     }

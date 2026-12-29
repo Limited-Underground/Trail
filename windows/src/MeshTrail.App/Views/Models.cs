@@ -18,6 +18,7 @@ public sealed record Tab(string Name, bool On)
 {
     public string Action => $"page{Name[0]}";
     public string Text => On ? $"[{Name}]" : $" {Name} ";
+    public string Label => Name[2..];
 }
 
 /// <summary>What the screens show. Plain values, so the pictures and the running app use the same screens.</summary>
@@ -27,11 +28,13 @@ public sealed record ShellModel(object Page, string Device = "", string Id = "",
     /// <summary>What went wrong last, in words.</summary>
     public string Notice { get; init; } = "";
     public bool Light { get; init; }
+    /// <summary>The look with cards and chat bubbles instead of the terminal one. It shows the same things.</summary>
+    public bool Bubbles { get; init; }
     public bool HasNotice => Notice.Length > 0;
     public bool HasId => Id.Length > 0;
     public string PageName => Page switch { MessagesPage => "Messages", ContactsPage => "Contacts", DevicePage => "Device", _ => "Set up" };
     /// <summary>When this changes, the writing cursor or the main button gets the keyboard.</summary>
-    public string Place => $"{Dialog?.GetType().Name} {(Page as SetupPage)?.Step} {(Page as SetupPage)?.AskDigits} {(Page as MessagesPage)?.Editing} {PageName}";
+    public string Place => $"{Dialog?.GetType().Name} {(Page as SetupPage)?.Step} {(Page as SetupPage)?.AskDigits} {(Page as MessagesPage)?.Editing} {PageName} {Bubbles}";
     /// <summary>The Messages page shows this itself and needs the room for its shortcuts.</summary>
     public string Note => Page is MessagesPage ? "" : Last;
     public bool HasDevice => Device.Length > 0;
@@ -49,7 +52,7 @@ public sealed record ShellModel(object Page, string Device = "", string Id = "",
         (JoinGroupDialog { CanJoin: true }, _) => [new("Enter", "join group"), new("Esc", "cancel")],
         (CreateGroupDialog { Creating: false }, _) => [new("Enter", "create group"), new("Esc", "cancel")],
         (InviteDialog or GroupOptionsDialog or JoinGroupDialog { Busy: true }, _) => [new("Esc", "close")],
-        (HelpDialog, _) => [new("Esc", "close")],
+        (HelpDialog or AppearanceDialog, _) => [new("Esc", "close")],
         (not null, _) => [new("Esc", "cancel")],
         (_, MessagesPage { Editing: true }) when Typing => [new("Enter", "save"), new("Esc", "leave it as it was")],
         (_, MessagesPage m) when Typing => [new("Enter", m.SendLabel.ToLowerInvariant()), new("Esc", "stop writing"), new("Ctrl+1-3", "pages"), new("PgUp PgDn", "scroll")],
@@ -99,13 +102,28 @@ public sealed record Line(uint Id, string Time, string From, string Text, string
     /// <summary>What the person should know about this message.</summary>
     public string Remark { get; init; } = "";
     public bool HasRemark => Remark.Length > 0;
+    /// <summary>From one of several people, so the bubble says who.</summary>
+    public bool Named { get; init; }
+    public bool HasOwnRemark => Mine && HasRemark;
+    /// <summary>The line under the text of a bubble; what to know about your own message stands below it.</summary>
+    public string Meta => string.Join(" · ", new[] { Time, Status, Took, Mine ? "" : Remark }.Where(s => s.Length > 0));
 }
 
-public sealed record Card(string Title, string Value, string Context, IReadOnlyList<double>? Values = null);
+public sealed record Card(string Title, string Value, string Context, IReadOnlyList<double>? Values = null)
+{
+    /// <summary>The same in one row, for the look without boxes.</summary>
+    public Fact Row => new(Title, Context.Length == 0 ? Value : Context.StartsWith("since ") ? $"{Value} {Context}" : $"{Value} · {Context}");
+}
 
-public sealed record Fill(string Label, string Text, IReadOnlyList<double> Share);
+public sealed record Fill(string Label, string Text, IReadOnlyList<double> Share)
+{
+    public double Part => Share[0];
+}
 
-public sealed record Fact(string Name, string Value);
+public sealed record Fact(string Name, string Value)
+{
+    public bool IsId => Name == "Device ID";
+}
 
 public sealed record MessagesPage(IReadOnlyList<Conversation> Conversations, IReadOnlyList<Line> Lines, string Places)
 {
@@ -113,6 +131,9 @@ public sealed record MessagesPage(IReadOnlyList<Conversation> Conversations, IRe
     public string Peer { get; init; } = "";
     public string Title { get; init; } = "";
     public string Subtitle { get; init; } = "";
+    /// <summary>The device ID at the end of <see cref="Subtitle"/>, if it has one.</summary>
+    public string Id { get; init; } = "";
+    public string About => Subtitle[..^Id.Length];
     public IReadOnlyList<Card> Cards { get; init; } = [];
     /// <summary>What the person has to know before writing.</summary>
     public string Note { get; init; } = "";
@@ -135,6 +156,7 @@ public sealed record ContactsPage(IReadOnlyList<Person> People)
     public string Name { get; init; } = "";
     public IReadOnlyList<Card> Cards { get; init; } = [];
     public IReadOnlyList<Fact> Facts { get; init; } = [];
+    public IReadOnlyList<Fact> Today => [.. Cards.Select(c => c.Row)];
     public IReadOnlyList<Line> Recent { get; init; } = [];
     public bool Known { get; init; }
     public bool CanOpen { get; init; }
@@ -148,6 +170,9 @@ public sealed record DevicePage(IReadOnlyList<State> States, IReadOnlyList<Card>
     IReadOnlyList<Line> Recent)
 {
     public IReadOnlyList<Fact> More { get; init; } = [];
+    public string Firmware { get; init; } = "";
+    /// <summary>With the firmware, for the look that has no room for it at the top.</summary>
+    public IReadOnlyList<Fact> AllFacts => [.. Facts.Take(2), new("Firmware", Firmware), .. Facts.Skip(2)];
     public bool HasRecent => Recent.Count > 0;
     public bool HasMore => More.Count > 0;
 }
@@ -256,6 +281,8 @@ public sealed record InviteDialog(string Code, string Name, string Left, string 
 /// <summary>What can be done with one group.</summary>
 public sealed record GroupOptionsDialog(string Key, string Name, IReadOnlyList<Fact> Facts, string MembersTitle, IReadOnlyList<Fact> Members)
 {
+    /// <summary>With what the terminal look shows in boxes above the chat.</summary>
+    public IReadOnlyList<Fact> AllFacts { get; init; } = [];
     public bool CanInvite { get; init; }
     public bool CanLeave { get; init; }
     public bool CanStop { get; init; }
@@ -269,12 +296,19 @@ public sealed record NameDialog(Field Name);
 public sealed record NicknameDialog(string Peer, string Title, Field Name);
 
 /// <summary>What can be done with one chat.</summary>
-public sealed record OptionsDialog(string Peer, string Name, IReadOnlyList<Fact> Facts, string NicknameLabel);
+public sealed record OptionsDialog(string Peer, string Name, IReadOnlyList<Fact> Facts, string NicknameLabel)
+{
+    /// <summary>With what the terminal look shows in boxes above the chat.</summary>
+    public IReadOnlyList<Fact> AllFacts { get; init; } = [];
+}
 
 /// <summary>Asks before something that can't be undone. The keyboard is on No.</summary>
 /// <param name="Action">What <see cref="Main.Do"/> gets when the person says yes.</param>
 public sealed record AskDialog(string Title, string Text, string No, string Yes, string Action, string Peer, uint Id = 0);
 
 public sealed record ForgetDialog;
+
+/// <summary>Where the person chooses the look and the colours.</summary>
+public sealed record AppearanceDialog(bool Bubbles, bool Light);
 
 public sealed record HelpDialog(IReadOnlyList<Key> Keys);
