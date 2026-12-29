@@ -336,7 +336,9 @@ internal class BleGroupNearbySession(
     }
 
     private fun ends(body: CompanionGroupNearbyBody.Ask, held: V1GroupAsk?): Long {
-        val ends = store.nowMillis() + body.secondsLeft * 1_000L
+        // With the code there, the device waits a little longer than the administrator can answer.
+        val grace = if (groupAskStep(body.state) == V1GroupAskStep.CODE) ANSWER_GRACE_SECONDS else 0
+        val ends = store.nowMillis() + (body.secondsLeft - grace).coerceAtLeast(0) * 1_000L
         return held?.endsAtMs?.takeIf { ends - it in -2_000L..2_000L } ?: ends
     }
 
@@ -432,5 +434,7 @@ internal class BleGroupNearbySession(
     companion object {
         const val ROUND_MS = 60_000L
         const val GONE_SHOWN_MS = 20_000L
+        /** answer_grace_ms in the firmware's group_nearby.hpp: the device waits this much longer than the administrator can answer. */
+        const val ANSWER_GRACE_SECONDS = 15
     }
 }

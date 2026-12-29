@@ -54,12 +54,10 @@
     <string name="group_nearby_approve">Approva</string>
     <string name="group_nearby_deny">Rifiuta</string>
     <string name="group_nearby_answer_left">Restano %1$s per rispondere.</string>
-    <string name="group_nearby_asks_lock">Per approvare serve il blocco del tuo telefono.</string>
     <string name="group_nearby_removed">Hai già rimosso questo dispositivo in passato.</string>
     <string name="group_nearby_already">È già in questo gruppo. Se approvi, il suo dispositivo può unirsi di nuovo.</string>
     <string name="group_nearby_many">Molte richieste? Puoi disattivare «Rendi questo gruppo visibile nelle vicinanze» in Impostazioni del gruppo.</string>
     <string name="group_nearby_same_asking">Qualcun altro chiede con lo stesso nome o uno simile. Il codice li distingue.</string>
-    <string name="group_nearby_unlock_title">Approva %1$s</string>
     <string name="group_nearby_notice_text">Tocca per rispondere. Hai 5 minuti.</string>
     <string name="group_nearby_notice_locked">Qualcuno vuole unirsi a un gruppo</string>
     <string name="group_nearby_notice_locked_text">Sblocca per rispondere.</string>

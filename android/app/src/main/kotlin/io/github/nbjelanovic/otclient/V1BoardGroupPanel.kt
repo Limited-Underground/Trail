@@ -375,7 +375,7 @@ internal fun V1BoardGroupPanel(
     val requests: @Composable () -> Unit = {
         if (nearby.available) V1GroupRequestCards(nearby,
             groupName = { id -> groups.firstOrNull { it.groupId == id }?.let(::nameOf) ?: names.name(id) ?: V1GroupNameRules.FALLBACK },
-            canAnswer = connected, phoneHasLock = approval.phoneHasLock, onApprove = approval.approve,
+            canAnswer = connected && !approval.waiting, onApprove = approval.approve,
             onDeny = { onNearby(V1GroupNearbyAction.Deny(it.request)) })
     }
     val nearbyList: @Composable () -> Unit = {
