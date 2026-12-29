@@ -26,7 +26,8 @@ public sealed partial class AppTests
     private static readonly TimeSpan Tick = TimeSpan.FromMilliseconds(10);
     private static readonly MainTimings Quick = new()
     {
-        Tick = Tick, ReadShown = Tick, ReadHidden = Tick, TryAgain = Tick, ScanAgain = Tick, Gone = TimeSpan.FromMilliseconds(300),
+        Tick = Tick, ReadShown = Tick, ReadHidden = Tick, TryAgain = Tick, ScanAgain = Tick,
+        Gone = TimeSpan.FromSeconds(2), // shorter, and a busy computer loses the made-up devices in the middle of a test
         Session = new()
         {
             BusyWait = Tick, Request = TimeSpan.FromMilliseconds(400), FirstConnectWaits = [], ReconnectWaits = [Tick], ReconnectPeriod = Tick,
