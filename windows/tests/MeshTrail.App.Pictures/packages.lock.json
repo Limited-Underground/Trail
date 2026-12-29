@@ -169,7 +169,8 @@
           "Avalonia.Desktop": "[12.1.4, )",
           "Avalonia.Themes.Fluent": "[12.1.4, )",
           "MeshTrail.Core": "[1.0.0-dev, )",
-          "MeshTrail.Platform": "[1.0.0-dev, )"
+          "MeshTrail.Platform": "[1.0.0-dev, )",
+          "Net.Codecrete.QrCodeGenerator": "[3.2.1, )"
         }
       },
       "meshtrail.core": {
@@ -215,6 +216,12 @@
         "dependencies": {
           "Avalonia": "12.1.4"
         }
+      },
+      "Net.Codecrete.QrCodeGenerator": {
+        "type": "CentralTransitive",
+        "requested": "[3.2.1, )",
+        "resolved": "3.2.1",
+        "contentHash": "MLseDo4x2T8+7gbXDt5vLjC4b6v4SavtrwoM+adKjlicnTHAqII4zAWy8VL5D94oB3VA8qz7bvMyOxfVLJnARg=="
       },
       "System.Security.Cryptography.ProtectedData": {
         "type": "CentralTransitive",

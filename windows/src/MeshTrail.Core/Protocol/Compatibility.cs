@@ -9,19 +9,26 @@ public sealed record Compatibility(CompatibilityStatus Status, ushort DeviceStep
     public const ushort OldestDeviceStep = 1;
 
     /// <summary>
-    /// Only what this app can do, so the board keeps its older ways for the rest: private chats (5), names (7), radio
-    /// region (8), the blocked list (13) and chats by code (20). Groups and location add their bits in the same change as their code.
+    /// Only what this app can do, so the board keeps its older ways for the rest: group messages (0), invites (2), leaving (3),
+    /// ending and clearing (4), private chats (5), names (7), radio region (8), the blocked list (13), who administers a group (17)
+    /// and chats by code (20). Location adds its bits in the same change as its code.
     /// </summary>
-    public const ulong AppFeatures = 1UL << (int)Feature.DirectMessages | 1UL << (int)Feature.PublicProfile |
+    public const ulong AppFeatures = 1UL << (int)Feature.GroupMessages | 1UL << (int)Feature.GroupInvite |
+        1UL << (int)Feature.GroupLeave | 1UL << (int)Feature.GroupEnd | 1UL << (int)Feature.GroupAdmin | 1UL << (int)Feature.DirectMessages | 1UL << (int)Feature.PublicProfile |
         1UL << (int)Feature.RegionConfiguration | 1UL << (int)Feature.ContactsOnlyAndBlocked | 1UL << (int)Feature.ChatCodeProof;
 
     // One per line, with the names and numbers of the registry in COMPATIBILITY.md: the version tracker reads them.
     public enum Feature
     {
+        GroupMessages = 0,
+        GroupInvite = 2,
+        GroupLeave = 3,
+        GroupEnd = 4,
         DirectMessages = 5,
         PublicProfile = 7,
         RegionConfiguration = 8,
         ContactsOnlyAndBlocked = 13,
+        GroupAdmin = 17,
         ChatCodeProof = 20,
     }
 

@@ -1,0 +1,214 @@
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Input.Platform;
+using Avalonia.VisualTree;
+using MeshTrail.App.Views;
+using MeshTrail.Core.Chats;
+using MeshTrail.Core.Protocol;
+using MeshTrail.Core.Tests;
+using Xunit;
+
+namespace MeshTrail.App.Tests;
+
+/// <summary>Groups in the real window.</summary>
+public sealed partial class AppTests
+{
+    private const ulong Ridge = 0x51;
+
+    private static void WithCrew(FakeComputer computer)
+    {
+        SetUp(computer);
+        computer.Board.Groups.Add(1, Ridge, "Ridge Crew", ("Marko", 11), ("Ana", 12), ("Nina", FakeGroups.Own), ("Ivana", 13));
+    }
+
+    private static Task InCrew(Bench b) => b.Until(() => b.Shell.Page is MessagesPage { Title: "Ridge Crew" } p && p.Subtitle.EndsWith("and you"), "the group is listed");
+
+    private static async Task Paste(Bench b, string text)
+    {
+        await b.Window.Clipboard!.SetTextAsync(text);
+        b.Press(PhysicalKey.V, RawInputModifiers.Control);
+    }
+
+    [Fact]
+    public Task A_group_message_says_how_many_have_it() => Run(async b =>
+    {
+        await InCrew(b);
+        Assert.Contains("Group · Marko, Ana, Ivana and you", b.Text);
+        await b.Until(() => b.Text.Contains("chats 0 of 8 · groups 1 of 4"), "the places");
+        b.Board.Groups.Reached = (2, 0);
+        await Write(b, "Lunch at the lake");
+        await b.Until(() => b.Text.Contains("Sent to 2 of 3. Will retry."), "two have it");
+        Assert.Equal("Send", Chat(b).SendLabel); // the next one does not wait
+        b.Board.Groups.Reached = (3, 0);
+        await b.Until(() => b.Text.Contains("Sent to all 3"), "all have it");
+        b.Board.Groups.Reached = (0, 0);
+        await Write(b, "Anyone up there?");
+        await Write(b, "Turning back");
+        await b.Until(() => b.Text.Contains("Sending…") && b.Text.Contains("Queued"), "the second waits");
+        Assert.Equal(("Queue", 2), (Chat(b).SendLabel, b.Board.Groups.Sent.Count));
+        b.Click("Edit");
+        await b.Until(() => b.Shell is { Typing: true, Page: MessagesPage { Editing: true } }, "it is changed");
+        b.Type("Going home");
+        b.Press(PhysicalKey.Enter);
+        await b.Until(() => b.Text.Contains("Going home"), "changed");
+        b.Click("Delete");
+        b.Main.Do("delete-now");
+        await b.Until(() => !b.Text.Contains("Going home"), "deleted");
+        Assert.DoesNotContain("Delivered", b.Text);
+        b.Board.Groups.Says(Ridge, 11, 5, "Behind the pine", missing: 2);
+        await b.Until(() => b.Text.Contains("Behind the pine") && b.Text.Contains("2 earlier messages from this person didn't arrive."), "it came");
+        Assert.Equal("from Marko", Chat(b).Cards[3].Context);
+        Assert.Contains(b.Computer.Kept().Groups[0].Texts, t => t.Text == "Behind the pine");
+    }, WithCrew);
+
+    [Fact]
+    public Task A_message_that_may_be_out_is_sent_again_or_removed_by_the_person() => Run(async b =>
+    {
+        await InCrew(b);
+        b.Board.Groups.SendStatus = GroupStatus.Uncertain;
+        await Write(b, "Lunch at the lake");
+        await b.Until(() => b.Text.Contains("Delivery not confirmed"), "not confirmed");
+        Assert.Equal("Send", Chat(b).SendLabel);
+        await Write(b, "Turning back");
+        await b.Until(() => Chat(b).Lines.Count(l => l.CanAgain) == 2 && b.Text.Contains("New ones wait until you choose"), "two are not");
+        b.Board.Groups.SendStatus = GroupStatus.Ok;
+        Assert.Equal("Queue", Chat(b).SendLabel);
+        await Write(b, "Anyone up there?");
+        await b.Until(() => b.Text.Contains("Queued"), "it waits");
+        Assert.Empty(b.Board.Groups.Sent);
+        b.Click("Send again");
+        await b.Until(() => b.Text.Contains("the members get it twice"), "it warns");
+        Assert.Empty(b.Board.Groups.Sent);
+        b.Main.Do("again-now");
+        await b.Until(() => b.Board.Groups.Sent.Count == 2, "both went");
+        Assert.Equal(["Lunch at the lake", "Anyone up there?"], b.Board.Groups.Sent.Select(s => s.Text));
+        b.Click("Remove");
+        await b.Until(() => b.Text.Contains("Remove this message?"), "it asks");
+        b.Main.Do("remove-now");
+        await b.Until(() => !b.Text.Contains("Turning back"), "removed");
+        Assert.Equal(2, b.Computer.Kept().Groups[0].Texts.Count);
+    }, WithCrew);
+
+    [Fact]
+    public Task An_invite_code_is_pasted_and_the_group_opens() => Run(async b =>
+    {
+        await b.Until(() => b.Text.Contains("groups 0 of 4"), "no groups");
+        b.Press(PhysicalKey.J);
+        await b.Until(() => b.Shell is { Dialog: JoinGroupDialog, Typing: true }, "the code is asked");
+        await Paste(b, "hello");
+        await b.Until(() => b.Text.Contains("That isn't a MeshTrail invite code."), "not a code");
+        b.Press(PhysicalKey.Enter);
+        Assert.Empty(b.Board.Groups.Uploaded);
+        b.Press(PhysicalKey.A, RawInputModifiers.Control);
+        var code = GroupInvite.Text(FakeGroups.Invite(Ridge, "Ridge Crew", LocationRule.Preferred));
+        await Paste(b, $"{code[..80]}\r\n{code[80..]}\r\n");
+        await b.Until(() => b.Shell.Dialog is JoinGroupDialog { Name: "Ridge Crew", CanJoin: true }, "the code is read");
+        Assert.Contains("you join without it", b.Text);
+        b.Board.Groups.JoinSteps.Enqueue(JoinStep.Waiting);
+        b.Press(PhysicalKey.Enter);
+        await b.Until(() => b.Text.Contains("Looking for the group administrator's device."), "it joins");
+        b.Board.Groups.JoinSteps.Enqueue(JoinStep.ReviewCode);
+        await b.Until(() => b.Text.Contains("The devices are checking each other."), "it goes on");
+        b.Board.Groups.JoinSteps.Enqueue(JoinStep.Joined);
+        await b.Until(() => b.Shell is { Dialog: null, Page: MessagesPage { Title: "Ridge Crew" } }, "the group opens by itself");
+        Assert.DoesNotContain(code[30..60], b.Log.Text);
+        Assert.DoesNotContain("Ridge", b.Log.Text);
+    }, SetUp);
+
+    [Fact]
+    public Task A_group_that_requires_locations_cannot_be_joined_here() => Run(async b =>
+    {
+        await b.Until(() => b.Text.Contains("groups 0 of 4"), "no groups");
+        b.Click("Join group");
+        await b.Until(() => b.Shell.Typing, "the code is asked");
+        await Paste(b, GroupInvite.Text(FakeGroups.Invite(Ridge, "Ridge Crew", LocationRule.Required)));
+        await b.Until(() => b.Text.Contains("This group requires location sharing"), "it says why");
+        b.Press(PhysicalKey.Enter);
+        Assert.Empty(b.Board.Groups.Uploaded);
+        b.Press(PhysicalKey.Escape);
+        await b.Until(() => b.Shell.Dialog is null, "closed");
+    }, SetUp);
+
+    [Fact]
+    public Task A_group_is_created_and_shared() => Run(async b =>
+    {
+        await b.Until(() => b.Text.Contains("groups 0 of 4"), "no groups");
+        b.Press(PhysicalKey.G);
+        await b.Until(() => b.Shell is { Dialog: CreateGroupDialog, Typing: true }, "the name is asked");
+        b.Press(PhysicalKey.Enter);
+        Assert.Equal("Enter a name for the group.", b.Shell.Notice);
+        b.Type("Lake Weekend");
+        b.Click("Off");
+        b.Click("Create group");
+        b.Main.Do("create-now"); // a second click makes no second group
+        await b.Until(() => b.Shell is { Dialog: null, Page: MessagesPage { Title: "Lake Weekend" } }, "it opens");
+        Assert.Equal((LocationRule.Off, 1), (b.Board.Groups.Slots[0]!.Rule, b.Board.Groups.Slots.Count(s => s is not null)));
+        Assert.Contains("Nobody else is here yet.", b.Text);
+        b.Click("Group options");
+        await b.Until(() => b.Text.Contains("Members (1 of 6)"), "the options");
+        b.Board.Groups.Side = JoinSide.Admin;
+        b.Board.Groups.JoinSteps.Enqueue(JoinStep.Joined); // still about someone before
+        b.Click("Invite someone");
+        await b.Until(() => b.Text.Contains("Works once, while your device stays on. 2:5"), "the invitation");
+        await Task.Delay(50);
+        Assert.DoesNotContain("The new member was added", b.Text);
+        b.Click("Copy code");
+        await b.Until(() => b.Text.Length > 0 && b.Shell.Dialog is InviteDialog { Copied: true }, "copied");
+        Assert.Equal("Lake Weekend", GroupInvite.Decode(GroupInvite.Bytes((await b.Window.Clipboard!.TryGetTextAsync())!)!)!.Label);
+        b.Board.Groups.JoinSteps.Enqueue(JoinStep.Waiting);
+        await b.Until(() => b.Text.Contains("Waiting for the person joining."), "someone comes");
+        b.Board.Groups.JoinSteps.Enqueue(JoinStep.Joined);
+        await b.Until(() => b.Text.Contains("The new member was added to the group."), "added");
+        b.Press(PhysicalKey.Escape);
+        await b.Until(() => b.Shell.Dialog is null, "closed");
+    }, SetUp);
+
+    [Fact]
+    public Task Leaving_and_clearing_ask_first_and_keep_the_messages() => Run(async b =>
+    {
+        await InCrew(b);
+        await Write(b, "Bye all");
+        await b.Until(() => b.Text.Contains("Sent to all 3"), "sent");
+        b.Press(PhysicalKey.Escape);
+        await b.Until(() => !b.Shell.Typing, "not writing");
+        async Task Choose(string button, string question, string action)
+        {
+            b.Press(PhysicalKey.O);
+            await b.Until(() => b.Shell.Dialog is GroupOptionsDialog, "the options");
+            await b.Until(() => b.Window.GetVisualDescendants().OfType<Button>().Any(x => x.IsEffectivelyVisible && x.Content as string == button), button);
+            b.Click(button);
+            await b.Until(() => b.Text.Contains(question), "it asks");
+            b.Main.Do(action);
+        }
+        await Choose("Leave group", "Leave Ridge Crew?", "leave-now");
+        await b.Until(() => b.Text.Contains("You are leaving this group.") && !Chat(b).CanSend, "leaving");
+        await Choose("Stop using it now", "Stop using Ridge Crew now?", "stop-now");
+        await b.Until(() => b.Text.Contains("You are no longer in this group."), "out");
+        await Choose("Clear", "Clear Ridge Crew?", "clear-now");
+        await b.Until(() => b.Text.Contains("groups 0 of 4") && b.Text.Contains("Bye all"), "the place is free, the messages stay");
+        await Choose("Delete messages", "Delete the messages of Ridge Crew?", "delete-chat-now");
+        await b.Until(() => b.Text.Contains("No chats yet"), "gone");
+        Assert.Empty(b.Computer.Kept().Groups);
+    }, WithCrew);
+
+    [Fact]
+    public Task A_join_goes_on_behind_a_closed_box_and_does_not_move_someone_who_writes() => Run(async b =>
+    {
+        await InChat(b);
+        b.Press(PhysicalKey.J);
+        await b.Until(() => b.Shell.Typing, "the code is asked");
+        await Paste(b, GroupInvite.Text(FakeGroups.Invite(Ridge, "Ridge Crew", LocationRule.Off)));
+        await b.Until(() => b.Shell.Dialog is JoinGroupDialog { CanJoin: true }, "read");
+        b.Board.Groups.JoinSteps.Enqueue(JoinStep.Waiting);
+        b.Press(PhysicalKey.Enter);
+        await b.Until(() => b.Text.Contains("Looking for the group administrator's device."), "it joins");
+        b.Press(PhysicalKey.Escape);
+        await b.Until(() => b.Shell is { Dialog: null, Typing: false }, "closed");
+        b.Press(PhysicalKey.M);
+        await b.Until(() => b.Shell.Typing, "writing to Ana");
+        b.Type("See you");
+        b.Board.Groups.JoinSteps.Enqueue(JoinStep.Joined);
+        await b.Until(() => b.Text.Contains("Your device is now in Ridge Crew."), "it is said");
+        Assert.Equal(("Ana", "See you"), (Chat(b).Title, Chat(b).Draft.Text));
+    }, WithAna);
+}

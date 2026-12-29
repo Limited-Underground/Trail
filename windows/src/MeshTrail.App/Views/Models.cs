@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using MeshTrail.Core.Connection;
+using MeshTrail.Core.Protocol;
 
 namespace MeshTrail.App.Views;
 
@@ -45,13 +46,17 @@ public sealed record ShellModel(object Page, string Device = "", string Id = "",
     {
         (EnterCodeDialog { Connecting: false }, _) => [new("Enter", "connect"), new("Esc", "cancel")],
         (NameDialog or NicknameDialog, _) => [new("Enter", "save"), new("Esc", "cancel")],
+        (JoinGroupDialog { CanJoin: true }, _) => [new("Enter", "join group"), new("Esc", "cancel")],
+        (CreateGroupDialog { Creating: false }, _) => [new("Enter", "create group"), new("Esc", "cancel")],
+        (InviteDialog or GroupOptionsDialog or JoinGroupDialog { Busy: true }, _) => [new("Esc", "close")],
         (HelpDialog, _) => [new("Esc", "close")],
         (not null, _) => [new("Esc", "cancel")],
         (_, MessagesPage { Editing: true }) when Typing => [new("Enter", "save"), new("Esc", "leave it as it was")],
         (_, MessagesPage m) when Typing => [new("Enter", m.SendLabel.ToLowerInvariant()), new("Esc", "stop writing"), new("Ctrl+1-3", "pages"), new("PgUp PgDn", "scroll")],
-        (_, MessagesPage { HasChat: false }) => [new("1-3", "pages"), new("n", "start a chat"), new("e", "enter code"), new("t", "theme"), new("?", "help")],
+        (_, MessagesPage { HasChat: false }) => [new("1-3", "pages"), new("n", "start a chat"), new("e", "enter code"), new("j", "join group"),
+            new("g", "create group"), new("t", "theme"), new("?", "help")],
         (_, MessagesPage) => [new("1-3", "pages"), new("↑↓", "choose"), new("m", "write"), new("n", "start a chat"), new("e", "enter code"),
-            new("o", "options"), new("t", "theme"), new("?", "help")],
+            new("j", "join"), new("g", "create group"), new("o", "options"), new("t", "theme"), new("?", "help")],
         (_, ContactsPage { HasPeople: false }) => [new("1-3", "pages"), new("n", "start a chat"), new("e", "enter code"), new("t", "theme"), new("?", "help")],
         (_, ContactsPage) => [new("1-3", "pages"), new("↑↓", "choose"), new("Enter", "open chat"), new("k", "nickname"),
             new("n", "start a chat"), new("e", "enter code"), new("t", "theme"), new("?", "help")],
@@ -84,9 +89,16 @@ public sealed record Line(uint Id, string Time, string From, string Text, string
     string Bytes = "", string Tries = "", string Day = "")
 {
     public bool HasDay => Day.Length > 0;
-    public bool Good => Status == Delivery.Delivered;
-    public bool CanEdit => Status == Delivery.Queued;
-    public bool CanDelete => Status is Delivery.Queued or Delivery.WillRetry;
+    /// <summary>Everyone it was for has it.</summary>
+    public bool Good { get; init; }
+    public bool CanEdit { get; init; }
+    public bool CanDelete { get; init; }
+    /// <summary>It may be out, or never went: the person chooses.</summary>
+    public bool CanAgain { get; init; }
+    public bool CanRemove { get; init; }
+    /// <summary>What the person should know about this message.</summary>
+    public string Remark { get; init; } = "";
+    public bool HasRemark => Remark.Length > 0;
 }
 
 public sealed record Card(string Title, string Value, string Context, IReadOnlyList<double>? Values = null);
@@ -97,7 +109,7 @@ public sealed record Fact(string Name, string Value);
 
 public sealed record MessagesPage(IReadOnlyList<Conversation> Conversations, IReadOnlyList<Line> Lines, string Places)
 {
-    /// <summary>The open chat; empty when there is none.</summary>
+    /// <summary>The open chat or group; empty when there is none.</summary>
     public string Peer { get; init; } = "";
     public string Title { get; init; } = "";
     public string Subtitle { get; init; } = "";
@@ -110,6 +122,7 @@ public sealed record MessagesPage(IReadOnlyList<Conversation> Conversations, IRe
     public string SendLabel { get; init; } = "Send";
     public bool CanSend { get; init; } = true;
     public bool Editing { get; init; }
+    public string OptionsLabel { get; init; } = "Chat options";
     public bool HasChat => Peer.Length > 0;
     public bool HasNote => Note.Length > 0;
     public bool NoLines => HasChat && Lines.Count == 0;
@@ -214,6 +227,42 @@ public sealed record SetupPage(IReadOnlyList<State> Steps, double Done, IReadOnl
 public sealed record YourCodeDialog(string Code, string Status);
 
 public sealed record EnterCodeDialog(Field Code, bool Connecting, string Status);
+
+/// <param name="Name">The group's name, once the code is a good one.</param>
+/// <param name="About">What to know before joining, or what is wrong with the code.</param>
+public sealed record JoinGroupDialog(Field Code, string Name, string About, bool CanJoin, bool Busy, string Status)
+{
+    public bool HasName => Name.Length > 0;
+    public bool HasAbout => About.Length > 0;
+    public string CloseLabel => Busy ? "Close" : "Cancel";
+}
+
+public sealed record CreateGroupDialog(Field Name, LocationRule Rule, bool Creating)
+{
+    public bool Off => Rule == LocationRule.Off;
+    public bool Preferred => Rule == LocationRule.Preferred;
+    public string RuleText => Off ? "Nobody shares their location." : "People choose when they join, and can change it later.";
+    public string CreateLabel => Creating ? "Creating…" : "Create group";
+}
+
+/// <summary>An invitation for one person. The code is never saved.</summary>
+public sealed record InviteDialog(string Code, string Name, string Left, string Status, bool Copied)
+{
+    public string Title => $"Invitation to {Name}";
+    public string CopyLabel => Copied ? "Copied" : "Copy code";
+    public override string ToString() => "InviteDialog(redacted)";
+}
+
+/// <summary>What can be done with one group.</summary>
+public sealed record GroupOptionsDialog(string Key, string Name, IReadOnlyList<Fact> Facts, string MembersTitle, IReadOnlyList<Fact> Members)
+{
+    public bool CanInvite { get; init; }
+    public bool CanLeave { get; init; }
+    public bool CanStop { get; init; }
+    public bool CanEnd { get; init; }
+    public bool CanClear { get; init; }
+    public bool CanDelete { get; init; }
+}
 
 public sealed record NameDialog(Field Name);
 
