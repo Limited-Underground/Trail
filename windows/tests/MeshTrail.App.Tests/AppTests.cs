@@ -90,10 +90,11 @@ public sealed partial class AppTests
         }
     }
 
-    private static Task Run(Func<Bench, Task> test, Action<FakeComputer>? prepare = null) => HeadlessApp.Session.Dispatch(async () =>
+    private static Task Run(Func<Bench, Task> test, Action<FakeComputer>? prepare = null, bool bubbles = false) => HeadlessApp.Session.Dispatch(async () =>
     {
         using var computer = new FakeComputer();
         prepare?.Invoke(computer);
+        computer.Bubbles = bubbles;
         var log = new MemoryLog();
         var main = new Main(computer, log, Quick);
         var window = new MainWindow(main);
@@ -121,8 +122,8 @@ public sealed partial class AppTests
         await b.Until(() => b.Shell.Page is DevicePage, "the Device page");
     }
 
-    [Fact]
-    public Task A_new_device_is_set_up_with_the_keyboard_alone() => Run(async b =>
+    [Theory, InlineData(false), InlineData(true)]
+    public Task A_new_device_is_set_up_with_the_keyboard_alone(bool bubbles) => Run(async b =>
     {
         (b.Board.Name, b.Board.NameRevision, b.Board.Others) = ("", 0, new PublicProfile(SettingKind.Current, 0, "", true));
         await b.Until(() => b.Text.Contains("K7M2QX") && b.Text.Contains("very close"), "the device is found");
@@ -151,7 +152,7 @@ public sealed partial class AppTests
         Assert.Equal((RadioRegion.Us915, "Messages", "Nina"), (b.Board.Region, b.Shell.PageName, b.Shell.Device));
         Assert.Equal("Nina", Assert.Single(b.Computer.Boards.Load()).Name);
         foreach (var secret in new[] { "482913", "Nina", "K7M2QX", "12648430" }) Assert.DoesNotContain(secret, b.Log.Text);
-    });
+    }, bubbles: bubbles);
 
     [Fact]
     public Task Letters_are_text_while_someone_types_and_shortcuts_otherwise() => Run(async b =>
@@ -197,7 +198,7 @@ public sealed partial class AppTests
         await b.Until(() => b.Text.Contains("US915"), "the settings are read");
         foreach (var words in new[] { "82 %", "3.98 V · Battery", "9 satellites", "Position fixed", "-71 dBm", "9.5 dB", "last packet 12 s ago", "1,204",
             "3 not sent, channel busy", "3,377", "12 receive errors", "118,432 bytes", "lowest 96,208 bytes", "87", "312 of 1,008", "2 days 4 h", "Power on",
-            "906.875 MHz", "5,120 bytes", "Firmware 1.0.0-dev", "[Connected]", "Yes" })
+            "925.100 MHz", "5,120 bytes", "Firmware 1.0.0-dev", "[Connected]", "Yes" })
             Assert.Contains(words, b.Text);
         Assert.DoesNotContain("Recent messages", b.Text);
         await b.Until(() => b.Text.Contains("0 of 8"), "the chats are listed");

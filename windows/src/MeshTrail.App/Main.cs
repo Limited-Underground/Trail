@@ -74,6 +74,8 @@ public sealed partial class Main(IComputer computer, ISessionLog log, MainTiming
     public ShellModel Shell { get; private set; } = new(new SetupPage([], 0, [], [], null, ""));
     public event Action<ShellModel>? Changed;
 
+    public double TextSize => computer.TextSize;
+
     private TimeSpan Now => clock.GetElapsedTime(started);
     private ConnectionState Link => session?.State ?? (connecting is null ? ConnectionState.Disconnected : ConnectionState.Reconnecting);
 
@@ -117,6 +119,15 @@ public sealed partial class Main(IComputer computer, ISessionLog log, MainTiming
                 break;
             case "theme":
                 Run(() => { computer.Light = !computer.Light; return Task.CompletedTask; });
+                break;
+            case "appearance":
+                dialog ??= new AppearanceDialog(computer.Bubbles, computer.Light);
+                break;
+            case "look-terminal" or "look-bubbles" when dialog is AppearanceDialog:
+                Run(() => { computer.Bubbles = action == "look-bubbles"; return Task.CompletedTask; });
+                break;
+            case "colors-dark" or "colors-light" when dialog is AppearanceDialog:
+                Run(() => { computer.Light = action == "colors-light"; return Task.CompletedTask; });
                 break;
             case "pick" when step == SetupStep.Find && about is NearbyDevice device:
                 Run(() => PairAsync(device));
@@ -568,7 +579,7 @@ public sealed partial class Main(IComputer computer, ISessionLog log, MainTiming
         };
         var firmware = readings.Last?.FirmwareVersion;
         Shell = new ShellModel(page, step is null ? savedName ?? board?.Name ?? "" : "", "", firmware is null ? "" : $"Firmware {firmware}",
-            Words.Link(link), link == ConnectionState.Connected, LastMessage(), dialog, typing) { Notice = notice, Light = computer.Light };
+            Words.Link(link), link == ConnectionState.Connected, LastMessage(), dialog, typing) { Notice = notice, Light = computer.Light, Bubbles = computer.Bubbles };
         Changed?.Invoke(Shell);
     }
 
@@ -614,7 +625,7 @@ public sealed partial class Main(IComputer computer, ISessionLog log, MainTiming
                 new("Readings", p is null ? Words.None : Words.Ago(sinceRead)),
                 new("App version", Version),
                 new("Works together", session?.Compatibility is null ? Words.None : session.UpdateText ?? "Yes"),
-            ], RecentlySent()) { More = readings.More };
+            ], RecentlySent()) { More = readings.More, Firmware = p?.FirmwareVersion ?? Words.None };
     }
 
     /// <summary>Closes the link to the board properly, so it is free at once.</summary>

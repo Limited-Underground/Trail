@@ -141,7 +141,7 @@ internal sealed class FakeBoard
         (b[38], b[109], b[116]) = (82, 9, 1);
         BinaryPrimitives.WriteInt16LittleEndian(b.AsSpan(52), signal);
         BinaryPrimitives.WriteInt16LittleEndian(b.AsSpan(54), noise);
-        Put32(56, 906_875_000);
+        Put32(56, 925_100_000);
         var at64 = 64;
         foreach (var v in new uint[] { sent + 5, sent, received, 12, 4, 2, 3, 3 }) { Put32(at64, v); at64 += 4; }
         Put32(100, 87);

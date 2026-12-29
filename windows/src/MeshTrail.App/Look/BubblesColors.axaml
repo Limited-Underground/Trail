@@ -1,0 +1,64 @@
+<ResourceDictionary xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    x:Class="MeshTrail.App.Look.BubblesColors">
+  <!-- The colours of the second look. The window puts these over the ones in App.axaml while it is chosen. -->
+  <ResourceDictionary.ThemeDictionaries>
+    <ResourceDictionary x:Key="Dark">
+      <SolidColorBrush x:Key="Ground" Color="#141816" />
+      <SolidColorBrush x:Key="Raised" Color="#1D2320" />
+      <SolidColorBrush x:Key="Chosen" Color="#26332C" />
+      <SolidColorBrush x:Key="ChosenEdge" Color="#3F5A4B" />
+      <SolidColorBrush x:Key="Text" Color="#E6EAE7" />
+      <SolidColorBrush x:Key="Quiet" Color="#A0ABA5" />
+      <SolidColorBrush x:Key="Accent" Color="#6FC09A" />
+      <SolidColorBrush x:Key="Main" Color="#2F7A57" />
+      <SolidColorBrush x:Key="OnMain" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="Line" Color="#36403B" />
+      <SolidColorBrush x:Key="Track" Color="#56625B" />
+      <SolidColorBrush x:Key="Rail" Color="#323A36" />
+      <SolidColorBrush x:Key="Bad" Color="#F0A07C" />
+      <SolidColorBrush x:Key="Shade" Color="#73000000" />
+      <SolidColorBrush x:Key="RouteLine" Color="#E6EAE7" />
+      <SolidColorBrush x:Key="RouteNode" Color="#6FC09A" />
+      <SolidColorBrush x:Key="Field" Color="#171C19" />
+      <SolidColorBrush x:Key="Theirs" Color="#2A312D" />
+      <SolidColorBrush x:Key="Mine" Color="#244236" />
+      <SolidColorBrush x:Key="Good" Color="#234434" />
+      <SolidColorBrush x:Key="OnGood" Color="#A9DFC3" />
+      <SolidColorBrush x:Key="Wait" Color="#4A3914" />
+      <SolidColorBrush x:Key="OnWait" Color="#F1CF8B" />
+      <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="#171C19" />
+      <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="#171C19" />
+      <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="#6FC09A" />
+      <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="#A0ABA5" />
+    </ResourceDictionary>
+    <ResourceDictionary x:Key="Light">
+      <SolidColorBrush x:Key="Ground" Color="#F4F5F2" />
+      <SolidColorBrush x:Key="Raised" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="Chosen" Color="#E7EFE9" />
+      <SolidColorBrush x:Key="ChosenEdge" Color="#CFE0D5" />
+      <SolidColorBrush x:Key="Text" Color="#1D2320" />
+      <SolidColorBrush x:Key="Quiet" Color="#5D6762" />
+      <SolidColorBrush x:Key="Accent" Color="#2F6B4F" />
+      <SolidColorBrush x:Key="Main" Color="#2F6B4F" />
+      <SolidColorBrush x:Key="OnMain" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="Line" Color="#D9DDD8" />
+      <SolidColorBrush x:Key="Track" Color="#B0B8B2" />
+      <SolidColorBrush x:Key="Rail" Color="#EEEEEE" />
+      <SolidColorBrush x:Key="Bad" Color="#9A3B16" />
+      <SolidColorBrush x:Key="Shade" Color="#73000000" />
+      <SolidColorBrush x:Key="RouteLine" Color="#1D2320" />
+      <SolidColorBrush x:Key="RouteNode" Color="#2F6B4F" />
+      <SolidColorBrush x:Key="Field" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="Theirs" Color="#F0F1EE" />
+      <SolidColorBrush x:Key="Mine" Color="#DCEBE2" />
+      <SolidColorBrush x:Key="Good" Color="#D7EADF" />
+      <SolidColorBrush x:Key="OnGood" Color="#1F5A3C" />
+      <SolidColorBrush x:Key="Wait" Color="#F6E6C8" />
+      <SolidColorBrush x:Key="OnWait" Color="#7A4B06" />
+      <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="#2F6B4F" />
+      <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="#5D6762" />
+    </ResourceDictionary>
+  </ResourceDictionary.ThemeDictionaries>
+</ResourceDictionary>

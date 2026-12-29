@@ -1,4 +1,4 @@
-<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+<v:ChatView xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:v="using:MeshTrail.App.Views" x:Class="MeshTrail.App.Views.MessagesView" x:DataType="v:MessagesPage">
   <Grid ColumnDefinitions="290,*" ColumnSpacing="20">
     <Grid RowDefinitions="Auto,*,Auto">
@@ -102,4 +102,4 @@
       </Grid>
     </Grid>
   </Grid>
-</UserControl>
+</v:ChatView>
