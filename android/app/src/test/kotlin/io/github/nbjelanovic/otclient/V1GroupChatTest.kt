@@ -195,6 +195,7 @@ class V1GroupChatTest {
             V1GroupChatRules.deliveryText(h.store.messages.single()))
         // I-590: new texts are read before it is asked about again.
         h.readNothingNew()
+        h.now += GROUP_CHAT_POLL_MILLIS
         h.session.poll()
         h.reply(deliveryResult(5uL, 9u, total = 2, noPair = 1, delivered = 2, failed = 0))
         val done = h.store.messages.single()
@@ -211,6 +212,7 @@ class V1GroupChatTest {
         h.session.poll()
         h.reply(deliveryResult(5uL, 9u, total = 2, noPair = 0, delivered = 1, failed = 0))
         h.readNothingNew()
+        h.now += GROUP_CHAT_POLL_MILLIS
         h.session.poll()
         // D-377 part 2: "missing" means the device evicted the text; the member still waiting did not get it.
         h.reply(header(12, 5))
@@ -287,7 +289,8 @@ class V1GroupChatTest {
                 var asked = 0
                 do {
                     assertTrue(h.session.poll())
-                    assertTrue(++asked <= 4)
+                    // At most a text nobody has, a waiting one and a young one (I-595), a read after each, and the new text.
+                    assertTrue(++asked <= 7, "$asked questions")
                     h.more = false
                     when (h.lastOperation()) {
                         12 -> h.reply(deliveryResult(5uL, h.asked(), total = 2, noPair = 0, delivered = 1, failed = 0))
@@ -323,6 +326,163 @@ class V1GroupChatTest {
         h.reply(header(11, 5))
         h.session.poll()
         assertEquals(12, h.lastOperation())
+    }
+
+    /**
+     * A device whose members in reach have each text [reachedAfter] ms after it was taken, on the timer the app uses.
+     * It notes how long after the device knew the phone knew it too.
+     */
+    private inner class Bench(val h: Harness, val members: Int = 2, val inReach: MutableMap<ULong, Int> = mutableMapOf()) {
+        val takenAt = mutableMapOf<UInt, Long>()
+        val group = mutableMapOf<UInt, ULong>()
+        var questions = 0
+        val reachedAfter = 2_000L
+        var number = 0u
+
+        private fun answer() {
+            val payload = h.sent.last().second
+            when (h.lastOperation()) {
+                10 -> {
+                    val to = java.nio.ByteBuffer.wrap(payload, 8, 8).order(java.nio.ByteOrder.LITTLE_ENDIAN).long.toULong()
+                    takenAt[++number] = h.now
+                    group[number] = to
+                    h.reply(sendResult(to, number, total = members, noPair = 0))
+                }
+                12 -> {
+                    questions++
+                    val asked = h.asked()
+                    val to = group.getValue(asked)
+                    val got = if (h.now - takenAt.getValue(asked) >= reachedAfter) inReach[to] ?: 0 else 0
+                    h.reply(deliveryResult(to, asked, total = members, noPair = 0, delivered = got, failed = 0))
+                }
+                else -> h.reply(header(11, 5))
+            }
+        }
+
+        /** The app's timer comes every [GROUP_CHAT_POLL_MILLIS]; what waits goes at once in the same turn. */
+        fun turn(session: BleGroupMessageSession = h.session) {
+            h.now += GROUP_CHAT_POLL_MILLIS
+            var asked = 0
+            do {
+                h.more = false
+                if (!session.poll()) return
+                assertTrue(++asked < 30, "a turn ends")
+                answer()
+            } while (h.more || session.waiting)
+        }
+    }
+
+    private val help = V1QuickStatusComposer.label(CompanionQuickStatus.NEED_ASSISTANCE)
+    private fun Harness.line(text: String) = V1GroupChatRules.deliveryText(store.messages.last { it.text == text })
+
+    /**
+     * I-595 (bench 2026-12-29): one of two members was out of reach. The phone asked only about the oldest text still
+     * open, so the next one said Sending for up to 90 seconds after the other member had it, and the queue waited.
+     */
+    @Test fun aTextOneMemberMissesDoesNotHoldBackTheNewsAboutTheNextOnes() {
+        val h = Harness()
+        val bench = Bench(h, inReach = mutableMapOf(5uL to 1))
+        val texts = listOf("Creek", "Bridge", "Ridge")
+        texts.forEach { h.session.sendText(5uL, it, laneFree = false) }
+        // Each turn is 5 seconds: a text is with the member 2 s after it went, and the next turn shows it and sends the next.
+        bench.turn()
+        texts.forEachIndexed { n, text ->
+            assertEquals("Sending…", h.line(text))
+            assertEquals(n + 1, bench.takenAt.size)
+            bench.turn()
+            assertEquals("Sent to 1 of 2. Will retry.", h.line(text))
+        }
+        h.session.sendText(5uL, help, laneFree = false)
+        bench.turn()
+        bench.turn()
+        assertEquals("Sent to 1 of 2. Will retry.", h.line(help))
+        // The missing member comes back: all four are known soon, though they take turns.
+        bench.inReach[5uL] = 2
+        repeat(4) { bench.turn() }
+        (texts + help).forEach { assertEquals("Sent to all 2", h.line(it)) }
+    }
+
+    /** I-595: nobody in one group, one of two in the other, also with a Need assistance nobody has. */
+    @Test fun aGroupNobodyIsInReachOfDoesNotHoldBackAnotherGroup() {
+        val h = Harness()
+        val bench = Bench(h, inReach = mutableMapOf(6uL to 1))
+        h.session.sendText(5uL, "Far", laneFree = false)
+        h.session.sendText(5uL, help, laneFree = false)
+        bench.turn()
+        listOf("One", "Two", "Three").forEach { h.session.sendText(6uL, it, laneFree = false) }
+        bench.turn()
+        listOf("One", "Two", "Three").forEach {
+            bench.turn()
+            assertEquals("Sent to 1 of 2. Will retry.", h.line(it))
+        }
+        assertEquals("Sending…", h.line(help))
+        assertEquals("Queued", h.line("Far"))
+        // Also once the first group's texts are past their watch.
+        h.now += V1GroupChatRules.DELIVERY_WATCH_MS
+        bench.turn()
+        assertEquals("Failed sending. Will retry.", h.line(help))
+        h.session.sendText(6uL, "Four", laneFree = false)
+        bench.turn()
+        bench.turn()
+        assertEquals("Sent to 1 of 2. Will retry.", h.line("Four"))
+        // And back again: its waiting texts are found within their recheck while the other group keeps sending.
+        bench.inReach[5uL] = 2
+        h.session.sendText(6uL, "Five", laneFree = false)
+        repeat(2) { bench.turn() }
+        assertEquals("Sent to all 2", h.line(help))
+        // Its queued text went as soon as that was known.
+        bench.turn()
+        assertEquals("Sent to all 2", h.line("Far"))
+    }
+
+    @Test fun withNobodyInReachTheQueueWaitsAndTheQuestionsStayFew() {
+        val h = Harness()
+        val bench = Bench(h)
+        h.session.sendText(5uL, "First", laneFree = false)
+        h.session.sendText(5uL, "Second", laneFree = false)
+        repeat(18) { bench.turn() }
+        assertEquals("Sending…", h.line("First"))
+        assertEquals("Queued", h.line("Second"))
+        assertEquals(1, bench.takenAt.size)
+        assertTrue(bench.questions <= 18, "once a turn")
+        // Past the watch only every 10 seconds.
+        repeat(2) { bench.turn() }
+        bench.questions = 0
+        repeat(12) { bench.turn() }
+        assertEquals(6, bench.questions)
+        bench.inReach[5uL] = 1
+        repeat(2) { bench.turn() }
+        assertEquals("Sent to 1 of 2. Will retry.", h.line("First"))
+        assertEquals(2, bench.takenAt.size)
+    }
+
+    @Test fun afterAnAppRestartTheLaterTextsAreAskedAboutToo() {
+        val h = Harness()
+        // As read back from the phone's file: open texts, and no memory of which were asked about.
+        listOf(1u, 2u, 3u).forEach { h.store.sent(5uL, "Text $it", CompanionGroupDelivery(5uL, it, 2, 0, if (it == 3u) 0 else 1)) }
+        val bench = Bench(h, inReach = mutableMapOf(5uL to 1))
+        listOf(1u, 2u, 3u).forEach { bench.group[it] = 5uL; bench.takenAt[it] = 0L }
+        bench.turn()
+        assertEquals("Sent to 1 of 2. Will retry.", h.line("Text 3"))
+        bench.inReach[5uL] = 2
+        repeat(3) { bench.turn() }
+        listOf(1, 2, 3).forEach { assertEquals("Sent to all 2", h.line("Text $it")) }
+    }
+
+    @Test fun needAssistanceIsAskedAboutFirst() {
+        val h = Harness()
+        h.store.sent(5uL, "Older", CompanionGroupDelivery(5uL, 1u, 2, 0))
+        h.store.sent(6uL, help, CompanionGroupDelivery(6uL, 2u, 2, 0))
+        h.session.poll()
+        assertEquals(2u, h.asked())
+        h.reply(deliveryResult(6uL, 2u, total = 2, noPair = 0, delivered = 0, failed = 0))
+        // The other one follows in the same turn, after a read (I-590).
+        h.session.poll()
+        assertEquals(11, h.lastOperation())
+        h.reply(header(11, 5))
+        assertTrue(h.more)
+        h.session.poll()
+        assertEquals(1u, h.asked())
     }
 
     @Test fun waitingTextsAreAskedAboutInTurn() {
