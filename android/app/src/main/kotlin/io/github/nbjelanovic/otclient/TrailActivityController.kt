@@ -382,6 +382,11 @@ class TrailActivityController(
         return canMutate() && lifecycleActive && mode == TrailConnectionMode.BLUETOOTH_DEVICE &&
             port?.submitGroupText(groupId, text) == true
     }
+    override fun submitGroupQueue(action: V1GroupQueueAction): Boolean {
+        requireOwnerThread()
+        return canMutate() && lifecycleActive && mode == TrailConnectionMode.BLUETOOTH_DEVICE &&
+            port?.submitGroupQueue(action) == true
+    }
     override fun deleteGroupChat(groupId: ULong): Boolean {
         requireOwnerThread()
         return canMutate() && lifecycleActive && mode == TrailConnectionMode.BLUETOOTH_DEVICE &&

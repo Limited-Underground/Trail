@@ -572,7 +572,7 @@ private fun DirectBubble(message: V1DirectMessage, nowMillis: Long, shown: V1Dir
 
 /** D-428: Edit or Delete under a queued message; spoken with the message it is about. */
 @Composable
-private fun DirectBubbleButton(label: Int, spoken: Int, text: String, onClick: () -> Unit) {
+internal fun DirectBubbleButton(label: Int, spoken: Int, text: String, onClick: () -> Unit) {
     val description = stringResource(spoken, text)
     TextButton(onClick, Modifier.heightIn(min = 48.dp).semantics { contentDescription = description },
         contentPadding = PaddingValues(horizontal = 8.dp)) { Text(stringResource(label)) }

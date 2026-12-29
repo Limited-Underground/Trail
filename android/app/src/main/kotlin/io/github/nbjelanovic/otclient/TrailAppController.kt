@@ -341,6 +341,13 @@ class TrailAppController(
         requireOwnerThread()
         return mode == TrailConnectionMode.BLUETOOTH_DEVICE && canMutate() && bluetoothRuntime.submitGroupText(groupId, text)
     }
+    override fun submitGroupQueue(action: V1GroupQueueAction): Boolean {
+        requireOwnerThread()
+        val done = mode == TrailConnectionMode.BLUETOOTH_DEVICE && canMutate() && bluetoothRuntime.submitGroupQueue(action)
+        // Only the phone's own record may have changed; no runtime state change carries it.
+        if (done) publishBluetooth()
+        return done
+    }
     override fun deleteGroupChat(groupId: ULong): Boolean {
         requireOwnerThread()
         val deleted = mode == TrailConnectionMode.BLUETOOTH_DEVICE && canMutate() && bluetoothRuntime.deleteGroupChat(groupId)

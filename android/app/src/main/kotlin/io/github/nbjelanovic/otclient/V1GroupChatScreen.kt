@@ -172,6 +172,8 @@ internal fun V1GroupConversationScreen(
     onOptions: () -> Unit = {},
     /** I-583: deletes this chat; offered only once the device is no longer in the group. */
     onDelete: () -> Unit = {},
+    /** D-481: edits, deletes or sends a text still on this phone; false when its turn came meanwhile. */
+    onQueue: (V1GroupQueueAction) -> Boolean = { false },
 ) {
     val key = entry.key.key
     val left = entry.left
@@ -219,7 +221,32 @@ internal fun V1GroupConversationScreen(
         if (followNewest && max < Int.MAX_VALUE && historyScroll.value != max) historyScroll.scrollTo(max)
     }
     val canSend = chat.available != false && entry.group != null && entry.group.active
-    val pause = chat.pause(entry.groupId)
+    // D-481: with a text nobody has yet, a new one is queued behind it, and the button says so.
+    val queue = chat.queue(entry.groupId)
+    var editing by rememberSaveable(key) { mutableStateOf<Long?>(null) }
+    var editText by rememberSaveable(key) { mutableStateOf("") }
+    var editMissed by remember(key) { mutableStateOf(false) }
+    val edited = editing?.let { id -> messages.firstOrNull { it.id == id } }
+    val editable = edited?.hold == V1GroupHold.QUEUED || edited?.hold == V1GroupHold.REFUSED
+    /** Its turn came while it was being changed: it goes as it was, and the new words are kept for the next message. */
+    fun missed() {
+        if (editText != edited?.text && draft.isEmpty()) onDraftChange(editText)
+        editing = null
+        editMissed = true
+    }
+    LaunchedEffect(editing, editable) { if (editing != null && !editable) missed() }
+    // An unconfirmed text may have gone, so Send again says what can happen first.
+    var again by rememberSaveable(key) { mutableStateOf<Long?>(null) }
+    val asked = again?.let { id -> messages.firstOrNull { it.id == id && it.hold == V1GroupHold.UNCONFIRMED } }
+    LaunchedEffect(again, asked == null) { if (asked == null) again = null }
+    if (asked != null) AlertDialog(onDismissRequest = { again = null },
+        title = { Text(stringResource(R.string.group_send_again_title)) },
+        text = { Text(stringResource(R.string.group_send_again_body)) },
+        confirmButton = { TextButton(onClick = {
+            again = null
+            onQueue(V1GroupQueueAction.SendAgain(entry.groupId, asked.id))
+        }) { Text(stringResource(R.string.group_send_again)) } },
+        dismissButton = { TextButton(onClick = { again = null }) { Text(stringResource(R.string.direct_cancel)) } })
     // I-331: a group Send the app turns away always says why; with no reason from the app, a short one is shown here.
     var sendRefused by remember(key) { mutableStateOf(false) }
     fun send(text: String): Boolean = onSend(text).also { sendRefused = !it }
@@ -237,21 +264,35 @@ internal fun V1GroupConversationScreen(
             if (left == null) Text(V1GroupChatRules.reachText(entry.administrator), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (messages.isEmpty() && left == null) Text("No messages yet. Write the first one below.", style = MaterialTheme.typography.bodyMedium)
-            messages.forEach { V1GroupMessageBubble(it, entry, nowMillis()) }
+            messages.forEach { message ->
+                val held = message.hold.takeIf { left == null && editing == null }
+                V1GroupMessageBubble(message, entry, nowMillis(),
+                    onEdit = { editText = message.text; editing = message.id; editMissed = false }
+                        .takeIf { held == V1GroupHold.QUEUED || held == V1GroupHold.REFUSED },
+                    onAgain = {
+                        if (message.hold == V1GroupHold.UNCONFIRMED) again = message.id
+                        else onQueue(V1GroupQueueAction.SendAgain(entry.groupId, message.id))
+                        Unit
+                    }.takeIf { held == V1GroupHold.UNCONFIRMED || held == V1GroupHold.STOPPED },
+                    onDelete = { onQueue(V1GroupQueueAction.Delete(entry.groupId, message.id)); Unit }
+                        .takeIf { held != null && held != V1GroupHold.SENDING })
+            }
             // D-377 part 3: texts from a member the device knows were sent but has not received yet.
             chat.coming[entry.groupId]?.takeIf { left == null }?.forEach { (tag, count) ->
                 Text(pluralStringResource(R.plurals.group_texts_coming, count, count,
                     entry.senderName(tag)),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (chat.sending && left == null) Text("Sending to your device…", style = MaterialTheme.typography.bodySmall)
             V1GroupChatRules.notice(chat, entry.groupId, sendRefused)?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
             // I-504: the texts still show; only keeping them fails.
             if (chat.notKept) Text(stringResource(R.string.group_chat_not_kept), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error)
-            if (left == null) V1SendPauseNotice(pause, enabled = canSend) { send(it) }
+            if (left == null && queue.undecided) Text(stringResource(R.string.group_queue_undecided),
+                style = MaterialTheme.typography.bodySmall)
+            if (left == null && editMissed) Text(stringResource(R.string.direct_edit_missed),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             when {
                 left != null -> Text(stringResource(left.note), style = MaterialTheme.typography.bodySmall)
                 chat.available == false -> Text("This device's software can't send group messages.",
@@ -268,28 +309,45 @@ internal fun V1GroupConversationScreen(
         Row(Modifier.fillMaxWidth().testTag(V1_QUICK_MESSAGES_TAG).horizontalScroll(rememberScrollState())
             .padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             choices.forEach { value ->
-                // I-331 (D-276): quick statuses always send; one tapped while a text is on its way waits its turn.
-                // I-334: so does a typed text; Send stays on while the app is busy.
-                val allowed = if (V1SendPause.alwaysSent(value)) canSend else canSend && pause.allows(value)
+                // D-481: Need assistance always goes, ahead of the queue; the other quick messages are queued like a text.
+                val spoken = stringResource(if (queue.waits && !V1GroupQueue.urgent(value)) R.string.direct_queue_quick
+                    else R.string.direct_send_quick, value)
                 SuggestionChip(onClick = { send(value) },
-                    enabled = allowed && V1GroupChatRules.refusal(value) == null,
-                    label = { Text(value) }, modifier = Modifier.semantics { contentDescription = "Send: $value" })
+                    enabled = canSend && queue.allows(value) && V1GroupChatRules.refusal(value) == null,
+                    label = { Text(value) }, modifier = Modifier.semantics { contentDescription = spoken })
             }
             AssistChip(onClick = onCustomize, enabled = templatesReadable, label = { Text("Customize") })
         }
-        val refusal = V1GroupChatRules.refusal(draft).takeIf { draft.isNotEmpty() }
+        val written = if (editing != null) editText else draft
+        val refusal = V1GroupChatRules.refusal(written).takeIf { written.isNotEmpty() }
+        val full = editing == null && canSend && queue.full
+        if (editing != null) Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.direct_editing), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+            TextButton(onClick = { editing = null }) { Text(stringResource(R.string.direct_cancel)) }
+        }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(value = draft,
-                onValueChange = { onDraftChange(V1TextLimit.cap(it, V1TextLimit.GROUP)) },
+            OutlinedTextField(value = written,
+                onValueChange = { value ->
+                    V1TextLimit.cap(value, V1TextLimit.GROUP).let { if (editing != null) editText = it else onDraftChange(it) }
+                },
                 label = { Text("Message") },
                 minLines = 1, maxLines = 4, isError = refusal != null, modifier = Modifier.weight(1f),
-                supportingText = refusal?.let { { Text(it) } })
+                supportingText = (refusal ?: stringResource(R.string.direct_queue_full).takeIf { full })?.let { { Text(it) } })
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Button(onClick = { if (send(draft)) onDraftChange("") },
-                    enabled = canSend && V1GroupChatRules.refusal(draft) == null && pause.allows(draft),
-                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Send") }
-                Text(V1GroupChatRules.counter(draft), style = MaterialTheme.typography.bodySmall,
+                val change = editing
+                if (change != null) Button(onClick = {
+                    if (onQueue(V1GroupQueueAction.Edit(entry.groupId, change, editText))) editing = null else missed()
+                }, enabled = V1GroupChatRules.refusal(editText) == null,
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.direct_save)) }
+                else Button(onClick = { if (send(draft)) onDraftChange("") },
+                    enabled = canSend && V1GroupChatRules.refusal(draft) == null && queue.allows(draft),
+                    modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(stringResource(if (queue.waits && !V1GroupQueue.urgent(draft)) R.string.direct_queue
+                        else R.string.direct_send))
+                }
+                Text(V1GroupChatRules.counter(written), style = MaterialTheme.typography.bodySmall,
                     color = if (refusal != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
@@ -297,7 +355,8 @@ internal fun V1GroupConversationScreen(
 }
 
 @Composable
-private fun V1GroupMessageBubble(message: V1GroupChatMessage, entry: V1GroupConversationEntry, nowMillis: Long) {
+private fun V1GroupMessageBubble(message: V1GroupChatMessage, entry: V1GroupConversationEntry, nowMillis: Long,
+    onEdit: (() -> Unit)? = null, onAgain: (() -> Unit)? = null, onDelete: (() -> Unit)? = null) {
     val urgent = message.assistance
     val failed = !message.incoming && V1GroupChatRules.failed(message)
     val side = if (message.incoming) Alignment.Start else Alignment.End
@@ -319,6 +378,15 @@ private fun V1GroupMessageBubble(message: V1GroupChatMessage, entry: V1GroupConv
                     ).joinToString(" · ")
                     if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.bodySmall,
                         color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (onEdit != null || onAgain != null || onDelete != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        onEdit?.let { DirectBubbleButton(R.string.direct_edit, R.string.direct_edit_spoken, message.text, it) }
+                        onAgain?.let {
+                            if (message.hold == V1GroupHold.STOPPED)
+                                DirectBubbleButton(R.string.group_try_again, R.string.group_try_again_spoken, message.text, it)
+                            else DirectBubbleButton(R.string.group_send_again, R.string.group_send_again_spoken, message.text, it)
+                        }
+                        onDelete?.let { DirectBubbleButton(R.string.direct_delete, R.string.direct_delete_spoken, message.text, it) }
+                    }
                     if (message.missingBefore > 0) Text(
                         if (message.missingBefore == 1) "1 earlier message from this person didn't arrive."
                         else "${message.missingBefore} earlier messages from this person didn't arrive.",

@@ -106,6 +106,7 @@ internal fun V1MessagesScreen(
     onSubmitGroupText: (ULong, String) -> Boolean = { _, _ -> false },
     /** I-583: deletes the chat of a group this device is no longer in. */
     onDeleteGroupChat: (ULong) -> Boolean = { false },
+    onGroupQueue: (V1GroupQueueAction) -> Boolean = { false },
     /** Task 6: chats outside a group, and whether the device is connected now. */
     directChat: V1DirectChatState = V1DirectChatState(),
     onDirectAction: (V1DirectAction) -> Boolean = { false },
@@ -432,6 +433,7 @@ internal fun V1MessagesScreen(
                 }
             },
             onSend = { value -> onSubmitGroupText(selectedGroup.groupId, value) },
+            onQueue = onGroupQueue,
             onOptions = onOpenGroupTab,
             onDelete = {
                 val group = selectedGroup.groupId

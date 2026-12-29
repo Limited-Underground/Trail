@@ -109,6 +109,8 @@ interface ConnectedDeviceSessionPort {
     fun submitGroupText(groupId: ULong, text: String): Boolean = false
     /** I-583: deletes an old group's chat from this phone. */
     fun deleteGroupChat(groupId: ULong): Boolean = false
+    /** D-481: edits, deletes or sends a group text still on this phone; false when its turn came meanwhile. */
+    fun submitGroupQueue(action: V1GroupQueueAction): Boolean = false
     fun submitDirectAction(action: V1DirectAction): Boolean = false
     fun submitServerChat(action: V1ServerChatAction): Boolean = false
     fun groupLocationAuthority(group: V1BoardGroupSummary): V1GroupLocationAuthority? = null
