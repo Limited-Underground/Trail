@@ -62,6 +62,34 @@ public sealed partial class AppTests
     }, WithCrew);
 
     [Fact]
+    public Task A_message_that_may_be_out_is_sent_again_or_removed_by_the_person() => Run(async b =>
+    {
+        await InCrew(b);
+        b.Board.Groups.SendStatus = GroupStatus.Uncertain;
+        await Write(b, "Lunch at the lake");
+        await b.Until(() => b.Text.Contains("Delivery not confirmed"), "not confirmed");
+        Assert.Equal("Send", Chat(b).SendLabel);
+        await Write(b, "Turning back");
+        await b.Until(() => Chat(b).Lines.Count(l => l.CanAgain) == 2 && b.Text.Contains("New ones wait until you choose"), "two are not");
+        b.Board.Groups.SendStatus = GroupStatus.Ok;
+        Assert.Equal("Queue", Chat(b).SendLabel);
+        await Write(b, "Anyone up there?");
+        await b.Until(() => b.Text.Contains("Queued"), "it waits");
+        Assert.Empty(b.Board.Groups.Sent);
+        b.Click("Send again");
+        await b.Until(() => b.Text.Contains("the members get it twice"), "it warns");
+        Assert.Empty(b.Board.Groups.Sent);
+        b.Main.Do("again-now");
+        await b.Until(() => b.Board.Groups.Sent.Count == 2, "both went");
+        Assert.Equal(["Lunch at the lake", "Anyone up there?"], b.Board.Groups.Sent.Select(s => s.Text));
+        b.Click("Remove");
+        await b.Until(() => b.Text.Contains("Remove this message?"), "it asks");
+        b.Main.Do("remove-now");
+        await b.Until(() => !b.Text.Contains("Turning back"), "removed");
+        Assert.Equal(2, b.Computer.Kept().Groups[0].Texts.Count);
+    }, WithCrew);
+
+    [Fact]
     public Task An_invite_code_is_pasted_and_the_group_opens() => Run(async b =>
     {
         await b.Until(() => b.Text.Contains("groups 0 of 4"), "no groups");

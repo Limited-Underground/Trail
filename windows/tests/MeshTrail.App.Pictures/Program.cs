@@ -175,6 +175,22 @@ void Talking(ThemeVariant look)
     Write("Bringing the big pot");
     Until(() => main.Shell.Page is MessagesPage { Lines: [.., { Status: Delivery.Sending }, { Status: Delivery.Queued }] });
     Save(window, "18-group", look);
+    // Two that may be out, on the other group so that this one stays as it is.
+    main.Do("choose", ((MessagesPage)main.Shell.Page).Conversations.First(c => c.Name == "Lake Weekend"));
+    Until(() => main.Shell.Page is MessagesPage { Title: "Lake Weekend" });
+    computer.Board.Groups.SendStatus = GroupStatus.Uncertain;
+    Write("Bringing two coolers");
+    Until(() => main.Shell.Page is MessagesPage { Lines: [.., { CanAgain: true }] });
+    Write("Need a hand with the ramp at eight");
+    Until(() => main.Shell.Page is MessagesPage p && p.Lines.Count(l => l.CanAgain) == 2);
+    computer.Board.Groups.SendStatus = GroupStatus.Ok;
+    Write("Who has the spare anchor?");
+    Until(() => main.Shell.Page is MessagesPage { Lines: [.., { Status: Delivery.Queued }] });
+    Save(window, "23-not-confirmed", look);
+    main.Do("again", ((MessagesPage)main.Shell.Page).Lines.First(l => l.CanAgain));
+    Shown("24-send-again");
+    main.Do("choose", ((MessagesPage)main.Shell.Page).Conversations.First(c => c.Name == "Ridge Crew"));
+    Until(() => main.Shell.Page is MessagesPage { Title: "Ridge Crew" });
     main.Do("options");
     Shown("19-group-options");
     main.Do("join-group");

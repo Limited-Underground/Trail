@@ -77,6 +77,10 @@
                       <Button Classes="word" Tag="edit" Content="Edit" IsVisible="{Binding CanEdit}" />
                       <Button Classes="word" Tag="delete" Content="Delete" />
                     </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="18" IsVisible="{Binding CanRemove}">
+                      <Button Classes="word" Tag="again" Content="Send again" IsVisible="{Binding CanAgain}" />
+                      <Button Classes="word" Tag="remove" Content="Remove" />
+                    </StackPanel>
                   </StackPanel>
                 </Grid>
               </StackPanel>

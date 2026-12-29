@@ -66,7 +66,12 @@ The protocol rules are the Android app's (`BleGroupRosterSession.kt`, `V1GroupCh
   anything. The join goes on when its box is closed, and the group opens by itself unless someone is writing then.
 - Create a group, invite one person at a time with a code or its picture for a phone's camera, leave, end and clear.
 - Up to 80 bytes a message. The board keeps it and sends it again to each member it hears, so the app gives it each message
-  once and never again. When the board's answer is lost, the message says Delivery not confirmed instead of going twice.
+  once.
+- When the board says that it did not take a message ("stale"), the message stays queued and goes by itself: after 5 s, then
+  each time twice as long, at most 5 minutes apart. After 300 tries, about 25 hours, it is not sent.
+- When the board's answer is "uncertain" or lost, the message may be out. It says Delivery not confirmed and never goes again
+  by itself: the person chooses Send again, which warns that members could get it twice, or Remove. The next messages go on,
+  but from two such messages they wait for that choice.
 - The words say whose device has a message: Sent to 2 of 3. Will retry. They never say Delivered, because a board doesn't
   report whether a member's phone or computer has it.
 - The next message waits only while nobody has the one before. Up to ten wait, and can be changed or deleted here.

@@ -46,6 +46,24 @@ public sealed partial class Main
                 if (!GroupClient.Delete(from, ask.Id, Link != ConnectionState.Connected)) notice = "This message was already being sent, so it wasn't deleted.";
                 Try(Save);
                 return true;
+            case "again" when OnMessages && Mine(about) is { Choice: true } text:
+                if (text.Failure == GroupFailure.NotTaken) Try(() => Again(openChat, text.Id));
+                else dialog = new AskDialog("Send this message again?", "Your device may have sent it already. Then the members get it twice.", "Cancel", "Send again", "again-now", openChat, text.Id);
+                return true;
+            case "again-now" when dialog is AskDialog ask:
+                dialog = null;
+                Try(() => Again(ask.Peer, ask.Id));
+                return true;
+            case "remove" when OnMessages && Mine(about) is { Choice: true } text:
+                dialog = new AskDialog("Remove this message?", text.Failure == GroupFailure.NotTaken ? "It hasn't been sent."
+                    : "It is removed from this computer only. Your device may have sent it already.", "Keep", "Remove", "remove-now", openChat, text.Id);
+                return true;
+            case "remove-now" when dialog is AskDialog ask && Book.Group(ask.Peer) is { } from:
+                dialog = null;
+                GroupClient.Remove(from, ask.Id);
+                Try(Save);
+                Round();
+                return true;
             case "options" when OnMessages && OpenGroup is { } group:
                 dialog = Options(group);
                 return true;
@@ -137,6 +155,13 @@ public sealed partial class Main
             groups.Write(group, draft.Text.Trim());
             draft.Text = "";
         }
+        Save();
+        Round();
+    }
+
+    private void Again(string key, uint id)
+    {
+        notice = Book.Group(key) is { } group && groups.SendAgain(group, id) ? "" : "This message can't be sent again.";
         Save();
         Round();
     }
@@ -312,11 +337,14 @@ public sealed partial class Main
         if (t.MissingBefore > 0) remarks.Add(t.MissingBefore == 1 ? "1 earlier message from this person didn't arrive." : $"{t.MissingBefore} earlier messages from this person didn't arrive.");
         if (t.Conflict) remarks.Add("This message may not match what was sent. Check with the sender.");
         if (t.Failure == GroupFailure.NotConfirmed) remarks.Add("Your device didn't confirm this message. Check the conversation before sending it again.");
+        if (t is { Here: true, Declined: > 0 }) remarks.Add("Your device didn't take this message yet. It goes by itself later.");
         return new(t.Id, Words.Time(Local(t.At)), t.Mine ? "You" : g.NameOf(t), t.Text, Words.Group(g, t, off), Words.Took(t.Took), t.Mine, Day: day)
         {
             Good = t.Mine && t.Reached > 0 && t.Reached == t.Others,
             CanEdit = t.Here && g.ShownAs(t, off) == Shown.Queued,
             CanDelete = t.Mine && GroupClient.MayDelete(g, t, off),
+            CanAgain = t.Choice && g.Left == GroupLeft.No && !g.Leaving,
+            CanRemove = t.Choice,
             Remark = string.Join(' ', remarks),
         };
     }
@@ -338,7 +366,7 @@ public sealed partial class Main
             Note = editing is not null ? "Edit queued message" : GroupNote(g, link),
             Draft = draft,
             Counter = $"{ChatClient.Size(draft.Text)} of {GroupCommand.TextBytes}",
-            SendLabel = editing is not null ? "Save" : full ? ChatClient.QueueFull : g.OnItsWay is null ? "Send" : "Queue",
+            SendLabel = editing is not null ? "Save" : full ? ChatClient.QueueFull : g.OnItsWay is null && !g.Held ? "Send" : "Queue",
             CanSend = !full && g.Left == GroupLeft.No && !g.Leaving,
             Editing = editing is not null,
         };
@@ -348,6 +376,7 @@ public sealed partial class Main
         g.Left == GroupLeft.Ended ? "This group has ended. You can still read its messages." :
         g.Left == GroupLeft.Gone ? "You are no longer in this group. You can still read its messages." :
         g.Leaving ? "You are leaving this group. The administrator's device has to take you off it first." :
+        g.Held ? "Some messages weren't confirmed. New ones wait until you choose Send again or Remove." :
         link != ConnectionState.Connected ? "Your device isn't connected. Messages you send now go when it's back." :
         g is { Scope: not null, Members.Count: 1 } ? "Nobody else is here yet. Choose Group options, then Invite someone." : "";
 

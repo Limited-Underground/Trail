@@ -110,6 +110,7 @@ public static class Words
             GroupFailure.Refused => "Not sent: your device refused this message.",
             GroupFailure.LeftGroup => "Not sent: you are no longer in this group.",
             GroupFailure.NotConfirmed => "Delivery not confirmed",
+            GroupFailure.NotTaken => "Not sent: your device didn't take this message.",
             _ when g.ShownAs(t, deviceOff) is { } shown => Shown(shown),
             _ when t.Reached == 0 => "Not sent. Nobody got it.",
             _ when missing == 0 => t.Others == 1 ? "Sent" : $"Sent to all {t.Others}",

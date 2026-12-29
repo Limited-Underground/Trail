@@ -6,7 +6,8 @@ namespace MeshTrail.Core.Chats;
 /// <summary>
 /// Groups as the Android app and the PC test tool run them (BleGroupRosterSession.kt, V1GroupChat.kt, tools/pc_member/groups.py).
 /// The board keeps a text and sends it again to every member it hears, so this app gives it each text once and never
-/// again: a second one would show twice. The next text waits here while nobody has the one before.
+/// again: a second one would show twice. Only a text the device surely did not take goes again by itself; when it may be out,
+/// the person decides. The next text waits here while nobody has the one before.
 /// Everything runs on the thread that calls it, and continues there after each answer of the device.
 /// </summary>
 /// <param name="save">Saves the book. Called before the device is told that a text arrived here, and before it gets one.</param>
@@ -19,6 +20,10 @@ public sealed class GroupClient(ChatBook book, Action save, ISessionLog log, Tim
     private static readonly TimeSpan AskWaiting = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan NoAnswer = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan TryAgain = TimeSpan.FromSeconds(5);
+    /// <summary>The longest wait before a text the device did not take is offered again. A full device frees a place within 24 hours.</summary>
+    private static readonly TimeSpan TryLongest = TimeSpan.FromMinutes(5);
+    /// <summary>About 25 hours with the device connected.</summary>
+    internal const int MostDeclined = 300;
     private static readonly TimeSpan UnavailableRetry = TimeSpan.FromSeconds(30);
 
     public const string Full = "Your device holds 4 groups already. Leave or end one, then clear it to make room.";
@@ -83,7 +88,7 @@ public sealed class GroupClient(ChatBook book, Action save, ISessionLog log, Tim
     public static bool Edit(Group group, uint id, string text)
     {
         if (Refusal(text) is { } why) throw Fail(why);
-        if (group.Texts.Find(t => t.Id == id) is not { Here: true, Waits: true } mine || mine == group.OnItsWay) return false;
+        if (group.Texts.Find(t => t.Id == id) is not { Here: true } mine || !group.IsQueued(mine)) return false;
         mine.Text = text;
         return true;
     }
@@ -93,6 +98,18 @@ public sealed class GroupClient(ChatBook book, Action save, ISessionLog log, Tim
 
     public static bool Delete(Group group, uint id, bool deviceOff) =>
         group.Texts.Find(t => t.Mine && t.Id == id) is { } mine && MayDelete(group, mine, deviceOff) && group.Texts.Remove(mine);
+
+    /// <summary>A text that may be out, or that the device never took, goes as a new one: before those that wait here.</summary>
+    public bool SendAgain(Group group, uint id)
+    {
+        if (group.Left != GroupLeft.No || group.Leaving || group.Texts.Find(t => t.Choice && t.Id == id) is not { } old) return false;
+        group.Texts.Remove(old);
+        var next = group.Texts.FindIndex(t => t is { Waits: true, Here: true });
+        group.Texts.Insert(next < 0 ? group.Texts.Count : next, new GroupText { Id = book.TakeId(), Mine = true, Text = old.Text, At = Wall, Here = true });
+        return true;
+    }
+
+    public static bool Remove(Group group, uint id) => group.Texts.RemoveAll(t => t.Choice && t.Id == id) > 0;
 
     private static void Trim(Group group)
     {
@@ -224,7 +241,7 @@ public sealed class GroupClient(ChatBook book, Action save, ISessionLog log, Tim
 
     private async Task SendAsync(BoardSession board, Group group, CancellationToken cancel)
     {
-        if (group.OnItsWay is not { Here: true } t || Now < t.NextAt || board.State != ConnectionState.Connected) return;
+        if (group.Held || group.OnItsWay is not { Here: true } t || Now < t.NextAt || board.State != ConnectionState.Connected) return;
         t.Here = false; // from here on the device may have it
         GroupReply reply;
         try
@@ -250,10 +267,24 @@ public sealed class GroupClient(ChatBook book, Action save, ISessionLog log, Tim
             if (d.Total == 0) Over(t, d.NoPair == 0 ? GroupFailure.NobodyElse : GroupFailure.NobodyConnected);
         }
         else if (reply.Status == GroupStatus.Refused) Over(t, GroupFailure.Refused);
-        else Hold(t);
+        else if (reply.Status == GroupStatus.Stale) Declined(t);
+        else if (reply.Status is GroupStatus.Unavailable or GroupStatus.Missing) Hold(t);
+        else Over(t, GroupFailure.NotConfirmed); // the device may have stored it, and sends it after a restart
     }
 
-    /// <summary>The device did not take it: it is asked again in a moment.</summary>
+    /// <summary>Surely not taken, for example while urgent texts hold every place. It is offered again, each time later.</summary>
+    private void Declined(GroupText t)
+    {
+        if (++t.Declined >= MostDeclined)
+        {
+            Over(t, GroupFailure.NotTaken);
+            return;
+        }
+        var wait = TryAgain * Math.Pow(2, Math.Min(t.Declined - 1, 10));
+        (t.Here, t.NextAt) = (true, Now + (wait < TryLongest ? wait : TryLongest));
+    }
+
+    /// <summary>It never reached the device's texts: it is asked again in a moment.</summary>
     private void Hold(GroupText t)
     {
         t.HeldSince ??= Now;

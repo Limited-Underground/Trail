@@ -245,7 +245,7 @@ public sealed class GroupTests
     [Fact]
     public Task What_the_device_does_not_take_waits_here_or_is_over() => With(async b =>
     {
-        b.Groups.SendStatus = GroupStatus.Uncertain;
+        b.Groups.SendStatus = GroupStatus.Unavailable;
         var one = b.Write("one");
         await b.Round();
         Assert.True(one.Here);
@@ -267,6 +267,93 @@ public sealed class GroupTests
             await b.Round();
             Assert.Equal((why, true), (t.Failure, t.Final));
         }
+    });
+
+    [Theory]
+    [InlineData(true)] // the device says that it can't tell
+    [InlineData(false)] // no answer at all
+    public Task A_text_that_may_be_out_goes_again_only_when_the_person_says_so(bool answers) => With(async b =>
+    {
+        async Task Unclear(double after = 0)
+        {
+            var was = b.Crew.Texts.Count(t => t.Failure == GroupFailure.NotConfirmed);
+            if (answers)
+            {
+                b.Groups.SendStatus = GroupStatus.Uncertain;
+                await b.Round(after);
+                b.Groups.SendStatus = GroupStatus.Ok;
+            }
+            else
+            {
+                b.Board.Silent.Add(FrameKind.GroupRequest);
+                await Says("Your device didn't answer.", () => b.Round(after));
+                b.Board.Silent.Clear();
+            }
+            Assert.Equal(was + 1, b.Crew.Texts.Count(t => t.Failure == GroupFailure.NotConfirmed));
+        }
+        List<string> Sent() => [.. b.Groups.Sent.Select(s => s.Text)];
+
+        b.Write("one");
+        b.Write("two");
+        await Unclear();
+        for (var i = 0; i < 40; i++) await b.Round(60); // far longer than any wait
+        Assert.Equal(["two"], Sent()); // the next one is not blocked, the unclear one stays
+        b.Write("three");
+        await Unclear(3);
+        var (four, five) = (b.Write("four"), b.Write("five"));
+        for (var i = 0; i < 40; i++) await b.Round(60);
+        Assert.Equal((true, Shown.Queued, Shown.Queued), (b.Crew.Held, b.Says(four), b.Says(five)));
+        Assert.Equal(["two"], Sent());
+        Assert.True(GroupClient.Edit(b.Crew, four.Id, "four, changed"));
+        b.Restart(); // still for the person to choose
+        await b.Round();
+        await b.Round(60);
+        Assert.Equal(["two"], Sent());
+        var one = b.Crew.Texts.Single(t => t.Text == "one");
+        Assert.True(b.Client.SendAgain(b.Crew, one.Id));
+        Assert.False(b.Client.SendAgain(b.Crew, one.Id)); // a second click
+        for (var i = 0; i < 5; i++) await b.Round(3);
+        Assert.Equal(["two", "one", "four, changed", "five"], Sent());
+        Assert.True(GroupClient.Remove(b.Crew, b.Crew.Texts.Single(t => t.Text == "three").Id));
+        Assert.False(GroupClient.Remove(b.Crew, b.Crew.Texts[0].Id)); // only one that waits for a choice
+        Assert.Equal(["two", "one", "four, changed", "five"], b.Crew.Texts.Select(t => t.Text));
+    });
+
+    [Fact]
+    public Task A_text_the_device_did_not_take_goes_by_itself_later_and_later_and_not_for_ever() => With(async b =>
+    {
+        int Asked() => b.Groups.Asked.Count(o => o == GroupOp.Send);
+        b.Groups.SendStatus = GroupStatus.Stale;
+        var (one, two) = (b.Write("one"), b.Write("two"));
+        await b.Round();
+        Assert.Equal((Shown.Queued, Shown.Queued, false), (b.Says(one), b.Says(two), b.Crew.Held));
+        var tried = new List<int>();
+        for (var at = 5; at <= 900; at += 5)
+        {
+            var before = Asked();
+            await b.Round(5);
+            if (Asked() > before) tried.Add(at);
+        }
+        Assert.Equal([5, 15, 35, 75, 155, 315, 615], tried);
+        b.Restart();
+        await b.Round();
+        one = b.Crew.Texts[0];
+        Assert.Equal((Shown.Queued, 9), (b.Says(one), one.Declined));
+        b.Groups.SendStatus = GroupStatus.Ok;
+        await b.Round(300);
+        await b.Round(3);
+        Assert.Equal(["one", "two"], b.Groups.Sent.Select(s => s.Text));
+
+        b.Groups.SendStatus = GroupStatus.Stale;
+        var three = b.Write("three");
+        await b.Round(3);
+        three.Declined = GroupClient.MostDeclined - 1;
+        await b.Round(301);
+        Assert.Equal((GroupFailure.NotTaken, true, false), (three.Failure, three.Final, b.Crew.Held));
+        b.Groups.SendStatus = GroupStatus.Ok;
+        Assert.True(b.Client.SendAgain(b.Crew, three.Id));
+        await b.Round();
+        Assert.Equal("three", b.Groups.Sent[^1].Text);
     });
 
     [Fact]

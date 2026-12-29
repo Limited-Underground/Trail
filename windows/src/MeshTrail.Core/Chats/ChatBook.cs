@@ -157,11 +157,15 @@ public sealed class GroupText
     /// <summary>Nothing about it changes any more.</summary>
     public bool Final { get; set; }
     public GroupFailure Failure { get; set; }
+    /// <summary>How often the device said that it did not take it.</summary>
+    public int Declined { get; set; }
     public DateTimeOffset? WentAt { get; set; }
     public DateTimeOffset? ReachedAt { get; set; }
 
     /// <summary>Nobody has it yet, so the next one waits behind it.</summary>
     [JsonIgnore] public bool Waits => Mine && !Final && Reached == 0;
+    /// <summary>It is over and the person chooses: send it again, or remove it.</summary>
+    [JsonIgnore] public bool Choice => Mine && Failure is GroupFailure.NotConfirmed or GroupFailure.NotTaken;
     [JsonIgnore] public int Others => Total + NoPair;
     /// <summary>How long it took until everyone's device had it.</summary>
     [JsonIgnore] public TimeSpan? Took => ReachedAt - WentAt;
@@ -177,7 +181,7 @@ public sealed class GroupText
 }
 
 /// <summary>Why a group text did not go at all.</summary>
-public enum GroupFailure { None, NobodyElse, NobodyConnected, Refused, NotConfirmed, LeftGroup }
+public enum GroupFailure { None, NobodyElse, NobodyConnected, Refused, NotConfirmed, LeftGroup, NotTaken }
 
 /// <summary>Why a group's chat is only for reading.</summary>
 public enum GroupLeft { No, Gone, Ended }
@@ -214,13 +218,18 @@ public sealed class Group
         Members.Where(m => !Pairs.ContainsKey(m.Tag)).ToList() is [var one] ? one : null;
 
     [JsonIgnore] public GroupText? OnItsWay => Texts.Find(t => t.Waits);
-    [JsonIgnore] public int Queued => Math.Max(0, Texts.Count(t => t.Waits) - 1);
+    [JsonIgnore] public int Queued => Texts.Count(IsQueued);
+    /// <summary>So many texts may be out without the device having said so that the next ones wait for the person.</summary>
+    [JsonIgnore] public bool Held => Texts.Count(t => t.Failure == GroupFailure.NotConfirmed) >= 2;
     [JsonIgnore] public bool Full => Queued >= ChatClient.QueueLimit;
     [JsonIgnore] public DateTimeOffset LastAt => Texts.Count > 0 ? Texts[^1].At : Since;
 
+    /// <summary>It waits here: behind another one, for the person's choice, or until the device takes it.</summary>
+    public bool IsQueued(GroupText t) => t.Waits && (t != OnItsWay || t.Here && (Held || t.Declined > 0));
+
     /// <summary>What stands next to a text nobody has yet; null for any other.</summary>
     /// <param name="deviceOff">This person's own device is not connected.</param>
-    public Shown? ShownAs(GroupText t, bool deviceOff) => !t.Waits ? null : t != OnItsWay ? Shown.Queued
+    public Shown? ShownAs(GroupText t, bool deviceOff) => !t.Waits ? null : IsQueued(t) ? Shown.Queued
         : t.Late || t.Here && (deviceOff || Scope is null) ? Shown.WillRetry : Shown.Sending;
 
     public string NameOf(GroupText t) => Members.Find(m => m.Tag == t.Sender)?.Name ?? (t.From.Length > 0 ? t.From : "Someone in the group");

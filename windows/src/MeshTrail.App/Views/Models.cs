@@ -93,6 +93,9 @@ public sealed record Line(uint Id, string Time, string From, string Text, string
     public bool Good { get; init; }
     public bool CanEdit { get; init; }
     public bool CanDelete { get; init; }
+    /// <summary>It may be out, or never went: the person chooses.</summary>
+    public bool CanAgain { get; init; }
+    public bool CanRemove { get; init; }
     /// <summary>What the person should know about this message.</summary>
     public string Remark { get; init; } = "";
     public bool HasRemark => Remark.Length > 0;
