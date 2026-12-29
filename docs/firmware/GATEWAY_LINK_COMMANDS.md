@@ -114,7 +114,7 @@ A message the gateway cannot read as a command with a valid `id` gets no result.
 
 ## Repeats and restarts
 
-- The gateway remembers the results of the last 8 commands that change something (`create`, `remove`, `send`, `end`, `forget`). The same `id` again gets the same result and is not run again.
+- The gateway remembers the results of the last 8 commands that change something (`create`, `remove`, `send`, `end`, `forget`, and those named under [Asking to join](#asking-to-join-built-not-yet-on-a-board)). The same `id` again gets the same result and is not run again.
 - No result after 10 s, or the link dropped: send the same command with the same `id`.
 - The memory ends when the board restarts, which the server sees as a new `boot`. A command without a result is then unknown. Read `group.list` (and `group.roster`) to see whether it took effect, and do not resend `group.create` or `group.send` blindly: after a restart the board runs them again, which makes a second group or sends the text twice. Neither command shows whether a text went out, so let the person decide whether to send it again.
 - Commands run one at a time, in order. Up to 4 can wait; one more gets `busy`.
@@ -133,11 +133,13 @@ A message the gateway cannot read as a command with a valid `id` gets no result.
 
 The server answers `ack` with the same `id`, as for a `group_text`; the gateway resends until it does. Events cover changes while the board runs. After every `welcome`, `group.list` and `group.roster` are the truth.
 
-## Asking to join (planned, not built)
+## Asking to join (built, not yet on a board)
 
-People nearby can find a group and ask to join it; its administrator compares a short code and approves or denies ([Groups nearby and request to join](../security/GROUPS_NEARBY_V1.md)). No gateway has this yet: it answers these commands with `unsupported` and sends none of these events.
+People nearby can find a group and ask to join it; its administrator compares a short code and approves or denies ([Groups nearby and request to join](../security/GROUPS_NEARBY_V1.md)). Only a gateway image built with `OPENTRAIL_GROUPS_NEARBY` has this (OT-0744), and the switch is off by default.
 
-**Sign-in first.** The server must not offer any of these commands on a page that is open to everyone. It must not offer Approve until both this link and the admin page have sign-in. The gateway enforces its part: it answers `join.approve` with `unsupported`. That stays so on the secure link until Approve itself is built.
+**Only over the secure link.** The gateway runs these four commands, sends these events and adds `discoverable` only on a link whose certificate it checked and whose server took its key ([secure link](GATEWAY_BUILD_PROFILE.md#step-3-the-secure-link-ot-0722-built-not-yet-on-a-board)). On any other link, and in an image without the switch, the commands get `unsupported`. The gateway decides this itself for each command as it arrives; no field in a message changes it.
+
+**Sign-in first.** The server must not offer any of these commands on a page that is open to everyone. It must not offer Approve until both this link and the admin page have sign-in.
 
 | `command` | Fields | Result fields when `ok` is true |
 |---|---|---|
@@ -149,20 +151,29 @@ People nearby can find a group and ask to join it; its administrator compares a 
 | `event` | When | Fields besides `id` |
 |---|---|---|
 | `join.requested` | A request is ready to show, with its code | `group`, `request`, `name`, `code`, `expiresIn`, `removedBefore` |
-| `join.ended` | A request left the list | `group`, `request`, `reason`: `joined`, `denied`, `expired`, `replaced` or `failed` |
-| `invite.ended` | An invite was taken back before its time | `group` |
+| `join.ended` | A request is over | `group`, `request`, `reason`: `joined`, `denied`, `expired`, `replaced` or `failed` |
+| `invite.ended` | An invite from `group.invite` stopped working before its time | `group` |
 
+- **`reason`** in `join.ended`:
+  - `joined`: the device is in the group.
+  - `denied`: by the server, or by a phone connected to the gateway.
+  - `expired`: nobody answered in 5 minutes, or it was approved and did not start to join within 3 minutes.
+  - `replaced`: the group's name or location rule changed, and the request was for the old one.
+  - `failed`: anything else. The join broke off, the group can no longer be found (switched off, full or ended), the device was blocked, or another owner's phone took over the gateway.
+- **An approved request** is no longer in `join.list`. Its `join.ended` comes when the join is over. If a join that broke off still completes later, `member.joined` says so: that event and `group.roster` are the truth.
+- **Each event comes once.** When the outbox is full it is offered again later. A `join.requested` still waiting when its request ends is not sent, so the server may get a `join.ended` for a request it never heard of; it ignores that. A request that ended before it could be told is not told at all.
 - **`request`** is a random 64-bit number as a decimal string. All requests are gone after a restart (a new `boot`). An Approve that arrives late then gets `not_found` and cannot let in someone else.
-- **`code`** is 4 characters, shown as `K7-42`. The administrator checks that the joining person's phone shows the same code. `removedBefore` is a boolean: this device was removed from the group earlier.
+- **`code`** is 4 characters (`K742`), shown as `K7-42`. The joining person's phone shows the same code, so the administrator can check who is asking. `removedBefore` is a boolean: this device was removed from the group earlier.
 - **`join.approve`** answers when the invite is on its way. The device is in the group at `member.joined`.
   - `not_found`: the request has ended.
   - `busy`: another join is running or approved on this gateway, in any group. The request stays in the list.
-  - `invalid`: the name is not usable or already taken. The request stays in the list.
-  - `full` and `not_admin`: as in [Results](#results).
+  - `invalid`: the name is not usable or already taken. A device that is in the group already comes back only under its name there, so leave `name` out. The request stays in the list.
+  - `full`: as in [Results](#results).
+- **`group.discoverable`** answers `not_found`, `not_admin` and `refused` as in Results; also `refused` when this group's name cannot be shown nearby (some joined emoji). `uncertain`: off works at once but could not be saved, or on was not saved; send it again with a new `id`. A full group stays switched on and is found again when it has room.
 - **Trying again.** The gateway remembers the results of `group.discoverable`, `join.approve` and `join.deny`, failures included. After `busy` or `invalid`, send a new command with a new `id`; a corrected name is fine. Do not reuse the old `id`: once a command has run, it gets the old answer. A command that could not be read, or found the queue full, was not run and is not remembered.
-- **QR invites.** Approving takes back an unused QR invite for the same group. The server stops showing that code when its own `join.approve` is `ok`, and at `invite.ended`, which also covers an Approve made on a phone. If someone has already scanned the invite and is joining, `join.approve` answers `busy` and the invite stays.
+- **QR invites.** Approving takes back an unused QR invite for the same group. The server stops showing that code when its own `join.approve` is `ok`, and at `invite.ended`. That event comes for a code this server got with `group.invite`, when an Approve took it back (also one made on a phone), when someone used it, or when the group ended. After a new `group.invite` nothing more comes about the older code. If someone has already scanned the invite and is joining, `join.approve` answers `busy` and the invite stays.
 - **Time left.** Events are resent unchanged until acknowledged, so `expiresIn` in a late event can be too high. Read `join.list` after every `welcome`, and whenever the exact time matters.
-- `group.list` and `group.roster` gain `discoverable` (boolean).
+- `group.list` and `group.roster` gain `discoverable` (boolean) for an active group this gateway administers. When it is missing, the gateway cannot be asked: hide the switch.
 
 ## Direct messages
 

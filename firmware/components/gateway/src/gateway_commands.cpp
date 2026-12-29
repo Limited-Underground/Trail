@@ -178,13 +178,16 @@ bool usable_id(std::string_view id) {
 
 enum Field : unsigned {
     kType = 1, kId = 2, kCommand = 4, kGroup = 8, kMember = 16, kName = 32, kLabel = 64, kText = 128, kRule = 256,
-    kNumber = 512, kChat = 1024
+    kNumber = 512, kChat = 1024, kRequest = 2048, kOn = 4096
 };
 constexpr std::pair<std::string_view, unsigned> kFields[] = {
     {"type", kType}, {"id", kId}, {"command", kCommand}, {"group", kGroup}, {"member", kMember},
     {"name", kName}, {"label", kLabel}, {"text", kText}, {"rule", kRule}, {"number", kNumber},
 #if OPENTRAIL_SERVER_DIRECT
     {"chat", kChat},
+#endif
+#if OPENTRAIL_GROUPS_NEARBY
+    {"request", kRequest}, {"on", kOn},
 #endif
 };
 struct Shape {
@@ -202,6 +205,12 @@ constexpr Shape kShapes[] = {
     {"group.delivery", CommandKind::delivery, kGroup | kNumber, 0},
     {"group.end", CommandKind::end, kGroup, 0},
     {"group.forget", CommandKind::forget, kGroup, 0},
+#if OPENTRAIL_GROUPS_NEARBY
+    {"group.discoverable", CommandKind::discoverable, kGroup | kOn, 0},
+    {"join.list", CommandKind::join_list, 0, 0},
+    {"join.approve", CommandKind::join_approve, kRequest, kName},
+    {"join.deny", CommandKind::join_deny, kRequest, 0},
+#endif
 #if OPENTRAIL_SERVER_DIRECT
     {"direct.send", CommandKind::direct_send, kGroup | kMember | kChat | kText, 0},
     {"direct.delivery", CommandKind::direct_delivery, kGroup | kMember | kChat | kNumber, 0},
@@ -267,6 +276,9 @@ void group_fields(Writer& w, const GroupInfo& info) {
     string_field(w, "state", state_name(info.state));
     bool_field(w, "admin", info.admin);
     number_field(w, "version", info.version);
+#if OPENTRAIL_GROUPS_NEARBY
+    if (info.discoverable) bool_field(w, "discoverable", *info.discoverable);
+#endif
 }
 void delivery_fields(Writer& w, const DeliveryInfo& d) {
     number_field(w, "delivered", d.delivered);
@@ -280,6 +292,30 @@ void member_field(Writer& w, const MemberKey& member) {
     w.hex(member.data(), member.size());
     w.ch('"');
 }
+
+#if OPENTRAIL_GROUPS_NEARBY
+bool is_join(CommandKind kind) {
+    return kind == CommandKind::discoverable || kind == CommandKind::join_list || kind == CommandKind::join_approve ||
+           kind == CommandKind::join_deny;
+}
+void join_fields(Writer& w, const JoinRequest& r) {
+    string_field(w, "name", r.name_view());
+    string_field(w, "code", {r.code.data(), r.code.size()});
+    number_field(w, "expiresIn", r.expires_in_s);
+    bool_field(w, "removedBefore", r.removed_before);
+}
+std::string_view join_reason(JoinState state) {
+    switch (state) {
+    case JoinState::joined: return "joined";
+    case JoinState::denied: return "denied";
+    case JoinState::expired: return "expired";
+    case JoinState::replaced: return "replaced";
+    case JoinState::open:
+    case JoinState::failed: break;
+    }
+    return "failed";
+}
+#endif
 
 #if OPENTRAIL_SERVER_DIRECT
 bool is_direct(CommandKind kind) { return kind >= CommandKind::direct_send; }
@@ -344,6 +380,9 @@ static_assert(kLongestDirectSend <= CommandDesk::kRememberedBytes &&
 bool changes(CommandKind kind) {
 #if OPENTRAIL_SERVER_DIRECT
     if (kind == CommandKind::direct_send || kind == CommandKind::direct_cancel) return true;
+#endif
+#if OPENTRAIL_GROUPS_NEARBY
+    if (is_join(kind)) return kind != CommandKind::join_list;
 #endif
     return kind == CommandKind::create || kind == CommandKind::remove || kind == CommandKind::send ||
            kind == CommandKind::end || kind == CommandKind::forget;
@@ -413,6 +452,15 @@ bool decode_command(const char* json, std::size_t size, Command& out) {
                 if (!chat_tag(text, out.chat)) bad |= field;
                 break;
 #endif
+#if OPENTRAIL_GROUPS_NEARBY
+            case kRequest:
+                if (!decimal(text, UINT64_MAX, out.request) || out.request == 0) bad |= field;
+                break;
+            case kOn:
+                out.on = text == "true";
+                if (!out.on && text != "false") bad |= field;
+                break;
+#endif
             case kRule:
                 if (text == "off") out.rule = LocationRule::off;
                 else if (text == "optional") out.rule = LocationRule::optional;
@@ -445,6 +493,10 @@ bool decode_command(const char* json, std::size_t size, Command& out) {
     const unsigned payload = kName | kLabel | kText, used = shape->needs | shape->may;
     out.valid = (seen & shape->needs) == shape->needs && (bad & used) == 0 &&
                 ((seen & payload & ~used) == 0 || (used & payload) == 0);
+#if OPENTRAIL_GROUPS_NEARBY
+    // A person's name is shorter than a group's.
+    if (kind == CommandKind::join_approve && out.text_size > kNameBytes) out.valid = false;
+#endif
     return true;
 }
 
@@ -517,6 +569,18 @@ std::size_t CommandDesk::run(const Command& command, GroupPort& port, char* out,
     if (is_direct(command.kind) && (!direct_ || !direct_->available()))
         return encode_failure(out, capacity, id, Code::unsupported);
 #endif
+#if OPENTRAIL_GROUPS_NEARBY
+    // The same: whoever only answers as the server lets nobody into a group,
+    // and learns nobody's name.
+    if (is_join(command.kind) && (!command.secure || !joins_))
+        return encode_failure(out, capacity, id, Code::unsupported);
+    const auto mark = [&] {
+        if (joins_ && command.secure && info_.admin && info_.state == GroupState::active)
+            info_.discoverable = joins_->is_discoverable(info_.group);
+    };
+#else
+    const auto mark = [] {};
+#endif
     for (const auto& k : kept_)
         if (k.id_size && std::string_view(k.id.data(), k.id_size) == id) {
             if (k.size > capacity) return 0;
@@ -543,6 +607,7 @@ std::size_t CommandDesk::run(const Command& command, GroupPort& port, char* out,
         for (std::size_t i = 0; code == Code::ok && i < count; ++i) {
             code = port.info(groups[i], info_);
             if (code != Code::ok) break;
+            mark();
             w.raw(i ? ",{\"group\":\"" : "{\"group\":\"");
             w.unsigned_number(info_.group);
             w.ch('"');
@@ -577,6 +642,7 @@ std::size_t CommandDesk::run(const Command& command, GroupPort& port, char* out,
     case CommandKind::roster: {
         code = port.info(command.group, info_);
         if (code == Code::ok && info_.state == GroupState::left) code = Code::refused;
+        if (code == Code::ok) mark();
         decimal_field(w, "group", command.group);
         group_fields(w, info_);
         w.raw(",\"members\":[");
@@ -637,6 +703,12 @@ std::size_t CommandDesk::run(const Command& command, GroupPort& port, char* out,
         code = port.forget(command.group);
         decimal_field(w, "group", command.group);
         break;
+#if OPENTRAIL_GROUPS_NEARBY
+    case CommandKind::discoverable:
+    case CommandKind::join_list:
+    case CommandKind::join_approve:
+    case CommandKind::join_deny: code = run_join(command, port, w); break;
+#endif
 #if OPENTRAIL_SERVER_DIRECT
     case CommandKind::direct_send:
     case CommandKind::direct_delivery:
@@ -659,6 +731,154 @@ std::size_t CommandDesk::run(const Command& command, GroupPort& port, char* out,
     }
     return size;
 }
+
+#if OPENTRAIL_GROUPS_NEARBY
+Code CommandDesk::run_join(const Command& command, GroupPort& port, Writer& w) {
+    if (command.kind == CommandKind::join_list) {
+        std::size_t count = 0;
+        const auto code = joins_->requests(requests_, count);
+        w.raw(",\"requests\":[");
+        for (std::size_t i = 0; i < count; ++i) {
+            w.raw(i ? ",{\"request\":\"" : "{\"request\":\"");
+            w.unsigned_number(requests_[i].request);
+            w.ch('"');
+            decimal_field(w, "group", requests_[i].group);
+            join_fields(w, requests_[i]);
+            w.ch('}');
+        }
+        w.ch(']');
+        return code;
+    }
+    if (command.kind == CommandKind::discoverable) {
+        if (const auto code = port.info(command.group, info_); code != Code::ok) return code;
+        if (info_.state == GroupState::left || !info_.admin) return Code::not_admin;
+        if (info_.state != GroupState::active) return Code::refused;
+        const auto code = joins_->discoverable(command.group, command.on);
+        decimal_field(w, "group", command.group);
+        bool_field(w, "on", command.on);
+        return code;
+    }
+    std::uint64_t group = 0;
+    const auto code = command.kind == CommandKind::join_approve
+                          ? joins_->approve(command.request, command.text_view(), group)
+                          : joins_->deny(command.request, group);
+    decimal_field(w, "request", command.request);
+    decimal_field(w, "group", group);
+    return code;
+}
+
+namespace {
+struct EventId {
+    std::array<char, kIdBytes> text{};
+    std::size_t size{0};
+    // Unique across restarts: requests and invites are random numbers.
+    EventId(std::string_view kind, const std::uint8_t (&bytes)[8]) {
+        Writer w(text.data(), text.size());
+        w.raw(kind);
+        w.hex(bytes, sizeof bytes);
+        size = w.done();
+    }
+    [[nodiscard]] std::string_view view() const { return {text.data(), size}; }
+};
+EventId request_event(std::string_view kind, std::uint64_t request) {
+    std::uint8_t bytes[8];
+    for (std::size_t i = 0; i < sizeof bytes; ++i) bytes[i] = static_cast<std::uint8_t>(request >> (56 - 8 * i));
+    return {kind, bytes};
+}
+EventId invite_event(const InviteInfo& invite) {
+    std::uint8_t bytes[8]{};
+    // Of its signature, which no two invites share.
+    if (invite.size >= 24) std::copy_n(invite.bytes.begin() + invite.size - 24, sizeof bytes, bytes);
+    return {"iv-", bytes};
+}
+void join_event(Writer& w, std::string_view id, std::string_view event, std::uint64_t group) {
+    w.raw("{\"type\":\"event\",");
+    w.field("id", id);
+    string_field(w, "event", event);
+    decimal_field(w, "group", group);
+}
+bool finish_event(Writer& w, std::string_view id, const std::array<char, kMessageBytes>& json, JoinWatch::Sink& sink) {
+    w.ch('}');
+    const auto size = w.done();
+    return size == 0 || sink.push(id, json.data(), size);  // 0: it never fits, so it is not offered again
+}
+}  // namespace
+
+void JoinWatch::invited(std::uint64_t group, const InviteInfo& invite, std::uint64_t now_ms, Sink& sink) {
+    Invite* place = nullptr;
+    for (auto& i : invites_)
+        if (i.group == group) place = &i;
+    if (!place)
+        for (auto& i : invites_)
+            if (!place || (place->group != 0 && (i.group == 0 || i.until_ms < place->until_ms))) place = &i;
+    // A late word about an older invite would take the new code off the page.
+    if (place->group == group) sink.drop(invite_event(place->info).view());
+    *place = {group, invite, now_ms + std::uint64_t{invite.expires_in_s} * 1000};
+}
+
+bool JoinWatch::look(JoinPort& port, Sink& sink, std::uint64_t now_ms) {
+    std::array<char, kMessageBytes> json{};
+    bool all = true;
+    for (auto& t : told_) {
+        if (t.request == 0) continue;
+        const auto state = port.state(t.request);
+        if (state == JoinState::open) continue;
+        // The server may have it already, so the end is told all the same.
+        sink.drop(request_event("jr-", t.request).view());
+        const auto id = request_event("je-", t.request);
+        Writer w(json.data(), json.size());
+        join_event(w, id.view(), "join.ended", t.group);
+        decimal_field(w, "request", t.request);
+        string_field(w, "reason", join_reason(state));
+        if (finish_event(w, id.view(), json, sink)) t = {};
+        else all = false;
+    }
+    std::size_t cards = 0;
+    bool read = false;
+    for (std::size_t i = 0; i < kJoinRequests; ++i) {
+        const auto request = port.waiting(i);
+        if (request == 0) break;
+        const auto has = [&](std::uint64_t id) {
+            return std::find_if(told_.begin(), told_.end(), [&](const Told& t) { return t.request == id; });
+        };
+        if (has(request) != told_.end()) continue;
+        const auto place = has(0);
+        // Names and codes are read only when there is a new one.
+        if (!read && port.requests(cards_, cards) != Code::ok) cards = 0;
+        read = true;
+        const auto card = std::find_if(cards_.begin(), cards_.begin() + cards,
+                                       [&](const JoinRequest& r) { return r.request == request; });
+        if (place == told_.end() || card == cards_.begin() + cards) {
+            all = false;
+            continue;
+        }
+        const auto id = request_event("jr-", request);
+        Writer w(json.data(), json.size());
+        join_event(w, id.view(), "join.requested", card->group);
+        decimal_field(w, "request", request);
+        join_fields(w, *card);
+        if (finish_event(w, id.view(), json, sink)) *place = {request, card->group};
+        else all = false;
+    }
+    for (auto& i : invites_) {
+        if (i.group == 0) continue;
+        if (now_ms < i.until_ms) {
+            if (port.invite_lives(i.info)) continue;
+            const auto id = invite_event(i.info);
+            Writer w(json.data(), json.size());
+            join_event(w, id.view(), "invite.ended", i.group);
+            if (!finish_event(w, id.view(), json, sink)) {
+                all = false;
+                continue;
+            }
+        }
+        // Still kept: a message about it may wait for the server until it is
+        // replaced by a newer invite.
+        i.until_ms = 0;
+    }
+    return all;
+}
+#endif
 
 #if OPENTRAIL_SERVER_DIRECT
 Code CommandDesk::run_direct(const Command& command, GroupPort& port, Writer& w) {

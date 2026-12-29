@@ -5,6 +5,8 @@
 #include "group_nearby_test_support.hpp"
 
 #include "opentrail/companion_group_owner.hpp"
+#include "opentrail/gateway_group_port.hpp"
+#include "opentrail/gateway_join_port.hpp"
 #include "opentrail/group_nearby_board.hpp"
 
 #include <functional>
@@ -95,6 +97,7 @@ struct Board final : GroupNearbyPorts {
     Policy policy;
     MemoryStore rosters, catalog, joins;
     Authority phone;
+    opentrail::gateway::ServerAuthority authority{phone};  // the phone's, but for a server command
     Platform platform{id, random};
     std::unique_ptr<ConfigurationGroupOwner> owner;
     std::unique_ptr<GroupNearbyBoard> nearby;
@@ -105,6 +108,7 @@ struct Board final : GroupNearbyPorts {
     std::map<std::size_t, std::vector<std::uint8_t>> removed;  // as in flash
     bool removed_load_fails{false}, removed_save_fails{false};
     unsigned removed_saves{0};
+    bool other_rule{false};  // as after a roster with another location rule
 
     Board(std::uint8_t tag, std::string own) : id(tag), random(tag), name(std::move(own)) { start(); }
     // Again after a restart: only what is stored remains.
@@ -112,7 +116,7 @@ struct Board final : GroupNearbyPorts {
         nearby.reset();
         platform.admin_join = 0;
         platform.any_join = false;
-        owner = std::make_unique<ConfigurationGroupOwner>(phone, rosters, catalog, joins, crypto, platform);
+        owner = std::make_unique<ConfigurationGroupOwner>(authority, rosters, catalog, joins, crypto, platform);
         nearby = std::make_unique<GroupNearbyBoard>(random, id.key, policy, crypto, *this);
         platform.stored = [this] { nearby->groups_changed(); };
         nearby->service(phone.state);
@@ -123,7 +127,7 @@ struct Board final : GroupNearbyPorts {
         ConfigurationGroupOwner::NearbyGroup held{};
         using S = ConfigurationGroupOwner::NearbyGroupState;
         const auto state = owner->nearby_group(g, held);
-        out.rule = static_cast<std::uint8_t>(held.rule);
+        out.rule = static_cast<std::uint8_t>(other_rule ? r::LocationRule::off : held.rule);
         out.name = held.name;
         out.has_room = held.has_room();
         return state == S::active ? GroupState::active : state == S::not_ours ? GroupState::not_ours : GroupState::unavailable;
@@ -955,6 +959,223 @@ void stale_frames_do_not_go() {
     ++groups_passed;
 }
 
+// A gateway board: MeshTrail Server is the administrator and no phone is there.
+namespace gw = opentrail::gateway;
+struct Gateway final : gw::MemberLinks, gw::JoinWatch::Sink {
+    Board& board;
+    std::unique_ptr<gw::OwnerGroupPort> groups;
+    std::unique_ptr<gw::OwnerJoinPort> joins;
+    gw::CommandDesk desk;
+    gw::JoinWatch watch;
+    std::vector<std::string> events;
+    unsigned next{0};
+    explicit Gateway(Board& b) : board(b) { use(); }
+    void use() {
+        groups = std::make_unique<gw::OwnerGroupPort>(*board.owner, *board.owner, board.authority, *this, "Gate");
+        joins = std::make_unique<gw::OwnerJoinPort>(*board.owner);
+        joins->use(board.nearby.get());
+        desk = {};
+        desk.serve_joins(joins.get());
+        watch = {};
+    }
+    bool local(gw::MemberKey& out) override { out = board.id.key; return true; }
+    bool connected(std::uint64_t, const gw::MemberKey&) override { return false; }
+    std::optional<std::uint32_t> heard_ago_s(std::uint64_t, const gw::MemberKey&) override { return std::nullopt; }
+    std::optional<gw::Signal> signal(const gw::MemberKey&) override { return std::nullopt; }
+    void removed_by_admin(std::uint64_t g, const gw::MemberKey& m) override { board.nearby->removed_by_admin(g, m); }
+    void drop(std::string_view) override {}
+    bool push(std::string_view, const char* json, std::size_t size) override {
+        events.emplace_back(json, size);
+        return true;
+    }
+    std::string run(const std::string& name, const std::string& fields = "", bool secure = true) {
+        const auto json = R"({"type":"command","id":"c)" + std::to_string(++next) + R"(","command":")" + name + '"' + fields + '}';
+        gw::Command c{};
+        CHECK(gw::decode_command(json.data(), json.size(), c));
+        c.secure = secure;
+        std::array<char, gw::kResultBytes> out{};
+        const std::string result{out.data(), desk.run(c, *groups, out.data(), out.size())};
+        if (c.kind == gw::CommandKind::invite && ok(result))
+            watch.invited(c.group, desk.last_invite(), board.phone.state.now_ms, *this);
+        return result;
+    }
+    static bool ok(const std::string& result) { return result.find("\"ok\":true") != std::string::npos; }
+    static bool failed(const std::string& result, const std::string& code) {
+        return result.find("\"ok\":false,\"code\":\"" + code + '"') != std::string::npos;
+    }
+    std::string last() {
+        CHECK(watch.look(*joins, *this, board.phone.state.now_ms));
+        return events.empty() ? "" : events.back();
+    }
+};
+std::string field(const std::string& json, const std::string& name) {
+    const auto at = json.find('"' + name + "\":\"");
+    if (at == std::string::npos) return "";
+    const auto from = at + name.size() + 4;
+    return json.substr(from, json.find('"', from) - from);
+}
+
+void the_server_is_the_administrator() {
+    scenario = "the server is the administrator";
+    Board a{30, "Gate"}, j{95, "Eve"};
+    a.phone.state.phase = DeviceNamePhase::disconnected;
+    a.phone.state.context = {};
+    a.start();
+    Air air{{&a, &j}};
+    Gateway server{a};
+    const auto id = field(server.run("group.create", R"(,"name":"Hike group","rule":"required")"), "group");
+    const GroupId group = std::stoull(id);
+    const auto at = R"(,"group":")" + id + '"', on = at + R"(,"on":"true")";
+    CHECK(server.run("group.list").find(R"("discoverable":false)") != std::string::npos);
+    // Only over a secure link, and nothing changes on any other.
+    CHECK(Gateway::failed(server.run("group.discoverable", on, false), "unsupported") && a.saves == 0);
+    CHECK(Gateway::ok(server.run("group.discoverable", on)) && a.saves == 1);
+    CHECK(server.run("group.list").find(R"("discoverable":true)") != std::string::npos);
+    CHECK(server.run("group.roster", at).find(R"("discoverable":true)") != std::string::npos);
+
+    // The person asks; the server hears of it once, with the code they see.
+    const auto ask = [&](Board& who) {
+        for (unsigned i = 0; i < 3 && !who.found().present; ++i) {
+            CHECK(who.search().searching);
+            for (unsigned s = 0; s < 10 && !who.found().present; ++s) air.run(1000);
+        }
+        const auto before = server.events.size();
+        CHECK(who.found().present && who.ask(who.found().token).status == NearbyStatus::ok);
+        air.run(5000);
+        CHECK(who.asked().ask == Ask::code_ready);
+        const auto event = server.last();
+        CHECK(server.events.size() == before + 1 && field(event, "event") == "join.requested");
+        const auto code = who.asked().code;
+        CHECK(field(event, "code") == std::string(code.begin(), code.end()) && field(event, "group") == id);
+        CHECK(field(event, "name") == who.name);
+        const auto list = server.run("join.list");
+        CHECK(field(list, "request") == field(event, "request") && field(list, "code") == field(event, "code"));
+        return R"(,"request":")" + field(event, "request") + '"';
+    };
+    const auto ended = [&](const std::string& request, const std::string& reason) {
+        const auto event = server.last();
+        return field(event, "event") == "join.ended" && field(event, "reason") == reason &&
+               R"(,"request":")" + field(event, "request") + '"' == request;
+    };
+
+    auto request = ask(j);
+    CHECK(Gateway::failed(server.run("join.list", "", false), "unsupported"));
+    CHECK(Gateway::failed(server.run("join.approve", request, false), "unsupported"));
+    CHECK(Gateway::failed(server.run("join.deny", request, false), "unsupported"));
+    // The first phone that connects takes nothing away.
+    a.phone.state.phase = DeviceNamePhase::connected;
+    a.phone.state.context = {1, 2, 3, 4, 5, 6, 7};
+    air.run(100);
+    a.phone.state.phase = DeviceNamePhase::disconnected;
+    air.run(130000);
+    CHECK(server.run("join.list").find(R"("name":"Eve")") != std::string::npos);
+    CHECK(server.run("group.list").find(R"("discoverable":true)") != std::string::npos);
+
+    // Approve under another name. The unused QR code goes, and the server is told.
+    CHECK(Gateway::ok(server.run("group.invite", at)));
+    const auto before = server.events.size();
+    (void)server.last();
+    CHECK(server.events.size() == before);
+    const auto listed = server.run("group.roster", at);
+    const auto taken = field(listed.substr(listed.find("\"members\"")), "name");  // the administrator's own
+    CHECK(!taken.empty() && Gateway::failed(server.run("join.approve", request + ",\"name\":\"" + taken + '"'), "invalid"));
+    CHECK(Gateway::ok(server.run("join.approve", request + R"(,"name":"Dad")")));
+    CHECK(field(server.last(), "event") == "invite.ended" && server.events.size() == before + 1);
+    CHECK(Gateway::failed(server.run("join.approve", request), "not_found"));
+    CHECK(Gateway::failed(server.run("join.deny", request), "not_found"));
+    CHECK(server.run("join.list").find(R"("requests":[])") != std::string::npos);
+    air.run(5000);
+    (void)server.last();
+    CHECK(server.events.size() == before + 1);  // on its way: not over
+    const auto roster = finish_join(air, a, j);
+    CHECK(member(roster, j.id.key) == "Dad" && ended(request, "joined"));
+
+    // Denied, and not answered in time.
+    Board k{96, "Kim"};
+    air.boards = {&a, &k};
+    request = ask(k);
+    CHECK(Gateway::ok(server.run("join.deny", request)) && ended(request, "denied"));
+    air.run(20000);
+    CHECK(k.asked().ask == Ask::not_approved);
+    Board l{97, "Lea"};
+    air.boards = {&a, &l};
+    request = ask(l);
+    air.run(300000);
+    CHECK(ended(request, "expired") && Gateway::failed(server.run("join.approve", request), "not_found"));
+    // Approved, but the device never came; then one whose join broke off.
+    air.run(600000);
+    Board m{98, "Mia"};
+    air.boards = {&a, &m};
+    request = ask(m);
+    air.boards = {&a};
+    CHECK(Gateway::ok(server.run("join.approve", request)));
+    air.run(181000);
+    CHECK(ended(request, "expired"));
+    Board n{99, "Noa"};
+    air.boards = {&a, &n};
+    request = ask(n);
+    CHECK(Gateway::ok(server.run("join.approve", request)));
+    const auto told = server.events.size();
+    a.platform.admin_join = group;
+    air.run(100);
+    (void)server.last();
+    CHECK(server.events.size() == told);
+    a.platform.admin_join = 0;
+    air.run(100);
+    CHECK(ended(request, "failed"));
+    // Switched off while someone waits.
+    air.run(600000);
+    Board o{100, "Ola"};
+    air.boards = {&a, &o};
+    request = ask(o);
+    CHECK(Gateway::ok(server.run("group.discoverable", at + R"(,"on":"false")")) && ended(request, "failed"));
+    CHECK(server.run("group.list").find(R"("discoverable":false)") != std::string::npos);
+    CHECK(Gateway::ok(server.run("group.discoverable", on)));
+
+    // A restart: the choice stays, the requests go, and a late Approve lets nobody in.
+    air.run(20000);
+    Board q{101, "Pia"};
+    air.boards = {&a, &q};
+    request = ask(q);
+    a.start();
+    server.use();
+    air.run(100);
+    CHECK(Gateway::failed(server.run("join.approve", request), "not_found"));
+    CHECK(server.run("group.list").find(R"("discoverable":true)") != std::string::npos);
+
+    // The server's way in is these four; a phone's own requests are not among them.
+    GroupNearbyCommand search{Op::search};
+    search.action = GroupNearbyAction::on;
+    for (const auto op : {Op::search, Op::read_found, Op::ask, Op::ask_status, Op::cancel_ask}) {
+        search.operation = op;
+        CHECK(a.nearby->serve(search).status == NearbyStatus::refused);
+    }
+    // Before the board has its identity nothing is available, and nobody is told of an end.
+    server.joins->use(nullptr);
+    CHECK(Gateway::failed(server.run("join.list"), "unavailable") &&
+          Gateway::failed(server.run("group.discoverable", on), "unavailable"));
+    CHECK(server.run("group.list").find("discoverable") == std::string::npos);
+    CHECK(server.joins->state(7) == gw::JoinState::open && server.joins->waiting(0) == 0);
+    ++groups_passed;
+}
+
+void a_new_rule_replaces_requests() {
+    scenario = "a new location rule replaces the requests";
+    Board a{31, "Admin"}, j{102, "Eve"};
+    Air air{{&a, &j}};
+    const auto group = a.create();
+    CHECK(a.discoverable(group, GroupNearbyAction::on).shown == Shown::yes);
+    const auto card = ask_first_group(air, a, j);
+    using State = GroupNearbyBoard::JoinState;
+    CHECK(a.nearby->join_state(card.request) == State::open && a.nearby->waiting_request(0) == card.request);
+    a.other_rule = true;
+    a.nearby->groups_changed();
+    air.run(100);
+    CHECK(a.nearby->join_state(card.request) == State::replaced && a.nearby->waiting_request(0) == 0);
+    CHECK(a.nearby->join_state(card.request + 1) == State::failed);
+    ++groups_passed;
+}
+
 void odd_commands() {
     scenario = "odd commands";
     std::array<std::uint8_t, kConfigurationPayloadBytes> b{};
@@ -1009,6 +1230,8 @@ int main() {
     deny_and_cancel();
     phone_gone();
     stale_frames_do_not_go();
+    the_server_is_the_administrator();
+    a_new_rule_replaces_requests();
     odd_commands();
     std::cout << "PASS " << groups_passed << " groups nearby board scenario groups\n";
 }

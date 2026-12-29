@@ -139,6 +139,9 @@ if(OPENTRAIL_GATEWAY)
         "${OPENTRAIL_COMPONENT_ROOT}/gateway/src/gateway_commands.cpp"
         "${OPENTRAIL_COMPONENT_ROOT}/gateway/src/gateway_group_port.cpp"
         "${OPENTRAIL_COMPONENT_ROOT}/gateway/src/gateway_tls.cpp")
+    if(OPENTRAIL_GROUPS_NEARBY)
+        list(APPEND OPENTRAIL_GATEWAY_SOURCES "${OPENTRAIL_COMPONENT_ROOT}/gateway/src/gateway_join_port.cpp")
+    endif()
     list(APPEND OPENTRAIL_GATEWAY_INCLUDES "${OPENTRAIL_COMPONENT_ROOT}/gateway/include"
         "${CMAKE_CURRENT_BINARY_DIR}/gateway_generated")
     list(APPEND OPENTRAIL_GATEWAY_REQUIRES esp_wifi esp_netif esp_event lwip)

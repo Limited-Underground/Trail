@@ -225,6 +225,23 @@ void GroupJoinDesk::retire(Entry& entry) {
     entry.state = State::done;
 }
 
+void GroupJoinDesk::note(const Entry& entry, JoinOutcome how) {
+    if (entry.state != State::shown && entry.state != State::issuing && entry.state != State::approved) return;
+    for (const auto& o : over_) if (o.id == entry.id) return;
+    over_[next_over_] = {entry.id, {how, entry.group, {entry.probe, entry.request.own_salt, entry.request.own}}};
+    next_over_ = (next_over_ + 1) % over_.size();
+}
+
+GroupJoinDesk::Outcome GroupJoinDesk::outcome(JoinRequestId id, std::uint64_t now_ms) {
+    (void)observe(now_ms);
+    if (id == 0) return {};
+    for (const auto& o : over_) if (o.id == id) return o.outcome;
+    for (const auto& e : entries_)
+        if (e.id == id && (e.state == State::shown || e.state == State::issuing || e.state == State::approved))
+            return {JoinOutcome::open, e.group, {}};
+    return {};
+}
+
 bool GroupJoinDesk::draw_id(JoinRequestId& id) {
     std::array<std::uint8_t, sizeof(JoinRequestId)> bytes{};
     if (!fill(random_, bytes)) return false;
@@ -236,14 +253,17 @@ bool GroupJoinDesk::draw_id(JoinRequestId& id) {
 bool GroupJoinDesk::set_group(GroupId group, const std::uint8_t* name, std::size_t size, std::uint8_t rule) {
     if (responder_.shows(group, name, size, rule)) return true;
     const bool ok = responder_.set_group(group, name, size, rule);
-    end_requests(group);
+    end_requests(group, ok ? JoinOutcome::replaced : JoinOutcome::failed);
     return ok;
 }
 
 void GroupJoinDesk::expire(std::uint64_t now_ms) {
     for (auto& e : entries_) {
         if (e.state == State::empty) continue;
-        if (now_ms >= e.deadline_ms) retire(e);
+        if (now_ms >= e.deadline_ms) {
+            note(e, JoinOutcome::expired);
+            retire(e);
+        }
         if (e.state == State::done && now_ms >= e.remembered_ms) clear(e);
     }
 }
@@ -369,6 +389,7 @@ bool GroupJoinDesk::finish(Entry& e, JoinVerdict verdict, const std::uint8_t* bo
     wipe(e.key);
     wipe(e.hidden);
     if (!ok) {
+        note(e, JoinOutcome::failed);
         retire(e);
         return false;
     }
@@ -384,6 +405,7 @@ ApproveStatus GroupJoinDesk::approve(JoinRequestId id, std::uint64_t now_ms) {
     auto* e = find(id, State::shown);
     if (e == nullptr) return ApproveStatus::not_found;
     if (policy_.blocked(e->probe, e->request.own_salt, e->request.own)) {
+        note(*e, JoinOutcome::failed);
         retire(*e);
         return ApproveStatus::not_found;
     }
@@ -432,23 +454,30 @@ ApproveStatus GroupJoinDesk::approve(JoinRequestId id, std::uint64_t now_ms) {
 bool GroupJoinDesk::deny(JoinRequestId id, std::uint64_t now_ms) {
     now_ms = observe(now_ms);
     auto* e = find(id, State::shown);
-    return e != nullptr && finish(*e, JoinVerdict::not_approved, nullptr, 0, now_ms);
+    if (e == nullptr) return false;
+    note(*e, JoinOutcome::denied);
+    return finish(*e, JoinVerdict::not_approved, nullptr, 0, now_ms);
 }
 
 void GroupJoinDesk::join_started(GroupId group) {
-    for (auto& e : entries_) if (e.state == State::approved && e.group == group) retire(e);
+    for (auto& e : entries_) {
+        if (e.state != State::approved || e.group != group) continue;
+        note(e, JoinOutcome::started);
+        retire(e);
+    }
 }
 
 void GroupJoinDesk::group_off(GroupId group) {
     responder_.clear_group(group);
-    end_requests(group);
+    end_requests(group, JoinOutcome::failed);
 }
 
-void GroupJoinDesk::end_requests(GroupId group) {
+void GroupJoinDesk::end_requests(GroupId group, JoinOutcome how) {
     bool approved = false;
     for (auto& e : entries_) {
         if (e.state == State::empty || e.group != group) continue;
         approved |= e.state == State::approved;
+        note(e, how);
         clear(e);
     }
     // Last: the call may lead back here.
@@ -460,6 +489,7 @@ void GroupJoinDesk::blocked_changed() {
         if (e.state == State::empty || !policy_.blocked(e.probe, e.request.own_salt, e.request.own)) continue;
         const bool approved = e.state == State::approved;
         const auto group = e.group;
+        note(e, JoinOutcome::failed);
         // Remembered, not cleared: a copy must not become a new request if the
         // device is unblocked at once.
         retire(e);
@@ -490,6 +520,7 @@ void GroupJoinDesk::reset() {
     GroupId group = 0;
     for (auto& e : entries_) {
         if (e.state == State::approved) { approved = true; group = e.group; }
+        note(e, JoinOutcome::failed);
         clear(e);
     }
     responder_.reset();

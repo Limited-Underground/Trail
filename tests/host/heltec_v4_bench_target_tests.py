@@ -344,6 +344,11 @@ def admitted_target_sources(cmake: str) -> list[str]:
             "list(APPEND OPENTRAIL_LORA_SOURCES" in ordinary[cut_start:cut_end],
             "the F12 power-cut hold sources must stay exact and Link Test only")
     ordinary = ordinary[:cut_start] + ordinary[cut_end:]
+    # The server's join commands: inside the gateway build's block, only with groups nearby.
+    gateway_joins = ('    if(OPENTRAIL_GROUPS_NEARBY)\n        list(APPEND OPENTRAIL_GATEWAY_SOURCES '
+                     '"${OPENTRAIL_COMPONENT_ROOT}/gateway/src/gateway_join_port.cpp")\n    endif()\n')
+    require(ordinary.count(gateway_joins) == 1, "the gateway's join source must stay behind both switches")
+    ordinary = ordinary.replace(gateway_joins, "")
     # D-374, D-385: the gateway build adds exactly its link sources, only with OPENTRAIL_GATEWAY.
     gateway_start = ordinary.index("if(OPENTRAIL_GATEWAY)")
     gateway_end = ordinary.index("endif()", gateway_start) + len("endif()")

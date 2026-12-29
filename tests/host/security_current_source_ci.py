@@ -658,9 +658,14 @@ def run(output, cached_component=None, part="all"):
                 "companion/src/companion_device_name_owner.cpp", "identity/src/group_qr_invite.cpp",
                 "identity/src/group_roster.cpp", "identity/src/group_pair.cpp", "identity/src/durable_group_roster.cpp",
                 "persistence/src/group_pair_index.cpp", "persistence/src/group_join_claims.cpp",
-                "persistence/src/configuration_store.cpp")] + [ROOT / "tests/host/group_nearby_board_tests.cpp"]
+                "persistence/src/configuration_store.cpp", "gateway/src/gateway_commands.cpp",
+                "gateway/src/gateway_group_port.cpp",
+                "gateway/src/gateway_join_port.cpp")] + [ROOT / "tests/host/group_nearby_board_tests.cpp"]
             board_includes = [*base, *[ROOT / "firmware/components" / name / "include" for name in
-                                       ("companion", "identity", "protocol", "time", "radio", "location", "delivery")]]
+                                       ("companion", "identity", "protocol", "time", "radio", "location", "delivery",
+                                        "gateway")],
+                              # A changed copy lies elsewhere and still needs the source's own header.
+                              ROOT / "firmware/components/gateway/src"]
             board_defines = ("-DOPENTRAIL_GROUPS_NEARBY=1",)
             suite("companion_group_nearby_vectors_tests",
                   [f5_components / "companion/src/companion_group_nearby_configuration.cpp",
