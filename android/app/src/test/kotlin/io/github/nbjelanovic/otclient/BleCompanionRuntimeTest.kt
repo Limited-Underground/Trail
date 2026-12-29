@@ -4155,7 +4155,11 @@ class BleCompanionRuntimeTest {
     fun groupChatReadsTheGroupsAfterConnectingThenAsksForTextsAndSendsOnce() {
         val wire = GroupRosterResponseFixture
         val received = mutableListOf<V1GroupChatMessage>()
-        val f = ConfigurationFixture(profile = 5, withSessionOwner = true, groupChat = { received += it })
+        // I-595: the store tells the turns apart by the same clock as the timers.
+        var clock = { 0L }
+        val f = ConfigurationFixture(profile = 5, withSessionOwner = true, groupChat = { received += it },
+            groupStore = V1GroupChatStore { 1_000_000L + clock() })
+        clock = { f.scheduler.nowMillis }
         f.name()
         f.clock()
         val owner = assertNotNull(f.owner)
