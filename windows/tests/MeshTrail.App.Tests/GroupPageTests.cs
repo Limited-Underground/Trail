@@ -62,31 +62,66 @@ public sealed partial class AppTests
     }, WithCrew);
 
     [Fact]
-    public Task A_message_that_may_be_out_is_sent_again_or_removed_by_the_person() => Run(async b =>
+    public Task A_message_that_may_be_out_is_sent_again_or_deleted_by_the_person() => Run(async b =>
     {
         await InCrew(b);
         b.Board.Groups.SendStatus = GroupStatus.Uncertain;
         await Write(b, "Lunch at the lake");
-        await b.Until(() => b.Text.Contains("Delivery not confirmed"), "not confirmed");
+        await b.Until(() => b.Text.Contains("Your device didn't confirm this message."), "not confirmed");
         Assert.Equal("Send", Chat(b).SendLabel);
         await Write(b, "Turning back");
-        await b.Until(() => Chat(b).Lines.Count(l => l.CanAgain) == 2 && b.Text.Contains("New ones wait until you choose"), "two are not");
+        await b.Until(() => Chat(b).Lines.Count(l => l.CanAgain) == 2 && b.Text.Contains("Queued messages wait until you send or delete the ones your device didn't confirm."), "two are not");
         b.Board.Groups.SendStatus = GroupStatus.Ok;
         Assert.Equal("Queue", Chat(b).SendLabel);
         await Write(b, "Anyone up there?");
         await b.Until(() => b.Text.Contains("Queued"), "it waits");
         Assert.Empty(b.Board.Groups.Sent);
         b.Click("Send again");
-        await b.Until(() => b.Text.Contains("the members get it twice"), "it warns");
+        await b.Until(() => b.Text.Contains("Your device may already have it. The group could then get it twice."), "it warns");
         Assert.Empty(b.Board.Groups.Sent);
         b.Main.Do("again-now");
         await b.Until(() => b.Board.Groups.Sent.Count == 2, "both went");
         Assert.Equal(["Lunch at the lake", "Anyone up there?"], b.Board.Groups.Sent.Select(s => s.Text));
-        b.Click("Remove");
-        await b.Until(() => b.Text.Contains("Remove this message?"), "it asks");
+        b.Click("Delete");
+        await b.Until(() => b.Text.Contains("Delete this message?"), "it asks");
         b.Main.Do("remove-now");
-        await b.Until(() => !b.Text.Contains("Turning back"), "removed");
+        await b.Until(() => !b.Text.Contains("Turning back"), "deleted");
         Assert.Equal(2, b.Computer.Kept().Groups[0].Texts.Count);
+    }, WithCrew);
+
+    [Theory, InlineData(false), InlineData(true)]
+    public Task A_message_the_device_does_not_take_goes_later_or_is_tried_again_by_the_person(bool bubbles) => Run(async b =>
+    {
+        await InCrew(b);
+        await b.Until(() => b.Text.Contains("Not sent. Your device didn't take it."), "one was given up");
+        b.Board.Groups.SendStatus = GroupStatus.Stale;
+        b.Click("Try again");
+        await b.Until(() => b.Text.Contains("Queued. Your device can't take it yet. Will retry."), "it goes later");
+        Assert.False(b.Shell.HasDialog); // nobody has it, so there is nothing to ask
+        Assert.DoesNotContain("Try again", b.Window.GetVisualDescendants().OfType<Button>().Where(x => x.IsEffectivelyVisible).Select(x => x.Content));
+        b.Click("Edit");
+        await b.Until(() => b.Shell.Page is MessagesPage { Editing: true }, "it can still be changed");
+    }, computer =>
+    {
+        WithCrew(computer);
+        computer.Chats.Save(new ChatBook
+        {
+            NextId = 5,
+            Groups = [new Group { Id = Ridge, Name = "Ridge Crew", Since = DateTimeOffset.UtcNow, Texts = [new GroupText
+                { Id = 1, Mine = true, Text = "Lunch at the lake", At = DateTimeOffset.UtcNow, Final = true, Failure = GroupFailure.NotTaken }] }],
+        });
+    }, bubbles);
+
+    [Fact]
+    public Task Members_that_did_not_get_a_message_are_counted() => Run(async b =>
+    {
+        await InCrew(b);
+        b.Board.Groups.Reached = (2, 1);
+        await Write(b, "Lunch at the lake");
+        await b.Until(() => b.Text.Contains("Sent to 2 of 3. 1 did not get it."), "one missed it");
+        b.Board.Groups.Reached = (0, 3);
+        await Write(b, "Turning back");
+        await b.Until(() => Chat(b).Lines[^1].Status == "Failed sending.", "nobody got it");
     }, WithCrew);
 
     [Fact]

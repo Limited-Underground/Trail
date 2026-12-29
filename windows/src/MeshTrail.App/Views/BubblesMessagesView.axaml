@@ -73,8 +73,8 @@
                           <TextBlock Classes="quiet" Text="{Binding Meta}" TextWrapping="Wrap" />
                           <Button Classes="word" Tag="edit" Content="Edit" IsVisible="{Binding CanEdit}" />
                           <Button Classes="word danger" Tag="delete" Content="Delete" IsVisible="{Binding CanDelete}" />
-                          <Button Classes="word" Tag="again" Content="Send again" IsVisible="{Binding CanAgain}" />
-                          <Button Classes="word danger" Tag="remove" Content="Remove" IsVisible="{Binding CanRemove}" />
+                          <Button Classes="word" Tag="again" Content="{Binding AgainLabel}" IsVisible="{Binding CanAgain}" />
+                          <Button Classes="word danger" Tag="remove" Content="Delete" IsVisible="{Binding CanRemove}" />
                         </WrapPanel>
                         <TextBlock Classes="said quiet" Text="{Binding Remark}" IsVisible="{Binding HasOwnRemark}" />
                       </StackPanel>
