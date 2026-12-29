@@ -49,6 +49,8 @@ interface TrailUiController {
     val searchStoppedByPerson: Boolean get() = false
     /** I-589: Connect after that: straight to the saved device, also when the app was restarted. */
     fun connectSavedDevice() = Unit
+    /** I-593: from the same cards, the scan for a new device. The saved device stays saved. */
+    fun addNewDevice() = Unit
     fun submitText(recipient: V1QuickStatusRecipient, text: String): Boolean = false
     fun submitQuickStatus(recipient: V1QuickStatusRecipient, status: io.github.nbjelanovic.otprotocol.CompanionQuickStatus): Boolean = false
     fun submitBluetoothAction(request: CompanionActionRequest): Boolean

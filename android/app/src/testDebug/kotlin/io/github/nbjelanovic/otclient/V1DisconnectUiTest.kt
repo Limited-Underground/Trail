@@ -33,7 +33,7 @@ class V1DisconnectUiTest {
         var disconnects = 0
         var connects = 0
         var scans = 0
-        override fun scanBluetoothDevices() { scans++ }
+        override fun addNewDevice() { scans++ }
         override fun disconnectBluetoothDevice() { disconnects++ }
         override fun connectSavedDevice() { connects++ }
     }
@@ -94,7 +94,9 @@ class V1DisconnectUiTest {
         ui.onNodeWithText("Set up your device").assertDoesNotExist()
         ui.onNodeWithText("Settings").assertExists()
         ui.onNodeWithText("Connect").performClick()
-        assertEquals(1, controller.connects)
+        assertEquals(1 to 0, controller.connects to controller.scans)
+        ui.onNodeWithText("Add a new device instead").performClick()
+        assertEquals(1 to 1, controller.connects to controller.scans)
     }
 
     @Test fun whenTheConnectionServiceIsGoneItStillSaysSo() {
@@ -130,7 +132,9 @@ class V1DisconnectUiTest {
         ui.onNodeWithText("Set up your device").assertDoesNotExist()
         ui.onNodeWithText("Settings").assertExists()
         ui.onNodeWithText("Connect").performClick()
-        assertEquals(1, controller.connects)
+        assertEquals(1 to 0, controller.connects to controller.scans)
+        ui.onNodeWithText("Add a new device instead").performClick()
+        assertEquals(1 to 1, controller.connects to controller.scans)
     }
 
     @Test fun afterStopReconnectingAndWithoutTheServiceItStillSaysSo() {
@@ -138,6 +142,12 @@ class V1DisconnectUiTest {
             searchStopped = true)
         ui.onNodeWithText(stopped).assertExists()
         ui.onNodeWithText("Connect to your device").assertDoesNotExist()
+    }
+
+    @Test fun aFinishedScanCanBeLeft() {
+        val controller = open(p1BluetoothState(BleRuntimeState.ScanComplete(emptyList())))
+        ui.onNodeWithText("Cancel").performScrollTo().performClick()
+        assertEquals(1, controller.disconnects)
     }
 
     @Test fun aPhoneWithoutADeviceStillShowsSetup() {

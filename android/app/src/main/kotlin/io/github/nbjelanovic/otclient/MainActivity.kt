@@ -407,8 +407,8 @@ fun TrailApp(controller: TrailUiController, additionalTools: @Composable () -> U
                 modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                if (controller.disconnectedByPerson) V1DisconnectedCard(onConnect = controller::connectSavedDevice)
-                else V1SearchStoppedCard(onConnect = controller::connectSavedDevice)
+                if (controller.disconnectedByPerson) V1DisconnectedCard(controller)
+                else V1SearchStoppedCard(controller)
                 openSettings()
             }
           } else if (state == TrailAppUiState.ChooseMode) {
@@ -501,9 +501,9 @@ private fun BluetoothDevicePanel(
             }
         }
         state.serviceState == ConnectedDeviceServiceUiState.START_REQUIRED && controller.disconnectedByPerson ->
-            V1DisconnectedCard(onConnect = controller::connectSavedDevice)
+            V1DisconnectedCard(controller)
         state.serviceState == ConnectedDeviceServiceUiState.START_REQUIRED && controller.searchStoppedByPerson ->
-            V1SearchStoppedCard(onConnect = controller::connectSavedDevice)
+            V1SearchStoppedCard(controller)
         state.serviceState == ConnectedDeviceServiceUiState.START_REQUIRED -> {
             // I-208: this button starts the connection, so it says so; background connection is part of it.
             StatusCard(
@@ -688,9 +688,9 @@ private fun BluetoothRuntimePanel(
             "MeshTrail isn't using Bluetooth right now.",
         )
         BleRuntimeState.Idle -> if (controller.disconnectedByPerson) {
-            V1DisconnectedCard(onConnect = controller::connectSavedDevice)
+            V1DisconnectedCard(controller)
         } else if (controller.searchStoppedByPerson) {
-            V1SearchStoppedCard(onConnect = controller::connectSavedDevice, onAddDevice = controller::scanBluetoothDevices)
+            V1SearchStoppedCard(controller)
         } else {
             StatusCard(
                 "Bluetooth disconnected",
@@ -770,6 +770,10 @@ private fun BluetoothRuntimePanel(
             PairingHelp()
             Button(onClick = controller::scanBluetoothDevices, modifier = Modifier.fillMaxWidth()) {
                 Text("Scan again")
+            }
+            // I-593: without this there was no way back from here to a device that is already paired.
+            OutlinedButton(onClick = controller::disconnectBluetoothDevice, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.action_cancel))
             }
         }
         BleRuntimeState.FindingReturningOwner -> {

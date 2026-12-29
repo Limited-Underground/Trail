@@ -790,6 +790,38 @@ class ActivityServiceAttachmentTest {
         service.owner.close()
     }
 
+    /** I-593: with the own device lost or broken, the scan for a new one starts from the card, and backing out keeps the own one. */
+    @Test
+    fun addANewDeviceAfterARestartScansAndBackingOutKeepsTheSavedDevice() {
+        for (fromDevice in listOf(false, true)) for (late in listOf(false, true)) {
+            val case = "device=$fromDevice late=$late"
+            val kept = KeptDisconnect(on = true, device = fromDevice).apply { search = !fromDevice }
+            val service = ServiceGraph(stayDisconnected = kept)
+            service.facade.allowReturningOwnerScan = true
+            val connector = Connector(service).apply { delayed = late }
+            val activity = service.activity(connector, stayDisconnected = kept)
+            activity.onLifecycleStart()
+            activity.addNewDevice()
+            assertEquals(1, service.starts, case)
+            if (late) {
+                assertTrue(service.facade.scans.isEmpty(), case)
+                connector.callbacks.last()(ConnectedDeviceServiceConnection.Connected(service.port))
+            }
+            assertEquals(1, service.facade.scans.size, case)
+            assertIs<BleRuntimeState.Scanning>(bluetooth(activity).runtimeState, case)
+            // Backing out: the same card as before, and Connect looks for the saved device.
+            activity.disconnectBluetoothDevice()
+            assertTrue(kept.on, case)
+            assertEquals(fromDevice, activity.disconnectedByPerson, case)
+            assertEquals(!fromDevice, activity.searchStoppedByPerson, case)
+            activity.connectSavedDevice()
+            assertIs<BleRuntimeState.FindingReturningOwner>(bluetooth(activity).runtimeState, case)
+            assertEquals(1, service.facade.scans.size, case)
+            activity.close()
+            service.owner.close()
+        }
+    }
+
     @Test
     fun connectAfterARestartAsksForNearbyDevicesFirst() {
         val kept = KeptDisconnect(on = true, device = true)

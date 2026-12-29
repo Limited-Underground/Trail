@@ -52,6 +52,8 @@ class TrailActivityController(
     // D-309 (I-249): after the person's Disconnect, opening the app again doesn't look for the device.
     private var returningOwnerSuppressed = runCatching { stayDisconnected.load() }.getOrDefault(false)
     private var returningOwnerFromModeChoice = false
+    /** I-593: Add a new device was tapped with no connection service yet; the scan starts once it is there. */
+    private var scanWhenConnected = false
     private var retiringPendingAttachment = false
     private var bindingSubmissionInFlight = false
     private var observationToken: Any? = null
@@ -90,6 +92,7 @@ class TrailActivityController(
         if (!canMutate()) return
         if (mode == TrailConnectionMode.BLUETOOTH_DEVICE && permissionRequestInFlight) return
         releaseLocalSession()
+        scanWhenConnected = false
         // Connect device is the person asking to connect; D-309 (I-249): a kept Disconnect ends here.
         returningOwnerSuppressed = false
         runCatching { stayDisconnected.save(false) }
@@ -457,6 +460,16 @@ class TrailActivityController(
         if (permissionState == NearbyDevicesPermissionState.GRANTED) startBluetoothService()
     }
 
+    override fun addNewDevice() {
+        requireOwnerThread()
+        if (!canMutate()) return
+        if (mode == TrailConnectionMode.BLUETOOTH_DEVICE && port != null) return scanBluetoothDevices()
+        chooseBluetoothDeviceMode()
+        if (permissionState != NearbyDevicesPermissionState.GRANTED) return
+        scanWhenConnected = true
+        startBluetoothService()
+    }
+
     override fun disconnectBluetoothDevice() = bluetoothOnly {
         if ((state as? TrailAppUiState.BluetoothDevice)?.runtimeState is BleRuntimeState.Ready) {
             runCatching(disconnectConfirmed)
@@ -735,6 +748,10 @@ class TrailActivityController(
                     else {
                         recheckBoundBluetooth()
                         restoreSavedBackgroundConnection()
+                        if (scanWhenConnected) {
+                            scanWhenConnected = false
+                            bluetoothOnly { it.scan() }
+                        }
                     }
                 }
             }
