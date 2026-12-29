@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-29 (D-192, I-596 connecting and reconnecting). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="connecting_title">Verbinden</string>
+    <string name="connecting_to">Verbindung mit %1$s wird hergestellt.</string>
+    <string name="connecting_body">Verbindung mit deinem Gerät wird hergestellt.</string>
+    <string name="reconnecting_title">Verbindung wird wiederhergestellt</string>
+    <string name="reconnecting_to">%1$s wird gesucht…</string>
+    <string name="reconnecting_body">Dein Gerät wird gesucht…</string>
+    <string name="reconnect_waiting_title">Warten auf das Gerät</string>
+    <string name="reconnect_waiting_for">Lass MeshTrail geöffnet. Es versucht alle 15 Sekunden erneut, %1$s zu erreichen.</string>
+    <string name="reconnect_waiting_body">Lass MeshTrail geöffnet. Es versucht alle 15 Sekunden erneut, dein Gerät zu erreichen.</string>
+</resources>

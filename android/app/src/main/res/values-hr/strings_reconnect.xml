@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-29 (D-192, I-596 connecting and reconnecting). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="connecting_title">Povezivanje</string>
+    <string name="connecting_to">Povezivanje s uređajem %1$s.</string>
+    <string name="connecting_body">Povezivanje s vašim uređajem.</string>
+    <string name="reconnecting_title">Ponovno povezivanje</string>
+    <string name="reconnecting_to">Traži se %1$s…</string>
+    <string name="reconnecting_body">Traži se vaš uređaj…</string>
+    <string name="reconnect_waiting_title">Čeka se uređaj</string>
+    <string name="reconnect_waiting_for">Ostavite MeshTrail otvoren. Svakih 15 sekundi ponovno pokušava pronaći %1$s.</string>
+    <string name="reconnect_waiting_body">Ostavite MeshTrail otvoren. Svakih 15 sekundi ponovno pokušava pronaći vaš uređaj.</string>
+</resources>

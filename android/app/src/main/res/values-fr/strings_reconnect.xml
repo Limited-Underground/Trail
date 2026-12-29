@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-29 (D-192, I-596 connecting and reconnecting). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="connecting_title">Connexion</string>
+    <string name="connecting_to">Connexion à %1$s.</string>
+    <string name="connecting_body">Connexion à votre appareil.</string>
+    <string name="reconnecting_title">Reconnexion</string>
+    <string name="reconnecting_to">Recherche de %1$s…</string>
+    <string name="reconnecting_body">Recherche de votre appareil…</string>
+    <string name="reconnect_waiting_title">En attente de l\'appareil</string>
+    <string name="reconnect_waiting_for">Gardez MeshTrail ouvert : il réessaie de joindre %1$s toutes les 15 secondes.</string>
+    <string name="reconnect_waiting_body">Gardez MeshTrail ouvert : il réessaie de joindre votre appareil toutes les 15 secondes.</string>
+</resources>
