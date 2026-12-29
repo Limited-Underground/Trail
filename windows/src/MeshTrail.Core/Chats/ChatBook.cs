@@ -168,6 +168,10 @@ public sealed class GroupText
     public GroupFailure Failure { get; set; }
     /// <summary>How often the device said that it did not take it.</summary>
     public int Declined { get; set; }
+    /// <summary>How long it waited between those tries. After <see cref="GroupClient.GiveUpAfter"/> it is given up.</summary>
+    public TimeSpan Waited { get; set; }
+    /// <summary>How often it was not taken since the person last asked for it: each wait is longer than the one before.</summary>
+    public int Step { get; set; }
     public DateTimeOffset? WentAt { get; set; }
     public DateTimeOffset? ReachedAt { get; set; }
 
@@ -182,6 +186,8 @@ public sealed class GroupText
     [JsonIgnore] public bool Late { get; internal set; }
 
     internal TimeSpan? HeldSince; // the device did not take it yet
+    internal TimeSpan? DeclinedAt;
+    internal TimeSpan Wait; // from then to its next try
     internal TimeSpan? TakenAt;
     internal TimeSpan NextAt;
     internal TimeSpan? AskedAt;

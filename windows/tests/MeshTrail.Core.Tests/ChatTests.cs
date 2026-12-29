@@ -251,6 +251,24 @@ public class ChatTests
         Assert.Equal([Urgent.Text, "one", Urgent.Text], b.Chats.Sent.Select(s => s.Text));
     });
 
+    [Theory]
+    [InlineData(DirectStatus.Busy)]
+    [InlineData(DirectStatus.Stale)]
+    [InlineData(DirectStatus.Unavailable)]
+    public Task Need_assistance_again_tries_the_waiting_one_at_once(DirectStatus none) => With(async b =>
+    {
+        b.Chats.SendStatus = none;
+        b.Write(Urgent.Text);
+        await b.Round();
+        await b.Round();
+        Assert.Single(b.Chats.Sent); // its next try is not due
+        b.Chats.SendStatus = DirectStatus.Ok;
+        b.Client.Write(b.Ana, Urgent.Text);
+        await b.Round();
+        Assert.Equal([Urgent.Text, Urgent.Text], b.Chats.Sent.Select(s => s.Text));
+        Assert.Equal((b.Chats.Sent[0].Id, 1), (b.Chats.Sent[1].Id, b.Ana.Texts.Count(t => t.Urgent)));
+    });
+
     [Fact]
     public Task Need_assistance_goes_again_right_after_a_repeat_in_another_chat() => With(async b =>
     {
