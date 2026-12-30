@@ -67,6 +67,18 @@ public class SessionTests
     }
 
     [Fact]
+    public async Task The_log_says_which_bluetooth_step_failed_and_how_but_not_the_text_of_the_error()
+    {
+        var windows = new System.Runtime.InteropServices.COMException("Creek camp 0a0b0c0d", unchecked((int)0x80070016));
+        for (var i = 0; i < 3; i++)
+            board.OpenFailures.Enqueue(new BoardException(BoardProblem.Link, "no link", windows) { Step = "services", Cause = BoardException.CauseOf(windows) });
+        await using var session = Session();
+        Assert.Equal(BoardProblem.Link, await Problem(session.ConnectAsync()));
+        Assert.Contains("connect_failed problem=Link step=services cause=COMException 0x80070016", log.Text);
+        Assert.DoesNotContain("Creek", log.Text);
+    }
+
+    [Fact]
     public async Task Status_name_nearby_name_and_details_are_read()
     {
         await using var session = Session();

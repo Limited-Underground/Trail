@@ -48,10 +48,16 @@ public sealed class WindowsBoardLink(BoardAddress address, Action<byte[]> onFram
 
         await StepAsync("services", async stop =>
         {
-            var found = await device!.GetGattServicesForUuidAsync(BoardUuids.Service, BluetoothCacheMode.Uncached).AsTask(stop).ConfigureAwait(false);
+            // Windows 11 build 26300 refused to look for this one service uncached (0x80070016), so all are read. Uncached,
+            // because a firmware update can change them.
+            var found = await device!.GetGattServicesAsync(BluetoothCacheMode.Uncached).AsTask(stop).ConfigureAwait(false);
             Check(found.Status, found.ProtocolError);
-            foreach (var extra in found.Services.Skip(1)) extra.Dispose();
-            service = found.Services.FirstOrDefault() ?? throw NoService();
+            foreach (var one in found.Services)
+            {
+                if (service is null && one.Uuid == BoardUuids.Service) service = one;
+                else one.Dispose();
+            }
+            if (service is null) throw NoService();
             var parts = await service.GetCharacteristicsAsync(BluetoothCacheMode.Uncached).AsTask(stop).ConfigureAwait(false);
             Check(parts.Status, parts.ProtocolError);
             GattCharacteristic Part(Guid id) => parts.Characteristics.FirstOrDefault(c => c.Uuid == id) ?? throw NoService();
@@ -102,11 +108,16 @@ public sealed class WindowsBoardLink(BoardAddress address, Action<byte[]> onFram
         {
             await run(limit.Token).ConfigureAwait(false);
         }
-        catch (Exception e) when (e is not (BoardException or WriteRefusedException) && !cancel.IsCancellationRequested)
+        catch (BoardException e)
         {
-            throw Failed(dropped ? $"Your device closed the connection ({step})."
+            e.Step ??= step;
+            throw;
+        }
+        catch (Exception e) when (e is not WriteRefusedException && !cancel.IsCancellationRequested)
+        {
+            throw new BoardException(BoardProblem.Link, dropped ? $"Your device closed the connection ({step})."
                 : e is OperationCanceledException ? $"Your device didn't answer in time ({step})."
-                : $"The Bluetooth connection failed ({step}).", e);
+                : $"The Bluetooth connection failed ({step}).", e) { Step = step, Cause = BoardException.CauseOf(e) };
         }
     }
 
@@ -116,12 +127,13 @@ public sealed class WindowsBoardLink(BoardAddress address, Action<byte[]> onFram
     {
         if (status == GattCommunicationStatus.Success) return;
         if (status == GattCommunicationStatus.ProtocolError && code is { } c && IsPairingError(c)) throw PairingLost();
-        throw Failed(status == GattCommunicationStatus.Unreachable
+        var cause = $"{status}{(code is { } n ? $" 0x{n:x2}" : "")}";
+        throw new BoardException(BoardProblem.Link, status == GattCommunicationStatus.Unreachable
             ? "Your device can't be reached. Is it on and close to this computer?"
-            : $"The Bluetooth connection failed ({status}{(code is { } n ? $" 0x{n:x2}" : "")}).");
+            : $"The Bluetooth connection failed ({cause}).") { Cause = cause };
     }
 
-    private static BoardException Failed(string text, Exception? inner = null) => new(BoardProblem.Link, text, inner);
+    private static BoardException Failed(string text) => new(BoardProblem.Link, text);
     private static BoardException NoService() => Failed("This device doesn't have the MeshTrail service.");
     private static BoardException PairingLost() => new(BoardProblem.PairingLost,
         "This computer and your device are no longer paired. Forget the device here, then set it up again.");
