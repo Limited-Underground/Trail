@@ -45,7 +45,7 @@ public sealed class BoardSession(OpenLink open, ISessionLog log, SessionTimings?
             }
             catch (BoardException e) when (!e.IsFinal && attempt < times.FirstConnectWaits.Length)
             {
-                log.Write("connect_retry", $"try={attempt + 1} problem={e.Problem}");
+                log.Write("connect_retry", $"try={attempt + 1} {e.ForLog}");
             }
             catch (Exception e)
             {
@@ -86,13 +86,13 @@ public sealed class BoardSession(OpenLink open, ISessionLog log, SessionTimings?
                     }
                     catch (BoardException e) when (e.IsFinal)
                     {
-                        log.Write("reconnect_stopped", $"problem={e.Problem}");
+                        log.Write("reconnect_stopped", e.ForLog);
                         SetState(StateAfter(e));
                         return;
                     }
                     catch (Exception e) when (!cancel.IsCancellationRequested)
                     {
-                        log.Write("reconnect_failed", $"try={attempt + 1} problem={(e as BoardException)?.Problem.ToString() ?? e.GetType().Name}");
+                        log.Write("reconnect_failed", $"try={attempt + 1} {(e as BoardException)?.ForLog ?? $"problem={e.GetType().Name}"}");
                     }
                 }
             }
@@ -130,7 +130,7 @@ public sealed class BoardSession(OpenLink open, ISessionLog log, SessionTimings?
         }
         catch (Exception e)
         {
-            log.Write("connect_failed", $"problem={(e as BoardException)?.Problem.ToString() ?? e.GetType().Name}");
+            log.Write("connect_failed", (e as BoardException)?.ForLog ?? $"problem={e.GetType().Name}");
             await connection.DisposeAsync().ConfigureAwait(false);
             throw;
         }
@@ -143,7 +143,7 @@ public sealed class BoardSession(OpenLink open, ISessionLog log, SessionTimings?
         }
         catch (BoardException e)
         {
-            log.Write("time_failed", $"problem={e.Problem}"); // the board's clock is not worth the connection
+            log.Write("time_failed", e.ForLog); // the board's clock is not worth the connection
         }
         catch (OperationCanceledException)
         {

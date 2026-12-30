@@ -122,7 +122,7 @@ public sealed partial class Main
             }
             catch (BoardException e)
             {
-                log.Write("round_failed", $"{e.Problem}"); // the next round is a moment away
+                log.Write("round_failed", e.ForLog); // the next round is a moment away
                 if (e.Problem == BoardProblem.Link) break;
             }
             catch (Exception e)

@@ -113,8 +113,9 @@ The protocol rules are the Android app's (`BleGroupRosterSession.kt`, `V1GroupCh
 - An invite code is shown and copied only when asked, and never saved or logged.
 - Messages, groups, contacts and nicknames are encrypted the same way, in `chats.dat` in that folder. A file that can't be read is
   kept under another name and never overwritten.
-- The session log, `log.txt` in the same folder, gets names of steps, kinds, counts and results only. It is at most about
-  1 MB, with one older file.
+- The session log, `log.txt` in the same folder, gets names of steps, kinds, counts and results only. When a
+  Bluetooth step fails, it gets the step and the kind and number of Windows' error, not its text. It is at most
+  about 1 MB, with one older file.
 
 ## Build and test
 
