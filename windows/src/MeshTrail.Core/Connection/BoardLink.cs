@@ -55,6 +55,15 @@ public class BoardException(BoardProblem problem, string message, Exception? inn
 
     /// <summary>Trying again by itself cannot help.</summary>
     public bool IsFinal => Problem is BoardProblem.PairingLost or BoardProblem.Refused;
+
+    /// <summary>The Bluetooth step that failed, and what Windows said: a kind of error and its number only.</summary>
+    public string? Step { get; set; }
+    public string? Cause { get; init; }
+
+    /// <summary>What the log gets. Never the words, and never the text of what Windows threw.</summary>
+    public string ForLog => $"problem={Problem}{(Step is null ? "" : $" step={Step}")}{(Cause is null ? "" : $" cause={Cause}")}";
+
+    public static string CauseOf(Exception e) => $"{e.GetType().Name} 0x{e.HResult:x8}";
 }
 
 /// <summary>

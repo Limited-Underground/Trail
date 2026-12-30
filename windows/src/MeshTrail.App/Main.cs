@@ -446,7 +446,7 @@ public sealed partial class Main(IComputer computer, ISessionLog log, MainTiming
             catch (BoardException e) when (e.Problem is BoardProblem.Link or BoardProblem.NoAnswer or BoardProblem.Busy or BoardProblem.NotSupported)
             {
                 // The next reading is a moment away, and a lost link is shown by itself.
-                log.Write("read_failed", $"{e.Problem}");
+                log.Write("read_failed", e.ForLog);
                 readAt = Now;
             }
             finally
