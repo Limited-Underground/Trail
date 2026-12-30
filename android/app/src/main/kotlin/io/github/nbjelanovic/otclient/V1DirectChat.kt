@@ -17,6 +17,8 @@ import io.github.nbjelanovic.otprotocol.CompanionRequestAnswer
 import io.github.nbjelanovic.otprotocol.MeshTrailContact
 import io.github.nbjelanovic.otprotocol.MeshTrailContactNames
 import io.github.nbjelanovic.otprotocol.MeshTrailContactSource
+import io.github.nbjelanovic.otprotocol.MeshTrailNameSkeleton
+import io.github.nbjelanovic.otprotocol.MeshTrailPublicName
 import java.security.SecureRandom
 
 /**
@@ -315,11 +317,13 @@ class V1DirectChatEntry internal constructor(
     val awaitingAccept: Boolean = false,
     /** D-423: the other device's name changes in this chat, oldest first. */
     val names: List<V1DirectNameLine> = emptyList(),
+    /** I-605: the name the person was found or asked under, until their device has sent its own ([V1DirectChatStore.startName]). */
+    private val startName: String? = null,
 ) {
     val binding: CompanionDirectBinding get() = conversation.binding
     val name: String get() = V1DirectChatRules.name(conversation.binding, peerName)
     /** D-287: the other device's own name as its board last reported it (it may differ from [name]). */
-    val deviceName: String? get() = conversation.deviceName
+    val deviceName: String? get() = conversation.deviceName?.takeIf { it.isNotEmpty() } ?: startName
     internal val key get() = V1ConversationKey.Direct(V1DirectChatRules.tag(conversation.binding.peer))
     override fun toString() = "V1DirectChatEntry(slot=${conversation.slot}, state=${conversation.state}, count=${messages.size})"
 }
@@ -495,6 +499,30 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
 
     /** I-342: a chat with a person nearby is being set up; the contact it makes is marked as from people nearby. */
     internal fun nearbyStart() { nearbyStartUntil = elapsedMillis() + NEARBY_START_WINDOW_MILLIS }
+    /** I-605: the name of the person nearby whose chat is being set up, until [startNamed] knows their device. */
+    internal var startingName: String? = null
+    private var started: Pair<CompanionDirectBinding, String>? = null
+
+    /** I-605: the chat being set up with the person called [startingName]. */
+    internal fun startNamed(chat: CompanionDirectBinding) {
+        startingName?.let { started = chat to it }
+        startingName = null
+    }
+
+    /**
+     * I-605: what a chat just started with a person nearby is called until their device sends its name inside the chat:
+     * the name in their request, or the one tapped. It is only what they said, so one that looks like another
+     * contact's is not used (the chat then keeps its Device ID), and it is never stored.
+     */
+    internal fun startName(chat: CompanionDirectBinding): String? {
+        val name = started?.takeIf { it.first == chat }?.second ?: return null
+        return name.takeIf {
+            contacts.all().none { other ->
+                !other.sameKey(chat.peer) && (listOfNotNull(other.name, nickname(other.key)) + other.change?.formers.orEmpty())
+                    .any { known -> known.isNotEmpty() && MeshTrailNameSkeleton.same(known, name) }
+            }
+        }
+    }
     internal val shareWhenReady = HashSet<CompanionDirectBinding>()
     var available: Boolean? = null
         internal set
@@ -583,7 +611,8 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
 
     /** D-287: the name [conversation] shows, from the contact memory and the device's own name. */
     internal fun peerName(conversation: V1DirectConversation): String? =
-        V1DirectChatRules.peerName(conversation.binding, conversation.deviceName, contacts.all(), nickname)
+        V1DirectChatRules.peerName(conversation.binding, conversation.deviceName?.takeIf { it.isNotEmpty() }
+            ?: startName(conversation.binding), contacts.all(), nickname)
 
     fun state(busy: Boolean = false) = V1DirectChatState(
         available = available,
@@ -596,7 +625,8 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
                 peerName(it),
                 model.waitingSince(it.binding),
                 awaitingAccept = people.askingKey?.contentEquals(it.binding.peer) == true,
-                names = model.names(it.binding))
+                names = model.names(it.binding),
+                startName = startName(it.binding))
         },
         shareChoice = shareChoice,
         blocked = blocked.withIndex().mapNotNull { (slot, peer) -> peer?.let { V1DirectBlockedPeer(slot, it) } },
@@ -1156,6 +1186,7 @@ internal class BleDirectSession(
         if (asked != null) {
             model.startAgain(result.role, result.code, expected = null, asked = asked)?.let {
                 store.people.askStarted()
+                store.startingName = asked.name.takeIf(MeshTrailPublicName::valid)
                 store.nearbyStart()  // I-342
                 queue.addFirst(it)
             }
@@ -1170,6 +1201,7 @@ internal class BleDirectSession(
             if (expected != null) store.people.log(if (begin != null) V1RestartStep.START_READ else V1RestartStep.START_BUSY)
             if (accepted && begin != null) {
                 store.requests.started()
+                store.startingName = result.name.takeIf(MeshTrailPublicName::valid)
                 store.nearbyStart()  // I-342: someone nearby asked and this phone accepted
             }
             begin?.let {
@@ -1413,12 +1445,14 @@ internal class BleDirectSession(
                 startAfterRead(command)
             }
         }
+        (model.invite as? V1DirectInvite.Finishing)?.takeIf { it.again }?.let { store.startNamed(it.binding) }  // I-605
         // D-295: a chat started again ended its setup: said on the Contacts page that asked for it.
         if (wasAgain && !model.startingAgain) {
+            store.startingName = null
             val ended = model.invite as? V1DirectInvite.Ended
             val started = ended?.outcome == V1DirectOutcome.CONNECTED
             if (store.people.askRunning) {
-                if (store.people.askEnded(started)) invitedPeer?.let { store.shareWhenReady += it }
+                if (store.people.askEnded(started, invitedPeer)) invitedPeer?.let { store.shareWhenReady += it }
             } else store.people.againEnded(started)
         }
         // Requirement 7: a choice made during the invitation follows the chat it started.
@@ -1612,6 +1646,7 @@ internal class BleDirectSession(
         if (command is CompanionDirectCommand.ContactsOnly && command.action != CompanionContactsOnlyAction.READ) contactsOnlySaved(false)
         if (command is CompanionDirectCommand.Begin) {
             store.model.inviteNotSent()
+            store.startingName = null
             if (store.people.askRunning) store.people.askEnded(false) else store.shareChoice = false
         }
         // I-388: an End or Block with no answer is not marked as done; the device's next read shows the chat.

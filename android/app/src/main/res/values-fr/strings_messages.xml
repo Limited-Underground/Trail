@@ -2,7 +2,7 @@
 <!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, I-120 Messages). Needs a native speaker's review before release.
      When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
 <resources>
-    <string name="messages_no_conversations">Démarrez une discussion avec quelqu’un à proximité ou rejoignez un groupe dans l’onglet Groupe. Vos conversations s’affichent ici.</string>
+    <string name="messages_no_conversations">Ajoutez une personne à proximité ou rejoignez un groupe dans l’onglet Groupe. Vos conversations s’affichent ici.</string>
     <string name="messages_no_conversations_title">Aucune conversation pour l’instant</string>
     <string name="messages_no_messages">Aucun message pour l’instant</string>
     <string name="messages_preview_status">Statut rapide : %1$s</string>

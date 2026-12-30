@@ -163,6 +163,21 @@ internal fun BleConfigurationPanel(session: BleActiveSession, controller: TrailU
             Text(state.notice, style=MaterialTheme.typography.bodySmall)
     }
 
+    // I-605: after every reconnect the values are read again. Until they are known this is no setup step, and a device
+    // whose setup is finished shows none while the app is busy with it.
+    if(onboarding && state.saving==null) {
+        val reading=when(stage) {
+            V1SetupStage.NAME_DEVICE -> state.nameRevision==null && !nameRead.gaveUp
+            V1SetupStage.CONFIRM_RADIO_REGION -> state.regionAvailable && state.regionRevision==null && !regionRead.gaveUp
+            else -> state.publicProfileAvailable && state.publicRevision==null && !publicRead.gaveUp
+        }
+        if(reading) {
+            Text(stringResource(R.string.ds_reading),style=MaterialTheme.typography.bodyMedium)
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+            return
+        }
+        if(stage==V1SetupStage.PUBLIC_PROFILE && V1OnboardingProjection.publicVerified(state)) return
+    }
     if(onboarding) {
         V1SetupStepCard(stringResource(when(stage) {
             V1SetupStage.NAME_DEVICE -> R.string.ds_step_name

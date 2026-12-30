@@ -2,8 +2,9 @@
 <!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, I-120 direct chat). Needs a native speaker's review before release.
      When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
 <resources>
-    <string name="direct_start">Начать чат</string>
+    <string name="direct_start">Показать код</string>
     <string name="direct_enter_code">Ввести код</string>
+    <string name="direct_by_code">Или по коду</string>
     <string name="direct_no_messages_preview">Чат · сообщений пока нет</string>
     <string name="direct_title_started">Чат начат</string>
     <string name="direct_title_not_started">Чат не начат</string>
@@ -21,7 +22,7 @@
     <string name="direct_share_on_accept">Поделиться моим местоположением, когда чат начнётся</string>
     <string name="direct_show_code">Показать мой код</string>
     <string name="direct_type_code_title">Введите их код</string>
-    <string name="direct_type_code_body">Другой человек нажимает «Начать чат» на своём телефоне. Введите 6 цифр, которые там видны.</string>
+    <string name="direct_type_code_body">Другой человек нажимает «Показать код» на своём телефоне. Введите 6 цифр, которые там видны.</string>
     <string name="direct_type_code_note">Вводя код, вы соглашаетесь на чат. Он откроется сам; никому не нужно ничего принимать.</string>
     <string name="direct_share_back">Поделиться моим местоположением в ответ</string>
     <string name="direct_code_label">Код</string>

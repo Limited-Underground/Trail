@@ -2,7 +2,7 @@
 <!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, I-120 Messages). Needs a native speaker's review before release.
      When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
 <resources>
-    <string name="messages_no_conversations">Započnite razgovor sa nekim u blizini ili se pridružite grupi na kartici Grupa. Vaši razgovori se pojavljuju ovde.</string>
+    <string name="messages_no_conversations">Dodajte osobu u blizini ili se pridružite grupi na kartici Grupa. Vaši razgovori se pojavljuju ovde.</string>
     <string name="messages_no_conversations_title">Još nema razgovora</string>
     <string name="messages_no_messages">Još nema poruka</string>
     <string name="messages_preview_status">Brzi status: %1$s</string>

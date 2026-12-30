@@ -1,5 +1,6 @@
 package io.github.nbjelanovic.otclient
 
+import io.github.nbjelanovic.otprotocol.CompanionDirectBinding
 import io.github.nbjelanovic.otprotocol.CompanionDirectCommand
 import io.github.nbjelanovic.otprotocol.CompanionDirectConfigurationCodec
 import io.github.nbjelanovic.otprotocol.CompanionDirectResult
@@ -54,6 +55,8 @@ data class V1PeopleNearbyState(
     val notice: String? = null,
     /** D-295: starting a chat again with a contact, if under way or just ended. */
     val again: V1StartAgain? = null,
+    /** I-605: the chat this phone's request just started, while Add a person is open: it opens by itself. */
+    val startedChat: CompanionDirectBinding? = null,
 ) {
     override fun toString() = "V1PeopleNearbyState(open=$open, searching=$searching, people=${people.size}, ask=${ask != null})"
 }
@@ -104,6 +107,8 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
     private class Refresh(val key: ByteArray?)
     private var refresh: Refresh? = null
     private val looking get() = open || refresh != null
+    /** I-605: see [V1PeopleNearbyState.startedChat]. */
+    private var startedChat: CompanionDirectBinding? = null
     /** I-342: this phone's request to a person nearby was answered; their chat follows. */
     internal val askAnswered: Boolean get() = ask is V1PersonAsk.Answered
     var notice: String? = null
@@ -153,6 +158,7 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
         ask = ask,
         notice = notice,
         again = again.takeUnless { againQuiet },
+        startedChat = startedChat,
     )
 
     /**
@@ -213,6 +219,7 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
     /** The screen opened: a new search. */
     fun open(): CompanionDirectCommand {
         open = true
+        startedChat = null
         notice = null
         return search()
     }
@@ -229,6 +236,7 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
     fun close(): CompanionDirectCommand? {
         val wasSearching = searching
         open = false
+        startedChat = null
         notice = null
         if (refresh != null) return null  // I-549: the person asked is still looked for
         searchUntil = 0L
@@ -297,7 +305,8 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
     }
 
     /** The chat of this phone's request was set up, or not. True: location is to be shared in it. */
-    fun askEnded(started: Boolean): Boolean {
+    fun askEnded(started: Boolean, chat: CompanionDirectBinding? = null): Boolean {
+        startedChat = chat?.takeIf { started && open }
         val share = started && askShare
         askOver(ask?.takeIf { !started }?.name?.let(V1PersonAsk::NoAnswer))
         return share
@@ -444,6 +453,7 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
     /** A new connection: the device forgot this phone's list and request (BoardDiscovery::phone_gone). */
     fun linkChanged() {
         searchUntil = 0L
+        startedChat = null
         heard.fill(null)
         if (ask is V1PersonAsk.Sending || ask is V1PersonAsk.Waiting || askRunning) askOver(ask?.name?.let(V1PersonAsk::NoAnswer))
         if (againActive) { log(V1RestartStep.LINK_CHANGED); againEnded(false) }

@@ -2,8 +2,9 @@
 <!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, I-120 direct chat). Needs a native speaker's review before release.
      When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
 <resources>
-    <string name="direct_start">Započni razgovor</string>
+    <string name="direct_start">Prikaži kod</string>
     <string name="direct_enter_code">Unesi kod</string>
+    <string name="direct_by_code">Ili preko koda</string>
     <string name="direct_no_messages_preview">Razgovor · još nema poruka</string>
     <string name="direct_title_started">Razgovor započet</string>
     <string name="direct_title_not_started">Razgovor nije započet</string>
@@ -21,7 +22,7 @@
     <string name="direct_share_on_accept">Deli moju lokaciju kada razgovor počne</string>
     <string name="direct_show_code">Prikaži moj kod</string>
     <string name="direct_type_code_title">Unesite njihov kod</string>
-    <string name="direct_type_code_body">Druga osoba na svom telefonu dodirne Započni razgovor. Unesite 6 cifara koje se prikažu.</string>
+    <string name="direct_type_code_body">Druga osoba na svom telefonu dodirne Prikaži kod. Unesite 6 cifara koje se prikažu.</string>
     <string name="direct_type_code_note">Unošenjem koda pristajete na razgovor. Razgovor se sam otvara; niko ne mora da prihvati.</string>
     <string name="direct_share_back">Deli i moju lokaciju</string>
     <string name="direct_code_label">Kod</string>

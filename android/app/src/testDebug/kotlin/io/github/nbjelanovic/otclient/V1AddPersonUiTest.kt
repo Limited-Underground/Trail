@@ -11,7 +11,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import io.github.nbjelanovic.otprotocol.CompanionDirectBinding
 import io.github.nbjelanovic.otprotocol.CompanionDirectResult
+import io.github.nbjelanovic.otprotocol.CompanionDirectState
 import io.github.nbjelanovic.otprotocol.CompanionRequestAnswer
 import io.github.nbjelanovic.otprotocol.MeshTrailNearbyPerson
 import io.github.nbjelanovic.otprotocol.MeshTrailPersonMark
@@ -91,6 +93,26 @@ class V1AddPersonUiTest {
         ui.onNodeWithText(V1PeopleNearbyText.BY_CODE).performScrollTo().performClick()
         ui.onNodeWithText("Show my code").assertExists()
         ui.runOnIdle { assertTrue(actions.contains(V1DirectAction.WatchPeople(false))) }
+    }
+
+    @Test fun anAcceptedChatOpensAndAPersonWithAChatIsNotAskedAgain() {
+        // I-605 (2026-12-29 clean start).
+        val chat = V1DirectChatEntry(V1DirectConversation(0, CompanionDirectState.READY, 1uL,
+            CompanionDirectBinding(ByteArray(32) { 1 }, ByteArray(32) { 2 }), "Ana"), emptyList())
+        val opened = mutableListOf<V1DirectChatEntry>()
+        var state by mutableStateOf(V1DirectChatState(available = true,
+            people = V1PeopleNearbyState(open = true, people = listOf(ana, marko), startedChat = chat.binding)))
+        ui.setContent { MaterialTheme { V1AddPersonScreen(state, connected = true, publicName = "Alex", discoverable = true,
+            onAction = { true }, onBack = {}, onStartByCode = {}, openChatWith = { if (it == ana) chat else null },
+            onOpenChat = { opened += it }) } }
+        ui.runOnIdle { assertTrue("not before the device lists it", opened.isEmpty()) }
+        ui.runOnIdle { state = state.copy(chats = listOf(chat)) }
+        ui.runOnIdle { assertEquals(listOf(chat), opened) }
+        ui.onNodeWithText("Ana").performClick()
+        ui.runOnIdle { assertEquals(listOf(chat, chat), opened) }
+        ui.onNodeWithText(V1PeopleNearbyText.askTitle("Ana")).assertDoesNotExist()
+        ui.onNodeWithText("Marko").performClick()
+        ui.onNodeWithText(V1PeopleNearbyText.askTitle("Marko")).assertExists()
     }
 
     @Test fun aRequestShowsHereTooAndCanBeAccepted() {

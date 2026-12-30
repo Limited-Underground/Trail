@@ -2,7 +2,7 @@
 <!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, I-120 Messages). Needs a native speaker's review before release.
      When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
 <resources>
-    <string name="messages_no_conversations">Avvia una chat con qualcuno vicino o entra in un gruppo nella scheda Gruppo. Le tue conversazioni compaiono qui.</string>
+    <string name="messages_no_conversations">Aggiungi una persona vicina o entra in un gruppo nella scheda Gruppo. Le tue conversazioni compaiono qui.</string>
     <string name="messages_no_conversations_title">Ancora nessuna conversazione</string>
     <string name="messages_no_messages">Ancora nessun messaggio</string>
     <string name="messages_preview_status">Stato rapido: %1$s</string>

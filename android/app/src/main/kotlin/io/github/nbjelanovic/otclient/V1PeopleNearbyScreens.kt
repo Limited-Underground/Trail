@@ -34,6 +34,8 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import io.github.nbjelanovic.otprotocol.CompanionDirectState
+import io.github.nbjelanovic.otprotocol.MeshTrailContact
 import io.github.nbjelanovic.otprotocol.MeshTrailNearbyPerson
 import io.github.nbjelanovic.otprotocol.MeshTrailPersonMark
 import kotlinx.coroutines.delay
@@ -100,6 +102,9 @@ internal fun V1AddPersonScreen(
     onStartByCode: () -> Unit,
     /** I-349: asks the device for its profile (the name people nearby see, Discoverable); false when it can't go now. */
     onReadProfile: () -> Boolean = { false },
+    /** I-605: the open chat with this person, if there is one: tapping them opens it instead of asking again. */
+    openChatWith: (MeshTrailNearbyPerson) -> V1DirectChatEntry? = { null },
+    onOpenChat: (V1DirectChatEntry) -> Unit = {},
 ) {
     val people = state.people
     val ready = connected && state.available == true
@@ -117,6 +122,9 @@ internal fun V1AddPersonScreen(
         if (ready) onAction(V1DirectAction.WatchPeople(true))
         onDispose { if (ready) onAction(V1DirectAction.WatchPeople(false)) }
     }
+    // I-605: they accepted: the chat opens by itself, as a chat by code does (I-326).
+    val started = people.startedChat?.let { chat -> state.chats.firstOrNull { it.binding == chat } }
+    if (started != null) LaunchedEffect(started.key.key) { onOpenChat(started) }
     var picked by remember { mutableStateOf<MeshTrailNearbyPerson?>(null) }
     // A person who left the list (a new search) can no longer be asked from an open sheet.
     LaunchedEffect(people.people) {
@@ -142,7 +150,7 @@ internal fun V1AddPersonScreen(
                 } else {
                     Text(V1PeopleNearbyText.INTRO)
                     if (people.searching) Text(V1PeopleNearbyText.LOOKING, color = MaterialTheme.colorScheme.primary)
-                    PeopleList(people.people) { picked = it }
+                    PeopleList(people.people) { person -> openChatWith(person)?.let(onOpenChat) ?: run { picked = person } }
                     if (!people.searching) {
                         if (people.people.isEmpty()) Text(V1PeopleNearbyText.NOBODY)
                         OutlinedButton(onClick = { onAction(V1DirectAction.SearchPeople) }, enabled = !state.busy,
@@ -167,6 +175,17 @@ internal fun V1AddPersonScreen(
             Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
+}
+
+/**
+ * I-605: the chat with [person] to open instead of asking them: they are the contact they look like (by their device's
+ * key), and the chat works or is being set up.
+ */
+internal fun openChatWith(person: MeshTrailNearbyPerson, contacts: List<MeshTrailContact>, chats: List<V1DirectChatEntry>): V1DirectChatEntry? {
+    if (person.mark !is MeshTrailPersonMark.Known) return null
+    val contact = contacts.firstOrNull { it.recognises(person.heard.probe, person.heard.salt, person.heard.token) } ?: return null
+    return chats.firstOrNull { contact.sameKey(it.binding.peer) && !it.awaitingAccept &&
+        (it.conversation.state == CompanionDirectState.READY || it.conversation.state == CompanionDirectState.ACCEPTED) }
 }
 
 @Composable

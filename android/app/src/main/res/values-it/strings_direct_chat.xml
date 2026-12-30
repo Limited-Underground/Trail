@@ -2,8 +2,9 @@
 <!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, I-120 direct chat). Needs a native speaker's review before release.
      When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
 <resources>
-    <string name="direct_start">Avvia una chat</string>
+    <string name="direct_start">Mostra un codice</string>
     <string name="direct_enter_code">Inserisci codice</string>
+    <string name="direct_by_code">Oppure usa un codice</string>
     <string name="direct_no_messages_preview">Chat · ancora nessun messaggio</string>
     <string name="direct_title_started">Chat avviata</string>
     <string name="direct_title_not_started">Nessuna chat avviata</string>
@@ -21,7 +22,7 @@
     <string name="direct_share_on_accept">Condividi la mia posizione quando inizia la chat</string>
     <string name="direct_show_code">Mostra il mio codice</string>
     <string name="direct_type_code_title">Digita il suo codice</string>
-    <string name="direct_type_code_body">L’altra persona tocca Avvia una chat sul suo telefono. Digita le 6 cifre che compaiono.</string>
+    <string name="direct_type_code_body">L’altra persona tocca Mostra un codice sul suo telefono. Digita le 6 cifre che compaiono.</string>
     <string name="direct_type_code_note">Digitando il codice accetti di chattare. La chat si apre da sola; nessuno deve accettare.</string>
     <string name="direct_share_back">Condividi anche la mia posizione</string>
     <string name="direct_code_label">Codice</string>
