@@ -288,8 +288,8 @@ class V1GroupChatUiTest {
         ui.onNodeWithText(question).assertDoesNotExist()
         ui.onNodeWithContentDescription("Try again: Need assistance").assertDoesNotExist()
         ui.onNodeWithContentDescription("Send again: Need assistance").assertDoesNotExist()
-        ui.onAllNodes(hasText("Need assistance") and SemanticsMatcher("offers only Delete") { node ->
-            node.config.getOrNull(SemanticsActions.CustomActions).orEmpty().map { it.label } == listOf("Delete")
+        ui.onAllNodes(hasText("Need assistance") and SemanticsMatcher("offers Edit and Delete") { node ->
+            node.config.getOrNull(SemanticsActions.CustomActions).orEmpty().map { it.label } == listOf("Edit", "Delete")
         }).assertCountEquals(1)
         ui.runOnIdle { chat.value = V1GroupChatState(true, old + call(3, V1GroupHold.UNCONFIRMED)) }
         ui.onNodeWithContentDescription("Try again: Need assistance").assertExists()

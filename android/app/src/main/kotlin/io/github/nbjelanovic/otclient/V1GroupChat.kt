@@ -170,6 +170,9 @@ internal object V1GroupQueue {
     fun calling(m: V1GroupChatMessage) =
         !m.incoming && urgent(m.text) && (goes(m) || m.hold == V1GroupHold.SENDING || nobodyYet(m))
 
+    /** The person may change its words: it is surely not with the device. */
+    fun mayEdit(m: V1GroupChatMessage) = goes(m) || m.hold == V1GroupHold.STOPPED
+
     /**
      * The person may send it once more. Not an older Need assistance while a newer one is on its way: that would be a
      * second call. [messages]: one group's.
@@ -963,8 +966,12 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
         val message = messages.firstOrNull { it.id == action.id && it.groupId == action.groupId } ?: return false
         when (action) {
             is V1GroupQueueAction.Edit -> {
-                if (!V1GroupQueue.goes(message) || V1GroupChatRules.refusal(action.text) != null) return false
-                replace(message.id) { it.edited(action.text) }
+                if (message.groupId in left || !V1GroupQueue.mayEdit(message) ||
+                    V1GroupChatRules.refusal(action.text) != null) return false
+                // I-601: one that was not sent for a day is queued again, in its place.
+                replace(message.id) {
+                    it.edited(action.text).let { new -> if (it.hold == V1GroupHold.STOPPED) new.held(V1GroupHold.QUEUED, null) else new }
+                }
             }
             is V1GroupQueueAction.Delete -> {
                 if (message.hold == null || message.hold == V1GroupHold.SENDING) return false

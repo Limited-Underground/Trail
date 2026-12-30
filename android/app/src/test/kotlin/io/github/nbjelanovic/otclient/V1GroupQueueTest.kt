@@ -365,6 +365,25 @@ class V1GroupQueueTest {
         assertNull(hold("Second"))
     }
 
+    /** I-601: a text the device surely refused can be changed, and saving it queues it again in its place. */
+    @Test fun aTextThatWasNotSentIsEditedAndGoesAgainBeforeTheLaterOnes() {
+        session.sendText(5uL, "One"); answer(2)
+        session.sendText(5uL, "Two")
+        assertFalse(session.waiting)
+        assertFalse(store.act(V1GroupQueueAction.Edit(5uL, id("One"), " ")))
+        assertEquals(V1GroupHold.STOPPED, hold("One"))
+        assertTrue(store.act(V1GroupQueueAction.Edit(5uL, id("One"), "First")))
+        assertEquals(V1GroupHold.QUEUED, hold("First"))
+        assertTrue(session.sendWaiting())
+        assertEquals("First", sent.last())
+        answer(4)
+        assertFalse(store.act(V1GroupQueueAction.Edit(5uL, id("First"), "Late")), "the device may have it")
+        // Nothing is queued again for a group this device is not in.
+        store.groupsListed(emptyList())
+        assertEquals(V1GroupHold.STOPPED, hold("Two"))
+        assertFalse(store.act(V1GroupQueueAction.Edit(5uL, id("Two"), "Second")))
+    }
+
     @Test fun theQueueOutlivesAnAppRestartAndGoesOnlyToAGroupTheDeviceIsIn() {
         session.sendText(5uL, "One"); taken()
         session.sendText(5uL, "Two")

@@ -228,7 +228,7 @@ internal fun V1GroupConversationScreen(
     var editText by rememberSaveable(key) { mutableStateOf("") }
     var editMissed by remember(key) { mutableStateOf(false) }
     val edited = editing?.let { id -> messages.firstOrNull { it.id == id } }
-    val editable = edited?.hold == V1GroupHold.QUEUED || edited?.hold == V1GroupHold.REFUSED
+    val editable = edited?.let(V1GroupQueue::mayEdit) == true
     /** Its turn came while it was being changed: it goes as it was, and the new words are kept for the next message. */
     fun missed() {
         if (editText != edited?.text && draft.isEmpty()) onDraftChange(editText)
@@ -271,7 +271,7 @@ internal fun V1GroupConversationScreen(
                 val held = message.hold.takeIf { left == null && editing == null }
                 V1GroupMessageBubble(message, entry, nowMillis(),
                     onEdit = { editText = message.text; editing = message.id; editMissed = false }
-                        .takeIf { held == V1GroupHold.QUEUED || held == V1GroupHold.REFUSED },
+                        .takeIf { held != null && V1GroupQueue.mayEdit(message) },
                     onAgain = {
                         if (message.hold == V1GroupHold.UNCONFIRMED) again = message.id
                         else onQueue(V1GroupQueueAction.SendAgain(entry.groupId, message.id))
