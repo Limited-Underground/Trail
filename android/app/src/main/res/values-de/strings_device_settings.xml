@@ -5,6 +5,7 @@
     <string name="ds_region_without_profile">Diese Gerätesoftware kann nur im US-Frequenzplan 915 MHz senden. In anderen Regionen bleibt dein Gerät still, bis ein Update diese Region hinzufügt.</string>
     <string name="ds_unavailable_setup">Schritt 3 von 5 · Dein Gerät kann seine Einstellungen noch nicht teilen.</string>
     <string name="ds_unavailable">Dein Gerät kann seine Einstellungen noch nicht teilen.</string>
+    <string name="ds_reading">Einstellungen deines Geräts werden gelesen…</string>
     <string name="ds_step_name">Schritt 3 von 5 · Dein Name</string>
     <string name="ds_step_region">Schritt 4 von 5 · Deine Funkregion</string>
     <string name="ds_step_profile">Schritt 5 von 5 · Wer dich finden kann</string>

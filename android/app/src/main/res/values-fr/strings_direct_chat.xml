@@ -2,8 +2,9 @@
 <!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, I-120 direct chat). Needs a native speaker's review before release.
      When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
 <resources>
-    <string name="direct_start">Démarrer une discussion</string>
+    <string name="direct_start">Afficher un code</string>
     <string name="direct_enter_code">Saisir un code</string>
+    <string name="direct_by_code">Ou utiliser un code</string>
     <string name="direct_no_messages_preview">Discussion · aucun message pour l’instant</string>
     <string name="direct_title_started">Discussion démarrée</string>
     <string name="direct_title_not_started">Aucune discussion démarrée</string>
@@ -21,7 +22,7 @@
     <string name="direct_share_on_accept">Partager ma position quand la discussion commence</string>
     <string name="direct_show_code">Afficher mon code</string>
     <string name="direct_type_code_title">Taper son code</string>
-    <string name="direct_type_code_body">L’autre personne touche Démarrer une discussion sur son téléphone. Tapez les 6 chiffres affichés.</string>
+    <string name="direct_type_code_body">L’autre personne touche Afficher un code sur son téléphone. Tapez les 6 chiffres affichés.</string>
     <string name="direct_type_code_note">En tapant le code, vous acceptez de discuter. La discussion s’ouvre toute seule ; personne n’a à accepter.</string>
     <string name="direct_share_back">Partager ma position en retour</string>
     <string name="direct_code_label">Code</string>

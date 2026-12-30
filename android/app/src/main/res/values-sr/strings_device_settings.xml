@@ -5,6 +5,7 @@
     <string name="ds_region_without_profile">Софтвер овог уређаја може да одашиље само у америчком плану од 915 МХз. У другим регионима уређај ћути док ажурирање не дода тај регион.</string>
     <string name="ds_unavailable_setup">Корак 3 од 5 · Уређај још не може да подели своја подешавања.</string>
     <string name="ds_unavailable">Уређај још не може да подели своја подешавања.</string>
+    <string name="ds_reading">Читање подешавања уређаја…</string>
     <string name="ds_step_name">Корак 3 од 5 · Ваше име</string>
     <string name="ds_step_region">Корак 4 од 5 · Ваш радио регион</string>
     <string name="ds_step_profile">Корак 5 од 5 · Ко може да вас пронађе</string>

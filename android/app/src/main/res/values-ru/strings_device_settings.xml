@@ -5,6 +5,7 @@
     <string name="ds_region_without_profile">ПО этого устройства может передавать только в американском диапазоне 915 МГц. В других регионах устройство молчит, пока обновление не добавит этот регион.</string>
     <string name="ds_unavailable_setup">Шаг 3 из 5 · Устройство пока не может передать свои настройки.</string>
     <string name="ds_unavailable">Устройство пока не может передать свои настройки.</string>
+    <string name="ds_reading">Чтение настроек устройства…</string>
     <string name="ds_step_name">Шаг 3 из 5 · Ваше имя</string>
     <string name="ds_step_region">Шаг 4 из 5 · Ваш радиорегион</string>
     <string name="ds_step_profile">Шаг 5 из 5 · Кто может вас найти</string>

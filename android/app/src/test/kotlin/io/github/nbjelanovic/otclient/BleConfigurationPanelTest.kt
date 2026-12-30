@@ -133,6 +133,12 @@ class BleConfigurationPanelTest {
     private fun count(text: String) = compose.onAllNodesWithText(text).fetchSemanticsNodes().size
     private fun showsTryAgain(): Boolean = count("Your device didn't answer yet.") > 0
 
+    /** The region is known, so the panel went on to the last value (I-605: no step until that one is known too). */
+    private fun assertLastValueIsRead() {
+        assertEquals(1, count("Reading your device's settings…"))
+        assertEquals(0, count("Step 4 of 5 · Your radio region"))
+    }
+
     /** One node with [text], clicked (fails with the count instead of printing the whole tree). */
     private fun tap(text: String) {
         assertEquals("nodes with \"$text\"", 1, count(text))
@@ -149,7 +155,9 @@ class BleConfigurationPanelTest {
         named()
         laneHeld = true
         render()
-        compose.onNodeWithText("Step 4 of 5 · Your radio region").assertExists()
+        // I-605: nothing is known of the region yet, so this is no setup step.
+        compose.onNodeWithText("Reading your device's settings…").assertExists()
+        assertEquals(0, compose.onAllNodesWithText("Step ", substring = true).fetchSemanticsNodes().size)
         assertEquals(1, refusedReads)
         assertTrue(regionFrames.isEmpty())
         assertFalse(showsTryAgain())
@@ -160,7 +168,7 @@ class BleConfigurationPanelTest {
         val read = regionFrames.single()
         region(read.exchangeId, 0x81, 3u, 1)
         settle()
-        compose.onNodeWithText("Step 5 of 5 · Who can find you").assertExists()
+        assertLastValueIsRead()
         assertFalse(showsTryAgain())
     }
 
@@ -179,7 +187,7 @@ class BleConfigurationPanelTest {
         val read = regionFrames.single()
         region(read.exchangeId, 0x81, 3u, 1)
         settle()
-        compose.onNodeWithText("Step 5 of 5 · Who can find you").assertExists()
+        assertLastValueIsRead()
     }
 
     @Test fun aReadThatGotNoAnswerIsAskedOnceMoreThenTryAgainShows() {
@@ -222,7 +230,7 @@ class BleConfigurationPanelTest {
         assertFalse(showsTryAgain())
         region(regionFrames.last().exchangeId, 0x81, 1u, 1)
         settle()
-        compose.onNodeWithText("Step 5 of 5 · Who can find you").assertExists()
+        assertLastValueIsRead()
     }
 
     @Test fun theReadRulesCountOnlyReadsThatWentOut() {

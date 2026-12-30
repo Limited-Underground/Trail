@@ -5,6 +5,7 @@
     <string name="ds_region_without_profile">ПЗ цього пристрою може передавати лише в американському діапазоні 915 МГц. В інших регіонах пристрій мовчить, доки оновлення не додасть цей регіон.</string>
     <string name="ds_unavailable_setup">Крок 3 з 5 · Пристрій поки не може передати свої налаштування.</string>
     <string name="ds_unavailable">Пристрій поки не може передати свої налаштування.</string>
+    <string name="ds_reading">Читання налаштувань пристрою…</string>
     <string name="ds_step_name">Крок 3 з 5 · Ваше ім’я</string>
     <string name="ds_step_region">Крок 4 з 5 · Ваш радіорегіон</string>
     <string name="ds_step_profile">Крок 5 з 5 · Хто може вас знайти</string>

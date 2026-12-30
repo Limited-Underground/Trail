@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- I-120: starting a chat and the chat screen. -->
 <resources>
-    <string name="direct_start">Start a chat</string>
+    <string name="direct_start">Show a code</string>
     <string name="direct_enter_code">Enter code</string>
+    <string name="direct_by_code">Or use a code</string>
     <string name="direct_no_messages_preview">Chat · no messages yet</string>
     <string name="direct_title_started">Chat started</string>
     <string name="direct_title_not_started">No chat started</string>
@@ -20,7 +21,7 @@
     <string name="direct_share_on_accept">Share my location when the chat starts</string>
     <string name="direct_show_code">Show my code</string>
     <string name="direct_type_code_title">Type their code</string>
-    <string name="direct_type_code_body">The other person taps Start a chat on their phone. Type the 6 digits it shows.</string>
+    <string name="direct_type_code_body">The other person taps Show a code on their phone. Type the 6 digits it shows.</string>
     <string name="direct_type_code_note">Typing the code is your agreement to chat. The chat opens by itself; nobody has to accept.</string>
     <string name="direct_share_back">Share my location back</string>
     <string name="direct_code_label">Code</string>

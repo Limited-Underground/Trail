@@ -382,6 +382,8 @@ internal fun V1MessagesScreen(
             onBack = { page = V1MessagesPage.LIST },
             onStartByCode = { page = V1MessagesPage.START_CHAT },
             onReadProfile = onReadPublicProfile,
+            openChatWith = { person -> openChatWith(person, contacts, directChat.chats) },
+            onOpenChat = { chat -> selected = chat.key.key; page = V1MessagesPage.CONVERSATION },
         )
         V1MessagesPage.CUSTOMIZE -> V1QuickMessageEditor(
             templates = templates,

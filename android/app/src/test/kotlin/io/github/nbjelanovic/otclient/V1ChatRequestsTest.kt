@@ -97,6 +97,11 @@ class V1ChatRequestsTest {
         h.answer(reviewed())
         assertTrue(h.session.poll())
         assertEquals(CompanionDirectCommand.Accept(CompanionDirectBinding(peer, scope)), h.last.second)
+        // I-605: until the device has sent its name inside the chat, the chat has the name on the card.
+        h.answer(plainOf(CompanionDirectOperation.ACCEPT))
+        h.pollFor<CompanionDirectCommand.Finish>(); h.answer(plainOf(CompanionDirectOperation.FINISH))
+        h.pollFor<CompanionDirectCommand.Read>(); h.answer(ready(scope))
+        assertEquals("camp a", h.session.state().chats.single().name)
     }
 
     @Test

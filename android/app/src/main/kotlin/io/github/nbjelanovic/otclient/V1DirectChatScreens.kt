@@ -62,6 +62,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
@@ -113,7 +114,10 @@ internal fun V1DirectChatButtons(
         Button(onClick = onAddPerson, modifier = Modifier.heightIn(min = 48.dp)) { Text(V1PeopleNearbyText.TITLE) }
     }
     // Wraps at large text and on narrow phones (D-219: 320 dp, 200 %).
+    // D-488, I-605: people nearby is the first way; a code is the backup.
     V1FeatureGate(CompanionFeature.DIRECT_MESSAGES_PAIRING) {
+        Text(stringResource(R.string.direct_by_code), style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.semantics { heading() })
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = onStart, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.direct_start)) }
             OutlinedButton(onClick = onEnterCode, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.direct_enter_code)) }

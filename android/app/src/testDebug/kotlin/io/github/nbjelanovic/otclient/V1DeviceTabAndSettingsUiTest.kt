@@ -130,14 +130,21 @@ class V1DeviceTabAndSettingsUiTest {
         ui.onNodeWithText("Erase Camp board?").assertExists()
     }
 
-    @Test fun nameStepReadsByItselfAndHasOneMainButton() {
+    @Test fun theNameIsReadByItselfBeforeAnyStepShows() {
         val controller = open(ready(BleConfigurationState(available = true, editorSessionId = 1)))
         ui.waitForIdle()
+        // I-605: no setup step before the device said it has no name.
+        absent("Step 3 of 5 · Your name")
+        ui.runOnIdle { assertEquals(listOf("readName"), controller.sent) }
+    }
+
+    @Test fun nameStepHasOneMainButton() {
+        val controller = open(ready(BleConfigurationState(available = true, editorSessionId = 1, nameRevision = 0u)))
         ui.onNodeWithText("Step 3 of 5 · Your name").assertExists()
         ui.onNodeWithText("Save and continue").assertExists()
         absent("Check saved")
         absent("Set clock from phone")
-        ui.runOnIdle { assertEquals(listOf("readName"), controller.sent) }
+        ui.runOnIdle { assertTrue(controller.sent.isEmpty()) }
     }
 
     @Test fun regionStepListsEveryRegion() {
