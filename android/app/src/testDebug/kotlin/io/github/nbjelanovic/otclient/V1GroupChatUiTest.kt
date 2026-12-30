@@ -247,6 +247,9 @@ class V1GroupChatUiTest {
         ui.onNodeWithText("Queue").assertExists()
         ui.onNodeWithContentDescription("Queue: I'm OK").assertExists()
         ui.onNodeWithContentDescription("Send: Need assistance").assertExists()
+        // The device may have it, so there is nothing to edit or delete.
+        ui.onNodeWithText("Lunch").performScrollTo().performTouchInput { longClick() }
+        ui.onNodeWithText("Delete").assertDoesNotExist()
         ui.onNodeWithContentDescription("Send again: Lunch").performScrollTo().performClick()
         ui.runOnIdle { assertEquals(emptyList<V1GroupQueueAction>(), done) }
         ui.onNodeWithText("Your device may already have it. The group could then get it twice.").assertExists()
@@ -266,7 +269,7 @@ class V1GroupChatUiTest {
         ui.onNodeWithText("Queue").assertDoesNotExist()
     }
 
-    /** An older Need assistance has only Delete while a newer one is on its way; an open question closes. */
+    /** An older Need assistance has no Send again while a newer one is on its way; an open question closes. */
     @Test fun anOlderNeedAssistanceHasNoSendAgainWhileANewerOneIsOnItsWay() {
         fun call(id: Long, hold: V1GroupHold?) = V1GroupChatMessage(id, GROUP, false, "", "Need assistance", earlier, 0u, hold = hold)
         val old = listOf(call(1, V1GroupHold.STOPPED), call(2, V1GroupHold.UNCONFIRMED))
@@ -287,7 +290,7 @@ class V1GroupChatUiTest {
         ui.onNodeWithContentDescription("Send again: Need assistance").assertDoesNotExist()
         ui.onAllNodes(hasText("Need assistance") and SemanticsMatcher("offers only Delete") { node ->
             node.config.getOrNull(SemanticsActions.CustomActions).orEmpty().map { it.label } == listOf("Delete")
-        }).assertCountEquals(2)
+        }).assertCountEquals(1)
         ui.runOnIdle { chat.value = V1GroupChatState(true, old + call(3, V1GroupHold.UNCONFIRMED)) }
         ui.onNodeWithContentDescription("Try again: Need assistance").assertExists()
         ui.onAllNodesWithContentDescription("Send again: Need assistance").assertCountEquals(2)

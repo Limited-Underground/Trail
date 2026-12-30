@@ -278,7 +278,8 @@ internal fun V1GroupConversationScreen(
                         Unit
                     }.takeIf { held != null && V1GroupQueue.mayGoAgain(message, messages) },
                     onDelete = { onQueue(V1GroupQueueAction.Delete(entry.groupId, message.id)); Unit }
-                        .takeIf { held != null && held != V1GroupHold.SENDING })
+                        // The device may have an unconfirmed one: deleting it here would take it from this phone only.
+                        .takeIf { held != null && held != V1GroupHold.SENDING && held != V1GroupHold.UNCONFIRMED })
             }
             while (told < lines.size) V1GroupLine(lines[told++])
             if (messages.isEmpty() && left == null) Text("No messages yet. Write the first one below.", style = MaterialTheme.typography.bodyMedium)
