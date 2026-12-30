@@ -63,6 +63,30 @@ class V1GroupChatMessage internal constructor(
     override fun toString() = "V1GroupChatMessage(id=$id, incoming=$incoming, text=redacted)"
 }
 
+/** I-598, D-493: what a line in the group chat tells. The order is the kept file's. */
+enum class V1GroupLineKind { JOINED, LEFT, YOU_JOINED }
+
+/**
+ * I-598: "Megan joined the group", between the messages. Its [id] comes from the messages' own numbers, so it keeps its
+ * place, but it is no message: it never counts as unread, is never previewed and never goes anywhere.
+ */
+class V1GroupChatLine internal constructor(
+    val id: Long,
+    val groupId: ULong,
+    val kind: V1GroupLineKind,
+    /** As the group last named the member; empty for this phone's own join, or a member without a readable name. */
+    val name: String,
+    /** The member, as [V1GroupChatMessage.senderTag]; empty for this phone's own join. */
+    val tag: String,
+    /** The version of the member list that told it. */
+    val version: UInt,
+    /** When this phone learned of it. */
+    val atMillis: Long,
+) {
+    internal fun withId(id: Long) = V1GroupChatLine(id, groupId, kind, name, tag, version, atMillis)
+    override fun toString() = "V1GroupChatLine(id=$id, kind=$kind, redacted)"
+}
+
 /** I-583: why a group's chat is only for reading now. [GONE]: left, removed or cleared. */
 enum class V1GroupLeft { GONE, ENDED }
 
@@ -221,6 +245,8 @@ data class V1GroupChatState(
     val notKept: Boolean = false,
     /** I-583: the groups with messages that this device is no longer in, also while it is not connected. */
     val left: Map<ULong, V1GroupLeft> = emptyMap(),
+    /** I-598: who joined and left, over all groups. */
+    val lines: List<V1GroupChatLine> = emptyList(),
 ) {
     internal fun conversation(groupId: ULong) = messages.filter { it.groupId == groupId }
     /** D-481: this group's queue. */
@@ -435,6 +461,9 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
     internal fun comingCleared() { coming = emptyMap(); comingAskedAt = nowMillis() }
     var messages: List<V1GroupChatMessage> = emptyList()
         private set
+    /** I-598: who joined and left, oldest first. */
+    internal var lines: List<V1GroupChatLine> = emptyList()
+        private set
     /** D-377 part 2: when each waiting text was last asked about. */
     private val deliveryAskedAt = HashMap<Long, Long>()
     private var waitingAskedAt: Long? = null
@@ -545,6 +574,8 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
         messages = V1GroupQueue.newest(before.map { if (it.hold == V1GroupHold.SENDING) it.held(V1GroupHold.UNCONFIRMED) else it } +
             now.map { it.withId(it.id + shift) }, V1GroupChatRules.HISTORY_LIMIT)
         nextId += shift
+        lines = ((if (dropKept) emptyList() else kept.lines) + lines.map { it.withId(it.id + shift) })
+            .takeLast(V1GroupChatSnapshotCodec.LINE_LIMIT)
         if (!dropKept) {
             left = kept.left + left
             deleted = kept.deleted + deleted
@@ -577,7 +608,7 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
         val groups = messages.mapTo(HashSet()) { it.groupId }
         val snapshot = V1GroupChatSnapshot(nextId, messages,
             marks?.value.orEmpty().filter { (group, id) -> group in groups && id in 1L until nextId },
-            left.filterKeys { it in groups }, deleted)
+            left.filterKeys { it in groups }, deleted, lines)
         val bytes = V1GroupChatSnapshotCodec.encode(snapshot) ?: return false
         if (saved?.contentEquals(bytes) == true) return true
         return runCatching { target.save(snapshot) }.getOrDefault(false).also {
@@ -624,19 +655,63 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
         val why = left[groupId] ?: V1GroupLeft.GONE
         listed = listed?.plus(groupId to why)
         if (messages.any { it.groupId == groupId }) left = left + (groupId to why)
-        if (deleteChat) forget(groupId) else save()
+        if (deleteChat) forget(groupId) else {
+            dropLines()
+            save()
+        }
         step(V1GroupReadStep.CLEARED_GROUP, 0u, 0u)
     }
 
     /** I-583: every group the device holds, as it just listed them. A chat of any other group is an old one. */
-    internal fun groupsListed(groups: List<V1BoardGroupSummary>) {
+    internal fun groupsListed(groups: List<V1BoardGroupSummary>, lastMembers: (ULong) -> List<V1BoardGroupMember> = { emptyList() }) {
         open()
+        val told = tellChanges(groups, lastMembers)
         listed = groups.associate { it.groupId to when {
             it.active -> null
             it.ended -> V1GroupLeft.ENDED
             else -> V1GroupLeft.GONE
         } }
-        if (markLeft()) save()
+        val dropped = dropLines()
+        if (markLeft() || told || dropped) save()
+    }
+
+    /**
+     * I-598: the lines for what changed since the device last listed its groups; [lastMembers] is that list, which the
+     * phone keeps. A group read for the first time tells nothing. The member list doesn't say why somebody is gone.
+     */
+    private fun tellChanges(groups: List<V1BoardGroupSummary>, lastMembers: (ULong) -> List<V1BoardGroupMember>): Boolean {
+        val before = lines
+        for (group in groups) {
+            if (!group.active || group.groupId == 0uL) continue
+            // Gone or never there at the last list, and there now. One this device just created has no other member.
+            val new = group.groupId in left || listed?.let { it[group.groupId] == V1GroupLeft.GONE || group.groupId !in it } == true
+            if (new) {
+                if (group.members.size > 1) tell(group, V1GroupLineKind.YOU_JOINED, null)
+                continue
+            }
+            val old = lastMembers(group.groupId)
+            if (old.isEmpty() || group.members.isEmpty() || (old + group.members).any { it.senderTag.isEmpty() }) continue
+            old.filter { m -> group.members.none { it.senderTag == m.senderTag } }.forEach { tell(group, V1GroupLineKind.LEFT, it) }
+            group.members.filter { m -> old.none { it.senderTag == m.senderTag } }.forEach { tell(group, V1GroupLineKind.JOINED, it) }
+        }
+        return lines !== before
+    }
+
+    private fun tell(group: V1BoardGroupSummary, kind: V1GroupLineKind, member: V1BoardGroupMember?) {
+        val tag = member?.senderTag.orEmpty()
+        // The same change is told once, also when the app stopped before it kept the new list.
+        if (lines.any { it.groupId == group.groupId && it.kind == kind && it.tag == tag && it.version == group.version }) return
+        val name = member?.alias.orEmpty().takeIf(V1GroupChatSnapshotCodec::lineName).orEmpty()
+        lines = (lines + V1GroupChatLine(nextId++, group.groupId, kind, name, tag, group.version, nowMillis()))
+            .takeLast(V1GroupChatSnapshotCodec.LINE_LIMIT)
+    }
+
+    /** The lines of a group this device is not in go with its chat. */
+    private fun dropLines(): Boolean {
+        val held = listed ?: return false
+        val kept = lines.filter { line -> held.containsKey(line.groupId) && held[line.groupId] == null ||
+            messages.any { it.groupId == line.groupId } }
+        return (kept.size != lines.size).also { if (it) lines = kept }
     }
 
     private fun markLeft(): Boolean {
@@ -667,6 +742,7 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
         deleted = (deleted - marks.keys + marks).entries.toList().takeLast(V1GroupChatSnapshotCodec.DELETED_LIMIT)
             .associate { it.key to it.value }
         messages = messages.filter { it.groupId != groupId }
+        lines = lines.filter { it.groupId != groupId }
         left = left - groupId
         coming = coming - groupId
         notices.remove(groupId)
@@ -774,6 +850,7 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
         lastSerial = 0u
         catchingUp = false
         messages = emptyList()
+        lines = emptyList()
         left = emptyMap()
         listed = null
         deleted = emptyMap()
@@ -1018,7 +1095,7 @@ internal class BleGroupMessageSession(
 
     fun state() = V1GroupChatState(store.available, store.messages,
         notice = store.notice, noticeGroup = store.noticeGroup, notices = store.noticesByGroup, coming = store.coming,
-        notKept = store.notKept, left = store.left)
+        notKept = store.notKept, left = store.left, lines = store.lines)
 
     /** I-331: a group Send turned away says why in its chat, and the check is logged by name. */
     fun refuse(groupId: ULong, guard: V1GroupSendGuard, notice: String = guard.notice): Boolean {

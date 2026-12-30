@@ -79,6 +79,8 @@ internal class BleConfigurationSession(
     private val groupAdministratorKnown: (ULong) -> Boolean = { true },
     /** I-542: a group's members as the device just listed them; empty once the group is cleared. */
     private val groupMembersRead: (ULong, List<V1BoardGroupMember>) -> Unit = { _, _ -> },
+    /** I-598: what [groupMembersRead] was last told, also by an earlier run of the app. */
+    private val groupMembersKnown: (ULong) -> List<V1BoardGroupMember> = { emptyList() },
     /** I-583: a group's own name, from the roster the device just listed. */
     private val groupNameRead: (ULong, String) -> Unit = { _, _ -> },
     /** D-426: the chats with group servers, kept by the runtime across reconnects; null in a build without them. */
@@ -141,7 +143,7 @@ internal class BleConfigurationSession(
             if (groupChat?.messages?.any { it.groupId == id } != true) groupMembersRead(id, emptyList())
         },
         onListed = { listed ->
-            groupChat?.groupsListed(listed)
+            groupChat?.groupsListed(listed, groupMembersKnown)
             listed.forEach {
                 groupMembersRead(it.groupId, it.members)
                 groupNameRead(it.groupId, it.name)

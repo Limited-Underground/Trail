@@ -572,6 +572,7 @@ class BleCompanionRuntime(
     private val groupAdministratorKnown: (ULong) -> Boolean = { true },
     /** I-542: a group's members as the device just listed them; empty once the group is cleared. */
     private val groupMembersRead: (ULong, List<V1BoardGroupMember>) -> Unit = { _, _ -> },
+    private val groupMembersKnown: (ULong) -> List<V1BoardGroupMember> = { emptyList() },
     /** I-583: a group's own name, from the roster the device just listed. */
     private val groupNameRead: (ULong, String) -> Unit = { _, _ -> },
     /** D-426: the chats with group servers; null in a build without them. */
@@ -800,7 +801,8 @@ class BleCompanionRuntime(
         return if (state is BleRuntimeState.Ready && session != null) session.groupChatState()
         else V1GroupChatState(groupChatStore.available, groupChatStore.messages,
             notice = groupChatStore.notice, noticeGroup = groupChatStore.noticeGroup,
-            notices = groupChatStore.noticesByGroup, notKept = groupChatStore.notKept, left = groupChatStore.left)
+            notices = groupChatStore.noticesByGroup, notKept = groupChatStore.notKept, left = groupChatStore.left,
+            lines = groupChatStore.lines)
     }
 
     /** Turns chats outside a group on for the connections that follow (task 6). */
@@ -3470,6 +3472,7 @@ class BleCompanionRuntime(
             onDirectReceived = { chat, message -> onDirectChatReceived(chat, message) },
             groupAdministratorKnown = groupAdministratorKnown,
             groupMembersRead = groupMembersRead,
+            groupMembersKnown = groupMembersKnown,
             groupNameRead = groupNameRead,
             serverChat = serverChatStore.takeIf { groupChatEnabled },
             onServerReceived = { groupId, message -> onServerChatReceived(groupId, message) },

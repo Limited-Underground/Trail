@@ -20,6 +20,8 @@ internal class V1GroupChatSnapshot(
     val left: Map<ULong, V1GroupLeft> = emptyMap(),
     /** I-583: per deleted chat (group, sender tag), the highest number it held. */
     val deleted: Map<Pair<ULong, String>, UInt> = emptyMap(),
+    /** I-598: who joined and left the groups. */
+    val lines: List<V1GroupChatLine> = emptyList(),
 ) {
     override fun toString() = "V1GroupChatSnapshot(messages=${messages.size}, redacted)"
 }
@@ -43,7 +45,9 @@ internal object V1GroupChatSnapshotCodec {
     private const val PLAIN = 1
     private const val LEFT = 2
     /** D-481: also the texts still on this phone, which an app before I-564 can't read. */
-    private const val VERSION = 3
+    private const val HELD = 3
+    /** I-598: also who joined and left; the texts still on this phone may then be none. */
+    private const val VERSION = 4
     private const val HELD_BYTES = 8 + 1 + 8
     private const val TAG = CompanionGroupConfigurationCodec.SENDER_TAG_BYTES
     private const val TEXT = CompanionGroupConfigurationCodec.MAX_GROUP_TEXT_BYTES
@@ -53,8 +57,12 @@ internal object V1GroupChatSnapshotCodec {
     /** Eight groups' worth of senders. */
     const val DELETED_LIMIT = 48
     private const val OLD_BYTES = 2 + 2 + V1GroupChatRules.HISTORY_LIMIT * (8 + 1) + DELETED_LIMIT * (8 + TAG + 4)
+    /** I-598: over all groups; the oldest go first. */
+    const val LINE_LIMIT = 100
+    private const val LINE_NAME = 128
+    private const val LINES_BYTES = 2 + LINE_LIMIT * (8 + 8 + 1 + TAG + 4 + 8 + 1 + LINE_NAME)
     /** At most one mark per kept message. */
-    const val MAX_BYTES = HEADER + V1GroupChatRules.HISTORY_LIMIT * (MESSAGE_BYTES + SEEN_BYTES + HELD_BYTES) + OLD_BYTES + 2
+    const val MAX_BYTES = HEADER + V1GroupChatRules.HISTORY_LIMIT * (MESSAGE_BYTES + SEEN_BYTES + HELD_BYTES) + OLD_BYTES + 2 + LINES_BYTES
     private const val INCOMING = 1
     private const val DELIVERY = 2
     private const val FINAL = 4
@@ -63,13 +71,18 @@ internal object V1GroupChatSnapshotCodec {
     private const val WAITING = 32
     private val tag = Regex("[0-9a-f]{${2 * TAG}}")
 
+    /** A name the kept file can hold. */
+    fun lineName(name: String) = name.toByteArray(Charsets.UTF_8).let {
+        it.size in 1..LINE_NAME && it.toString(Charsets.UTF_8) == name && name.isNotBlank() }
+
     fun encode(snapshot: V1GroupChatSnapshot): ByteArray? {
         if (!valid(snapshot)) return null
         val buffer = ByteArrayOutputStream()
         DataOutputStream(buffer).use { out ->
             val plain = snapshot.left.isEmpty() && snapshot.deleted.isEmpty()
             val held = snapshot.messages.filter { it.hold != null }
-            out.writeByte(if (held.isNotEmpty()) VERSION else if (plain) PLAIN else LEFT)
+            val lines = snapshot.lines
+            out.writeByte(if (lines.isNotEmpty()) VERSION else if (held.isNotEmpty()) HELD else if (plain) PLAIN else LEFT)
             out.writeLong(snapshot.nextId)
             out.writeShort(snapshot.messages.size)
             for (m in snapshot.messages) {
@@ -97,7 +110,7 @@ internal object V1GroupChatSnapshotCodec {
                 out.writeLong(group.toLong())
                 out.writeLong(id)
             }
-            if (!plain || held.isNotEmpty()) {
+            if (!plain || held.isNotEmpty() || lines.isNotEmpty()) {
                 out.writeShort(snapshot.left.size)
                 for ((group, why) in snapshot.left) {
                     out.writeLong(group.toLong())
@@ -110,12 +123,26 @@ internal object V1GroupChatSnapshotCodec {
                     out.writeInt(number.toInt())
                 }
             }
-            if (held.isNotEmpty()) {
+            if (held.isNotEmpty() || lines.isNotEmpty()) {
                 out.writeShort(held.size)
                 for (m in held) {
                     out.writeLong(m.id)
                     out.writeByte(checkNotNull(m.hold).ordinal)
                     out.writeLong(m.retry?.waitedMs ?: -1L)
+                }
+            }
+            if (lines.isNotEmpty()) {
+                out.writeShort(lines.size)
+                for (line in lines) {
+                    out.writeLong(line.id)
+                    out.writeLong(line.groupId.toLong())
+                    out.writeByte(line.kind.ordinal)
+                    if (line.kind != V1GroupLineKind.YOU_JOINED) out.write(V1DirectChatSnapshotCodec.bytes(line.tag))
+                    out.writeInt(line.version.toInt())
+                    out.writeLong(line.atMillis)
+                    val name = line.name.toByteArray(Charsets.UTF_8)
+                    out.writeByte(name.size)
+                    out.write(name)
                 }
             }
         }
@@ -175,9 +202,9 @@ internal object V1GroupChatSnapshotCodec {
                     }
                 }
                 val held = LinkedHashMap<Long, V1GroupChatMessage>()
-                if (version == VERSION) {
+                if (version >= HELD) {
                     val heldCount = input.readUnsignedShort()
-                    if (heldCount !in 1..messages.size) return null
+                    if (heldCount !in (if (version == HELD) 1 else 0)..messages.size) return null
                     val byId = messages.associateBy { it.id }
                     repeat(heldCount) {
                         val message = byId[input.readLong()] ?: return null
@@ -187,7 +214,23 @@ internal object V1GroupChatSnapshotCodec {
                                 if (waited < 0) null else V1GroupRetry(waited))) != null) return null
                     }
                 }
-                V1GroupChatSnapshot(next, messages.map { held[it.id] ?: it }, seen, left, deleted).takeIf { input.read() == -1 && valid(it) }
+                val lines = if (version < VERSION) emptyList() else {
+                    val lineCount = input.readUnsignedShort()
+                    if (lineCount !in 1..LINE_LIMIT) return null
+                    List(lineCount) {
+                        val id = input.readLong()
+                        val group = input.readLong().toULong()
+                        val kind = V1GroupLineKind.entries.getOrNull(input.readUnsignedByte()) ?: return null
+                        val who = if (kind == V1GroupLineKind.YOU_JOINED) ""
+                            else V1GroupChatRules.tag(ByteArray(TAG).also(input::readFully))
+                        val list = input.readInt().toUInt()
+                        val at = input.readLong()
+                        val name = ByteArray(input.readUnsignedByte()).also(input::readFully)
+                        V1GroupChatLine(id, group, kind,
+                            Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(name)).toString(), who, list, at)
+                    }
+                }
+                V1GroupChatSnapshot(next, messages.map { held[it.id] ?: it }, seen, left, deleted, lines).takeIf { input.read() == -1 && valid(it) }
             }
         } catch (_: java.io.IOException) {
             null
@@ -201,6 +244,15 @@ internal object V1GroupChatSnapshotCodec {
         if (snapshot.left.keys.any { it !in groups }) return false
         if (snapshot.deleted.size > DELETED_LIMIT ||
             snapshot.deleted.any { (chat, number) -> chat.first == 0uL || !tag.matches(chat.second) || number == 0u }) return false
+        var line = 0L
+        for (l in snapshot.lines) {
+            if (l.id <= line || l.id >= snapshot.nextId || l.groupId == 0uL || l.atMillis < 0) return false
+            line = l.id
+            val own = l.kind == V1GroupLineKind.YOU_JOINED
+            if (if (own) l.tag.isNotEmpty() || l.name.isNotEmpty() else !tag.matches(l.tag)) return false
+            if (l.name.isNotEmpty() && !lineName(l.name)) return false
+        }
+        if (snapshot.lines.size > LINE_LIMIT) return false
         var last = 0L
         for (m in snapshot.messages) {
             // Ids grow in the order the messages are listed, and the next one is past them all.
