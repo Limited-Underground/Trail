@@ -43,6 +43,5 @@
     <string name="group_try_again_spoken">Повторить: %1$s</string>
     <string name="group_send_again_title">Отправить это сообщение снова?</string>
     <string name="group_send_again_body">Возможно, оно уже есть на вашем устройстве. Тогда группа может получить его дважды.</string>
-    <string name="group_queue_undecided">Сообщения в очереди ждут, пока вы не отправите или не удалите те, которые ваше устройство не подтвердило.</string>
     <string name="group_queue_stopped">Сообщения в очереди ждут, пока вы не повторите попытку или не удалите неотправленное.</string>
 </resources>

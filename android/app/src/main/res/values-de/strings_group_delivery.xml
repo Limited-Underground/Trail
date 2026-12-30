@@ -35,6 +35,5 @@
     <string name="group_try_again_spoken">Erneut versuchen: %1$s</string>
     <string name="group_send_again_title">Diese Nachricht erneut senden?</string>
     <string name="group_send_again_body">Dein Gerät hat sie vielleicht schon. Die Gruppe könnte sie dann zweimal erhalten.</string>
-    <string name="group_queue_undecided">Nachrichten in der Warteschlange warten, bis du die von deinem Gerät nicht bestätigten sendest oder löschst.</string>
     <string name="group_queue_stopped">Nachrichten in der Warteschlange warten, bis du die nicht gesendete erneut versuchst oder löschst.</string>
 </resources>

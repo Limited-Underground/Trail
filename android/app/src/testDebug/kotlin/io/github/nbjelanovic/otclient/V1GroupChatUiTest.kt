@@ -269,6 +269,23 @@ class V1GroupChatUiTest {
         ui.onNodeWithText("Queue").assertDoesNotExist()
     }
 
+    /** I-601: the device may have its first copy, so a text sent again has no menu while it reads Queued. */
+    @Test fun aTextSentAgainHasNoMenu() {
+        fun queued(id: Long, text: String, again: Boolean) =
+            V1GroupChatMessage(id, GROUP, false, "", text, earlier, 0u, hold = V1GroupHold.QUEUED, again = again)
+        ui.setContent {
+            CompositionLocalProvider(LocalV1GroupNames provides names) { MaterialTheme {
+                V1MessagesScreen("Device connected", {}, groups = groups,
+                    groupChat = V1GroupChatState(true, listOf(queued(1, "Lunch", true), queued(2, "Left path", false))))
+            } }
+        }
+        ui.onNodeWithText("Crew").performClick()
+        ui.onNodeWithText("Lunch").performScrollTo().performTouchInput { longClick() }
+        ui.onNodeWithText("Delete").assertDoesNotExist()
+        ui.onNodeWithText("Left path").performScrollTo().performTouchInput { longClick() }
+        ui.onNodeWithText("Delete").assertExists()
+    }
+
     /** An older Need assistance has no Send again while a newer one is on its way; an open question closes. */
     @Test fun anOlderNeedAssistanceHasNoSendAgainWhileANewerOneIsOnItsWay() {
         fun call(id: Long, hold: V1GroupHold?) = V1GroupChatMessage(id, GROUP, false, "", "Need assistance", earlier, 0u, hold = hold)
@@ -296,10 +313,9 @@ class V1GroupChatUiTest {
         ui.onAllNodesWithContentDescription("Send again: Need assistance").assertCountEquals(2)
     }
 
-    /** D-481: with a stopped or two unconfirmed texts, the chat says what the queued ones wait for; Need assistance still sends. */
+    /** D-481: with a stopped text, the chat says what the queued ones wait for; unconfirmed ones hold up nothing (I-601). Need assistance still sends. */
     @Test fun theChatSaysWhatQueuedTextsWaitFor() {
         val stopped = "Queued messages wait until you try again or delete the one that wasn't sent."
-        val undecided = "Queued messages wait until you send or delete the ones your device didn't confirm."
         fun held(id: Long, text: String, hold: V1GroupHold) = V1GroupChatMessage(id, GROUP, false, "", text, earlier, 0u, hold = hold)
         val chat = androidx.compose.runtime.mutableStateOf(V1GroupChatState(true, listOf(
             held(1, "Lunch", V1GroupHold.STOPPED), held(2, "Left path", V1GroupHold.QUEUED))))
@@ -312,12 +328,11 @@ class V1GroupChatUiTest {
         }
         ui.onNodeWithText("Crew").performClick()
         ui.onNodeWithText(stopped).assertExists()
-        ui.onNodeWithText(undecided).assertDoesNotExist()
         ui.onNodeWithContentDescription("Try again: Lunch").assertExists()
         ui.onNodeWithContentDescription("Send: Need assistance").performScrollTo().performClick()
         ui.runOnIdle { chat.value = V1GroupChatState(true, listOf(held(1, "Lunch", V1GroupHold.UNCONFIRMED),
             held(2, "Left path", V1GroupHold.UNCONFIRMED), held(3, "Ice", V1GroupHold.QUEUED))) }
-        ui.onNodeWithText(undecided).assertExists()
+        ui.onNodeWithText("Queued messages wait", substring = true).assertDoesNotExist()
         ui.onNodeWithText(stopped).assertDoesNotExist()
         ui.onNodeWithContentDescription("Send: Need assistance").performScrollTo().performClick()
         ui.runOnIdle {

@@ -39,6 +39,5 @@
     <string name="group_try_again_spoken">Riprova: %1$s</string>
     <string name="group_send_again_title">Inviare di nuovo questo messaggio?</string>
     <string name="group_send_again_body">Il tuo dispositivo potrebbe averlo già. Il gruppo potrebbe riceverlo due volte.</string>
-    <string name="group_queue_undecided">I messaggi in coda aspettano finché non invii o elimini quelli che il tuo dispositivo non ha confermato.</string>
     <string name="group_queue_stopped">I messaggi in coda aspettano finché non riprovi o elimini quello che non è stato inviato.</string>
 </resources>

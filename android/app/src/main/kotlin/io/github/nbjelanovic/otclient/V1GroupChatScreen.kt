@@ -228,7 +228,7 @@ internal fun V1GroupConversationScreen(
     var editText by rememberSaveable(key) { mutableStateOf("") }
     var editMissed by remember(key) { mutableStateOf(false) }
     val edited = editing?.let { id -> messages.firstOrNull { it.id == id } }
-    val editable = edited?.let(V1GroupQueue::mayEdit) == true
+    val editable = edited?.let(V1GroupQueue::mayChange) == true
     /** Its turn came while it was being changed: it goes as it was, and the new words are kept for the next message. */
     fun missed() {
         if (editText != edited?.text && draft.isEmpty()) onDraftChange(editText)
@@ -271,15 +271,14 @@ internal fun V1GroupConversationScreen(
                 val held = message.hold.takeIf { left == null && editing == null }
                 V1GroupMessageBubble(message, entry, nowMillis(),
                     onEdit = { editText = message.text; editing = message.id; editMissed = false }
-                        .takeIf { held != null && V1GroupQueue.mayEdit(message) },
+                        .takeIf { held != null && V1GroupQueue.mayChange(message) },
                     onAgain = {
                         if (message.hold == V1GroupHold.UNCONFIRMED) again = message.id
                         else onQueue(V1GroupQueueAction.SendAgain(entry.groupId, message.id))
                         Unit
                     }.takeIf { held != null && V1GroupQueue.mayGoAgain(message, messages) },
                     onDelete = { onQueue(V1GroupQueueAction.Delete(entry.groupId, message.id)); Unit }
-                        // The device may have an unconfirmed one: deleting it here would take it from this phone only.
-                        .takeIf { held != null && held != V1GroupHold.SENDING && held != V1GroupHold.UNCONFIRMED })
+                        .takeIf { held != null && V1GroupQueue.mayChange(message) })
             }
             while (told < lines.size) V1GroupLine(lines[told++])
             if (messages.isEmpty() && left == null) Text("No messages yet. Write the first one below.", style = MaterialTheme.typography.bodyMedium)
@@ -295,8 +294,6 @@ internal fun V1GroupConversationScreen(
             // I-504: the texts still show; only keeping them fails.
             if (chat.notKept) Text(stringResource(R.string.group_chat_not_kept), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error)
-            if (left == null && queue.undecided) Text(stringResource(R.string.group_queue_undecided),
-                style = MaterialTheme.typography.bodySmall)
             if (left == null && queue.stopped) Text(stringResource(R.string.group_queue_stopped),
                 style = MaterialTheme.typography.bodySmall)
             if (left == null && editMissed) Text(stringResource(R.string.direct_edit_missed),

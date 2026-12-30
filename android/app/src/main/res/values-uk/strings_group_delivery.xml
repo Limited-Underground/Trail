@@ -43,6 +43,5 @@
     <string name="group_try_again_spoken">Повторити: %1$s</string>
     <string name="group_send_again_title">Надіслати це повідомлення знову?</string>
     <string name="group_send_again_body">Можливо, воно вже є на вашому пристрої. Тоді група може отримати його двічі.</string>
-    <string name="group_queue_undecided">Повідомлення в черзі чекають, доки ви не надішлете або не видалите ті, які ваш пристрій не підтвердив.</string>
     <string name="group_queue_stopped">Повідомлення в черзі чекають, доки ви не повторите спробу або не видалите ненадіслане.</string>
 </resources>

@@ -39,6 +39,5 @@
     <string name="group_try_again_spoken">Réessayer : %1$s</string>
     <string name="group_send_again_title">Renvoyer ce message ?</string>
     <string name="group_send_again_body">Votre appareil l’a peut-être déjà. Le groupe pourrait alors le recevoir deux fois.</string>
-    <string name="group_queue_undecided">Les messages en file d’attente attendent que vous renvoyiez ou supprimiez ceux que votre appareil n’a pas confirmés.</string>
     <string name="group_queue_stopped">Les messages en file d’attente attendent que vous réessayiez ou supprimiez celui qui n’a pas été envoyé.</string>
 </resources>
