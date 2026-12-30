@@ -12,6 +12,7 @@ import io.github.nbjelanovic.otprotocol.CompanionOutgoingState
 import io.github.nbjelanovic.otprotocol.CompanionSearchAction
 import io.github.nbjelanovic.otprotocol.MeshTrailContact
 import io.github.nbjelanovic.otprotocol.MeshTrailContactSource
+import io.github.nbjelanovic.otprotocol.MeshTrailPeopleNearby
 import io.github.nbjelanovic.otprotocol.MeshTrailPersonMark
 import io.github.nbjelanovic.otprotocol.MeshTrailReplyToken
 import java.nio.ByteBuffer
@@ -242,6 +243,69 @@ class V1PeopleNearbyTest {
             }
         }
         assertEquals(1, h.sent.count { it.second is CompanionDirectCommand.Begin })
+    }
+
+    /** Lea accepts and the devices set the chat up; the last read says it is still being secured. */
+    private fun Harness.leaAccepts(scope: ByteArray): CompanionDirectBinding {
+        until<CompanionDirectCommand.ReadStart>(); answer(start("Lea"))
+        until<CompanionDirectCommand.Begin>(); answer(plain(CompanionDirectOperation.BEGIN))
+        until<CompanionDirectCommand.Review>(); answer(reviewed(key(5), scope))
+        until<CompanionDirectCommand.Accept>(); answer(plain(CompanionDirectOperation.ACCEPT))
+        until<CompanionDirectCommand.Finish>(); answer(plain(CompanionDirectOperation.FINISH))
+        while (session.waiting) {
+            assertTrue(session.poll())
+            val c = last.second
+            if (c is CompanionDirectCommand.Read && c.slot == 0) answer(readResult(0, CompanionDirectState.ACCEPTED, 0uL, key(5), scope))
+            else quiet(c)
+        }
+        return CompanionDirectBinding(key(5), scope)
+    }
+
+    @Test
+    fun theChatTheyAcceptedOpensFromThisPageUnderTheirName() {
+        // I-605 (2026-12-29 clean start): the page stayed on the list, and the chat was called by its Device ID.
+        val scope = ByteArray(32) { (it + 0x41).toByte() }
+        val h = askedLea()
+        assertNull(h.people.startedChat)
+        val chat = h.leaAccepts(scope)
+        assertEquals(chat, h.people.startedChat)
+        val entry = h.session.state().chats.single()
+        assertEquals("Lea", entry.name)
+        assertEquals("Lea", V1ContactNames.chatTitle(entry, h.store.contacts.all(), null))
+        assertNull(h.store.contacts.find(key(5)), "a name they only said is not remembered")
+        // Left and opened again: it does not open once more.
+        assertTrue(h.store.people.isOpen)
+        h.store.people.close()
+        assertNull(h.people.startedChat)
+        // The person had left the page: nothing opens over what they are doing now.
+        val away = askedLea()
+        away.store.people.close()
+        away.leaAccepts(scope)
+        assertNull(away.people.startedChat)
+    }
+
+    @Test
+    fun aNameThatLooksLikeAnotherContactsIsNotUsedForTheChatBeingSetUp() {
+        val h = askedLea()
+        h.store.contacts.remember(key(9), "Lea", MeshTrailContactSource.QR)
+        h.leaAccepts(ByteArray(32) { (it + 0x41).toByte() })
+        assertTrue(h.session.state().chats.single().name.startsWith("Chat with "))
+    }
+
+    @Test
+    fun tappingSomeoneWithAnOpenChatFindsThatChat() {
+        val contacts = listOf(MeshTrailContact(key(5), "Lea", 1L, MeshTrailContactSource.NEARBY))
+        val result = CompanionDirectConfigurationCodec.decodeResult(heard(0, key(5), "Lea", 9)) as CompanionDirectResult.Heard
+        val lea = MeshTrailPeopleNearby.list(listOf(result), contacts).single()
+        fun chat(state: CompanionDirectState, peer: ByteArray = key(5)) = V1DirectChatEntry(
+            V1DirectConversation(0, state, 1uL, CompanionDirectBinding(peer, ByteArray(32) { 3 })), emptyList())
+        val ready = chat(CompanionDirectState.READY)
+        assertEquals(ready, openChatWith(lea, contacts, listOf(chat(CompanionDirectState.READY, key(6)), ready)))
+        assertNotNull(openChatWith(lea, contacts, listOf(chat(CompanionDirectState.ACCEPTED))))
+        // No chat, one that never finished, or someone this phone does not know: ask as before.
+        assertNull(openChatWith(lea, contacts, emptyList()))
+        assertNull(openChatWith(lea, contacts, listOf(chat(CompanionDirectState.WAITING_FOR_PEER))))
+        assertNull(openChatWith(MeshTrailPeopleNearby.list(listOf(result), emptyList()).single(), emptyList(), listOf(ready)))
     }
 
     @Test

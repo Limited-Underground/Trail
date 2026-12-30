@@ -179,7 +179,7 @@ class V1MessagesUiTest {
         ui.onNodeWithText("No conversations yet").assertExists()
         ui.onNodeWithText(org.robolectric.RuntimeEnvironment.getApplication().getString(R.string.messages_no_conversations)).assertExists()
         // Task 6: no chat buttons until the device says it can do chats.
-        ui.onNodeWithText("Start a chat").assertDoesNotExist()
+        ui.onNodeWithText("Show a code").assertDoesNotExist()
     }
 
     @Test fun startAChatShowsTheCodeAndEnterCodeTakesSixDigits() {
@@ -187,7 +187,7 @@ class V1MessagesUiTest {
         var state by mutableStateOf(V1DirectChatState(available = true))
         ui.setContent { MaterialTheme { V1MessagesScreen("Device connected", {}, directChat = state,
             onDirectAction = { actions += it; true }, connected = true) } }
-        ui.onNodeWithText("Start a chat").performClick()
+        ui.onNodeWithText("Show a code").performClick()
         ui.onNodeWithText("Show my code").performClick()
         ui.runOnIdle { assertEquals(listOf<V1DirectAction>(V1DirectAction.StartChat), actions) }
         state = state.copy(invite = V1DirectInvite.Waiting(io.github.nbjelanovic.otprotocol.CompanionDirectRole.START, 482913))
@@ -209,7 +209,7 @@ class V1MessagesUiTest {
         var state by mutableStateOf(V1DirectChatState(available = true))
         ui.setContent { MaterialTheme { V1MessagesScreen("Device connected", {}, directChat = state,
             onDirectAction = { true }, connected = true) } }
-        ui.onNodeWithText("Start a chat").performClick()
+        ui.onNodeWithText("Show a code").performClick()
         ui.runOnIdle {
             state = state.copy(invite = V1DirectInvite.Waiting(io.github.nbjelanovic.otprotocol.CompanionDirectRole.JOIN, 123456))
         }

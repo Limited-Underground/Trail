@@ -51,6 +51,24 @@ class V1SetupResumeUiTest {
         ui.runOnIdle { assertEquals(0, controller.connectionRequests) }
     }
 
+    @Test fun aFinishedDeviceShowsNoSetupStepWhileItsValuesAreReadAgain() {
+        // I-605 (2026-12-29 clean start): "Step 4 of 5" and "Step 5 of 5" flashed after every reconnect.
+        val session = p1Session()
+        val done = session.configuration
+        val controller = P1UiController(p1BluetoothState(BleRuntimeState.FindingReturningOwner))
+        ui.setContent { MaterialTheme { TrailApp(controller) } }
+        ui.mainClock.advanceTimeBy(2_000)
+        fun noStep(configuration: BleConfigurationState) {
+            ui.runOnIdle { controller.publish(p1BluetoothState(BleRuntimeState.Ready(session.copy(configuration = configuration)))) }
+            ui.onNodeWithText("of 5", substring = true).assertDoesNotExist()
+        }
+        noStep(done.copy(nameRevision = null, deviceName = null, regionRevision = null, publicRevision = null, busy = true))
+        noStep(done.copy(regionRevision = null, regionSelectionId = null, publicRevision = null, busy = true))
+        noStep(done.copy(publicRevision = null, publicName = null, publiclyDiscoverable = null, busy = true))
+        noStep(done.copy(busy = true))
+        noStep(done)
+    }
+
     @Test fun coldEntryWaitingForAReturningDeviceOpensItsIncompleteSetupWhenReady() {
         val controller = P1UiController(p1BluetoothState(BleRuntimeState.FindingReturningOwner))
         ui.setContent { MaterialTheme { TrailApp(controller) } }

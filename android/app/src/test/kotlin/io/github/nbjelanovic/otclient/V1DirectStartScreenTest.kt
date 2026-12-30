@@ -89,7 +89,7 @@ class V1DirectStartScreenTest {
         for (invite in listOf(V1DirectInvite.Review(again), V1DirectInvite.Finishing(again))) {
             state = V1DirectChatState(available = true, invite = invite)
             if (invite is V1DirectInvite.Review) render() else compose.waitForIdle()
-            compose.onNodeWithText("Start a chat").assertIsDisplayed()
+            compose.onNodeWithText("Show a code").assertIsDisplayed()
             compose.onNodeWithText("The chat opens by itself in a moment.").assertIsDisplayed()
             compose.onAllNodes(hasClickAction() and hasText("", substring = true)).assertCountEquals(0)
         }

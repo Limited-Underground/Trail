@@ -5,6 +5,7 @@
     <string name="ds_region_without_profile">El software de este dispositivo solo puede transmitir en el plan de 915 MHz de Estados Unidos. En otras regiones tu dispositivo queda en silencio hasta que una actualización añada esa región.</string>
     <string name="ds_unavailable_setup">Paso 3 de 5 · Tu dispositivo aún no puede compartir sus ajustes.</string>
     <string name="ds_unavailable">Tu dispositivo aún no puede compartir sus ajustes.</string>
+    <string name="ds_reading">Leyendo los ajustes de tu dispositivo…</string>
     <string name="ds_step_name">Paso 3 de 5 · Tu nombre</string>
     <string name="ds_step_region">Paso 4 de 5 · Tu región de radio</string>
     <string name="ds_step_profile">Paso 5 de 5 · Quién puede encontrarte</string>
