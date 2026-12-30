@@ -95,6 +95,19 @@ class V1DirectQueueUiTest {
         compose.runOnIdle { assertTrue(actions.isEmpty()) }
     }
 
+    @Test fun theMenuNeverMovesToAnotherMessage() {
+        messages = listOf(sent(1u, "Leaving now", null, onPhone = true), sent(2u, "At the bridge", null, onPhone = true),
+            sent(3u, "Back by six", null, onPhone = true))
+        show()
+        compose.onNodeWithText("At the bridge").performTouchInput { longClick() }
+        compose.onNodeWithText("Delete").assertExists()
+        // The first one is gone, so another message stands where the menu was opened.
+        messages = messages.drop(1)
+        compose.onNodeWithText("Delete").assertDoesNotExist()
+        choose("Delete", "Back by six")
+        assertEquals(listOf(V1DirectAction.DeleteQueued(binding, 3u)), actions)
+    }
+
     @Test fun theButtonSaysSendThenQueueThenQueueIsFull() {
         show()
         compose.onNodeWithText("Send").assertIsEnabled()

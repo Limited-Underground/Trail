@@ -555,7 +555,7 @@ private fun DirectBubble(message: V1DirectMessage, nowMillis: Long, shown: V1Dir
     val failed = message.outgoing && shown == V1DirectDeliveryText.FAILED
     val side = if (!message.outgoing) Alignment.Start else Alignment.End
     Box(Modifier.fillMaxWidth(), contentAlignment = if (!message.outgoing) Alignment.CenterStart else Alignment.CenterEnd) {
-        V1BubbleMenu(onEdit, onDelete, Modifier.fillMaxWidth(0.85f).wrapContentWidth(side)) { press ->
+        V1BubbleMenu(message.messageId, onEdit, onDelete, Modifier.fillMaxWidth(0.85f).wrapContentWidth(side)) { press ->
             Surface(press, shape = RoundedCornerShape(12.dp), color = when {
                 urgent -> MaterialTheme.colorScheme.errorContainer
                 !message.outgoing -> MaterialTheme.colorScheme.surfaceVariant
@@ -578,19 +578,19 @@ private fun DirectBubble(message: V1DirectMessage, nowMillis: Long, shown: V1Dir
 /**
  * I-601, D-495: a long press on a sent message that can still be changed opens a menu with Edit and Delete; a screen
  * reader has both as actions of the message. [bubble] gets the modifier that takes the press. The menu closes by itself
- * when what may be done with the message changes, as when it goes out.
+ * when what may be done with the message changes, as when it goes out, or when another message ([id]) takes its place.
  */
 @Composable
-internal fun V1BubbleMenu(onEdit: (() -> Unit)?, onDelete: (() -> Unit)?, modifier: Modifier = Modifier,
+internal fun V1BubbleMenu(id: Any, onEdit: (() -> Unit)?, onDelete: (() -> Unit)?, modifier: Modifier = Modifier,
     bubble: @Composable (Modifier) -> Unit) {
     val any = onEdit != null || onDelete != null
-    var open by remember(onEdit != null, onDelete != null) { mutableStateOf(false) }
+    var open by remember(id, onEdit != null, onDelete != null) { mutableStateOf(false) }
     val haptics = LocalHapticFeedback.current
     val edit = stringResource(R.string.direct_edit)
     val delete = stringResource(R.string.direct_delete)
     val both = stringResource(R.string.direct_edit_or_delete)
     val press = if (!any) Modifier else Modifier
-        .pointerInput(onEdit != null, onDelete != null) {
+        .pointerInput(id, onEdit != null, onDelete != null) {
             detectTapGestures(onLongPress = {
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                 open = true

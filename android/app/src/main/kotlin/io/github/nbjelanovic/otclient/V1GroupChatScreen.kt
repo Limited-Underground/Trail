@@ -380,7 +380,7 @@ private fun V1GroupMessageBubble(message: V1GroupChatMessage, entry: V1GroupConv
     val failed = !message.incoming && V1GroupChatRules.failed(message)
     val side = if (message.incoming) Alignment.Start else Alignment.End
     Box(Modifier.fillMaxWidth(), contentAlignment = if (message.incoming) Alignment.CenterStart else Alignment.CenterEnd) {
-        V1BubbleMenu(onEdit, onDelete, Modifier.fillMaxWidth(0.85f).wrapContentWidth(side)) { press ->
+        V1BubbleMenu(message.id, onEdit, onDelete, Modifier.fillMaxWidth(0.85f).wrapContentWidth(side)) { press ->
             Surface(press, shape = RoundedCornerShape(12.dp), color = when {
                 urgent -> MaterialTheme.colorScheme.errorContainer
                 message.incoming -> MaterialTheme.colorScheme.surfaceVariant
