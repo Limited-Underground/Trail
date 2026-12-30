@@ -4,17 +4,23 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
 import io.github.nbjelanovic.otprotocol.CompanionDirectBinding
 import io.github.nbjelanovic.otprotocol.CompanionDirectDelivery
 import io.github.nbjelanovic.otprotocol.CompanionDirectState
@@ -55,6 +61,53 @@ class V1DirectQueueUiTest {
         }
     }
 
+    /** What a screen reader offers for the message. */
+    private fun offered(text: String) = compose.onNodeWithText(text).fetchSemanticsNode().config
+        .getOrNull(SemanticsActions.CustomActions).orEmpty().map { it.label }
+
+    /** I-601: a long press, then the menu. */
+    private fun choose(action: String, text: String) {
+        compose.onNodeWithText(text).performTouchInput { longClick() }
+        compose.onNode(hasText(action) and hasAnyAncestor(isPopup())).performClick()
+    }
+
+    @Test fun nothingShowsUnderAQueuedMessageAndALongPressOpensTheMenu() {
+        messages = listOf(sent(1u, "Leaving now", CompanionDirectDelivery.QUEUED), sent(2u, "At the bridge", null, onPhone = true))
+        show()
+        compose.onNodeWithText("Edit").assertDoesNotExist()
+        compose.onNodeWithText("Delete").assertDoesNotExist()
+        // One that can't be changed any more doesn't react.
+        compose.onNodeWithText("Leaving now").performTouchInput { longClick() }
+        compose.onNodeWithText("Delete").assertDoesNotExist()
+        compose.onNodeWithText("At the bridge").performTouchInput { click() }
+        compose.onNodeWithText("Delete").assertDoesNotExist()
+        val spoken = compose.onNodeWithText("At the bridge").fetchSemanticsNode().config
+        assertEquals("Edit or delete", spoken[SemanticsActions.OnLongClick].label)
+        assertEquals(listOf("Edit", "Delete"), offered("At the bridge"))
+        compose.onNodeWithText("At the bridge").performTouchInput { longClick() }
+        compose.onNodeWithText("Edit").assertExists()
+        compose.onNodeWithText("Delete").assertExists()
+        // It goes out while the menu is open: the menu closes, and nothing was changed.
+        messages = listOf(messages[0].copy(delivery = CompanionDirectDelivery.COLLECTED),
+            messages[1].copy(onPhone = false, delivery = CompanionDirectDelivery.QUEUED))
+        compose.onNodeWithText("Edit").assertDoesNotExist()
+        compose.onNodeWithText("Delete").assertDoesNotExist()
+        compose.runOnIdle { assertTrue(actions.isEmpty()) }
+    }
+
+    @Test fun theMenuNeverMovesToAnotherMessage() {
+        messages = listOf(sent(1u, "Leaving now", null, onPhone = true), sent(2u, "At the bridge", null, onPhone = true),
+            sent(3u, "Back by six", null, onPhone = true))
+        show()
+        compose.onNodeWithText("At the bridge").performTouchInput { longClick() }
+        compose.onNodeWithText("Delete").assertExists()
+        // The first one is gone, so another message stands where the menu was opened.
+        messages = messages.drop(1)
+        compose.onNodeWithText("Delete").assertDoesNotExist()
+        choose("Delete", "Back by six")
+        assertEquals(listOf(V1DirectAction.DeleteQueued(binding, 3u)), actions)
+    }
+
     @Test fun theButtonSaysSendThenQueueThenQueueIsFull() {
         show()
         compose.onNodeWithText("Send").assertIsEnabled()
@@ -80,22 +133,21 @@ class V1DirectQueueUiTest {
         messages = listOf(sent(1u, "Leaving now", CompanionDirectDelivery.QUEUED), sent(2u, "At the bridge", null, onPhone = true))
         show()
         compose.onNodeWithText("Queued", substring = true).assertExists()
-        compose.onNodeWithContentDescription("Edit: Leaving now").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Delete: Leaving now").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Delete: At the bridge").performClick()
+        assertEquals(emptyList<String>(), offered("Leaving now"))
+        choose("Delete", "At the bridge")
         assertEquals(listOf(V1DirectAction.DeleteQueued(binding, 2u)), actions)
         // The one on its way may go only while it is failing.
         messages = listOf(sent(1u, "Leaving now", CompanionDirectDelivery.FAILED))
-        compose.onNodeWithContentDescription("Edit: Leaving now").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Delete: Leaving now").performClick()
+        assertEquals(listOf("Delete"), offered("Leaving now"))
+        choose("Delete", "Leaving now")
         compose.onNodeWithText("It may already have arrived. Deleting it only stops sending it again.").assertExists()
         compose.onNodeWithText("Cancel").performClick()
         assertEquals(1, actions.size)
-        compose.onNodeWithContentDescription("Delete: Leaving now").performClick()
+        choose("Delete", "Leaving now")
         compose.onNode(hasText("Delete") and hasAnyAncestor(isDialog())).performClick()
         assertEquals(V1DirectAction.DeleteQueued(binding, 1u), actions.last())
         // It arrived while the question was open: nothing is left to delete.
-        compose.onNodeWithContentDescription("Delete: Leaving now").performClick()
+        choose("Delete", "Leaving now")
         messages = listOf(sent(1u, "Leaving now", CompanionDirectDelivery.COLLECTED))
         compose.onNodeWithText("Delete this message?").assertDoesNotExist()
         assertEquals(2, actions.size)
@@ -104,7 +156,7 @@ class V1DirectQueueUiTest {
     @Test fun editingChangesTheQueuedMessageAndKeepsTheDraft() {
         messages = listOf(sent(1u, "Leaving now", CompanionDirectDelivery.QUEUED), sent(2u, "At the bridge", null, onPhone = true))
         show()
-        compose.onNodeWithContentDescription("Edit: At the bridge").performClick()
+        choose("Edit", "At the bridge")
         compose.onNodeWithText("Edit queued message").assertExists()
         compose.onNode(hasSetTextAction()).performTextReplacement("At the old bridge")
         compose.onNodeWithText("Save").performClick()
@@ -117,7 +169,7 @@ class V1DirectQueueUiTest {
         messages = listOf(sent(1u, "Leaving now", CompanionDirectDelivery.QUEUED), sent(2u, "At the bridge", null, onPhone = true))
         draft = ""
         show()
-        compose.onNodeWithContentDescription("Edit: At the bridge").performClick()
+        choose("Edit", "At the bridge")
         compose.onNode(hasSetTextAction()).performTextReplacement("At the old bridge")
         messages = listOf(messages[0].copy(delivery = CompanionDirectDelivery.COLLECTED), messages[1].copy(onPhone = false))
         compose.onNodeWithText("This message was already being sent, so it wasn't changed.").assertExists()

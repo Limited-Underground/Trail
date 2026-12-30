@@ -64,6 +64,5 @@
     <string name="direct_edit_missed">Ce message était déjà en cours d’envoi, il n’a donc pas été modifié.</string>
     <string name="direct_send_quick">Envoyer : %1$s</string>
     <string name="direct_queue_quick">Mettre en file : %1$s</string>
-    <string name="direct_edit_spoken">Modifier : %1$s</string>
-    <string name="direct_delete_spoken">Supprimer : %1$s</string>
+    <string name="direct_edit_or_delete">Modifier ou supprimer</string>
 </resources>

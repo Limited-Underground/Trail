@@ -35,12 +35,14 @@ class V1GroupQueueTest {
     private var groups = listOf(5uL, 6uL)
     private var writes = true
     private var exchange = 0u
+    private var operation = 0
     private var number = 0u
     private var session = connect()
     private val help = V1QuickStatusComposer.label(CompanionQuickStatus.NEED_ASSISTANCE)
 
     private fun connect() = BleGroupMessageSession(store, { true }, { ++exchange }, { _, payload ->
-        if (writes && payload[5].toInt() == 10) sent += payload.copyOfRange(17, payload.size).decodeToString()
+        operation = payload[5].toInt()
+        if (writes && operation == 10) sent += payload.copyOfRange(17, payload.size).decodeToString()
         writes
     }, {}, activeGroups = { groups })
 
@@ -68,7 +70,16 @@ class V1GroupQueueTest {
     private fun line(text: String) = V1GroupChatRules.deliveryText(store.messages.last { it.text == text })
     private fun hold(text: String) = store.messages.last { it.text == text }.hold
     private fun id(text: String) = store.messages.last { it.text == text }.id
-    private fun waits() = store.messages.let { V1GroupChatState(messages = it).queue(5uL).waits }
+    private fun waits() = session.state().queue(5uL).waits
+
+    /** One turn of the app's questions: "no new text" to a read, and [send] to a text that goes. */
+    private fun turn(send: () -> Unit) {
+        if (!session.poll()) return
+        if (operation == 10) return send()
+        assertEquals(11, operation)
+        assertTrue(session.receive(exchange, CompanionGroupConfigurationCodec.decodeResult(
+            byteArrayOf(0x4f, 0x54, 0x47, 0x43, 1, 11, 5, 0))))
+    }
 
     @Test fun oneMemberIsEnoughForTheNextTextAndTheButtonSaysQueueOnlyUntilThen() {
         assertFalse(waits())
@@ -214,7 +225,7 @@ class V1GroupQueueTest {
     }
 
     @Test fun anOlderNeedAssistanceCanBeDeletedWhileNobodyHasTheNewerOne() {
-        session.sendText(5uL, help); answer(4)
+        session.sendText(5uL, help); answer(2)
         val old = id(help)
         session.sendText(5uL, help); taken()
         assertFalse(store.act(V1GroupQueueAction.SendAgain(5uL, old)), "nobody has it")
@@ -273,10 +284,9 @@ class V1GroupQueueTest {
             assertTrue(session.sendWaiting(), name)
             reach()
             assertFalse(session.waiting, name)
-            val queue = V1GroupChatState(messages = store.messages).queue(5uL)
+            val queue = session.state().queue(5uL)
             assertTrue(queue.waits && queue.allows(help), name)
             assertEquals(name == "not taken for a day" || name == "refused", queue.stopped, name)
-            assertEquals(name == "two unconfirmed", queue.undecided, name)
             val before = sent.size
             assertTrue(session.sendText(5uL, help), name)
             assertEquals(listOf(help), sent.drop(before), name)
@@ -322,30 +332,109 @@ class V1GroupQueueTest {
             now += 48 * 3_600_000L
             assertFalse(session.waiting)
             assertEquals(1, sent.count { it == text })
-            assertTrue(store.act(V1GroupQueueAction.Delete(5uL, id(text))))
+            // The device may have it, so it is neither edited nor deleted on this phone alone.
+            assertFalse(store.act(V1GroupQueueAction.Delete(5uL, id(text))))
+            assertFalse(store.act(V1GroupQueueAction.Edit(5uL, id(text), "Other")))
         }
-        assertTrue(store.messages.isEmpty())
     }
 
-    @Test fun oneUnconfirmedTextHoldsNothingBackAndASecondOneDoesUntilThePersonDecides() {
+    @Test fun oneUnconfirmedTextHoldsNothingBackAndSendAgainDoesNotWait() {
         session.sendText(5uL, "One"); answer(4)
         assertFalse(waits(), "the next one is sent, not queued")
         session.sendText(5uL, "Two")
         session.sendText(5uL, "Three")
         answer(4)
         assertFalse(session.waiting)
-        assertTrue(V1GroupChatState(messages = store.messages).queue(5uL).undecided)
+        assertTrue(waits())
         assertTrue(session.sendText(5uL, help))
         assertEquals(help, sent.last())
-        taken(); got(delivered = 1)
+        answer(4)
         assertFalse(session.waiting)
-        // Send again: it keeps its place, before Three.
+        // Send again: it keeps its place, before Three, and goes at once.
         assertTrue(store.act(V1GroupQueueAction.SendAgain(5uL, id("Two"))))
         assertTrue(session.sendWaiting())
         assertEquals("Two", sent.last())
+        // The device took it, so the rest goes without a wait.
         taken(); got(delivered = 1)
         assertTrue(session.sendWaiting())
         assertEquals("Three", sent.last())
+    }
+
+    /** I-601: when each text goes, in seconds, while the device confirms none. Every turn is 5 seconds. */
+    private fun sendTimes(end: () -> Unit): List<Long> {
+        val texts = (1..6).map { "Text $it" }
+        texts.forEach { assertTrue(session.sendText(5uL, it, laneFree = false)) }
+        val start = now
+        val at = mutableListOf<Long>()
+        repeat(100) {
+            turn { at += (now - start) / 1_000; end() }
+            now += 5_000
+        }
+        assertEquals(texts, sent, "each goes once")
+        assertTrue(texts.all { hold(it) == V1GroupHold.UNCONFIRMED })
+        assertFalse(session.waiting)
+        return at
+    }
+
+    @Test fun aDeviceThatAnswersQuestionsButConfirmsNoTextGetsOnePerWait() {
+        assertEquals(listOf<Long>(0, 5, 20, 50, 110, 230), sendTimes { answer(4) })
+    }
+
+    @Test fun aConnectionThatDropsAtEachSendCostsOneTextPerWait() {
+        assertEquals(listOf<Long>(0, 5, 20, 50, 110, 230), sendTimes { session.close(); session = connect() })
+    }
+
+    @Test fun thePauseNeedsAnAnswerAndEndsWithATextTheDeviceTakes() {
+        listOf("One", "Two", "Three", "Four").forEach { session.sendText(5uL, it, laneFree = false) }
+        repeat(2) { session.sendWaiting(); answer(4) }
+        now += 3_600_000
+        assertFalse(session.waiting, "the device has not answered anything")
+        turn { throw AssertionError("nothing may go") }
+        assertTrue(session.waiting)
+        assertTrue(session.sendWaiting())
+        taken(); got(delivered = 1)
+        assertTrue(session.sendWaiting(), "confirmed, so the next one does not wait")
+        assertEquals(listOf("One", "Two", "Three", "Four"), sent)
+    }
+
+    /** I-601: the device may have its first copy, so it is never edited, deleted or called "not sent". */
+    @Test fun aTextSentAgainCannotBeChangedAndIsUnconfirmedAgainWhenRefused() {
+        fun fixed() {
+            assertTrue(store.messages.none(V1GroupQueue::mayChange))
+            assertFalse(store.act(V1GroupQueueAction.Edit(5uL, id("One"), "First")))
+            assertFalse(store.act(V1GroupQueueAction.Delete(5uL, id("One"))))
+        }
+        session.sendText(5uL, "One"); answer(4)
+        assertEquals(3, checkNotNull(disk.bytes)[0].toInt())
+        assertTrue(store.act(V1GroupQueueAction.SendAgain(5uL, id("One"))))
+        assertEquals(V1GroupHold.QUEUED, hold("One"))
+        fixed()
+        assertEquals(4, checkNotNull(disk.bytes)[0].toInt())
+        appRestart()
+        assertEquals(V1GroupHold.QUEUED, hold("One"))
+        fixed()
+        // Not taken for a day.
+        repeat(300) { now += 600_000; if (session.sendWaiting()) answer(3) }
+        assertEquals("Your device didn't confirm this message.", line("One"))
+        fixed()
+        assertTrue(store.act(V1GroupQueueAction.SendAgain(5uL, id("One"))))
+        session.sendWaiting(); answer(2)
+        assertEquals(V1GroupHold.UNCONFIRMED, hold("One"))
+        // Once the device takes it, the file is as before.
+        assertTrue(store.act(V1GroupQueueAction.SendAgain(5uL, id("One"))))
+        session.sendWaiting(); taken()
+        assertNull(hold("One"))
+        assertEquals(1, checkNotNull(disk.bytes)[0].toInt())
+    }
+
+    @Test fun anUnconfirmedTextLeavesTheHistoryLikeOtherOldOnes() {
+        session.sendText(5uL, "One"); answer(4)
+        store.restarted(7u)
+        repeat(V1GroupChatRules.HISTORY_LIMIT) {
+            store.received(7u, (it + 1).toUInt(), 5uL, "0102030405060708", (it + 1).toUInt(), "in $it", 0, false)
+        }
+        assertEquals(V1GroupChatRules.HISTORY_LIMIT, store.messages.size)
+        assertTrue(store.messages.none { it.text == "One" })
     }
 
     @Test fun aQueuedTextIsEditedAndDeletedButNotOnceItsTurnCame() {
@@ -363,6 +452,25 @@ class V1GroupQueueTest {
         assertFalse(store.act(V1GroupQueueAction.Delete(5uL, id("One"))), "the device has it")
         taken()
         assertNull(hold("Second"))
+    }
+
+    /** I-601: a text the device surely refused can be changed, and saving it queues it again in its place. */
+    @Test fun aTextThatWasNotSentIsEditedAndGoesAgainBeforeTheLaterOnes() {
+        session.sendText(5uL, "One"); answer(2)
+        session.sendText(5uL, "Two")
+        assertFalse(session.waiting)
+        assertFalse(store.act(V1GroupQueueAction.Edit(5uL, id("One"), " ")))
+        assertEquals(V1GroupHold.STOPPED, hold("One"))
+        assertTrue(store.act(V1GroupQueueAction.Edit(5uL, id("One"), "First")))
+        assertEquals(V1GroupHold.QUEUED, hold("First"))
+        assertTrue(session.sendWaiting())
+        assertEquals("First", sent.last())
+        answer(4)
+        assertFalse(store.act(V1GroupQueueAction.Edit(5uL, id("First"), "Late")), "the device may have it")
+        // Nothing is queued again for a group this device is not in.
+        store.groupsListed(emptyList())
+        assertEquals(V1GroupHold.STOPPED, hold("Two"))
+        assertFalse(store.act(V1GroupQueueAction.Edit(5uL, id("Two"), "Second")))
     }
 
     @Test fun theQueueOutlivesAnAppRestartAndGoesOnlyToAGroupTheDeviceIsIn() {

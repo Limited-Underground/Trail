@@ -39,6 +39,5 @@
     <string name="group_try_again_spoken">Reintentar: %1$s</string>
     <string name="group_send_again_title">¿Enviar de nuevo este mensaje?</string>
     <string name="group_send_again_body">Puede que tu dispositivo ya lo tenga. El grupo podría recibirlo dos veces.</string>
-    <string name="group_queue_undecided">Los mensajes en cola esperan hasta que envíes o elimines los que tu dispositivo no confirmó.</string>
     <string name="group_queue_stopped">Los mensajes en cola esperan hasta que reintentes o elimines el que no se envió.</string>
 </resources>

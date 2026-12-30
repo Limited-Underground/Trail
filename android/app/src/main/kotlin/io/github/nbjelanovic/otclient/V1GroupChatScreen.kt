@@ -228,7 +228,7 @@ internal fun V1GroupConversationScreen(
     var editText by rememberSaveable(key) { mutableStateOf("") }
     var editMissed by remember(key) { mutableStateOf(false) }
     val edited = editing?.let { id -> messages.firstOrNull { it.id == id } }
-    val editable = edited?.hold == V1GroupHold.QUEUED || edited?.hold == V1GroupHold.REFUSED
+    val editable = edited?.let(V1GroupQueue::mayChange) == true
     /** Its turn came while it was being changed: it goes as it was, and the new words are kept for the next message. */
     fun missed() {
         if (editText != edited?.text && draft.isEmpty()) onDraftChange(editText)
@@ -271,14 +271,14 @@ internal fun V1GroupConversationScreen(
                 val held = message.hold.takeIf { left == null && editing == null }
                 V1GroupMessageBubble(message, entry, nowMillis(),
                     onEdit = { editText = message.text; editing = message.id; editMissed = false }
-                        .takeIf { held == V1GroupHold.QUEUED || held == V1GroupHold.REFUSED },
+                        .takeIf { held != null && V1GroupQueue.mayChange(message) },
                     onAgain = {
                         if (message.hold == V1GroupHold.UNCONFIRMED) again = message.id
                         else onQueue(V1GroupQueueAction.SendAgain(entry.groupId, message.id))
                         Unit
                     }.takeIf { held != null && V1GroupQueue.mayGoAgain(message, messages) },
                     onDelete = { onQueue(V1GroupQueueAction.Delete(entry.groupId, message.id)); Unit }
-                        .takeIf { held != null && held != V1GroupHold.SENDING })
+                        .takeIf { held != null && V1GroupQueue.mayChange(message) })
             }
             while (told < lines.size) V1GroupLine(lines[told++])
             if (messages.isEmpty() && left == null) Text("No messages yet. Write the first one below.", style = MaterialTheme.typography.bodyMedium)
@@ -294,8 +294,6 @@ internal fun V1GroupConversationScreen(
             // I-504: the texts still show; only keeping them fails.
             if (chat.notKept) Text(stringResource(R.string.group_chat_not_kept), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error)
-            if (left == null && queue.undecided) Text(stringResource(R.string.group_queue_undecided),
-                style = MaterialTheme.typography.bodySmall)
             if (left == null && queue.stopped) Text(stringResource(R.string.group_queue_stopped),
                 style = MaterialTheme.typography.bodySmall)
             if (left == null && editMissed) Text(stringResource(R.string.direct_edit_missed),
@@ -380,8 +378,8 @@ private fun V1GroupMessageBubble(message: V1GroupChatMessage, entry: V1GroupConv
     val failed = !message.incoming && V1GroupChatRules.failed(message)
     val side = if (message.incoming) Alignment.Start else Alignment.End
     Box(Modifier.fillMaxWidth(), contentAlignment = if (message.incoming) Alignment.CenterStart else Alignment.CenterEnd) {
-        Box(Modifier.fillMaxWidth(0.85f).wrapContentWidth(side)) {
-            Surface(shape = RoundedCornerShape(12.dp), color = when {
+        V1BubbleMenu(message.id, onEdit, onDelete, Modifier.fillMaxWidth(0.85f).wrapContentWidth(side)) { press ->
+            Surface(press, shape = RoundedCornerShape(12.dp), color = when {
                 urgent -> MaterialTheme.colorScheme.errorContainer
                 message.incoming -> MaterialTheme.colorScheme.surfaceVariant
                 else -> MaterialTheme.colorScheme.primaryContainer
@@ -397,14 +395,10 @@ private fun V1GroupMessageBubble(message: V1GroupChatMessage, entry: V1GroupConv
                     ).joinToString(" · ")
                     if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.bodySmall,
                         color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (onEdit != null || onAgain != null || onDelete != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        onEdit?.let { DirectBubbleButton(R.string.direct_edit, R.string.direct_edit_spoken, message.text, it) }
-                        onAgain?.let {
-                            if (message.hold == V1GroupHold.STOPPED)
-                                DirectBubbleButton(R.string.group_try_again, R.string.group_try_again_spoken, message.text, it)
-                            else DirectBubbleButton(R.string.group_send_again, R.string.group_send_again_spoken, message.text, it)
-                        }
-                        onDelete?.let { DirectBubbleButton(R.string.direct_delete, R.string.direct_delete_spoken, message.text, it) }
+                    onAgain?.let {
+                        if (message.hold == V1GroupHold.STOPPED)
+                            DirectBubbleButton(R.string.group_try_again, R.string.group_try_again_spoken, message.text, it)
+                        else DirectBubbleButton(R.string.group_send_again, R.string.group_send_again_spoken, message.text, it)
                     }
                     if (message.missingBefore > 0) Text(
                         if (message.missingBefore == 1) "1 earlier message from this person didn't arrive."

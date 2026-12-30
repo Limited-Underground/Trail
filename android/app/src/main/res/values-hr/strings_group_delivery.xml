@@ -39,6 +39,5 @@
     <string name="group_try_again_spoken">Pokušaj ponovno: %1$s</string>
     <string name="group_send_again_title">Poslati ovu poruku ponovno?</string>
     <string name="group_send_again_body">Vaš je uređaj možda već ima. Grupa bi je tada mogla dobiti dvaput.</string>
-    <string name="group_queue_undecided">Poruke u redu čekaju dok ne pošaljete ili izbrišete one koje vaš uređaj nije potvrdio.</string>
     <string name="group_queue_stopped">Poruke u redu čekaju dok ne pokušate ponovno ili izbrišete onu koja nije poslana.</string>
 </resources>
