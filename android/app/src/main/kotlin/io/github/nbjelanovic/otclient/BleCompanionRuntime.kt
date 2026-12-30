@@ -2801,7 +2801,10 @@ class BleCompanionRuntime(
                         BleGattFailure.PLATFORM_FAILURE -> BleRuntimeFailure.CONNECTION_START_FAILED
                         BleGattFailure.TRANSIENT_LINK -> BleRuntimeFailure.CONNECTION_START_FAILED
                     },
-                    transient = !claimOwnsFailure && event.failure == BleGattFailure.TRANSIENT_LINK,
+                    // I-604: when a working link goes away, Android can report the command on its way as failed before
+                    // it reports the lost connection. That is a lost connection too.
+                    transient = !claimOwnsFailure && (event.failure == BleGattFailure.TRANSIENT_LINK ||
+                        (event.failure == BleGattFailure.PLATFORM_FAILURE && state is BleRuntimeState.Ready)),
                     connectionDiagnostic = event.failure.connectionDiagnostic(),
                 )
             }
@@ -4307,6 +4310,9 @@ class BleCompanionRuntime(
         reconnectAttempt = 0
         periodicReconnect = false
         savedBoardSeen = true
+        // I-604: from here on this is the phone's own device, also right after the first pairing. An Add Device scan
+        // never lists it, and only this route is tried again by itself.
+        retryDiscoveryRoute = DiscoveryRoute.RETURNING_OWNER
         runCatching { stayDisconnected.saveFromDevice(false) }
         runCatching { stayDisconnected.saveStoppedSearch(false) }
         savedBoardRetryStopped = false

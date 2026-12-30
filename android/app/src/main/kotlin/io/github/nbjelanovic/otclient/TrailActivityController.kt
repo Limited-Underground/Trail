@@ -54,6 +54,8 @@ class TrailActivityController(
     private var returningOwnerFromModeChoice = false
     /** I-593: Add a new device was tapped with no connection service yet; the scan starts once it is there. */
     private var scanWhenConnected = false
+    /** I-604: the person's Disconnect ended with no connection held here; a service still running is told to connect. */
+    private var connectWhenConnected = false
     private var retiringPendingAttachment = false
     private var bindingSubmissionInFlight = false
     private var observationToken: Any? = null
@@ -94,8 +96,7 @@ class TrailActivityController(
         releaseLocalSession()
         scanWhenConnected = false
         // Connect device is the person asking to connect; D-309 (I-249): a kept Disconnect ends here.
-        returningOwnerSuppressed = false
-        runCatching { stayDisconnected.save(false) }
+        endKeptDisconnect()
         mode = TrailConnectionMode.BLUETOOTH_DEVICE
         permissionRequestInFlight = false
         permissionState = permissionReader.current()
@@ -249,9 +250,18 @@ class TrailActivityController(
         // I-208: Connect starts the connection with background connection on; I-223 remembers that.
         saveBackgroundChoice(true)
         // D-309 (I-249): Connect is the person asking to connect again.
-        returningOwnerSuppressed = false
-        runCatching { stayDisconnected.save(false) }
+        endKeptDisconnect()
         bindToRequestedService()
+    }
+
+    /**
+     * I-604: a service that kept running after Disconnect still holds that Disconnect itself, and clearing the saved
+     * choice doesn't reach it. It is told to connect once it is bound again.
+     */
+    private fun endKeptDisconnect() {
+        returningOwnerSuppressed = false
+        if (runCatching { stayDisconnected.load() }.getOrDefault(false)) connectWhenConnected = true
+        runCatching { stayDisconnected.save(false) }
     }
 
     override fun scanBluetoothDevices() = bluetoothOnly { it.scan() }
@@ -485,6 +495,7 @@ class TrailActivityController(
             runCatching(disconnectConfirmed)
         }
         returningOwnerSuppressed = true
+        connectWhenConnected = false
         // D-258: after Disconnect a phone restart must not reconnect by itself (D-257).
         saveBackgroundChoice(false)
         // D-309 (I-249): nor does reopening the app, until the person asks to connect.
@@ -758,9 +769,14 @@ class TrailActivityController(
                     else {
                         recheckBoundBluetooth()
                         restoreSavedBackgroundConnection()
+                        val connect = connectWhenConnected
+                        connectWhenConnected = false
                         if (scanWhenConnected) {
                             scanWhenConnected = false
                             bluetoothOnly { it.scan() }
+                        } else if (connect) {
+                            // Only an idle owner acts on it; a new one is already looking for the saved device.
+                            bluetoothOnly { it.connectSavedDevice() }
                         }
                     }
                 }

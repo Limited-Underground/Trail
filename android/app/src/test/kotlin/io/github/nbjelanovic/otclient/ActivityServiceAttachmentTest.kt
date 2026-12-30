@@ -767,6 +767,79 @@ class ActivityServiceAttachmentTest {
         again.owner.close()
     }
 
+    /** I-604: right after the first pairing, a link that ends with a failed command is found again by itself. */
+    @Test
+    fun aLinkLostInTheFirstSessionAfterPairingIsFoundAgain() {
+        val service = ServiceGraph(savedBoardAutoRetry = true)
+        val activity = service.activity()
+        service.establishReady(activity)
+        service.facade.allowReturningOwnerScan = true
+        service.facade.connections.single().emit(BleGattEvent.Failed(BleGattFailure.PLATFORM_FAILURE))
+        assertIs<BleRuntimeState.Reconnecting>(bluetooth(activity).runtimeState)
+        service.scheduler.callbacks.last()()
+        assertEquals(2, service.facade.connections.size)
+        assertEquals(BleConnectionPurpose.EXISTING_OWNER, service.facade.connections.last().purpose)
+        activity.close()
+        service.owner.close()
+    }
+
+    /** I-604: any other failure of that first session keeps looking for the same device, and so does the button. */
+    @Test
+    fun aFailureInTheFirstSessionAfterPairingLooksForTheSameDevice() {
+        for (button in listOf(false, true)) {
+            val service = ServiceGraph(savedBoardAutoRetry = true)
+            val activity = service.activity()
+            service.establishReady(activity)
+            service.facade.allowReturningOwnerScan = true
+            service.facade.connections.single().emit(BleGattEvent.ProfileReady)
+            assertIs<BleRuntimeState.Failed>(bluetooth(activity).runtimeState)
+            assertTrue(bluetooth(activity).savedBoardRetryPending)
+            if (button) activity.scanBluetoothDevices() else service.scheduler.callbacks.last()()
+            assertIs<BleRuntimeState.FindingReturningOwner>(bluetooth(activity).runtimeState)
+            assertEquals(1, service.facade.returningOwnerScans.size)
+            assertEquals(1, service.facade.scans.size, "only the scan of the pairing")
+            activity.close()
+            service.owner.close()
+        }
+    }
+
+    /**
+     * I-604: the app was reopened, so its screen only attached to the saved device's owner and lets go of it on
+     * Disconnect. The running service keeps that owner, and Connect must reach it.
+     */
+    @Test
+    fun connectAfterDisconnectReachesAServiceThatKeptRunning() {
+        for (way in listOf("connect", "setup", "add")) {
+            val kept = KeptDisconnect()
+            val service = ServiceGraph(savedBoardAutoRetry = true, stayDisconnected = kept)
+            val connector = Connector(service).apply { allowReturningOwner = true }
+            val activity = service.activity(connector, stayDisconnected = kept)
+            service.enableReturningOwnerBond()
+            activity.onLifecycleStart()
+            assertIs<BleRuntimeState.FindingReturningOwner>(bluetooth(activity).runtimeState, way)
+            val searches = service.facade.returningOwnerScans.size
+            activity.disconnectBluetoothDevice()
+            assertTrue(kept.on, way)
+            assertEquals(1, connector.closedBindings, "$way: the screen let go")
+
+            when (way) {
+                "connect" -> activity.connectSavedDevice()
+                "setup" -> { activity.chooseBluetoothDeviceMode(); activity.startBluetoothService() }
+                else -> activity.addNewDevice()
+            }
+            assertFalse(kept.on, way)
+            if (way == "add") {
+                assertIs<BleRuntimeState.Scanning>(bluetooth(activity).runtimeState, way)
+                assertEquals(searches, service.facade.returningOwnerScans.size, way)
+            } else {
+                assertIs<BleRuntimeState.FindingReturningOwner>(bluetooth(activity).runtimeState, way)
+                assertEquals(searches + 1, service.facade.returningOwnerScans.size, way)
+            }
+            activity.close()
+            service.owner.close()
+        }
+    }
+
     /** I-593: after Stop reconnecting and an app restart, Connect still goes to the person's own device. */
     @Test
     fun aStoppedSearchIsShownUntilThePersonConnectsAlsoAfterARestart() {
