@@ -100,6 +100,15 @@ android {
             it.forkEvery = 1
             it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
             it.systemProperty("user.home", System.getProperty("user.home"))
+            // Every test class runs in its own JVM and leaves native libraries behind, so the temporary
+            // files stay in the build output and are removed after the run, or before the next one.
+            val testTemp = File(it.temporaryDir, "java")
+            it.systemProperty("java.io.tmpdir", testTemp.absolutePath)
+            it.doFirst {
+                testTemp.deleteRecursively()
+                check(testTemp.mkdirs()) { "Cannot empty the test folder $testTemp" }
+            }
+            it.doLast { testTemp.deleteRecursively() }
         }
     }
 
