@@ -40,4 +40,5 @@
     <string name="group_send_again_title">Renvoyer ce message ?</string>
     <string name="group_send_again_body">Votre appareil l’a peut-être déjà. Le groupe pourrait alors le recevoir deux fois.</string>
     <string name="group_queue_stopped">Les messages en file d’attente attendent que vous réessayiez ou supprimiez celui qui n’a pas été envoyé.</string>
+    <string name="group_edit_second_call">L’appel à l’aide est déjà en route, il n’a donc pas été envoyé une deuxième fois.</string>
 </resources>

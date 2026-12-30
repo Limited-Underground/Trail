@@ -713,7 +713,7 @@ internal const val GROUP_END_TEXT = "Every member's device is told the group has
     "Messages and location sharing stop for everyone. You can't undo this."
 internal const val GROUP_LEAVE_TEXT = "Your device tells the administrator's device that you left, and it takes you " +
     "off the group. Then your device stops using this group and stops sharing your location with it. To come back, " +
-    "ask the administrator for a new invitation."
+    "go near the administrator and ask to join again under Groups nearby, or ask them for an invitation."
 internal const val GROUP_ENDED_NOTICE = "Group ended. Each member's device is told when it next reaches yours."
 /** On the group's card once it has ended: on the administrator's phone, and on a member's. */
 internal const val GROUP_ENDED_BY_YOU = "You ended this group. Members' devices are told when they reach yours. " +

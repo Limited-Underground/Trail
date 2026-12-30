@@ -189,6 +189,10 @@ internal object V1GroupQueue {
     fun mayGoAgain(m: V1GroupChatMessage, messages: List<V1GroupChatMessage>) =
         (m.hold == V1GroupHold.UNCONFIRMED || m.hold == V1GroupHold.STOPPED) && !(urgent(m.text) && messages.any(::calling))
 
+    /** I-603: saving [text] for the message [id] would be a second call while another one is on its way. */
+    fun secondCall(id: Long, text: String, messages: List<V1GroupChatMessage>) =
+        urgent(text) && messages.any { it.id != id && calling(it) }
+
     /** [messages]: one group's, oldest first. [paused]: the device confirms nothing now, see [V1GroupChatStore.paused]. */
     fun of(messages: List<V1GroupChatMessage>, paused: Boolean = false): V1GroupQueueState {
         val held = messages.count { goes(it) || it.hold == V1GroupHold.STOPPED }
@@ -368,12 +372,14 @@ internal object V1GroupChatRules {
 
     /**
      * The member a sender tag belongs to, named as the Group tab names members. I-542: without the device's list (not
-     * connected, or being read again) by the members it last listed, [lastMembers].
+     * connected, or being read again) by the members it last listed, [lastMembers]. I-603: somebody who has left keeps
+     * the name they had, from the group's [lines] about them.
      */
     fun senderName(tag: String, group: V1BoardGroupSummary?, thisPhoneAdministers: Boolean?,
-                   lastMembers: List<V1BoardGroupMember> = emptyList()): String {
+                   lastMembers: List<V1BoardGroupMember> = emptyList(), lines: List<V1GroupChatLine> = emptyList()): String {
         val member = (group?.members ?: lastMembers).firstOrNull { it.senderTag.isNotEmpty() && it.senderTag == tag }
-            ?: return "Someone in the group"
+            ?: return lines.lastOrNull { tag.isNotEmpty() && it.tag == tag && it.name.isNotEmpty() }?.name
+                ?: "Someone in the group"
         return groupMemberLine(member, thisPhoneAdministers)
     }
 
@@ -997,7 +1003,8 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
         when (action) {
             is V1GroupQueueAction.Edit -> {
                 if (message.groupId in left || !V1GroupQueue.mayChange(message) ||
-                    V1GroupChatRules.refusal(action.text) != null) return false
+                    V1GroupChatRules.refusal(action.text) != null ||
+                    V1GroupQueue.secondCall(message.id, action.text, messages.filter { it.groupId == message.groupId })) return false
                 // I-601: one that was not sent for a day is queued again, in its place.
                 replace(message.id) {
                     it.edited(action.text).let { new -> if (it.hold == V1GroupHold.STOPPED) new.held(V1GroupHold.QUEUED, null) else new }

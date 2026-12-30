@@ -37,4 +37,5 @@
     <string name="group_send_again_title">Send this message again?</string>
     <string name="group_send_again_body">Your device may already have it. The group could then get it twice.</string>
     <string name="group_queue_stopped">Queued messages wait until you try again or delete the one that wasn\'t sent.</string>
+    <string name="group_edit_second_call">Need assistance is already on its way, so it wasn\'t sent a second time.</string>
 </resources>

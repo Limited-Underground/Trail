@@ -233,6 +233,26 @@ class V1GroupQueueTest {
         assertEquals(1, calls())
     }
 
+    @Test fun anEditIsNeverASecondCallForHelp() {
+        // I-603: Try again already refused it; Edit and Save queued the older one again.
+        session.sendText(5uL, help); answer(2)
+        val old = id(help)
+        assertEquals(V1GroupHold.STOPPED, hold(help))
+        session.sendText(5uL, help); taken()
+        assertFalse(store.act(V1GroupQueueAction.Edit(5uL, old, help)))
+        assertEquals(V1GroupHold.STOPPED, store.messages.first { it.id == old }.hold)
+        assertEquals(help, store.messages.first { it.id == old }.text)
+        // With other words it is an ordinary text.
+        assertTrue(store.act(V1GroupQueueAction.Edit(5uL, old, "At the ford")))
+        assertEquals(V1GroupHold.QUEUED, store.messages.first { it.id == old }.hold)
+    }
+
+    @Test fun theOnlyCallForHelpMayBeSavedAsItWas() {
+        session.sendText(5uL, help); answer(2)
+        assertTrue(store.act(V1GroupQueueAction.Edit(5uL, id(help), help)))
+        assertEquals(V1GroupHold.QUEUED, hold(help))
+    }
+
     @Test fun aStoppedNeedAssistanceDoesNotMakeTheButtonSayQueue() {
         session.sendText(5uL, help); answer(2)
         assertEquals(V1GroupHold.STOPPED, hold(help))

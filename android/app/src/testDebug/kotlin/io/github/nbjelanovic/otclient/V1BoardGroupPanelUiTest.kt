@@ -192,6 +192,8 @@ class V1BoardGroupPanelUiTest {
         ui.onNodeWithText("Leave group").performScrollTo().performClick()
         ui.onNodeWithText("Leave Crew?").assertExists()
         ui.onNodeWithText("Your device tells the administrator's device that you left", substring = true).assertExists()
+        // D-488: joining from nearby is the first way back.
+        ui.onNodeWithText("ask to join again under Groups nearby", substring = true).assertExists()
         ui.onNodeWithText("Cancel").performClick()
         ui.onNodeWithText("Leave Crew?").assertDoesNotExist()
         ui.onNodeWithText("Leave group").performScrollTo().performClick()
