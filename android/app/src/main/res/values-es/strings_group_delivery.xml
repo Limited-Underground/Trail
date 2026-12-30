@@ -40,4 +40,5 @@
     <string name="group_send_again_title">¿Enviar de nuevo este mensaje?</string>
     <string name="group_send_again_body">Puede que tu dispositivo ya lo tenga. El grupo podría recibirlo dos veces.</string>
     <string name="group_queue_stopped">Los mensajes en cola esperan hasta que reintentes o elimines el que no se envió.</string>
+    <string name="group_edit_second_call">La petición de ayuda ya está en camino, así que no se envió otra vez.</string>
 </resources>

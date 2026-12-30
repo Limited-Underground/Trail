@@ -87,9 +87,11 @@ internal class V1GroupConversationEntry(
     private val lastMembers: List<V1BoardGroupMember> = emptyList(),
     /** I-583: set when this device is no longer in the group (or it ended): the chat is only for reading. */
     val left: V1GroupLeft? = null,
+    /** Who joined and left this group (I-598): the names of those no longer in it. */
+    private val lines: List<V1GroupChatLine> = emptyList(),
 ) {
     val key get() = V1ConversationKey.Group(groupId)
-    fun senderName(tag: String) = V1GroupChatRules.senderName(tag, group, administrator, lastMembers)
+    fun senderName(tag: String) = V1GroupChatRules.senderName(tag, group, administrator, lastMembers, lines)
 }
 
 @Composable
@@ -227,6 +229,7 @@ internal fun V1GroupConversationScreen(
     var editing by rememberSaveable(key) { mutableStateOf<Long?>(null) }
     var editText by rememberSaveable(key) { mutableStateOf("") }
     var editMissed by remember(key) { mutableStateOf(false) }
+    var secondCall by remember(key) { mutableStateOf(false) }
     val edited = editing?.let { id -> messages.firstOrNull { it.id == id } }
     val editable = edited?.let(V1GroupQueue::mayChange) == true
     /** Its turn came while it was being changed: it goes as it was, and the new words are kept for the next message. */
@@ -234,6 +237,7 @@ internal fun V1GroupConversationScreen(
         if (editText != edited?.text && draft.isEmpty()) onDraftChange(editText)
         editing = null
         editMissed = true
+        secondCall = false
     }
     LaunchedEffect(editing, editable) { if (editing != null && !editable) missed() }
     // An unconfirmed text may have gone, so Send again says what can happen first.
@@ -270,7 +274,7 @@ internal fun V1GroupConversationScreen(
                 while (told < lines.size && lines[told].id < message.id) V1GroupLine(lines[told++])
                 val held = message.hold.takeIf { left == null && editing == null }
                 V1GroupMessageBubble(message, entry, nowMillis(),
-                    onEdit = { editText = message.text; editing = message.id; editMissed = false }
+                    onEdit = { editText = message.text; editing = message.id; editMissed = false; secondCall = false }
                         .takeIf { held != null && V1GroupQueue.mayChange(message) },
                     onAgain = {
                         if (message.hold == V1GroupHold.UNCONFIRMED) again = message.id
@@ -296,6 +300,8 @@ internal fun V1GroupConversationScreen(
                 color = MaterialTheme.colorScheme.error)
             if (left == null && queue.stopped) Text(stringResource(R.string.group_queue_stopped),
                 style = MaterialTheme.typography.bodySmall)
+            if (left == null && secondCall) Text(stringResource(R.string.group_edit_second_call),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             if (left == null && editMissed) Text(stringResource(R.string.direct_edit_missed),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             when {
@@ -343,7 +349,11 @@ internal fun V1GroupConversationScreen(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 val change = editing
                 if (change != null) Button(onClick = {
-                    if (onQueue(V1GroupQueueAction.Edit(entry.groupId, change, editText))) editing = null else missed()
+                    val second = V1GroupQueue.secondCall(change, editText, messages)
+                    if (onQueue(V1GroupQueueAction.Edit(entry.groupId, change, editText))) editing = null else {
+                        missed()
+                        if (second) { editMissed = false; secondCall = true }
+                    }
                 }, enabled = V1GroupChatRules.refusal(editText) == null,
                     modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.direct_save)) }
                 else Button(onClick = { if (send(draft)) onDraftChange("") },

@@ -40,4 +40,5 @@
     <string name="group_send_again_title">Poslati ovu poruku ponovo?</string>
     <string name="group_send_again_body">Vaš uređaj je možda već ima. Grupa bi tada mogla da je dobije dvaput.</string>
     <string name="group_queue_stopped">Poruke u redu čekaju dok ne pokušate ponovo ili izbrišete onu koja nije poslata.</string>
+    <string name="group_edit_second_call">Poziv za pomoć je već na putu, pa nije poslat drugi put.</string>
 </resources>

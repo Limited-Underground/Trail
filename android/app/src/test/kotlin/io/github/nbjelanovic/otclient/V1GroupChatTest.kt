@@ -628,6 +628,13 @@ class V1GroupChatTest {
         assertEquals("Member 2", V1GroupChatRules.senderName("bb00000000000000", group, true))
         assertEquals("Someone in the group", V1GroupChatRules.senderName("cc00000000000000", group, true))
         assertEquals("Someone in the group", V1GroupChatRules.senderName("aa00000000000000", null, true))
+        // I-603: somebody who left keeps the name they last had in the group.
+        fun line(id: Long, kind: V1GroupLineKind, name: String, tag: String = "cc00000000000000") =
+            V1GroupChatLine(id, 5uL, kind, name, tag, 1u, 0L)
+        val lines = listOf(line(1, V1GroupLineKind.JOINED, "Meg"), line(2, V1GroupLineKind.LEFT, "Megan"), line(3, V1GroupLineKind.LEFT, "Paul", "dd"))
+        assertEquals("Megan", V1GroupChatRules.senderName("cc00000000000000", group, true, lines = lines))
+        assertEquals("Member 2", V1GroupChatRules.senderName("bb00000000000000", group, true, lines = listOf(line(1, V1GroupLineKind.LEFT, "Old", "bb00000000000000"))))
+        assertEquals("Someone in the group", V1GroupChatRules.senderName("cc00000000000000", group, true, lines = listOf(line(1, V1GroupLineKind.LEFT, ""))))
         assertTrue(V1GroupChatRules.reachText(false).contains("administrator"))
         val sent = V1GroupChatMessage(1, 5uL, false, "", "x", 0L, 1u, CompanionGroupDelivery(5uL, 1u, 3, 0, 1, 2), true)
         assertEquals("Sent to 1 of 3. 2 did not get it.", V1GroupChatRules.deliveryText(sent))

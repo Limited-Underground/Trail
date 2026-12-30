@@ -9,6 +9,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -232,6 +233,36 @@ class V1GroupChatUiTest {
     }
 
     /** D-481: the button says Queue only while nobody has the text before; texts still on this phone have buttons. */
+    /** I-603: their messages said "Someone in the group" right above "Megan left the group". */
+    @Test fun somebodyWhoLeftKeepsTheirNameOnTheirMessages() {
+        val gone = "cc00000000000000"
+        messages(V1GroupChatState(true, listOf(V1GroupChatMessage(1, GROUP, true, gone, "At the ford", earlier, 3u)),
+            lines = listOf(V1GroupChatLine(2, GROUP, V1GroupLineKind.LEFT, "Megan", gone, 3u, earlier))))
+        ui.onNodeWithText("Megan: At the ford", substring = true).assertExists()
+        ui.onNodeWithText("Crew").performClick()
+        ui.onNodeWithText("Megan").assertExists()
+        ui.onNodeWithText("Someone in the group").assertDoesNotExist()
+    }
+
+    /** I-603: Edit and Save must not send a second call for help while a newer one is on its way. */
+    @Test fun savingAnOldCallForHelpWhileANewerOneGoesSaysWhy() {
+        val state = V1GroupChatState(true, listOf(
+            V1GroupChatMessage(1, GROUP, false, "", "Need assistance", earlier, 0u, hold = V1GroupHold.STOPPED),
+            V1GroupChatMessage(2, GROUP, false, "", "Need assistance", earlier, 0u, hold = V1GroupHold.QUEUED)))
+        ui.setContent {
+            CompositionLocalProvider(LocalV1GroupNames provides names) { MaterialTheme {
+                V1MessagesScreen("Device connected", {}, groupChat = state, groups = groups, onGroupQueue = { false })
+            } }
+        }
+        ui.onNodeWithText("Crew").performClick()
+        ui.onAllNodesWithText("Need assistance").onFirst().performScrollTo().performTouchInput { longClick() }
+        ui.onNodeWithText("Edit").performClick()
+        ui.onNodeWithText("Save").performClick()
+        ui.onNodeWithText("Need assistance is already on its way, so it wasn't sent a second time.").assertExists()
+        ui.onNodeWithText("This message was already being sent, so it wasn't changed.").assertDoesNotExist()
+        ui.onNodeWithText("Save").assertDoesNotExist()
+    }
+
     @Test fun aQueuedTextIsEditedAndAnUnconfirmedOneIsSentAgainOnlyAfterTheQuestion() {
         val done = mutableListOf<V1GroupQueueAction>()
         val chat = androidx.compose.runtime.mutableStateOf(V1GroupChatState(true, listOf(
