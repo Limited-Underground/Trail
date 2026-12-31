@@ -40,7 +40,7 @@ class V1DirectChatSnapshotCodecTest {
                 List(DIRECT_SAVED_MESSAGES) { sent((it + 1).toUInt(), longest) },
                 seen = List(DIRECT_SEEN_IDS) { (it + 1).toUInt() }, collected = List(DIRECT_COLLECTED_WAITING) { (it + 1).toUInt() },
                 cursorGeneration = ULong.MAX_VALUE, cursor = UInt.MAX_VALUE, ended = true,
-                names = List(DIRECT_NAME_LINES) { V1DirectNameLine("a".repeat(96), "b".repeat(96), it.toLong(), "c".repeat(96)) })
+                names = List(DIRECT_NAME_LINES) { V1DirectNameLine("a".repeat(96), "b".repeat(96), it.toLong(), "c".repeat(96)) }, readAt = Long.MAX_VALUE)
         })
         val bytes = assertNotNull(V1DirectChatSnapshotCodec.encode(full))
         assertEquals(V1DirectChatSnapshotCodec.MAX_BYTES, bytes.size)
@@ -63,6 +63,19 @@ class V1DirectChatSnapshotCodecTest {
         refused(V1DirectChatSnapshot(1u, listOf(chat(listOf(sent(1u).copy(takenAtMillis = 5L))))))
         refused(V1DirectChatSnapshot(1u, listOf(chat(listOf(got(1u, 5u).copy(missedAck = true))))))
         refused(V1DirectChatSnapshot(1u, listOf(chat(emptyList()).copy(seen = listOf(1u, 1u)))))
+    }
+
+    @Test
+    fun whatWasReadIsKeptAndOtherFilesStayAsTheyWere() {
+        // I-617.
+        val plain = V1DirectChatSnapshot(41u, listOf(chat(listOf(got(2u, 55u)))))
+        assertEquals(1, V1DirectChatSnapshotCodec.encode(plain)!![0].toInt())
+        val read = V1DirectChatSnapshot(41u, listOf(chat(listOf(got(2u, 55u), sent(3u).copy(onPhone = true, delivery = null))).copy(readAt = 2_000L),
+            V1DirectSavedChat("02".repeat(32), scope, listOf(sent(4u)))))
+        val bytes = assertNotNull(V1DirectChatSnapshotCodec.encode(read))
+        assertEquals(4, bytes[0].toInt())
+        assertEquals(read, V1DirectChatSnapshotCodec.decode(bytes))
+        assertNull(V1DirectChatSnapshotCodec.encode(V1DirectChatSnapshot(41u, listOf(chat(emptyList()).copy(readAt = -1L)))))
     }
 
     @Test

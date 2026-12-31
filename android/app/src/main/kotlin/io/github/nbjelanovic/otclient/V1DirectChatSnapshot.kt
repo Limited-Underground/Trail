@@ -33,6 +33,8 @@ internal data class V1DirectSavedChat(
     val ended: Boolean = false,
     /** D-423: the other device's name changes. */
     val names: List<V1DirectNameLine> = emptyList(),
+    /** I-617: the time of the newest received text the person has seen; 0: none. */
+    val readAt: Long = 0L,
 ) {
     override fun toString() = "V1DirectSavedChat(messages=${messages.size}, redacted)"
 }
@@ -68,6 +70,8 @@ internal object V1DirectChatSnapshotCodec {
     private const val VERSION_NAMES = 2
     /** D-428: with messages only this phone has; written only when there are any. Has the name changes too. */
     private const val VERSION_QUEUE = 3
+    /** I-617: with what the person has read; written only when something was. Has all of the above too. */
+    private const val VERSION_READ = 4
     private const val NAME = V1ContactMemory.MAX_NAME_BYTES
     /** A binding's peer key and scope: 32 bytes each. */
     private const val ID = 32
@@ -75,7 +79,7 @@ internal object V1DirectChatSnapshotCodec {
     private const val MESSAGE_BYTES = 4 + 1 + 1 + 8 + 8 + 4 + 2 + 8 + 1 + TEXT
     private const val CHAT_BYTES = 2 * ID + 1 + 8 + 4 + 2 + DIRECT_SAVED_MESSAGES * MESSAGE_BYTES +
         2 + DIRECT_SEEN_IDS * 4 + 1 + DIRECT_COLLECTED_WAITING * 4 +
-        1 + DIRECT_NAME_LINES * (8 + 3 * (1 + NAME))
+        1 + DIRECT_NAME_LINES * (8 + 3 * (1 + NAME)) + 8
     const val MAX_BYTES = 1 + 4 + 1 + DIRECT_SAVED_CHATS * CHAT_BYTES
     private const val MAX_ATTEMPTS = 0xffff
     private const val OUTGOING = 1
@@ -86,11 +90,12 @@ internal object V1DirectChatSnapshotCodec {
 
     fun encode(snapshot: V1DirectChatSnapshot): ByteArray? {
         if (!valid(snapshot)) return null
-        val queued = snapshot.chats.any { chat -> chat.messages.any { it.onPhone } }
+        val read = snapshot.chats.any { it.readAt != 0L }
+        val queued = read || snapshot.chats.any { chat -> chat.messages.any { it.onPhone } }
         val named = queued || snapshot.chats.any { it.names.isNotEmpty() }
         val buffer = ByteArrayOutputStream()
         DataOutputStream(buffer).use { out ->
-            out.writeByte(if (queued) VERSION_QUEUE else if (named) VERSION_NAMES else VERSION)
+            out.writeByte(if (read) VERSION_READ else if (queued) VERSION_QUEUE else if (named) VERSION_NAMES else VERSION)
             out.writeInt(snapshot.nextMessageId.toInt())
             out.writeByte(snapshot.chats.size)
             for (chat in snapshot.chats) {
@@ -129,6 +134,7 @@ internal object V1DirectChatSnapshotCodec {
                         }
                     }
                 }
+                if (read) out.writeLong(chat.readAt)
             }
         }
         return buffer.toByteArray()
@@ -139,8 +145,8 @@ internal object V1DirectChatSnapshotCodec {
         return try {
             DataInputStream(ByteArrayInputStream(bytes)).use { input ->
                 val version = input.readUnsignedByte()
-                if (version !in VERSION..VERSION_QUEUE) return null
-                val known = OUTGOING or GAVE_UP or MISSED_ACK or (if (version == VERSION_QUEUE) ON_PHONE else 0)
+                if (version !in VERSION..VERSION_READ) return null
+                val known = OUTGOING or GAVE_UP or MISSED_ACK or (if (version >= VERSION_QUEUE) ON_PHONE else 0)
                 val next = input.readInt().toUInt()
                 val count = input.readUnsignedByte()
                 if (count > DIRECT_SAVED_CHATS) return null
@@ -186,7 +192,8 @@ internal object V1DirectChatSnapshotCodec {
                             .decode(ByteBuffer.wrap(ByteArray(input.readUnsignedByte()).also(input::readFully))).toString()
                         V1DirectNameLine(name(), name(), at, name().ifEmpty { null })
                     }
-                    V1DirectSavedChat(peer, scope, messages, seen, collected, cursorGeneration, cursor, ended, names)
+                    val readAt = if (version >= VERSION_READ) input.readLong() else 0L
+                    V1DirectSavedChat(peer, scope, messages, seen, collected, cursorGeneration, cursor, ended, names, readAt)
                 }
                 V1DirectChatSnapshot(next, chats).takeIf { input.read() == -1 && valid(it) }
             }
@@ -200,7 +207,7 @@ internal object V1DirectChatSnapshotCodec {
         if (snapshot.chats.distinctBy { it.peer to it.scope }.size != snapshot.chats.size) return false
         for (chat in snapshot.chats) {
             if (!key.matches(chat.peer) || !key.matches(chat.scope) || chat.peer.all { it == '0' } ||
-                chat.scope.all { it == '0' }) return false
+                chat.scope.all { it == '0' } || chat.readAt < 0) return false
             if (chat.messages.size > DIRECT_SAVED_MESSAGES || chat.seen.size > DIRECT_SEEN_IDS ||
                 chat.collected.size > DIRECT_COLLECTED_WAITING) return false
             if (chat.seen.distinct().size != chat.seen.size || chat.collected.distinct().size != chat.collected.size) return false

@@ -196,7 +196,7 @@ class TrailConnectedDeviceService : Service() {
                 // D-346 (I-431): whom this phone shares its location with, so a new chat with them shares again.
                 V1RememberedSharing.attach(AndroidV1RememberedSharingStorage(applicationContext))
                 // I-236: chats outside a group (history and texts not collected yet) are kept across an app restart.
-                V1DirectChatStore.process.model.attach(AndroidV1DirectChatStorage(applicationContext))
+                V1PhoneStores.openDirect(V1DirectChatStore.process, applicationContext)
                 // I-504: group conversations are kept across an app restart too.
                 V1PhoneStores.openGroups(V1GroupChatStore.process, applicationContext)
                 // I-583: a deleted chat leaves no notification that would open it.

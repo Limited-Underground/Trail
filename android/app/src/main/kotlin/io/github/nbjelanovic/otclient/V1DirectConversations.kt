@@ -12,6 +12,7 @@ import io.github.nbjelanovic.otprotocol.CompanionDirectStatus
 import io.github.nbjelanovic.otprotocol.CompanionDirectText
 import io.github.nbjelanovic.otprotocol.MeshTrailPublicName
 import io.github.nbjelanovic.otprotocol.MeshTrailReplyToken
+import kotlinx.coroutines.flow.MutableStateFlow
 
 /** Where an invitation to talk outside a group stands (A6). The board owns consent; this only mirrors it. */
 sealed interface V1DirectInvite {
@@ -296,6 +297,11 @@ class V1DirectConversations(
     private var storage: V1DirectChatStorage? = null
     private var saved: V1DirectChatSnapshot? = null
     /**
+     * I-617 (2026-12-30 bench): per chat, the time of the newest text the person has seen. They were kept in memory
+     * only, so after the app was closed every received text of the chat counted as unread again.
+     */
+    private var marks: MutableStateFlow<Map<String, Long>>? = null
+    /**
      * #467 review: the kept file was read on this run (or an unreadable one set aside). Until then nothing is written:
      * a read that failed this time (a Keystore hiccup at start) must never let an empty snapshot replace the history.
      */
@@ -394,10 +400,12 @@ class V1DirectConversations(
      * I-236: keep the chats on the phone from now on, and read back what an earlier run of the app kept: the
      * history, and the sent texts the other phone has not collected yet, which go again once their chat is Ready
      * (D-264). Only the first storage counts. What is already in memory stays; the file's chats are added to it.
+     * I-617: the read marks [seen] are kept with them.
      */
-    internal fun attach(storage: V1DirectChatStorage) {
+    internal fun attach(storage: V1DirectChatStorage, seen: MutableStateFlow<Map<String, Long>>? = null) {
         if (this.storage != null) return
         this.storage = storage
+        marks = seen
         if (load()) save()
     }
 
@@ -460,6 +468,10 @@ class V1DirectConversations(
                 val have = current.map(::same).toSet()
                 current.addAll(0, fromFile.filter { same(it) !in have })
             }
+            if (chat.readAt != 0L) marks?.let { flow ->
+                val key = V1ConversationKey.Direct(V1DirectChatRules.tag(binding.peer)).key
+                if ((flow.value[key] ?: 0L) < chat.readAt) flow.value += key to chat.readAt
+            }
             if (chat.names.isNotEmpty()) names[binding] = (chat.names + names(binding)).distinct().takeLast(DIRECT_NAME_LINES)
             if (chat.seen.isNotEmpty()) seen.getOrPut(binding) { LinkedHashSet() }.addAll(chat.seen)
             if (chat.collected.isNotEmpty()) collected.getOrPut(binding) { LinkedHashSet() }.addAll(chat.collected)
@@ -486,15 +498,20 @@ class V1DirectConversations(
             val shown = seen[binding].orEmpty().toList()
             val receipts = collected[binding].orEmpty().toList()
             val cursor = cursors[binding]
+            val mark = marks?.value?.get(V1ConversationKey.Direct(V1DirectChatRules.tag(binding.peer)).key) ?: 0L
+            val readAt = kept.filter { !it.outgoing && it.atMillis <= mark }.maxOfOrNull { it.atMillis } ?: 0L
             if (kept.isEmpty() && shown.isEmpty() && receipts.isEmpty() && cursor == null && names(binding).isEmpty()) null
             else V1DirectSavedChat(hex(binding.peer), hex(binding.scope), kept, shown, receipts,
-                cursor?.first ?: 0uL, cursor?.second ?: 0u, binding in endedHere, names(binding))
+                cursor?.first ?: 0uL, cursor?.second ?: 0u, binding in endedHere, names(binding), readAt)
         }
         // More chats than there is room for: the ones the device lists stay (they come first). With no chat kept
         // the next id says nothing either, so a phone without chats writes nothing at each start.
         return V1DirectChatSnapshot(if (chats.isEmpty()) 0u else nextMessageId,
             chats.take(DIRECT_SAVED_CHATS).sortedBy { it.peer + it.scope })
     }
+
+    /** I-617: the person has seen more; kept at once, so an app closed right after still knows. */
+    internal fun marksChanged() = save()
 
     /** I-236: written only when something kept changed; a failed write is tried again at the next change. */
     private fun save() {
