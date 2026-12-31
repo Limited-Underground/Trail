@@ -1,7 +1,7 @@
 # MeshTrail Repeater: relayed frames
 
-Status: design and shared code, 2026-12-31. No board sends or passes on these frames yet. This page replaces the
-candidate of 2026-12-01, which was never on the air, so the version byte stays 1. Part of issue #281.
+Status: design, shared code and [development images](../firmware/REPEATER_BUILD_PROFILE.md), 2026-12-31; nothing was on
+the air yet. Off in every normal build. This page replaces the candidate of 2026-12-01, which was never on the air, so the version byte stays 1. Part of issue #281.
 
 A MeshTrail Repeater passes on what two devices send each other when they can't hear each other. It holds public keys
 only, reads nothing, stores nothing and needs no phone. This page is the first step: private texts and their
@@ -162,8 +162,11 @@ All stay below 400 ms. `tools/repeater_power_session.py relay-budget` has 72-hou
 | --- | --- |
 | `firmware/components/delivery/include/opentrail/relay_envelope.hpp` | The frames: read, build, sign input, check. |
 | `firmware/components/delivery/include/opentrail/repeater_relay.hpp` | The repeater: list, limits, queue, announcements, counters. |
+| `firmware/components/delivery/include/opentrail/repeater_loop.hpp` | One pass between the repeater's radio and its rules. |
 | `firmware/components/delivery/include/opentrail/relay_route.hpp` | A board's side: presence, which form, confirmations. |
+| `firmware/components/companion/src/direct_conversation_radio.cpp` | The chat radio: signs, sends and takes the relayed form. |
 | `tests/host/relay_tests.cpp` | Real Ed25519 and the real Packet-v1 codec: every changed byte and every other length refused, one purpose per signature, copies, retries, replays, floods, announcements, both sides' choices. |
+| `tests/host/direct_protected_text_tests.cpp` (`repeater`) | Two whole chat radios that hear only a repeater. |
 
 The older host candidates (`single_repeater_forwarder`, `single_repeater_replay_coordinator`,
 `repeater_dispatch_controller`, `repeater_lifecycle_controller`) are not used by this path: they need a group, an epoch
