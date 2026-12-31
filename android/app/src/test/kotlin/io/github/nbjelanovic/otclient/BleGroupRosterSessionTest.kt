@@ -386,9 +386,11 @@ class BleGroupRosterSessionTest {
             assertTrue(h.session.state.busy)
             h.deliver(wire.rosterResult(slot = 0, offset = 0))
             h.expect(wire.readRequest(slot = 0, offset = 42))
-            val count = h.sent.size
             h.deliver(payload)
-            assertEquals(count, h.sent.size)
+            // I-619: the other places are read all the same; with no group read the error shows.
+            (1..3).forEach(h::missing)
+            assertFalse(h.session.state.available)
+            assertNotNull(h.session.state.notice)
             assertFalse(h.session.state.busy)
             assertFalse(h.session.state.canCreate)
             assertTrue(h.session.state.groups.isEmpty())
@@ -403,6 +405,7 @@ class BleGroupRosterSessionTest {
         h.roster(0, bytes = altered)
         // I-454: read once more; the same bytes still fail.
         h.roster(0, bytes = altered)
+        (1..3).forEach(h::missing)
         assertTrue(h.session.state.groups.isEmpty())
         assertFalse(h.session.state.busy)
         assertFalse(h.session.state.available)
@@ -706,6 +709,151 @@ class BleGroupRosterSessionTest {
         assertTrue(removed.session.rereadDue)
     }
 
+    /** I-619: the sample group as another one, with [id] as the last byte of its ID, and its scope. */
+    private fun other(id: Int): Pair<ByteArray, ByteArray> {
+        val bytes = wire.rosterBytes().also { it[12] = id.toByte() }
+        return bytes to wire.scopeFor(bytes).also { it[32] = id.toByte() }
+    }
+
+    private fun Harness.other(slot: Int, id: Int) = other(id).let { (bytes, scope) -> roster(slot, bytes = bytes, scope = scope) }
+    private fun Harness.unread(slot: Int, status: Int = wire.UNCERTAIN) {
+        expect(wire.readRequest(slot))
+        deliver(wire.message(wire.READ_ROSTER, status))
+    }
+
+    @Test
+    fun thePagesOwnFirstReadAlwaysEnds() {
+        // I-619 (2026-12-30 bench): the first read had failed, the opened page read the groups by itself, that failed
+        // too, and "Waiting for your device." stayed with Refresh off for minutes.
+        val h = Harness()
+        h.refresh()
+        repeat(2) { h.session.lost(h.last.exchange) }
+        assertFalse(h.session.state.available || h.session.state.busy)
+        assertTrue(h.session.submit(V1BoardGroupAction.Reread))
+        h.deliver(wire.message(wire.DISCOVER))
+        assertTrue(h.session.state.busy)
+        repeat(2) { h.session.lost(h.last.exchange) }
+        assertFalse(h.session.busy || h.session.state.busy, "Refresh can be tapped again")
+        assertEquals("Couldn't read groups from your device. Try refreshing.", h.session.state.notice)
+        // And one that works shows the groups, also after it waited for the lane.
+        assertTrue(h.session.submit(V1BoardGroupAction.Reread, laneFree = false))
+        assertTrue(h.session.state.busy)
+        assertTrue(h.session.sendWaiting())
+        h.deliver(wire.message(wire.DISCOVER))
+        h.roster(0)
+        (1..3).forEach(h::missing)
+        assertTrue(h.session.state.available && !h.session.state.busy)
+        assertEquals(1, h.session.state.groups.size)
+    }
+
+    @Test
+    fun aGroupTheDeviceCannotReadHidesNoOther() {
+        // I-619 (2026-12-30 bench): one ended group the device could not read hid the other two.
+        for (status in listOf(wire.UNCERTAIN, 2)) {
+            val h = Harness()
+            h.refresh()
+            h.roster(0)
+            h.unread(1, status)
+            // I-454: read once more, from the first place.
+            h.roster(0)
+            h.unread(1, status)
+            h.other(2, 9)
+            h.missing(3)
+            val state = h.session.state
+            assertEquals(listOf(0, 2), state.groups.map { it.slot })
+            assertEquals(setOf(1), state.unreadable)
+            assertTrue(state.available && state.canCreate && !state.busy)
+            assertNull(state.notice)
+            assertEquals(listOf(false), h.wholeLists, "a group that isn't listed is not gone")
+            assertNotNull(h.session.locationGroup(state.groups[1]), "the others are used as always")
+            // Once the device can read it, it is a group like the others.
+            h.refresh()
+            h.roster(0)
+            h.other(1, 7)
+            h.other(2, 9)
+            h.missing(3)
+            assertEquals(3, h.session.state.groups.size)
+            assertTrue(h.session.state.unreadable.isEmpty() && h.wholeLists.last())
+        }
+    }
+
+    @Test
+    fun withoutOneGroupReadTheErrorShows() {
+        val h = Harness()
+        h.refresh()
+        h.unread(0)
+        h.unread(0)
+        (1..3).forEach { h.unread(it) }
+        assertFalse(h.session.state.busy || h.session.state.available)
+        assertEquals("Couldn't read groups from your device. Try refreshing.", h.session.state.notice)
+        assertTrue(h.lists.isEmpty())
+    }
+
+    @Test
+    fun aFullDeviceWithAnUnreadableGroupHasNoPlaceLeft() {
+        val h = Harness()
+        h.refresh()
+        h.unread(0)
+        h.unread(0)
+        (1..3).forEach { h.other(it, it) }
+        assertEquals(3, h.session.state.groups.size)
+        assertFalse(h.session.state.canCreate)
+    }
+
+    @Test
+    fun theAppsOwnReadKeepsAGroupItCannotReadNow() {
+        val h = Harness()
+        h.refresh()
+        h.roster(0)
+        h.other(1, 7)
+        (2..3).forEach(h::missing)
+        val shown = h.session.state.groups
+        assertTrue(h.session.submit(V1BoardGroupAction.Reread))
+        repeat(2) {
+            h.deliver(wire.rosterResult(0, 0))
+            h.unread(1)
+        }
+        h.missing(2)
+        h.unread(3)
+        assertFalse(h.session.busy)
+        assertEquals(shown, h.session.state.groups)
+        assertEquals(setOf(3), h.session.state.unreadable)
+        // One that can't be read doesn't keep the next from being checked.
+        assertTrue(h.session.check())
+        h.unread(0)
+        h.expect(wire.readRequest(1))
+        val (ended, scope) = other(7)
+        h.deliver(wire.rosterResult(1, 0, state = wire.ENDED, bytes = ended, scope = scope))
+        assertTrue(h.session.rereadDue)
+    }
+
+    @Test
+    fun clearIsNotConfirmedWhileThePlaceCannotBeRead() {
+        val h = Harness()
+        h.refresh()
+        h.unread(0)
+        h.unread(0)
+        h.roster(1, state = wire.DISTRUSTED)
+        (2..3).forEach(h::missing)
+        fun clear() {
+            assertTrue(h.session.submit(V1BoardGroupAction.Forget(h.session.state.groups.single(), deleteChat = true)))
+            h.deliver(wire.message(wire.FORGET_GROUP) + wire.scope())
+            repeat(2) { h.unread(0) }
+        }
+        clear()
+        (1..3).forEach { h.unread(it) }
+        assertTrue(h.cleared.isEmpty() && h.chatsDeleted.isEmpty())
+        assertTrue(assertNotNull(h.session.state.notice).startsWith("Couldn't clear the group"))
+        // The place that could not be read before either says nothing about this group.
+        h.refresh()
+        repeat(2) { h.unread(0) }
+        h.roster(1, state = wire.DISTRUSTED)
+        (2..3).forEach(h::missing)
+        clear()
+        (1..3).forEach(h::missing)
+        assertEquals(listOf(wire.GROUP_ID), h.chatsDeleted)
+    }
+
     private class Harness(asksAdministrator: (ULong) -> Boolean = { false }) {
         data class Sent(val exchange: UInt, val payload: ByteArray)
         private var nextExchange = 1u
@@ -719,7 +867,7 @@ class BleGroupRosterSessionTest {
             changed = {},
             asksAdministrator = asksAdministrator,
             onCleared = { id, deleteChat -> cleared += id; if (deleteChat) chatsDeleted += id },
-            onListed = { groups -> lists += groups; groups.forEach { listed += it.groupId to it.members } },
+            onListed = { groups, complete -> lists += groups; wholeLists += complete; groups.forEach { listed += it.groupId to it.members } },
         )
         /** I-542: the members handed on to name senders later. */
         val listed = mutableListOf<Pair<ULong, List<V1BoardGroupMember>>>()
@@ -728,6 +876,8 @@ class BleGroupRosterSessionTest {
         /** I-583: the cleared groups whose chat goes too, and every whole list of groups. */
         val chatsDeleted = mutableListOf<ULong>()
         val lists = mutableListOf<List<V1BoardGroupSummary>>()
+        /** I-619: whether each of those lists had every group. */
+        val wholeLists = mutableListOf<Boolean>()
         private val read = mutableSetOf<List<Byte>>()
 
         fun expect(payload: ByteArray) = assertContentEquals(payload, last.payload)

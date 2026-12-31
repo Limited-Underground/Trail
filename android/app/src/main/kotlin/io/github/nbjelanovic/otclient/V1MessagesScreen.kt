@@ -171,7 +171,8 @@ internal fun V1MessagesScreen(
                     group.ended -> V1GroupLeft.ENDED
                     else -> null
                 },
-                lines = groupChat.lines.filter { it.groupId == id })
+                lines = groupChat.lines.filter { it.groupId == id },
+                notRead = if (group == null) V1GroupNotRead.of(groups) else null)
         }
     }
     val selectedGroup = (V1ConversationKey.parse(selected) as? V1ConversationKey.Group)?.let { key ->

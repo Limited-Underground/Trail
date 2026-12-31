@@ -77,6 +77,20 @@ internal object V1GroupChatUnread {
         unread(messages, seen).lastOrNull { it.assistance }
 }
 
+/** I-619: a connected device's group that this phone has no answer about. */
+internal enum class V1GroupNotRead {
+    READING, FAILED;
+
+    companion object {
+        fun of(groups: V1BoardGroupState): V1GroupNotRead? = when {
+            !groups.supported -> null
+            groups.busy || !groups.available && groups.notice == null -> READING
+            !groups.available || groups.unreadable.isNotEmpty() -> FAILED
+            else -> null
+        }
+    }
+}
+
 /** One group in the Messages list (D-221 Q-1). */
 internal class V1GroupConversationEntry(
     val groupId: ULong,
@@ -89,6 +103,8 @@ internal class V1GroupConversationEntry(
     val left: V1GroupLeft? = null,
     /** Who joined and left this group (I-598): the names of those no longer in it. */
     private val lines: List<V1GroupChatLine> = emptyList(),
+    /** I-619: the device is connected, and why [group] is not known all the same. */
+    val notRead: V1GroupNotRead? = null,
 ) {
     val key get() = V1ConversationKey.Group(groupId)
     fun senderName(tag: String) = V1GroupChatRules.senderName(tag, group, administrator, lastMembers, lines)
@@ -308,6 +324,10 @@ internal fun V1GroupConversationScreen(
                 left != null -> Text(stringResource(left.note), style = MaterialTheme.typography.bodySmall)
                 chat.available == false -> Text("This device's software can't send group messages.",
                     style = MaterialTheme.typography.bodySmall)
+                entry.notRead == V1GroupNotRead.READING ->
+                    Text("Reading groups from your device.", style = MaterialTheme.typography.bodySmall)
+                entry.notRead == V1GroupNotRead.FAILED ->
+                    Text(stringResource(R.string.group_unreadable), style = MaterialTheme.typography.bodySmall)
                 entry.group == null || entry.group.distrusted ->
                     Text("Connect to your device to send to this group.", style = MaterialTheme.typography.bodySmall)
             }

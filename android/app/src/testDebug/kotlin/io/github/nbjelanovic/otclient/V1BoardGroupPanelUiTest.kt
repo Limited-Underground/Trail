@@ -9,6 +9,7 @@ import io.github.nbjelanovic.otprotocol.CompanionLocationStatus
 import io.github.nbjelanovic.otprotocol.CompanionPositionSharingState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -34,6 +35,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+
+private const val UNREADABLE = "Your device couldn't read this group. Try refreshing your groups."
 
 /** I-144 task 4 (D-221 Q-4, Q-5, Q-6b, Q-7; D-229): the Group tab. */
 @RunWith(RobolectricTestRunner::class)
@@ -85,6 +88,19 @@ class V1BoardGroupPanelUiTest {
     private val openedChats = mutableListOf<ULong>()
     private val lifecycleOwner = object : LifecycleOwner {
         override val lifecycle = LifecycleRegistry.createUnsafe(this).apply { currentState = Lifecycle.State.RESUMED }
+    }
+
+    /** I-619 (2026-12-30 bench): one group the device could not read hid them all. */
+    @Test fun aGroupTheDeviceCannotReadIsMarkedAndTheOthersOpen() {
+        names.save(5uL, "Ridge walk", false)
+        val live = V1BoardGroupSummary(0, 5uL, 1u, 0, listOf(V1BoardGroupMember("Ana", true)), distrusted = false)
+        val state = mutableStateOf(V1BoardGroupState(true, true, canCreate = true, groups = listOf(live), unreadable = setOf(1)))
+        show(state, mutableListOf())
+        ui.onNodeWithText(UNREADABLE).assertExists().assertHasNoClickAction()
+        ui.onNodeWithText("Ridge walk").performClick()
+        ui.onNodeWithText(UNREADABLE).assertDoesNotExist()
+        ui.runOnIdle { state.value = state.value.copy(groups = emptyList()) }
+        ui.onNodeWithText("You're not in a group yet", substring = true).assertDoesNotExist()
     }
 
     @Test fun tabReadsGroupsByItselfAndCreatesANamedGroup() {

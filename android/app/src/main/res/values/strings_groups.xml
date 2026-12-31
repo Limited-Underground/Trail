@@ -42,6 +42,7 @@
     <string name="group_row_ended">Ended</string>
     <string name="group_row_removed">Removed from this device</string>
     <string name="group_row_leaving">Leaving</string>
+    <string name="group_unreadable">Your device couldn\'t read this group. Try refreshing your groups.</string>
     <!-- D-377 part 3: texts the device still expects from a member (shown only above 0). -->
     <string name="group_chat_not_kept">New messages may not be kept after MeshTrail closes. Check that this phone has free storage.</string>
     <plurals name="group_texts_coming">

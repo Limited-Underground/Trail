@@ -40,8 +40,8 @@ internal class BleGroupRosterSession(
     private val asksAdministrator: (ULong) -> Boolean = { false },
     /** I-504: the device confirmed that it forgot this group (Clear); I-583: true when its chat goes too. */
     private val onCleared: (ULong, Boolean) -> Unit = { _, _ -> },
-    /** I-542, I-583: every group the device holds, as it just listed them. */
-    private val onListed: (List<V1BoardGroupSummary>) -> Unit = {},
+    /** I-542, I-583: the groups the device just listed; false when it holds others it could not read (I-619). */
+    private val onListed: (List<V1BoardGroupSummary>, Boolean) -> Unit = { _, _ -> },
     /** I-511: something more urgent waits for the lane; a read of all groups lets it go between two places. */
     private val lanePressed: () -> Boolean = { false },
 ) {
@@ -61,6 +61,8 @@ internal class BleGroupRosterSession(
     private var expectedScope: CompanionGroupScope? = null
     private var confirmed = emptyList<Group>()
     private val discovered = mutableListOf<Group>()
+    /** I-619: the places whose group the device could not read, in this read. */
+    private val unreadable = mutableSetOf<Int>()
     private var slot = 0
     private var readback: Readback? = null
     // I-454: the operation last asked of the device, and whether this transaction already read the groups again once.
@@ -150,8 +152,12 @@ internal class BleGroupRosterSession(
      * only a background read out, or [laneFree] false, is now checked, kept and sent once the lane is free
      * ([sendWaiting]). One waits at a time; the read-only questions themselves are still skipped while busy.
      */
-    fun submit(action: V1BoardGroupAction, laneFree: Boolean = true): Boolean {
+    fun submit(tapped: V1BoardGroupAction, laneFree: Boolean = true): Boolean {
         if (!isCurrent()) return false
+        // Before a first good read there is nothing to keep, so the groups are read as for Refresh. I-619 (2026-12-30
+        // bench): sent as the app's own read, its end never reached the page, which said "Waiting for your device."
+        // with Refresh off until the next connection.
+        val action = if (tapped == V1BoardGroupAction.Reread && !state.available) V1BoardGroupAction.Refresh else tapped
         val readOnly = action == V1BoardGroupAction.JoinProgress || action == V1BoardGroupAction.PairStates ||
             action is V1BoardGroupAction.EndProgress || action == V1BoardGroupAction.Check
         if (readOnly) {
@@ -164,8 +170,7 @@ internal class BleGroupRosterSession(
             }
         }
         if (waiting != null) return false
-        // Before a first good read there is nothing to keep: the groups are read as for Refresh.
-        if (action == V1BoardGroupAction.Reread && state.available) return askReread(laneFree)
+        if (action == V1BoardGroupAction.Reread) return askReread(laneFree)
         // A held read of the app's own gives way; the action reads the groups itself.
         if (held != null && intent == V1BoardGroupAction.Reread) dropReread()
         if (busy || !laneFree) {
@@ -261,7 +266,8 @@ internal class BleGroupRosterSession(
         if (!joinRunning || !joinedGroupMissing(state) || ++joinedReads % JOINED_FULL_READ == 0) return null
         val group = state.joinProgress?.groupId
         return confirmed.firstOrNull { it.summary.groupId == group }?.summary?.slot
-            ?: (0 until CompanionGroupConfigurationCodec.SLOT_COUNT).firstOrNull { free -> confirmed.none { it.summary.slot == free } }
+            ?: (0 until CompanionGroupConfigurationCodec.SLOT_COUNT).firstOrNull { free ->
+                free !in state.unreadable && confirmed.none { it.summary.slot == free } }
     }
 
     private fun followJoin() {
@@ -321,8 +327,12 @@ internal class BleGroupRosterSession(
         val shown = checkQueue.removeFirstOrNull() ?: return
         val answered = result?.operation == CompanionGroupOperation.READ_ROSTER &&
             (result.status == CompanionGroupStatus.OK || result.status == CompanionGroupStatus.MISSING)
-        // No clear answer (the device is busy with its storage): the next check asks again.
-        if (!answered) return checkQueue.clear()
+        // No clear answer: the next check asks again. I-619: a group the device can't read doesn't keep the others
+        // from being checked.
+        if (!answered) {
+            if (result == null || result.status == CompanionGroupStatus.UNAVAILABLE) return checkQueue.clear()
+            return orHold { if (!busy) askCheck() }
+        }
         if (result?.scope != shown.scope || result.chunk?.state != CompanionGroupRosterState.ACTIVE) {
             checkQueue.clear()
             rereadWanted = true
@@ -417,7 +427,8 @@ internal class BleGroupRosterSession(
             return true
         }
         when {
-            result == null || result.operation != request.operation -> fail()
+            result == null || result.operation != request.operation ->
+                if (request.operation == CompanionGroupOperation.READ_ROSTER) unread() else fail()
             result.operation == CompanionGroupOperation.READ_ROSTER -> read(result)
             result.status != CompanionGroupStatus.OK -> fail(result.status)
             result.operation == CompanionGroupOperation.DISCOVER -> readSlot()
@@ -695,6 +706,7 @@ internal class BleGroupRosterSession(
         // I-550: an accepted invitation changes no group yet, so the ones read before still hold; reading them all again
         // took the device's time just as it met the other one.
         discovered += beforeJoin
+        unreadable += state.unreadable
         joinRunning = true
         joinedReads = 0
         finish()
@@ -715,7 +727,7 @@ internal class BleGroupRosterSession(
         val scope = result.scope
         val chunk = result.chunk
         if (result.status != CompanionGroupStatus.OK || scope == null || chunk == null || chunk.slot != slot) {
-            fail(result.status)
+            unread(result.status)
             return
         }
         val assembled = readback ?: Readback(scope, chunk.state, ByteArray(chunk.totalBytes)).also { readback = it }
@@ -723,7 +735,7 @@ internal class BleGroupRosterSession(
             assembled.bytes.size != chunk.totalBytes || assembled.used != chunk.offset ||
             chunk.bytes.isEmpty() || chunk.bytes.size > assembled.bytes.size - assembled.used
         ) {
-            fail()
+            unread()
             return
         }
         chunk.bytes.copyInto(assembled.bytes, assembled.used)
@@ -742,7 +754,7 @@ internal class BleGroupRosterSession(
         if (roster == null || discovered.any {
                 it.scope.groupId == scope.groupId && it.scope.adminFingerprint.contentEquals(scope.adminFingerprint)
             }) {
-            fail()
+            unread()
             return
         }
         rosters[scope] = assembled.bytes
@@ -763,6 +775,16 @@ internal class BleGroupRosterSession(
         nextSlot()
     }
 
+    /**
+     * I-619 (2026-12-30 bench): the device could not read one of its groups, and none of them showed. After the second
+     * try (I-454) only that place is marked, and the read goes on with the next one.
+     */
+    private fun unread(status: CompanionGroupStatus? = null) {
+        if (!readAgainUsed || status == CompanionGroupStatus.UNAVAILABLE) return fail(status)
+        unreadable += slot
+        nextSlot()
+    }
+
     private fun nextSlot() {
         slot++
         readback = null
@@ -778,7 +800,12 @@ internal class BleGroupRosterSession(
     /** The app's own read is done: only the groups change. A group still as shown stays the same one. */
     private fun reread(found: List<Group>) {
         val only = onlySlot
-        val groups = if (only == null) found else (confirmed.filter { it.summary.slot != only } + found).sortedBy { it.summary.slot }
+        // I-619: a group shown before stays as it was when only its own read failed.
+        val kept = confirmed.filter { shown -> (only != null && shown.summary.slot != only || shown.summary.slot in unreadable) &&
+            (only != null || found.none { it.summary.groupId == shown.summary.groupId }) }
+        val groups = (kept + found).sortedBy { it.summary.slot }
+        val missed = (if (only == null) unreadable.toSet() else state.unreadable - only + unreadable) -
+            groups.map { it.summary.slot }.toSet()
         if (only != null && groups.distinctBy { it.summary.groupId }.size != groups.size) {
             // It moved: only a read of all groups tells.
             dropReread()
@@ -792,11 +819,11 @@ internal class BleGroupRosterSession(
             if (shown?.summary == summary) shown else Group(group.scope, summary)
         }
         rosters.keys.retainAll(confirmed.map { it.scope }.toSet())
-        onListed(confirmed.map { it.summary })
+        onListed(confirmed.map { it.summary }, missed.isEmpty())
         clearTransaction()
         val administers = state.administers.filterKeys { id -> confirmed.any { it.summary.groupId == id } }
-        state = state.copy(canCreate = confirmed.size < CompanionGroupConfigurationCodec.SLOT_COUNT,
-            groups = confirmed.map { it.summary }, leaving = stillLeaving(), administers = administers,
+        state = state.copy(canCreate = confirmed.size + missed.size < CompanionGroupConfigurationCodec.SLOT_COUNT,
+            groups = confirmed.map { it.summary }, unreadable = missed, leaving = stillLeaving(), administers = administers,
             invite = state.invite?.takeIf { invite -> confirmed.any { it.summary.groupId == invite.groupId && it.summary.active } })
         if (joinRunning) followJoin()
         administratorQueue.clear()
@@ -807,6 +834,8 @@ internal class BleGroupRosterSession(
 
     private fun finish() {
         if (intent == V1BoardGroupAction.Reread) return reread(discovered.toList())
+        // Not one group could be read: the page says so, as before.
+        if (intent == V1BoardGroupAction.Refresh && discovered.isEmpty() && unreadable.isNotEmpty()) return fail()
         val expected = expectedScope
         val match = discovered.firstOrNull { it.scope == expected }?.summary
         val message = when (val action = intent) {
@@ -831,6 +860,8 @@ internal class BleGroupRosterSession(
             is V1BoardGroupAction.Forget -> {
                 // I-199: the device read back no group under that scope: its place is free.
                 if (match != null) return fail()
+                // I-619: a place that could be read before and can't be now may still hold it.
+                if (!state.unreadable.containsAll(unreadable)) return fail()
                 onCleared(action.group.groupId, action.deleteChat)
                 "Cleared. Its place on this device is free for another group."
             }
@@ -847,7 +878,8 @@ internal class BleGroupRosterSession(
         }
         confirmed = discovered.toList()
         rosters.keys.retainAll(confirmed.map { it.scope }.toSet())
-        onListed(confirmed.map { it.summary })
+        val missed = unreadable.toSet()
+        onListed(confirmed.map { it.summary }, missed.isEmpty())
         val startsJoin = intent is V1BoardGroupAction.Join
         if (startsJoin) joinNotice = message
         val invite = issued.takeIf { intent is V1BoardGroupAction.Invite }
@@ -859,8 +891,9 @@ internal class BleGroupRosterSession(
         state = V1BoardGroupState(
             supported = true,
             available = true,
-            canCreate = confirmed.size < CompanionGroupConfigurationCodec.SLOT_COUNT,
+            canCreate = confirmed.size + missed.size < CompanionGroupConfigurationCodec.SLOT_COUNT,
             groups = confirmed.map { it.summary },
+            unreadable = missed,
             notice = message,
             invite = invite,
             // An earlier join's result says nothing about the one that starts now.
@@ -887,6 +920,7 @@ internal class BleGroupRosterSession(
             readAgainUsed = true
             pending = null
             discovered.clear()
+            unreadable.clear()
             slot = onlySlot ?: 0
             readback = null
             readSlot()
@@ -947,6 +981,7 @@ internal class BleGroupRosterSession(
         intent = null
         expectedScope = null
         discovered.clear()
+        unreadable.clear()
         slot = 0
         readback = null
         lastOperation = null

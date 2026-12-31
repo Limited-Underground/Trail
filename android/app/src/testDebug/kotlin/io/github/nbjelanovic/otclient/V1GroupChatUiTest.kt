@@ -244,6 +244,30 @@ class V1GroupChatUiTest {
         ui.onNodeWithText("Someone in the group").assertDoesNotExist()
     }
 
+    /** I-619: with the device connected, the chat said "Connect to your device to send to this group." */
+    @Test fun aChatWhoseGroupTheDeviceDidNotReadSaysWhy() {
+        val connect = "Connect to your device to send to this group."
+        val unread = "Your device couldn't read this group. Try refreshing your groups."
+        val now = androidx.compose.runtime.mutableStateOf(V1BoardGroupState(supported = true, available = true, unreadable = setOf(1)))
+        ui.setContent {
+            CompositionLocalProvider(LocalV1GroupNames provides names) { MaterialTheme {
+                V1MessagesScreen("Device connected", {}, groups = now.value, groupChat = V1GroupChatState(true, listOf(
+                    V1GroupChatMessage(1, GROUP, true, "cc00000000000000", "At the ford", earlier, 3u))))
+            } }
+        }
+        ui.onNodeWithText("Crew").performClick()
+        ui.onNodeWithText(unread).assertExists()
+        ui.onNodeWithText(connect).assertDoesNotExist()
+        fun shows(groups: V1BoardGroupState, text: String) {
+            ui.runOnIdle { now.value = groups }
+            ui.onNodeWithText(text).assertExists()
+        }
+        shows(V1BoardGroupState(supported = true, notice = "Couldn't read groups"), unread)
+        shows(V1BoardGroupState(supported = true, busy = true), "Reading groups from your device.")
+        shows(V1BoardGroupState(supported = true), "Reading groups from your device.")
+        shows(V1BoardGroupState(), connect)
+    }
+
     /** I-603: Edit and Save must not send a second call for help while a newer one is on its way. */
     @Test fun savingAnOldCallForHelpWhileANewerOneGoesSaysWhy() {
         val state = V1GroupChatState(true, listOf(
