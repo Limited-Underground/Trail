@@ -1,0 +1,6 @@
+# MeshTrail Repeater build settings. Copy this file OUTSIDE the checkout, fill it
+# in there, and pass -DOPENTRAIL_REPEATER_SETTINGS=<that file>.
+# These two keys are made up.
+region=us915
+device=11111111111111111111111111111111111111111111111111111111111111aa
+device=22222222222222222222222222222222222222222222222222222222222222bb

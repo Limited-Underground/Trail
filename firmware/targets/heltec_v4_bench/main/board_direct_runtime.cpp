@@ -1,5 +1,6 @@
 #include "board_direct_runtime.hpp"
 
+#include <cstdio>
 #include <cstdlib>
 #include <new>
 #include <optional>
@@ -26,6 +27,10 @@
 #include "opentrail/discovery_phone_watch.hpp"
 #include "companion_public_profile_storage.hpp"
 #include "opentrail/direct_conversation_owner.hpp"
+
+#if OPENTRAIL_BENCH_RELAY_ONLY && (OPENTRAIL_V1_PRODUCTION || !OPENTRAIL_LORA_LINK_TEST)
+#error "The relay-only bench switch belongs to Link Test images only"
+#endif
 
 namespace opentrail::target::heltec_v4_bench {
 namespace {
@@ -565,7 +570,16 @@ companion::DirectConversationRadio& direct_radio() {
         }
         ESP_LOGI(kTag, "chat radio bytes=%u psram=%d", static_cast<unsigned>(sizeof(Radio)),
                  esp_ptr_external_ram(memory) ? 1 : 0);
-        return new (memory) Radio{ports(), radio_proxy(), random_proxy()};
+        auto* radio = new (memory) Radio{ports(), radio_proxy(), random_proxy()};
+#if OPENTRAIL_RELAY
+        radio->use_repeater(true);
+        ESP_LOGI(kTag, "relay: chats may go through a MeshTrail Repeater");
+#endif
+#if OPENTRAIL_BENCH_RELAY_ONLY
+        radio->bench_relay_only(true);
+        ESP_LOGW(kTag, "relay BENCH ONLY: chat frames are taken from a repeater, never directly");
+#endif
+        return radio;
     }();
     return *instance;
 }
@@ -641,7 +655,43 @@ companion::LocationAudienceState direct_location_scope_state(std::uint64_t scope
     return companion::LocationAudienceState::gone;
 }
 
+// MeshTrail Repeater: which way the chat's frames go. Counts only.
+static void log_relay() {
+#if OPENTRAIL_RELAY
+    static companion::DirectConversationRadio::RelayCounters last{};
+    static bool last_there = false, last_via = false;
+    const auto now_ms = static_cast<std::uint64_t>(esp_timer_get_time() / 1000);
+    const auto now = direct_radio().relay_counters();
+    const bool there = direct_radio().repeater_there(now_ms), via = direct_radio().via_repeater(now_ms);
+    if (there != last_there) ESP_LOGI(kTag, "relay: repeater for this chat %s", there ? "found" : "gone");
+    if (via != last_via) ESP_LOGI(kTag, "relay: contact reached %s", via ? "through the repeater" : "directly first");
+    if (!(now == last))
+        ESP_LOGI(kTag,
+                 "relay announcements=%u sent=%u from_repeater=%u from_sender=%u copies=%u not_signed=%u "
+                 "bench_ignored=%u sign_most_ms=%u",
+                 static_cast<unsigned>(now.announcements), static_cast<unsigned>(now.sent),
+                 static_cast<unsigned>(now.from_repeater), static_cast<unsigned>(now.from_sender),
+                 static_cast<unsigned>(now.copies), static_cast<unsigned>(now.not_signed),
+                 static_cast<unsigned>(now.bench_ignored), static_cast<unsigned>(now.sign_most_us / 1000));
+    last = now;
+    last_there = there;
+    last_via = via;
+#endif
+#if OPENTRAIL_BENCH_RELAY_ONLY
+    // Bench only: the line this board needs in the repeater's settings file.
+    static std::uint64_t next_key_ms = 0;
+    const auto& key = direct_radio().bench_own_key();
+    if (key != delivery::relay::PublicKey{} && now_ms >= next_key_ms) {
+        next_key_ms = now_ms + 60000;
+        char hex[2 * sizeof(key) + 1]{};
+        for (std::size_t i = 0; i < key.size(); ++i) std::snprintf(hex + 2 * i, 3, "%02x", key[i]);
+        ESP_LOGI(kTag, "relay settings line: device=%s", hex);
+    }
+#endif
+}
+
 void log_direct_location() {
+    log_relay();
     static companion::DirectConversationRadio::LocationCounters last{};
     const auto now = direct_radio().location_counters();
     // Counts and the fix's source only, never coordinates (D-286).

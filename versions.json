@@ -8,6 +8,9 @@
     "heltec_v4_3": "1.0.0",
     "thinknode_g3": "1.0.0"
   },
+  "repeater": {
+    "heltec_v4_3": "1.0.0"
+  },
   "pc_tool": "1.0.0",
   "windows_app": "1.0.0"
 }

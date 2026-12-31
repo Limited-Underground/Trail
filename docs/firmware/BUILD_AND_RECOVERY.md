@@ -13,10 +13,11 @@ The Heltec V4 target builds in these profiles. `OPENTRAIL_BOARD` picks `heltec_v
 | Quiet Link Test | `OPENTRAIL_LORA_LINK_TEST=ON` and `OPENTRAIL_LINK_TEST_QUIET=ON` | Link Test without its own signals: no beacons sent or read, no idle noise measured. For battery tests; release generation 0. |
 | V1 production | `OPENTRAIL_V1_PRODUCTION=ON` | The radio runtime without any bench switch; needs a release generation of 1 or more. Secure boot and flash encryption are [planned](PRODUCTION_SECURITY_PLAN.md), not switched on. |
 | Gateway | `OPENTRAIL_GATEWAY=ON` | The radio runtime plus the [development link](GATEWAY_BUILD_PROFILE.md) to a server. Never a product build. |
+| Repeater | `OPENTRAIL_REPEATER=ON` | The [MeshTrail Repeater](REPEATER_BUILD_PROFILE.md): passes chat frames on between listed devices. Its own program; Heltec V4.3, release generation 0. |
 
 ### Version numbers
 
-[`versions.json`](../../versions.json) holds the number of every part, and nothing else sets one: the phone's board firmware and the gateway firmware, each per board, and the PC test tool. All are `major.minor.patch`. The build picks the number for its board and role:
+[`versions.json`](../../versions.json) holds the number of every part, and nothing else sets one: the phone's board firmware, the gateway firmware and the repeater firmware, each per board, and the PC test tool. All are `major.minor.patch`. The build picks the number for its board and role:
 
 | Build | Version |
 | --- | --- |

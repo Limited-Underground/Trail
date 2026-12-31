@@ -8,7 +8,7 @@
 # Only letters, digits, '.' and '-': the board screen has no '+'. At most 31
 # characters fit the ESP-IDF app description.
 
-# role: firmware (the phone's board) or gateway. force_dev: never a release.
+# role: firmware (the phone's board), gateway or repeater. force_dev: never a release.
 function(opentrail_part_version root role board generation force_dev out)
     set(file "${root}/versions.json")
     file(READ "${file}" text)

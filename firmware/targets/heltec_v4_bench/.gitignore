@@ -3,3 +3,6 @@
 # belongs outside the checkout; never commit one.
 gateway.settings
 *.gateway.settings
+# MeshTrail Repeater: a real settings file names real devices.
+repeater.settings
+*.repeater.settings
