@@ -143,6 +143,20 @@ class V1DeviceStatusStripStateTest {
         }
     }
 
+    // D-517: beside the percentage, else under it; the needle drops before the voltage does.
+    @Test
+    fun theVoltageTakesTheRoomThereIs() {
+        fun place(room: Float, needle: Boolean = true, landscape: Boolean = false) =
+            v1VoltagePlace(room, beside = 300f, below = 250f, needle = 26f, needleAllowed = needle, landscape = landscape)
+        assertEquals(V1VoltagePlace.BESIDE to true, place(326f))
+        assertEquals(V1VoltagePlace.BELOW to true, place(325f))
+        assertEquals(V1VoltagePlace.BELOW to false, place(275f))
+        assertEquals(V1VoltagePlace.NONE to true, place(249f))
+        assertEquals(V1VoltagePlace.BESIDE to false, place(300f, needle = false))
+        assertEquals(V1VoltagePlace.BESIDE to false, place(300f, landscape = true))
+        assertEquals(V1VoltagePlace.NONE to true, place(299f, landscape = true))
+    }
+
     // D-358: the link's signal in words.
     @Test
     fun signalWordsFollowTheOwnersThresholds() {
@@ -172,6 +186,9 @@ class V1DeviceStatusStripStateTest {
         }
         assertFailsWith<IllegalArgumentException> {
             V1DeviceStatusStripState.disconnected().copy(batteryPercent = 50)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            V1DeviceStatusStripState.disconnected().copy(batteryMillivolts = 4_010)
         }
     }
 

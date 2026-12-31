@@ -20,6 +20,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -33,6 +34,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.coroutines.delay
 
@@ -74,8 +76,12 @@ internal fun V1StatusStrip(
     // (landscape) strip and at very large text.
     val widthDp = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp().value }
     val showDbm = !landscape && LocalDensity.current.fontScale <= V1_STRIP_DBM_MAX_FONT_SCALE
-    val showNeedle = widthDp >= V1_STRIP_NEEDLE_MIN_WIDTH_DP
+    val needleAllowed = widthDp >= V1_STRIP_NEEDLE_MIN_WIDTH_DP
     val rssi = session?.phoneSignal?.rssiDbm?.takeIf { metrics.bluetoothConnected }
+    val volts = metrics.batteryMillivolts?.let(V1Diagnostics::volts)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+    val (voltage, showNeedle) = if (volts == null) V1VoltagePlace.NONE to needleAllowed
+        else rememberVoltagePlace(maxWidth.value, metrics, showDbm && rssi != null, needleAllowed, landscape)
     Row(Modifier.fillMaxWidth().heightIn(min = if (landscape) 28.dp else 48.dp)
         .padding(horizontal = 12.dp, vertical = if (landscape) 2.dp else 8.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -110,6 +116,7 @@ internal fun V1StatusStrip(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp),
             modifier = Modifier.semantics(mergeDescendants = true) {
                 contentDescription = "Device battery ${metrics.batteryPercent?.let { "$it percent" } ?: "unavailable"}" +
+                    (metrics.batteryMillivolts?.let { ", ${V1Diagnostics.volts(it).removeSuffix(" V")} volts" } ?: "") +
                     if (metrics.externalPower == true) "; external power" else ""
             }) {
             // The owner's Batch 1 review: the battery fills in proportion to its percentage, in the warning colour at
@@ -128,7 +135,15 @@ internal fun V1StatusStrip(
                         size = androidx.compose.ui.geometry.Size(inner * percent / 100f, size.height - 2 * inset))
                 }
             }
-            Text(metrics.batteryPercent?.let { "$it%" } ?: "—", fontSize = 12.sp, maxLines = statusMaxLines, color = muted)
+            val percentText = metrics.batteryPercent?.let { "$it%" } ?: "—"
+            // D-517: the voltage beside the percentage, or under it where the line has no room.
+            Column(horizontalAlignment = Alignment.End) {
+                Text(if (voltage == V1VoltagePlace.BESIDE) "$percentText · $volts" else percentText, fontSize = 12.sp,
+                    maxLines = if (voltage == V1VoltagePlace.NONE) statusMaxLines else 1, color = muted,
+                    lineHeight = if (voltage == V1VoltagePlace.BELOW) 14.sp else androidx.compose.ui.unit.TextUnit.Unspecified)
+                if (voltage == V1VoltagePlace.BELOW) Text(volts.orEmpty(), fontSize = 10.sp, lineHeight = 12.sp,
+                    maxLines = 1, color = muted)
+            }
             if (metrics.externalPower == true) Text("+", fontSize = 12.sp, maxLines = statusMaxLines, color = muted)
         }
         // D-339 item 1.5: the device's LoRa radio. Each arrow stays lit for the device's own 1.5 s after a reading
@@ -142,6 +157,7 @@ internal fun V1StatusStrip(
             Text("↓", color = if (hearing) active else inactive, fontSize = 16.sp, maxLines = statusMaxLines)
             if (metrics.transmitting == null && metrics.receiving == null) Text("—", fontSize = 12.sp, maxLines = statusMaxLines, color = muted)
         }
+    }
     }
     if (readAt != null) key(readAt) {
         val statusAge by produceState(statusAgeLabel(readAt, android.os.SystemClock.elapsedRealtime())) {
@@ -165,6 +181,46 @@ internal fun V1StatusStrip(
                 contentDescription = spokenBuild
             })
     }
+    }
+}
+
+/** D-517: where the battery voltage goes. */
+internal enum class V1VoltagePlace { BESIDE, BELOW, NONE }
+
+/**
+ * D-517: the voltage goes beside the percentage where the line has [room] for it, else under it, and then the needle
+ * drops before the voltage does. In the short landscape strip nothing goes under anything. All widths in dp, without
+ * the needle, which takes [needle].
+ */
+internal fun v1VoltagePlace(room: Float, beside: Float, below: Float, needle: Float, needleAllowed: Boolean,
+                            landscape: Boolean): Pair<V1VoltagePlace, Boolean> {
+    val places = listOf(V1VoltagePlace.BESIDE to beside, V1VoltagePlace.BELOW to below)
+        .filter { !landscape || it.first == V1VoltagePlace.BESIDE }
+    for (shown in listOf(true, false)) {
+        if (shown && !needleAllowed) continue
+        places.firstOrNull { it.second + (if (shown) needle else 0f) <= room }?.let { return it.first to shown }
+    }
+    return V1VoltagePlace.NONE to needleAllowed
+}
+
+/** Counted with the widest values, so the strip doesn't rearrange itself when a number gets a digit more. */
+@Composable
+private fun rememberVoltagePlace(room: Float, metrics: V1DeviceStatusStripState, dbm: Boolean, needleAllowed: Boolean,
+                                 landscape: Boolean): Pair<V1VoltagePlace, Boolean> {
+    val measurer = rememberTextMeasurer()
+    val style = LocalTextStyle.current
+    val density = LocalDensity.current
+    val widestDbm = stringResource(R.string.strip_signal_dbm, "-100")
+    val gps = metrics.gps != V1DeviceGpsStatus.UNAVAILABLE
+    return remember(room, dbm, needleAllowed, landscape, style, density, widestDbm, gps) {
+        fun wide(text: String, size: Int) = with(density) {
+            measurer.measure(text, style.copy(fontSize = size.sp), softWrap = false, maxLines = 1).size.width.toDp().value + 1f
+        }
+        // The strip's margins, the link, the gaps around the free space, and the arrows; then the satellite and battery.
+        val others = 24f + maxOf(42f, if (dbm) wide(widestDbm, 10) else 0f) + 20f + wide("↑", 16) + wide("↓", 16) +
+            (if (gps) 18f + 3f + wide("99", 12) + 10f else 0f) + 18f + 3f + 3f + wide("+", 12) + 10f
+        v1VoltagePlace(room, others + wide("100% · 4.44 V", 12), others + maxOf(wide("100%", 12), wide("4.44 V", 10)),
+            needle = 26f, needleAllowed, landscape)
     }
 }
 
