@@ -283,8 +283,12 @@ bool HeltecV4Oled::draw_strip(std::size_t row, const std::uint8_t* columns) {
 }
 
 bool HeltecV4Oled::light(bool on) {
-    if (!initialized_ || panel_ == nullptr) return false;
-    const auto result = esp_lcd_panel_disp_on_off(panel_, on);
+    if (!initialized_ || io_ == nullptr) return false;
+    // esp_lcd_panel_disp_on_off() sends this same command and then sleeps 100 ms
+    // while the segments switch. The panel keeps its power, so nothing here has
+    // to wait for that, and a loop that reads a radio must not.
+    constexpr int kDisplayOff = 0xAE, kDisplayOn = 0xAF;  // SSD1306 data sheet, table 9-1
+    const auto result = esp_lcd_panel_io_tx_param(io_, on ? kDisplayOn : kDisplayOff, nullptr, 0);
     return result == ESP_OK || record_failure("panel-light", result);
 }
 

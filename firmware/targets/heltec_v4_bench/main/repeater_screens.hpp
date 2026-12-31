@@ -116,7 +116,7 @@ inline RepeaterRows repeater_page(std::size_t page, const RepeaterFacts& f) {
         repeater_row(r, 5, "FREE MEMORY %" PRIu32 " KB", f.free_memory / 1024);
         repeater_row(r, 7, "%s", f.gps == time::GpsClock::Receiver::searching   ? "GPS SEARCHING"
                                  : f.gps == time::GpsClock::Receiver::not_found ? "GPS NOT FOUND"
-                                                                                : "GPS OFF");
+                                                                                : "GPS IDLE");
         break;
     }
     return r;

@@ -4579,6 +4579,12 @@ def test_repeater_build() -> None:
             main_loop.index("g_pump.step()") and "uart_read_bytes(kUart, bytes, sizeof(bytes), 0)" in gps and
             "vTaskDelay" not in gps and "show_rows" not in program,
             "drawing and GPS must not hold up the repeater's radio")
+    screen = (TARGET / "main/heltec_v4_oled.cpp").read_text(encoding="utf-8")
+    light = screen[screen.index("bool HeltecV4Oled::light("):screen.index("bool HeltecV4Oled::render_pairing_pin(")]
+    require("esp_lcd_panel_io_tx_param(io_, on ? kDisplayOn : kDisplayOff, nullptr, 0)" in light and
+            "esp_lcd_panel_disp_on_off(" not in light.replace("// esp_lcd_panel_disp_on_off()", "") and
+            screen.count("esp_lcd_panel_disp_on_off(panel_, ") == 2,
+            "the repeater's display goes on and off without the driver's 100 ms sleep; ordinary boards keep it")
     # A stopped repeater says so on its screen, and no position is read or kept.
     require(program.count('stop("') == 3 and "while (g_pump.step()) {}" in program[:program.index("void log_counters")] and
             "pager.alert(true, now)" in main_loop and "NmeaSatelliteObserver" not in gps and "position(" not in gps + program,
