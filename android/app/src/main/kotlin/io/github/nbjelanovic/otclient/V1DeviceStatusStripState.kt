@@ -27,6 +27,8 @@ data class V1DeviceStatusStripState(
     val linkConnecting: Boolean = false,
     /** Which reading [transmitting] and [receiving] come from, so the strip lights the arrows once per reading. */
     val radioReading: Long? = null,
+    /** D-517: the battery voltage, from the same reading as [batteryPercent]. */
+    val batteryMillivolts: Int? = null,
 ) {
     init {
         require(satellites == null || satellites in 0..99)
@@ -35,6 +37,7 @@ data class V1DeviceStatusStripState(
             require(gps == V1DeviceGpsStatus.UNKNOWN)
             require(satellites == null)
             require(batteryPercent == null)
+            require(batteryMillivolts == null)
             require(externalPower == null)
             require(transmitting == null)
             require(receiving == null)
@@ -74,6 +77,7 @@ internal object V1DeviceStatusStripProjector {
             gps = gps,
             satellites = gnss?.satellites?.takeIf { gnss.state.toDeviceStatus() == gps },
             batteryPercent = parameters?.battery?.value?.percent,
+            batteryMillivolts = parameters?.battery?.value?.millivolts,
             externalPower = when (parameters?.power?.value) {
                 DeviceParameterPowerSource.EXTERNAL, DeviceParameterPowerSource.CHARGING -> true
                 DeviceParameterPowerSource.BATTERY_ONLY -> false
