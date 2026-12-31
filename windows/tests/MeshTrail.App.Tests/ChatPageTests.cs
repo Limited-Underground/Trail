@@ -254,6 +254,98 @@ public sealed partial class AppTests
         computer.Board.Chats.Add(5, "Marko", 90);
     }, bubbles);
 
+    [Theory]
+    [InlineData(ChatState.Ending, false), InlineData(ChatState.Ending, true)]
+    [InlineData(ChatState.Empty, false), InlineData(ChatState.Empty, true)]
+    public Task A_closed_chat_has_no_message_box_and_a_half_typed_text_goes_nowhere(ChatState how, bool bubbles) => Run(async b =>
+    {
+        await b.Until(() => Chat(b).Conversations.Count == 2, "two chats");
+        b.Main.Do("choose", Chat(b).Conversations.First(c => c.Name == "Ana"));
+        await InChat(b);
+        await Write(b, "Lunch at the lake");
+        await b.Until(() => Chat(b).Lines is [{ Good: true }], "delivered");
+        b.Type("See you at");
+        await b.Until(() => Chat(b).Draft.Text == "See you at", "half typed");
+        Assert.True(HasBox(b));
+        var ana = b.Board.Chats.Slots[2]!;
+        if (how == ChatState.Ending) ana.State = how;
+        else b.Board.Chats.Slots[2] = null;
+        await b.Until(() => !Chat(b).CanWrite && !b.Shell.Typing, "closed");
+        // The rest of the message: every one of these is a shortcut.
+        foreach (var key in new[] { PhysicalKey.A, PhysicalKey.N, PhysicalKey.E, PhysicalKey.T, PhysicalKey.O, PhysicalKey.Digit2, PhysicalKey.M }) b.Press(key);
+        b.Press(PhysicalKey.Enter);
+        Assert.Equal((null, "Messages", false), (b.Shell.Dialog, b.Shell.PageName, b.Shell.Light));
+        Assert.False(HasBox(b));
+        Assert.Contains(how == ChatState.Ending ? "This chat is ending. You can still read its messages."
+            : "Your device no longer has this chat. You can still read its messages. Start a chat with a code to talk again.", b.Text);
+        Assert.Contains("Lunch at the lake", b.Text);
+        b.Main.Do("send");
+        Assert.Equal("", b.Shell.Notice);
+        b.Main.Do("choose", Chat(b).Conversations.First(c => c.Name == "Marko"));
+        await b.Until(() => Chat(b).Title == "Marko" && b.Text.Contains("0 of 86"), "the other chat");
+        Assert.True(HasBox(b));
+        Assert.Equal("", Chat(b).Draft.Text);
+        Assert.Single(b.Board.Chats.Sent);
+        Assert.DoesNotContain(b.Computer.Kept().Chats.SelectMany(c => c.Texts), t => t.Text.StartsWith("See you"));
+        // Started again with a new code: it can be written in once more, and nothing went by itself.
+        (ana.State, ana.Generation, ana.Scope[0]) = (ChatState.WaitingForPeer, 10, 1);
+        b.Board.Chats.Slots[2] = ana;
+        b.Main.Do("choose", Chat(b).Conversations.First(c => c.Name == "Ana"));
+        await b.Until(() => Chat(b) is { Title: "Ana", CanWrite: true }, "it starts again");
+        Assert.True(HasBox(b));
+        Assert.Single(b.Board.Chats.Sent);
+    }, computer =>
+    {
+        WithAna(computer);
+        computer.Board.Chats.Add(5, "Marko", 90);
+    }, bubbles);
+
+    [Theory, InlineData(false), InlineData(true)]
+    public Task Changing_a_queued_message_stops_when_the_chat_closes(bool bubbles) => Run(async b =>
+    {
+        await InChat(b);
+        b.Board.Chats.Phase = DeliveryPhase.Queued;
+        await Write(b, "Turning back");
+        await Write(b, "Home by six");
+        await b.Until(() => Chat(b).Lines is [_, { CanEdit: true }], "one waits");
+        b.Click("Edit");
+        await b.Until(() => b.Shell.Typing && Chat(b).Editing, "it is changed");
+        b.Type("Home by nine");
+        b.Board.Chats.Slots[2] = null;
+        await b.Until(() => !Chat(b).CanWrite && !b.Shell.Typing, "closed");
+        Assert.False(HasBox(b));
+        Assert.Equal((false, "Home by six", false), (Chat(b).Editing, Chat(b).Lines[1].Text, Chat(b).Lines[1].CanEdit));
+        Assert.Single(b.Board.Chats.Sent);
+    }, WithAna, bubbles);
+
+    [Theory, InlineData(false), InlineData(true)]
+    public Task A_chat_that_starts_or_connects_again_keeps_its_message_box(bool bubbles) => Run(async b =>
+    {
+        await InChat(b);
+        var ana = b.Board.Chats.Slots[2]!;
+        foreach (var state in new[] { ChatState.WaitingForPeer, ChatState.Accepted })
+        {
+            ana.State = state;
+            await b.Until(() => b.Text.Contains("It opens for typing once both devices have a secure connection."), "not ready");
+            Assert.True(HasBox(b));
+            ana.State = ChatState.Ready;
+            await b.Until(() => Chat(b).Subtitle.Contains("Connected"), "ready");
+            Assert.True(HasBox(b));
+        }
+        b.Press(PhysicalKey.M);
+        await b.Until(() => b.Shell.Typing, "writing");
+        b.Type("See you at");
+        var gone = false;
+        b.Main.Changed += s => gone |= s.Page is MessagesPage { CanWrite: false };
+        for (var i = 0; i < 1000; i++) b.Board.OpenFailures.Enqueue(new BoardException(BoardProblem.Link, "no link"));
+        b.Board.Links[^1].Drop();
+        await b.Until(() => b.Text.Contains("Messages you send now go when it's back."), "the link is gone");
+        b.Type(" six");
+        b.Board.OpenFailures.Clear();
+        await b.Until(() => Chat(b).Subtitle.Contains("Connected") && Chat(b).Places.Length > 0, "it is back");
+        Assert.Equal((false, true, "See you at six"), (gone, b.Shell.Typing, Chat(b).Draft.Text));
+    }, WithAna, bubbles);
+
     [Fact]
     public Task Without_the_device_a_message_waits_here() => Run(async b =>
     {

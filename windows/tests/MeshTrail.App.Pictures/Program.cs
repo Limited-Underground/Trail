@@ -23,6 +23,7 @@ foreach (var look in new[] { ThemeVariant.Dark, ThemeVariant.Light })
     SettingUp(look);
     Talking(look);
     Closed(look);
+    ClosedChats(look);
 }
 Console.WriteLine($"{Directory.GetFiles(folder, "*.png").Length} pictures in {folder}");
 
@@ -317,6 +318,59 @@ void Closed(ThemeVariant look)
     main.Do("choose", ((MessagesPage)main.Shell.Page).Conversations.First(c => c.Name == "Lake Weekend"));
     Until(() => main.Shell.Page is MessagesPage { Title: "Lake Weekend", Note: "You are no longer in this group. You can still read its messages." });
     Save(window, "28-no-longer-in-the-group", look);
+    Close(main, window);
+}
+
+// A private chat that ends while someone is writing, one the device no longer has, and one that is only starting.
+void ClosedChats(ThemeVariant look)
+{
+    using var computer = new FakeComputer { Light = look == ThemeVariant.Light, Bubbles = bubbles };
+    computer.Boards.Save(new SavedBoard(FakeComputer.Near.Value, true, "Nina"));
+    computer.Board.Name = "Nina";
+    (computer.Board.Region, computer.Board.RegionRevision) = (1, 1);
+    computer.Board.Measured = () => FakeBoard.AllParameters();
+    var time = new At(new DateTime(2026, 12, 28, 17, 45, 0));
+    var people = new[] { "Ana", "Marko", "Luka" }.Select((name, i) => FakeChats.Someone(name, (byte)(17 + 13 * i))).ToArray();
+    foreach (var i in new[] { 0, 1, 2 }) computer.Board.Chats.Slots[i] = people[i];
+    uint number = 0;
+    ChatText In(int hour, int minute, string text, int daysAgo = 0) => new() { Id = ++number, Text = text, At = time.On(hour, minute, daysAgo) };
+    ChatText Out(int hour, int minute, string text, int took, int daysAgo = 0)
+    {
+        var at = time.On(hour, minute, daysAgo);
+        return new() { Id = ++number, Mine = true, Text = text, At = at, Tries = 1, WentAt = at, Phase = DeliveryPhase.Collected, ArrivedAt = at.AddSeconds(took) };
+    }
+    Chat Chat(int i, params ChatText[] texts) => new() { Peer = Convert.ToHexString(people[i].Peer), Since = time.On(9, 0, 2), Texts = [.. texts] };
+    computer.Chats.Save(new ChatBook
+    {
+        Chats =
+        [
+            Chat(0, In(16, 2, "Fire is out, camp is packed"), Out(16, 5, "Taking the lower track home.", 3), In(16, 40, "Back on the paved road"),
+                Out(16, 52, "Same here, about an hour to go.", 4), In(17, 31, "Home. Great trip!")),
+            Chat(1, In(15, 12, "Stove and tent are in your truck"), Out(15, 14, "I'll drop them off on Sunday.", 5)),
+            Chat(2, In(17, 10, "Back at the trailhead at six", 2), Out(17, 12, "I'll wait by the board.", 4, 2)),
+        ],
+        Contacts = [.. people.Select(p => new Contact { Peer = Convert.ToHexString(p.Peer), Name = p.Name, FirstSeen = time.On(9, 0, 30) })],
+        NextId = 100,
+    });
+    var main = new Main(computer, new MemoryLog(), time: time);
+    var window = new MainWindow(main);
+    window.Show();
+    main.Start();
+    Until(() => main.Shell.Page is MessagesPage { Title: "Ana", Places.Length: > 0 } p && p.Subtitle.Contains("Connected"));
+    ((MessagesPage)main.Shell.Page).Draft.Text = "Glad you made it, see";
+    Until(() => main.Shell.Page is MessagesPage { Counter: "21 of 86" });
+    Save(window, "29-before-the-chat-ends", look);
+    people[0].State = ChatState.Ending;
+    computer.Board.Chats.Slots[1] = null;
+    people[2].State = ChatState.WaitingForPeer;
+    Until(() => main.Shell.Page is MessagesPage { Title: "Ana" } p && p.Subtitle.Contains("Ending"));
+    Save(window, "30-chat-ending", look);
+    main.Do("choose", ((MessagesPage)main.Shell.Page).Conversations.First(c => c.Name == "Marko"));
+    Until(() => main.Shell.Page is MessagesPage { Title: "Marko" } p && p.Subtitle.Contains("Not on your device"));
+    Save(window, "31-chat-not-on-the-device", look);
+    main.Do("choose", ((MessagesPage)main.Shell.Page).Conversations.First(c => c.Name == "Luka"));
+    Until(() => main.Shell.Page is MessagesPage { Title: "Luka" } p && p.Subtitle.Contains("Connecting"));
+    Save(window, "32-chat-starting", look);
     Close(main, window);
 }
 
