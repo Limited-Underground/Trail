@@ -677,6 +677,53 @@ void ended_group_persists() {
     CHECK(snapshot.state == State::distrusted && snapshot.version == 3);
 }
 
+// I-618: a member board that accepted a newer member opens the group again after
+// the admin ended it, with the tap kept; also a record an older build wrote (the
+// stored bytes are the same) and once it is distrusted.
+void ended_group_keeps_accepted_member() {
+    Fixture f;
+    Roster last{};
+    CHECK(end_group(f.rosters.current, crypto, last));
+    const auto ended_bytes = seal(last);
+    CHECK(offer(f.owner, ended_bytes).outcome == Outcome::accepted_ended);
+    const auto stored = f.kv.disk.at({kRosterNs, "g0"});
+    constexpr std::size_t kAcceptedAt = 4 + 8 + 2 * kPublicKeyBytes + 4 + 4;
+    CHECK(stored[kAcceptedAt] == 1U << 2);
+
+    std::array<std::uint8_t, kMaximumRosterBytes> bytes{};
+    DurableRosterSnapshot snapshot{};
+    const auto writes = f.kv.committed.size();
+    GroupPairIndex index(f.kv, local);
+    DurableGroupRoster restored(f.kv, index, crypto, admin, group, local);
+    CHECK(restored.reopen() == Err::none);
+    CHECK(restored.snapshot(snapshot, bytes.data(), bytes.size()) == Err::none);
+    CHECK(snapshot.state == State::ended && snapshot.version == 4 && snapshot.bytes == ended_bytes.size());
+    CHECK(std::equal(ended_bytes.begin(), ended_bytes.end(), bytes.begin()));
+    CHECK(restored.accepted(peer) && !restored.find_pair(peer) && !restored.reserve_pair(peer));
+    CHECK(restored.accept_member(peer) == Err::refused);
+    CHECK(offer(restored, ended_bytes).outcome == Outcome::not_member);
+    CHECK(f.kv.committed.size() == writes && f.kv.disk.at({kRosterNs, "g0"}) == stored);
+
+    // A tap for a member who is not newer than this board (the admin) is still damage.
+    auto damaged = stored;
+    damaged[kAcceptedAt] = 1U << 0;
+    const auto crc_at = damaged.size() - 4;
+    const auto crc = configuration_crc32({damaged.data(), crc_at});
+    for (int i = 0; i < 4; ++i) damaged[crc_at + i] = static_cast<std::uint8_t>(crc >> (24 - 8 * i));
+    f.kv.disk.at({kRosterNs, "g0"}) = damaged;
+    GroupPairIndex damaged_index(f.kv, local);
+    DurableGroupRoster refused(f.kv, damaged_index, crypto, admin, group, local);
+    CHECK(refused.reopen() == Err::invalid_record);
+    f.kv.disk.at({kRosterNs, "g0"}) = stored;
+
+    CHECK(restored.stop_trusting() == Err::none);
+    GroupPairIndex later_index(f.kv, local);
+    DurableGroupRoster later(f.kv, later_index, crypto, admin, group, local);
+    CHECK(later.reopen() == Err::none && later.accepted(peer));
+    CHECK(later.snapshot(snapshot, bytes.data(), bytes.size()) == Err::none);
+    CHECK(snapshot.state == State::distrusted && snapshot.version == 4);
+}
+
 // A board removed in a version it missed, then sent the ended roster, holds the
 // group as left, and that record opens again after a restart.
 void removed_then_ended() {
@@ -704,8 +751,9 @@ int main() {
     legacy_record_still_opens();
     ended_group_persists();
     removed_then_ended();
+    ended_group_keeps_accepted_member();
     interrupted_owned_creation();
     terminal_pair_retirement();
     interrupted_distrust_retirement();
-    std::cout << "PASS: 15 durable group roster scenario groups\n";
+    std::cout << "PASS: 16 durable group roster scenario groups\n";
 }
