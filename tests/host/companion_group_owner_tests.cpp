@@ -1646,6 +1646,25 @@ void accept_member_stores_the_tap() {
     c.platform.message_result.pairs.group_id = group;
     const auto listed = c.execute(c.owner, pairs);
     CHECK(listed.status == Status::ok && c.platform.last_message_command.operation == Operation::group_pairs);
+
+    // I-618: the admin ends the group. Bea's board, which holds the tap for Cal,
+    // still reads it (as ended), takes the resent roster, makes a new group and
+    // clears the ended one.
+    CHECK(admin.owner.messaging_roster(group, held, digest, owned, ended) && held.version == 3);
+    auto scope3 = created.scope;
+    scope3.roster_digest = digest;
+    const auto over = admin.execute(admin.owner, {Operation::end_group, 0, scope3});
+    CHECK(over.status == Status::ok);
+    std::array<std::uint8_t, roster::kMaximumRosterBytes> last{};
+    const auto last_size = admin.owner.messaging_signed_roster(group, last.data(), last.size());
+    CHECK(last_size != 0);
+    CHECK(b.owner.offer_member_roster(group, admin_key, last.data(), last_size));
+    const auto shown = reassemble(b, b.owner, 0, over.scope, ReadState::ended);
+    CHECK(shown.size() == last_size && std::equal(shown.begin(), shown.end(), last.begin()));
+    CHECK(b.owner.offer_member_roster(group, admin_key, last.data(), last_size));
+    CHECK(b.create(b.owner).status == Status::ok);
+    CHECK(b.execute(b.owner, {Operation::forget_group, 0, over.scope}).status == Status::ok);
+    CHECK(!b.owner.messaging_owns_group(group));
 }
 
 void pair_codec_round_trips() {
