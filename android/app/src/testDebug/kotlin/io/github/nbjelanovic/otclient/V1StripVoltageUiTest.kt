@@ -92,7 +92,7 @@ class V1StripVoltageUiTest {
                 node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layout)
                 val text = layout.single().layoutInput.text.text
                 assertEquals("$text in one line at $at", 1, layout.single().lineCount)
-                assertTrue("$text whole at $at", !layout.single().hasVisualOverflow)
+                assertTrue("$text whole at $at", !layout.single().didOverflowWidth)
                 assertTrue("$text inside at $at", node.boundsInRoot.right <= strip.right - 1 && node.boundsInRoot.width > 0)
                 text
             }
