@@ -1,80 +1,63 @@
 # Funding application answer bank
 
-Status date: 2026-08-10
+Status date: 2026-12-29
 
-Replace all bracketed fields and tailor every response to the actual program.
-The public product name remains undecided; do not substitute ECLU by default.
-All cash, hardware, discount, loan, sponsorship, and service-credit requests are
-on hold. This answer bank is retained as preparation material only; do not
-tailor it for outreach, contact a source, submit, accept, or connect an account
-until the owner explicitly clears the hold.
+Replace all bracketed fields and tailor each response to the actual program. The owner
+approves each submission. Check claims against the
+[fact sheet](PROJECT_FACT_SHEET.md). Some programs do not accept AI-written answers;
+read their rules first.
 
 ## 50-word summary
 
-`[PUBLIC PROJECT NAME]`, developed in the OpenTrail repository, is an open-source
-effort to create self-contained ESP32/LoRa devices for offline group messaging,
-location awareness, priority alerts, and controlled relaying. Initial funding
-would turn proven host components and three-radio bench evidence into four
-identical field-test units and a documented four-person pilot.
+MeshTrail is an open-source project that lets small groups share messages and
+location directly over LoRa radio, with no central server. It works on the bench with
+Heltec boards and Android phones. Support would fund the field test and a first full
+six-person group.
 
 ## 150-word summary
 
-`[PUBLIC PROJECT NAME]` is an open-source communication and awareness project
-maintained under the Limited Underground umbrella. The work explores portable
-ESP32-class LoRa devices that remain useful without cellular service, internet,
-a phone, a central server, or a repeater. Possible settings include vehicle
-groups, racing support, camping, rural property, severe weather, off-road use,
-and volunteer field operations. The OpenTrail repository already contains a
-documented architecture, deterministic protocol/state components, public CI,
-privacy-safe evidence tooling, and bounded physical testing with two Heltec
-clients and a Seeed SenseCAP repeater, including a 300/300 five-hour bench soak.
-It does not yet contain production firmware or a field-validated reference
-device. The proposed funded milestone is intentionally narrow: select one exact
-client configuration, build four identical self-contained units plus spares,
-complete target integration, and conduct repeatable four-person field sessions
-with published aggregate results and honest failure reporting.
+MeshTrail is an open-source project under the Limited Underground umbrella. Each
+person pairs an Android phone with a small LoRa radio board, and the boards carry
+messages, quick statuses and location directly between them. No internet service,
+account or central server is needed. It is meant for trail groups, families, rural
+property, camping and volunteer field work. On the bench, with Heltec V4 boards and
+two Android phones, pairing, one-to-one chats, QR-code groups and location sharing
+work, and messages are encrypted and authenticated between boards. Groups were tried
+with three boards. The field test for range and endurance is still open, production
+security is not switched on yet, and there is no public release. The proposed
+milestone is narrow: equip one full six-person group with matching boards, run
+repeatable field sessions, and publish the results, including failures and limits.
 
 ## Need statement
 
-Groups frequently operate where normal cellular coverage is absent, congested,
-or unreliable. Available systems can be closed, subscription-dependent,
-phone-dependent, optimized for one activity, or difficult to inspect and
-modify. This project investigates a transparent base device that works locally
-first and treats repeaters, vehicle integration, larger displays, and remote
-backup as optional additions rather than prerequisites.
+Groups that travel, work or live spread out need a simple way to stay in touch and
+see where everyone is. Available systems can be closed, subscription-dependent,
+built for one activity, or difficult to inspect and modify. MeshTrail is an open
+phone-and-radio pair that works directly between group members. Repeaters, vehicle
+integration, larger displays and a server are optional additions, not requirements.
 
 ## Proposed use of support
 
 Support will be restricted to the next evidence milestone:
 
-- acquire or receive six identical candidate nodes, enough for four active
-  participants and two spares;
-- obtain matching GNSS, antenna, power, enclosure, mounting, and recovery parts;
-- complete direct target-firmware integration and reproducible provisioning;
-- measure power, GNSS, UI, radio, recovery, and basic environmental behavior;
-- execute at least three one-hour four-person sessions in materially different
-  environments; and
-- publish privacy-safe results, build/configuration instructions, defects, and
-  an itemized use-of-funds report.
+- six matching boards for one full group, plus spares;
+- antennas, power and enclosures for field use;
+- repeatable field sessions in different surroundings; and
+- published results, build instructions, defects and an itemized use-of-funds report.
 
 ## Why this team/project can execute
 
-The project already uses evidence gates rather than product claims. It has
-separate OpenTrail and OpenGauge repositories, Apache-2.0 licensing, public
-automated validation, explicit hardware-evidence tiers, versioned protocols,
-fail-closed test-result tooling, and documented limits. Existing physical work
-has produced repeatable close-bench delivery and relay evidence while clearly
-recording what it does not prove.
+The project has public source under Apache-2.0, host tests that run on each change,
+versioned protocols, dated device records and written limits on what each test
+proves. Pairing, chats, groups and location sharing already work on the bench.
 
 ## Deliverables
 
-1. Frozen bill of materials and versioned firmware/toolchain manifest.
-2. Reproducible build, flash, configuration, and recovery instructions.
-3. Four operational units plus documented spare/replacement handling.
-4. Three privacy-safe four-person pilot datasets and deterministic verdicts.
-5. Public defect and limitation report.
-6. Updated tested-compatible hardware evidence.
-7. Next-phase four-plus-repeater plan based on observed results.
+1. Parts list and versioned firmware for the test group.
+2. Build, installation and recovery instructions.
+3. One working six-person group with spares.
+4. Privacy-safe results from the field sessions.
+5. Public list of defects and limits.
 
 ## Public benefit
 
@@ -90,7 +73,7 @@ dependent on a proprietary cloud service.
 Success is not defined as a flawless demonstration. It means:
 
 - the exact funded hardware and firmware are reproducible;
-- all four units meet the declared readiness gates;
+- all units meet the declared readiness gates;
 - planned sessions run without infrastructure dependencies;
 - evidence passes the privacy and structural validators;
 - delivery, duplicate, latency, battery, usability, recovery, and failure data
@@ -130,4 +113,4 @@ privacy model are decided.
 - `[CONFLICT-OF-INTEREST DISCLOSURES]`
 - `[PROJECT DATES]`
 - `[FINAL ITEMIZED BUDGET]`
-- `[WRITTEN CONFIRMATION THAT THE PRIVATE FUNDING/PROPERTY HOLD IS CLEARED]`
+- `[WRITTEN CONFIRMATION THAT THE PRIVATE LEGAL AND FINANCIAL CHECK IS DONE]`

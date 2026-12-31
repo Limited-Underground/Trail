@@ -1,27 +1,25 @@
 # Funding budget and milestone model
 
-Status date: 2026-08-10
+Status date: 2026-12-29 (price ranges are from 2026-08-10 and need new quotes)
 
 These are planning ranges, not quotes or an approved spending authorization.
 Every application must replace them with dated, opportunity-eligible prices and
 identify tax, shipping, donated value, matching funds, and restricted costs.
 
-All cash, hardware, discount, loan, sponsorship, and service-credit requests are
-currently on hold. These ranges remain planning material only and do not
-authorize opportunity research, outreach, submission, account activity,
-acceptance, shipment, or purchasing.
+Requests may be prepared. Each one still needs owner approval before it is sent, and
+again before anything is accepted.
 
 ## First funded outcome
 
-Produce four identical self-contained client units plus two spares, complete the
-minimum direct target integration, and conduct the defined four-person pilot in
-at least three materially different one-hour environments.
+Equip one full six-person group with matching boards, and run repeatable field
+sessions in at least three different surroundings. The ranges below cover six new
+boards. Subtract boards the project already owns and add spares when quoting.
 
 ## Preliminary cash budget
 
 | Category | Planning range | Basis and evidence required |
 | --- | ---: | --- |
-| Six identical client nodes | $360–$900 | Exact board/SKU/revision quote; four active plus two spares |
+| Six identical client nodes | $360–$900 | Exact board/SKU/revision quote; six for one full group |
 | GNSS, displays, inputs, storage | $200–$750 | Remove anything already integrated into the frozen node |
 | Enclosures and mounts | $240–$600 | Six field prototypes, fasteners, seals, and safe access |
 | Batteries, charging, and power | $180–$450 | Six units plus protected charging and measured runtime setup |
@@ -45,8 +43,6 @@ rate, hours, payroll/contract status, and deliverable linkage.
 
 Requested outcome: six matched candidate nodes and relevant accessories.
 
-Current authorization: on hold.
-
 Acceptance evidence:
 
 - receiving inventory and estimated fair value;
@@ -57,25 +53,21 @@ Acceptance evidence:
 
 ### Level B — microgrant, approximately $2,500
 
-Requested outcome: close the minimum hardware gap and finish four-unit bench
+Requested outcome: close the minimum hardware gap and finish six-board bench
 readiness. This amount may require donated boards or owner cost sharing.
-
-Current authorization: on hold.
 
 Milestone evidence:
 
 - exact bill of materials;
-- four working identical units;
+- six working matching units;
 - reproducible build/flash/recovery procedure;
 - measured GNSS, display/input, power, and radio smoke tests; and
 - public expenditure ledger.
 
 ### Level C — pilot grant, approximately $5,000–$7,500
 
-Requested outcome: complete Level B plus at least three four-person standalone
+Requested outcome: complete Level B plus at least three group
 field sessions and their public aggregate reports.
-
-Current authorization: on hold.
 
 Milestone evidence:
 
@@ -84,7 +76,7 @@ Milestone evidence:
 - complete session logs and deterministic verdicts;
 - participant usability and failure summaries;
 - defect/limitation register; and
-- next four-plus-repeater plan.
+- next plan, with a repeater.
 
 ### Level D — extended development, approximately $10,000–$25,000
 
@@ -95,16 +87,14 @@ This level requires a separately approved scope, labor model, data-retention
 policy, security review, and legal applicant. It must not be presented as the
 cost of completing or commercially launching the entire system.
 
-Current authorization: on hold.
-
 ## Milestone release rule
 
 Whenever possible, request milestone-based release rather than promising a
 calendar-only result:
 
 1. hardware and toolchain freeze;
-2. four-unit bench acceptance;
-3. first four-person session;
+2. six-board bench acceptance;
+3. first group session;
 4. remaining two environments and final pilot report; and
 5. repeater-phase go/no-go decision.
 
