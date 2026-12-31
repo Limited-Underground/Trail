@@ -19,6 +19,7 @@ constexpr std::int16_t RADIOLIB_ERR_RX_TIMEOUT = -6;
 constexpr std::int16_t RADIOLIB_LORA_DETECTED = -702;
 constexpr std::int16_t RADIOLIB_CHANNEL_FREE = -703;
 constexpr std::int16_t RADIOLIB_ERR_SPI_CMD_TIMEOUT = -705;
+constexpr std::uint16_t RADIOLIB_SX126X_CMD_GET_STATS = 0x10;
 constexpr std::uint16_t RADIOLIB_SX126X_CMD_GET_IRQ_STATUS = 0x12;
 constexpr std::uint16_t RADIOLIB_SX126X_CMD_GET_RX_BUFFER_STATUS = 0x13;
 constexpr std::uint16_t RADIOLIB_SX126X_CMD_GET_PACKET_STATUS = 0x14;
@@ -55,6 +56,7 @@ inline std::size_t length = 3;
 inline std::array<std::uint8_t, 255> packet{};
 inline std::array<std::uint8_t, 3> packet_status{0xA0, 0xFC, 0xB4};
 inline std::uint8_t noise_raw = 0xBE;
+inline std::array<std::uint8_t, 6> stats{};
 inline std::array<std::uint8_t, 255> transmitted{};
 inline std::size_t transmitted_bytes = 0;
 inline std::array<int, 49> gpio{};
@@ -89,7 +91,7 @@ inline void reset() {
     chip_mode = Mode::standby; calls.clear(); fault.clear(); irq = 0; length = 3;
     packet.fill(0); packet[0] = 7; packet[1] = 8; packet[2] = 9;
     packet_status = {0xA0, 0xFC, 0xB4};
-    noise_raw = 0xBE;
+    noise_raw = 0xBE; stats.fill(0);
     transmitted.fill(0); transmitted_bytes = 0; gpio.fill(0); now_us = 100000; callback = {};
     gpio_writes.clear(); status_override = -1; status_reads = 0; busy_stuck = false;
     cad_done = true; cad_result = RADIOLIB_CHANNEL_FREE; airtime_us = 31'001; measured_bytes = 0;
@@ -140,6 +142,12 @@ public:
             if (const auto r = radio_mock::op("packet_status")) return r;
             if (size != 3) return -1;
             for (std::size_t i = 0; i < 3; ++i) data[i] = radio_mock::packet_status[i];
+            return 0;
+        }
+        if (command == RADIOLIB_SX126X_CMD_GET_STATS) {
+            if (const auto r = radio_mock::op("stats")) return r;
+            if (size != radio_mock::stats.size()) return -1;
+            for (std::size_t i = 0; i < size; ++i) data[i] = radio_mock::stats[i];
             return 0;
         }
         if (command == RADIOLIB_SX126X_CMD_GET_RSSI_INST) {

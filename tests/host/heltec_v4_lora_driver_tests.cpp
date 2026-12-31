@@ -23,6 +23,7 @@
 #include "heltec_v4_lora.hpp"
 #include "kct8103l_front_end.hpp"
 #include "opentrail/lora_airtime.hpp"
+#include "radio_pause.hpp"
 
 using opentrail::target::heltec_v4_bench::HeltecBoard;
 using opentrail::target::heltec_v4_bench::HeltecV4Lora;
@@ -179,15 +180,167 @@ void test_rx_before_tx() {
     poll(e, 200);
     EXPECT(mock::count("start_tx") == 1);
 
-    // A full receive slot still counts a subsequent frame as dropped.
+    // A full receive queue still counts a subsequent frame as dropped, and
+    // nothing is launched while a received frame waits.
     mock::reset(); HeltecV4Lora f{g_random}; begin(f);
-    mock::irq = RADIOLIB_SX126X_IRQ_RX_DONE | RADIOLIB_SX126X_IRQ_HEADER_VALID;
-    f.service(50);
+    for (std::size_t i = 0; i < HeltecV4Lora::kReceiveQueue; ++i) {
+        mock::irq = RADIOLIB_SX126X_IRQ_RX_DONE | RADIOLIB_SX126X_IRQ_HEADER_VALID;
+        f.service(50 + i);
+    }
     queue(f);
     mock::irq = RADIOLIB_SX126X_IRQ_RX_DONE | RADIOLIB_SX126X_IRQ_HEADER_VALID;
     poll(f, 100);
-    EXPECT(f.counters().rx_frames == 1 && f.counters().rx_dropped == 1);
+    EXPECT(f.counters().rx_frames == HeltecV4Lora::kReceiveQueue && f.counters().rx_dropped == 1);
     EXPECT(mock::count("start_cad") == 0 && take(f));
+}
+
+// OT-0765: frames keep their order, their own levels and their own time.
+void test_receive_queue_order() {
+    mock::reset(); HeltecV4Lora d{g_random}; begin(d);
+    const auto arrive = [&](std::uint8_t mark, std::uint64_t at) {
+        mock::packet[0] = mark;
+        mock::length = 3U + mark;
+        mock::packet_status[0] = static_cast<std::uint8_t>(100 + mark);
+        mock::irq = RADIOLIB_SX126X_IRQ_RX_DONE | RADIOLIB_SX126X_IRQ_HEADER_VALID;
+        d.service(at);
+    };
+    const auto next = [&](std::uint8_t mark, std::uint64_t at) {
+        std::array<std::uint8_t, 255> buf{};
+        const auto got = d.receive({buf.data(), buf.size()});
+        EXPECT(got.has_frame() && buf[0] == mark && got.received_bytes == 3U + mark);
+        EXPECT(got.metadata.received_at_ms == at && d.last_packet_status()[0] == 100 + mark);
+    };
+    arrive(1, 10); arrive(2, 20); arrive(3, 30);
+    EXPECT(d.status().receive_queue_depth == 3);
+    std::array<std::uint8_t, 2> small{};
+    EXPECT(d.receive({small.data(), small.size()}).error == RadioError::buffer_too_small);
+    next(1, 10); next(2, 20);
+    arrive(4, 40); arrive(5, 50); arrive(6, 60);  // round the end of the queue
+    next(3, 30); next(4, 40); next(5, 50); next(6, 60);
+    EXPECT(!take(d) && d.counters().rx_dropped == 0);
+    arrive(1, 70);
+    d.stop();
+    EXPECT(!take(d));
+}
+
+// The air and the loop of OT-0765: the chip holds one frame, a restart of
+// reception cuts off a frame on its way in, and a second complete frame
+// overwrites the first. Times in ms.
+struct Air {
+    struct Frame { std::int64_t from, to; std::uint8_t mark; bool cut{false}; bool done{false}; };
+    std::vector<Frame> frames;
+    std::int64_t now{0};
+    void to(std::int64_t t) {
+        for (; now < t; ++now)
+            for (auto& f : frames) {
+                if (f.from <= now && now < f.to && mock::chip_mode != mock::Mode::rx) f.cut = true;
+                if (f.to == now + 1 && !f.cut && !f.done) {
+                    f.done = true;
+                    mock::packet[0] = f.mark;
+                    mock::irq = RADIOLIB_SX126X_IRQ_RX_DONE | RADIOLIB_SX126X_IRQ_HEADER_VALID;
+                }
+            }
+    }
+    void restarted() {
+        for (auto& f : frames) if (f.from <= now && now < f.to) f.cut = true;
+    }
+};
+
+// Marks taken by the loop, in order. busy_ms: what handling one frame takes.
+std::vector<std::uint8_t> run_loop(std::vector<Air::Frame> frames, std::int64_t phase, bool read_in_pause,
+                                   std::int64_t busy_ms = 5) {
+    mock::reset(); HeltecV4Lora d{g_random}; begin(d);
+    Air air{std::move(frames)};
+    mock::callback = [&](const std::string& call) { if (call == "finish_rx") air.restarted(); };
+    std::vector<std::uint8_t> taken;
+    air.to(phase);
+    while (air.now < 2000) {
+        d.service(static_cast<std::uint64_t>(air.now));
+        std::array<std::uint8_t, 255> buf{};
+        if (d.receive({buf.data(), buf.size()}).has_frame()) {
+            taken.push_back(buf[0]);
+            air.to(air.now + busy_ms);
+        }
+        if (read_in_pause)
+            opentrail::target::heltec_v4_bench::pause_reading_radio(
+                d, 10, [&] { air.to(air.now + 10); }, [&] { return static_cast<std::uint64_t>(air.now); });
+        else
+            air.to(air.now + 100);
+    }
+    mock::callback = {};
+    return taken;
+}
+
+void test_pause_reads_radio() {
+    using Marks = std::vector<std::uint8_t>;
+    // An original of 91 ms, and the repeater's copy 30 ms after its end.
+    const std::vector<Air::Frame> pair{{200, 291, 1}, {321, 412, 2}};
+    unsigned once_per_pass = 0, in_pause = 0;
+    for (std::int64_t phase = 0; phase < 100; ++phase) {
+        once_per_pass += run_loop(pair, phase, false) == Marks{1, 2};
+        in_pause += run_loop(pair, phase, true) == Marks{1, 2};
+    }
+    EXPECT(in_pause == 100);
+    EXPECT(once_per_pass < 50);  // the fault this replaces
+    // Three short frames within one pause: all taken, in order.
+    const std::vector<Air::Frame> three{{205, 230, 1}, {245, 265, 2}, {280, 295, 3}};
+    for (std::int64_t phase = 0; phase < 10; ++phase)
+        EXPECT((run_loop(three, phase * 10, true) == Marks{1, 2, 3}));
+    // Not solved: while a frame is handled for 300 ms nothing reads the radio,
+    // and of two frames that arrive then only the last is left.
+    EXPECT((run_loop({{100, 150, 1}, {200, 291, 2}, {321, 412, 3}}, 0, true, 300) == Marks{1, 3}));
+    // One frame that arrives then is kept.
+    EXPECT((run_loop({{100, 150, 1}, {200, 291, 2}}, 0, true, 300) == Marks{1, 2}));
+
+    // The pause sleeps every tick and only completes: nothing is launched.
+    mock::reset(); HeltecV4Lora d{g_random}; begin(d);
+    queue(d);
+    unsigned slept = 0;
+    std::uint64_t now = 100;
+    const auto tick = [&] { ++slept; now += 10; };
+    const auto clock = [&] { return now; };
+    opentrail::target::heltec_v4_bench::pause_reading_radio(d, 10, tick, clock);
+    EXPECT(slept == 10 && mock::count("start_cad") == 0 && mock::count("start_tx") == 0);
+    // A transmission that ends during the pause is over at once: the board listens again.
+    d.launch_queued(now);
+    EXPECT(mock::chip_mode == mock::Mode::tx);
+    opentrail::target::heltec_v4_bench::pause_reading_radio(
+        d, 1, [&] { tick(); mock::irq = RADIOLIB_SX126X_IRQ_TX_DONE; }, clock);
+    EXPECT(d.counters().tx_completed == 1 && mock::chip_mode == mock::Mode::rx);
+    // A radio that is off: the pause still lasts.
+    d.stop();
+    slept = 0;
+    const auto calls = mock::calls.size();
+    opentrail::target::heltec_v4_bench::pause_reading_radio(d, 10, tick, clock);
+    EXPECT(slept == 10 && mock::calls.size() == calls);
+}
+
+// OT-0765: what the bench counts of frames lost inside the radio.
+void test_loss_counts() {
+    mock::reset(); HeltecV4Lora d{g_random}; begin(d);
+    const auto frame = [&](std::uint8_t power) {
+        mock::noise_raw = power;
+        mock::irq = RADIOLIB_SX126X_IRQ_RX_DONE | RADIOLIB_SX126X_IRQ_HEADER_VALID;
+        d.service(100);
+        EXPECT(take(d));
+    };
+    frame(0x50);
+    EXPECT(mock::count("noise") == 0 && d.counters().rx_restarts_busy == 0);  // bench builds only
+    d.measure_noise(true);
+    frame(0xDC);  // -110 dBm: quiet
+    EXPECT(d.counters().rx_restarts_busy == 0);
+    frame(0x50);  // -40 dBm: someone sends
+    EXPECT(d.counters().rx_restarts_busy == 1);
+    queue(d);
+    d.launch_queued(100);  // listening for a send ends reception too
+    EXPECT(d.counters().rx_restarts_busy == 2);
+
+    mock::stats = {0x01, 0x02, 0x00, 0x03, 0x04, 0x05};
+    opentrail::target::heltec_v4_bench::ChipPacketCounts chip{};
+    EXPECT(d.read_chip_counts(chip) && chip.received == 0x0102 && chip.crc_errors == 3 && chip.header_errors == 0x0405);
+    mock::fault = "stats";
+    EXPECT(!d.read_chip_counts(chip) && !d.running());
+    EXPECT(!d.read_chip_counts(chip));
 }
 
 void test_busy_then_clear() {
@@ -269,25 +422,26 @@ void test_noise_readings() {
     const auto read = d.take_noise();
     EXPECT(read.count == 3 && read.lowest_dbm == -95 && read.median_dbm == -75);
     EXPECT(d.take_noise().count == 0);
-    // A waiting packet is taken instead, and the next reading waits.
+    // A waiting packet is taken instead, and the next reading waits. Ending
+    // reception reads the channel once too, for rx_restarts_busy only.
     mock::irq = RADIOLIB_SX126X_IRQ_RX_DONE | RADIOLIB_SX126X_IRQ_HEADER_VALID;
     d.service(5000);
-    EXPECT(take(d) && mock::count("noise") == 3);
+    EXPECT(take(d) && mock::count("noise") == 4);
     d.service(5000 + every - 1);
-    EXPECT(mock::count("noise") == 3);
+    EXPECT(mock::count("noise") == 4 && d.take_noise().count == 0);
     // None during a transmission.
     queue(d);
     d.launch_queued(6000);
     d.service(6000);
     d.service(6000 + every);
-    EXPECT(mock::count("start_tx") == 1 && mock::count("noise") == 3);
+    EXPECT(mock::count("start_tx") == 1 && mock::count("noise") == 5);
     mock::irq = RADIOLIB_SX126X_IRQ_TX_DONE;
     d.service(6300);
     mock::irq = 0;
     d.service(6301);
-    EXPECT(mock::count("noise") == 3);
+    EXPECT(mock::count("noise") == 5);
     d.service(6300 + every);
-    EXPECT(mock::count("noise") == 4 && d.running());
+    EXPECT(mock::count("noise") == 6 && d.running() && d.take_noise().count == 1);
 }
 
 // F3: RadioLib's rule; a header error is fatal only without a valid header.
@@ -705,6 +859,10 @@ int main() {
     test_discard_retires_only_unlaunched_queue_entry();
     test_command_failures();
     groups += 10;
+    test_receive_queue_order();
+    test_pause_reads_radio();
+    test_loss_counts();
+    groups += 3;
     test_header_rule();
     test_active_bench_profile();
     test_board_selection();

@@ -34,6 +34,9 @@ struct LoraCounters {
     std::uint32_t tx_refused{0};  // queued frames dropped because transmit was not permitted
     std::uint32_t tx_busy_dropped{0};  // busy with no further backoff available
     std::uint32_t tx_prelaunch_dropped{0};  // accepted queue entries discarded before TX launch
+    // Bench only (measure_noise): reception restarted while the channel was in
+    // use, so a frame was probably cut off. Weak frames are not seen: a minimum.
+    std::uint32_t rx_restarts_busy{0};
     std::uint32_t cad_backoffs_scheduled{0};  // cumulative actual deferrals, including later drops
 };
 
@@ -41,9 +44,22 @@ struct LoraCounters {
 // Without a grant the driver never transmits; it still receives.
 using TransmitPermission = bool (*)(void* context);
 
+// The SX1262's own packet counts since its start (GetStats, 16 bits each). More
+// received than this driver read means frames were overwritten in the chip.
+struct ChipPacketCounts {
+    std::uint16_t received{0};
+    std::uint16_t crc_errors{0};
+    std::uint16_t header_errors{0};
+};
+
 class HeltecV4Lora final : public radio::RadioTransport {
 public:
     static constexpr std::size_t kMtu = 255;
+    // Received frames that wait for the loop, oldest first.
+    static constexpr std::size_t kReceiveQueue = 4;
+    // Channel power that means someone is sending. The noise floor at 500 kHz
+    // is near -111 dBm.
+    static constexpr int kChannelInUseDbm = -100;
 
     explicit HeltecV4Lora(security::SecureRandomSource& random) : random_(random) {}
     HeltecV4Lora(const HeltecV4Lora&) = delete;
@@ -76,13 +92,15 @@ public:
     [[nodiscard]] LoraCounters counters() const { return counters_; }
     // I-347: SPI transfers that did not run; each one ended in a radio fault.
     [[nodiscard]] std::uint32_t spi_failures() const { return hal_.spi_failures(); }
-    // Raw GetPacketStatus bytes of the last received frame (bench diagnostic).
+    // Raw GetPacketStatus bytes of the frame receive() gave last (bench diagnostic).
     [[nodiscard]] std::array<std::uint8_t, 3> last_packet_status() const { return last_packet_status_; }
     // I-512: channel power read while receiving and no packet waits, at most
     // every kNoiseMs; the readings since the last call.
     static constexpr std::uint64_t kNoiseMs = 250;
     void measure_noise(bool on) { measure_noise_ = on; }  // off unless a bench build asks
     [[nodiscard]] ChannelNoise::Reading take_noise() { return noise_.take(); }
+    // One short SPI read; false when the radio is off or the read failed.
+    [[nodiscard]] bool read_chip_counts(ChipPacketCounts& out);
 
     [[nodiscard]] std::size_t mtu() const override { return kMtu; }
     [[nodiscard]] radio::TransportStatus status() const override;
@@ -102,6 +120,7 @@ private:
     bool take_received_frame(std::uint16_t irq, std::uint64_t now_ms);
     bool complete_transmit(std::uint16_t irq);
     bool arm_receive();
+    void note_restart();
     [[nodiscard]] bool transmit_permitted() const;
     std::int16_t detect_channel_activity();
     void back_off(std::uint64_t now_ms);
@@ -143,10 +162,16 @@ private:
     bool g3_memory_{false};
 
     std::array<std::uint8_t, kMtu> tx_{};
-    std::array<std::uint8_t, kMtu> rx_{};
+    struct Received {
+        std::array<std::uint8_t, kMtu> bytes{};
+        std::size_t size{0};
+        radio::LinkMetadata metadata{};
+        std::array<std::uint8_t, 3> packet_status{};
+    };
+    std::array<Received, kReceiveQueue> rx_{};
+    std::size_t rx_first_{0};
+    std::size_t rx_count_{0};
     std::size_t tx_bytes_{0};
-    std::size_t rx_bytes_{0};
-    radio::LinkMetadata rx_metadata_{};
     security::SecureRandomSource& random_;
     std::uint64_t tx_started_ms_{0};
     std::uint64_t retry_at_ms_{0};

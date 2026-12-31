@@ -610,6 +610,7 @@ def test_contract() -> None:
         # MeshTrail Repeater.
         "main/repeater.cmake",
         "main/repeater_main.cpp",
+        "main/radio_pause.hpp",
         "main/repeater_page.hpp",
         "main/repeater_settings.cmake",
         "repeater.settings.example",
@@ -4146,7 +4147,7 @@ def test_f5_messaging_runtime_surface() -> None:
     require("g_board_messaging.queued_launch_allowed(" in gate and "esp_timer_get_time()" in gate and
             "g_board_pairing.queued_launch_allowed(" in gate,
             "F5 and pairing must retain exact-copy fresh-time launch checks")
-    loop = app[app.index("if (g_lora.running()) {"):]
+    loop = app[app.index("if (g_lora.running() || lora_ran_before_pause) {"):]
     require(loop.index("g_lora.receive(") < loop.index("g_board_messaging.service(") < loop.index("g_lora.launch_queued("),
             "RX must be processed before service and queued launch")
     require("!g_board_messaging.owns_radio()" in loop,
@@ -4628,10 +4629,23 @@ def test_v1_production_radio_runtime() -> None:
             "OPENTRAIL_LINK_TEST_QUIET=$<BOOL:${OPENTRAIL_LINK_TEST_QUIET}>" in main_cmake,
             "the quiet image is a Link Test build and only when asked")
     frame_log = application.split("if (kLinkTestBeacons) {", 1)[1].split("link_test::Beacon incoming{};", 1)[0]
-    require("g_lora.measure_noise(kLinkTestBeacons);" in application and
+    require("g_lora.measure_noise(kMeasureRadio);" in application and
+            "constexpr bool kMeasureRadio = kLinkTestBeacons || OPENTRAIL_BENCH_RELAY_ONLY;" in application and
+            "kMeasureRadio && g_lora.read_chip_counts(chip)" in application and
             application.count("measure_noise(") == 1 and
             application.count("lora_link frame ") == 1 and "lora_link frame " in frame_log,
             "frame levels and idle noise are measured only in Link Test builds")
+    # OT-0765: every radio build reads the radio during the loop's pause, and what
+    # happened there is compared with the counts from before it.
+    pause = application.split("sections.mark(LoopSections::rest);", 1)[1]
+    require(pause.index("lora_before_pause = g_lora.counters();") <
+            pause.index("lora_ran_before_pause = g_lora.running();") <
+            pause.index("pause_reading_radio(") < pause.index("continue;") < pause.index("#endif") <
+            pause.index("vTaskDelay(pdMS_TO_TICKS(100));") and
+            "g_lora, pdMS_TO_TICKS(100), [] { vTaskDelay(1); }," in pause and
+            "if (g_lora.running() || lora_ran_before_pause) {" in application and
+            "const auto before = lora_before_pause;" in application,
+            "the loop's pause must keep reading the radio")
     require("#if OPENTRAIL_LORA_LINK_TEST" not in application,
             "the application's radio blocks follow the radio runtime")
 
