@@ -1034,6 +1034,79 @@ class BleDirectSessionTest {
         assertEquals("Your device didn't answer. Try again.", h.session.state().generalNotice)
     }
 
+    /** I-627: a ready chat whose device answered "busy" to the text "one"; the text's id. */
+    private fun stillSending(h: Harness): UInt {
+        h.session.connected()
+        h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.READY, 3uL)))
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "one")))
+        val id = assertIs<CompanionDirectCommand.Send>(h.last.second).text.messageId
+        h.answer(plain(CompanionDirectOperation.SEND, CompanionDirectStatus.BUSY))
+        assertEquals(V1DirectChatRules.STILL_SENDING, h.session.state().noticeFor(binding))
+        return id
+    }
+
+    /** One poll a second, each answered by [board], until [done]. */
+    private fun Harness.runUntil(board: (CompanionDirectCommand) -> ByteArray, done: () -> Boolean) {
+        repeat(60) {
+            if (done()) return
+            now += 1_000L
+            if (session.poll()) answer(board(last.second))
+        }
+        assertTrue(done(), "never came; last ${last.second}")
+    }
+
+    private fun quietBoard(c: CompanionDirectCommand, send: CompanionDirectStatus): ByteArray = when (c) {
+        is CompanionDirectCommand.Send -> plain(CompanionDirectOperation.SEND, send)
+        is CompanionDirectCommand.PollReceived -> plain(CompanionDirectOperation.RECEIVED, CompanionDirectStatus.BUSY)
+        is CompanionDirectCommand.PollLocation -> plain(CompanionDirectOperation.LOCATION, CompanionDirectStatus.BUSY)
+        is CompanionDirectCommand.PollDelivery -> delivery(0, 3uL, c.messageId, CompanionDirectDelivery.QUEUED)
+        is CompanionDirectCommand.Read -> if (c.slot == 0) readResult(0, CompanionDirectState.READY, 3uL) else readEmpty(c.slot)
+        CompanionDirectCommand.ReadOutgoing -> plain(CompanionDirectOperation.OUTGOING, CompanionDirectStatus.BUSY)
+        CompanionDirectCommand.ReadStart -> plain(CompanionDirectOperation.START, CompanionDirectStatus.BUSY)
+        else -> error("unexpected $c")
+    }
+
+    @Test
+    fun stillSendingGoesOnceTheDeviceTakesTheText() {
+        // I-627, 2026-12-31 bench: the text was delivered and the red warning was still there.
+        val h = Harness()
+        val id = stillSending(h)
+        // Busy again: the warning is still true.
+        val sends = { h.sent.count { (it.second as? CompanionDirectCommand.Send)?.text?.messageId == id } }
+        h.runUntil({ quietBoard(it, CompanionDirectStatus.BUSY) }) { sends() == 3 }
+        assertEquals(V1DirectChatRules.STILL_SENDING, h.session.state().noticeFor(binding))
+        h.runUntil({ quietBoard(it, CompanionDirectStatus.OK) }) { sends() == 4 }
+        assertNull(h.session.state().notice)
+        assertNull(h.session.state().noticeChat)
+    }
+
+    @Test
+    fun stillSendingGoesWhenTheTextArrivedOrWasDeleted() {
+        val arrived = Harness()
+        val id = stillSending(arrived)
+        arrived.store.model.onResult(io.github.nbjelanovic.otprotocol.CompanionDirectResult.Delivery(0, 3uL, id,
+            CompanionDirectDelivery.DELIVERED))
+        // The device's next answer, whatever it is about, takes the warning away.
+        val before = arrived.sent.size
+        arrived.runUntil({ quietBoard(it, CompanionDirectStatus.BUSY) }) { arrived.sent.size > before }
+        assertNull(arrived.session.state().notice)
+
+        val deleted = Harness()
+        val gone = stillSending(deleted)
+        assertTrue(deleted.session.submit(V1DirectAction.DeleteQueued(binding, gone)))
+        assertNull(deleted.session.state().notice)
+    }
+
+    @Test
+    fun otherNoticesStayWhenTheDeviceTakesAText() {
+        val h = Harness()
+        stillSending(h)
+        h.store.refuse(V1DirectSendGuard.NOT_CONNECTED, binding)
+        var taken = false
+        h.runUntil({ c -> if (c is CompanionDirectCommand.Send) taken = true; quietBoard(c, CompanionDirectStatus.OK) }) { taken }
+        assertEquals(V1DirectSendGuard.NOT_CONNECTED.notice, h.session.state().noticeFor(binding))
+    }
+
     @Test
     fun watchingForApprovalsIsNeverTurnedAwayWhileARequestIsOut() {
         // I-327: the screen asks while this phone's own pairing request, or another request, is still out.
