@@ -275,14 +275,17 @@ bool HeltecV4Oled::render(const StartupDisplayView& view) {
     return true;
 }
 
-bool HeltecV4Oled::show_rows(const std::array<std::string_view, ui::oled_presentation::kRows>& rows) {
+bool HeltecV4Oled::draw_strip(std::size_t row, const std::uint8_t* columns) {
+    if (!initialized_ || panel_ == nullptr || row >= kDisplayHeight / 8) return false;
+    const int top = static_cast<int>(row * 8);
+    const auto result = esp_lcd_panel_draw_bitmap(panel_, 0, top, kDisplayWidth, top + 8, columns);
+    return result == ESP_OK || record_failure("strip-draw", result);
+}
+
+bool HeltecV4Oled::light(bool on) {
     if (!initialized_ || panel_ == nullptr) return false;
-    std::array<std::uint8_t, kTrailStartupLogoBytes> pixels{};
-    for (std::size_t row = 0; row < rows.size(); ++row) ui::oled_presentation::draw_text_row(pixels, row, rows[row]);
-    const auto result = esp_lcd_panel_draw_bitmap(panel_, 0, 0, kDisplayWidth, kDisplayHeight, pixels.data());
-    if (result == ESP_OK) return true;
-    (void)conceal();
-    return record_failure("rows-draw", result);
+    const auto result = esp_lcd_panel_disp_on_off(panel_, on);
+    return result == ESP_OK || record_failure("panel-light", result);
 }
 
 bool HeltecV4Oled::render_pairing_pin(const PairingPinDisplayView& view) {

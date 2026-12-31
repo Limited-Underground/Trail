@@ -8,6 +8,8 @@ set(OPENTRAIL_RADIOLIB_HAL "${CMAKE_CURRENT_LIST_DIR}/../../heltec_v4_radio_diag
 idf_component_register(
     SRCS
         "repeater_main.cpp"
+        "repeater_gps.cpp"
+        "heltec_v4_factory_reset_input.cpp"
         "heltec_v4_lora.cpp" "${OPENTRAIL_RADIOLIB_HAL}/esp32_radiolib_hal.cpp"
         "radio_hal/heltec_v4_radio_hal.cpp"
         "heltec_board_check.cpp"
@@ -36,7 +38,7 @@ idf_component_register(
         "${OPENTRAIL_COMPONENT_ROOT}/time/include"
         "${OPENTRAIL_COMPONENT_ROOT}/ui/include"
     REQUIRES
-        bootloader_support esp_adc esp_app_format esp_partition esp_system esp_timer esp_driver_gpio esp_driver_i2c esp_lcd
+        bootloader_support esp_adc esp_app_format esp_partition esp_system esp_timer esp_driver_gpio esp_driver_i2c esp_driver_uart esp_lcd
         spi_flash
     PRIV_REQUIRES espressif__libsodium jgromes__radiolib esp_driver_spi
 )

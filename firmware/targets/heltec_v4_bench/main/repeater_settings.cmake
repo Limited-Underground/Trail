@@ -6,6 +6,8 @@
 # The file has one setting per line, `key=value`; `#` starts a comment line:
 #   region=us915        (required; the repeater transmits in this region only)
 #   device=<64 hex>     (1 to 16 lines: a device's public identity key)
+#   timezone=us-eastern (optional, for the clock: us-eastern, us-central,
+#                        us-mountain or us-pacific, with summer time; else utc)
 # The build says how many devices there are, never a key.
 function(opentrail_repeater_settings_header settings_file checkout_root output)
     if(NOT settings_file)
@@ -24,6 +26,9 @@ function(opentrail_repeater_settings_header settings_file checkout_root output)
     endif()
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${settings_real}")
     set(region_id 0)
+    set(zone_minutes 0)
+    set(zone_summer false)
+    set(zone_given FALSE)
     set(starts)
     set(devices "")
     file(STRINGS "${settings_real}" lines)
@@ -42,6 +47,25 @@ function(opentrail_repeater_settings_header settings_file checkout_root output)
                 message(FATAL_ERROR "Repeater settings: region must be us915")
             endif()
             set(region_id 1)  # US915 in the region catalog
+        elseif(key STREQUAL "timezone")
+            if(zone_given)
+                message(FATAL_ERROR "Repeater settings: two timezone lines")
+            endif()
+            set(zone_given TRUE)
+            set(zone_summer true)
+            if(value STREQUAL "us-eastern")
+                set(zone_minutes -300)
+            elseif(value STREQUAL "us-central")
+                set(zone_minutes -360)
+            elseif(value STREQUAL "us-mountain")
+                set(zone_minutes -420)
+            elseif(value STREQUAL "us-pacific")
+                set(zone_minutes -480)
+            elseif(value STREQUAL "utc")
+                set(zone_summer false)
+            else()
+                message(FATAL_ERROR "Repeater settings: timezone must be us-eastern, us-central, us-mountain, us-pacific or utc")
+            endif()
         elseif(key STREQUAL "device")
             string(TOLOWER "${value}" value)
             string(LENGTH "${value}" characters)
@@ -73,6 +97,9 @@ function(opentrail_repeater_settings_header settings_file checkout_root output)
     file(CONFIGURE OUTPUT "${output}" CONTENT "#pragma once
 // Generated from the repeater settings file outside the checkout. Never commit.
 #define OPENTRAIL_REPEATER_REGION_ID ${region_id}
+#define OPENTRAIL_REPEATER_REGION_NAME \"US915\"
+#define OPENTRAIL_REPEATER_ZONE_MINUTES (${zone_minutes})
+#define OPENTRAIL_REPEATER_US_SUMMER_TIME ${zone_summer}
 #define OPENTRAIL_REPEATER_DEVICE_COUNT ${count}
 #define OPENTRAIL_REPEATER_DEVICES ${devices}
 " @ONLY)

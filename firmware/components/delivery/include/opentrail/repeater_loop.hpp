@@ -26,7 +26,11 @@ public:
         std::optional<RepeaterRelay::Result> result;
         std::array<std::uint8_t, radio::kMaximumFrameBytes> frame{};
         const auto got = radio_.receive({frame.data(), frame.size()});
-        if (got.has_frame()) result = relay_.on_frame({frame.data(), got.received_bytes}, now_ms);
+        if (got.has_frame()) {
+            last_heard_ = got.metadata;
+            last_heard_->received_at_ms = now_ms;
+            result = relay_.on_frame({frame.data(), got.received_bytes}, now_ms);
+        }
         // Received frames first: the next pass may bring another.
         else radio_.launch_queued(now_ms);
 
@@ -45,9 +49,13 @@ public:
         return result;
     }
 
+    // The signal of the last frame of any kind.
+    [[nodiscard]] const std::optional<radio::LinkMetadata>& last_heard() const { return last_heard_; }
+
 private:
     Radio& radio_;
     RepeaterRelay& relay_;
+    std::optional<radio::LinkMetadata> last_heard_{};
     bool handed_{false};  // the radio holds the frame relay_.next() gave
 };
 

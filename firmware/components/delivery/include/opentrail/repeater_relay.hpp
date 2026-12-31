@@ -63,6 +63,10 @@ public:
         std::uint32_t heard{0};  // every frame given to on_frame
         std::array<std::uint32_t, kResults> by_result{};
         std::uint32_t sent{0}, expired{0}, not_sent{0};
+        // Messages that left, each once however often its sender repeated it.
+        // Confirmations and key renewals are not messages. Texts and locations
+        // can't be told apart here: both are encrypted.
+        std::uint32_t messages{0};
         std::uint32_t signature_checks{0}, check_last_us{0}, check_most_us{0};
     };
     using MicrosClock = std::int64_t (*)();
@@ -107,11 +111,13 @@ private:
         std::uint64_t mark{0};  // the first 8 bytes of the signature
         std::uint64_t at_ms{0};
         std::uint8_t passes{0};
+        bool counted{false};    // in Counters::messages
     };
     struct Queued {
         std::array<std::uint8_t, radio::kMaximumFrameBytes> bytes{};
         std::size_t size{0};
         std::uint64_t at_ms{0};
+        std::uint64_t message{0};  // its mark when it is a message, else 0
     };
     Result decide(radio::ByteView frame, std::uint64_t now);
     Device* find(const relay::View& view, bool sender);

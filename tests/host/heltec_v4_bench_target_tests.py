@@ -611,7 +611,9 @@ def test_contract() -> None:
         "main/repeater.cmake",
         "main/repeater_main.cpp",
         "main/radio_pause.hpp",
-        "main/repeater_page.hpp",
+        "main/repeater_gps.cpp",
+        "main/repeater_gps.hpp",
+        "main/repeater_screens.hpp",
         "main/repeater_settings.cmake",
         "repeater.settings.example",
     }
@@ -4554,7 +4556,7 @@ def test_repeater_build() -> None:
     require(block < component.index("OPENTRAIL_LORA_SOURCES") and component.count("OPENTRAIL_REPEATER") == 1,
             "the repeater must take none of the ordinary board's sources")
     require(set(re.findall(r'"([^"\n]+\.(?:cpp|c))"', listed)) == {
-        "repeater_main.cpp", "heltec_v4_lora.cpp", "${OPENTRAIL_RADIOLIB_HAL}/esp32_radiolib_hal.cpp",
+        "repeater_main.cpp", "repeater_gps.cpp", "heltec_v4_factory_reset_input.cpp", "heltec_v4_lora.cpp", "${OPENTRAIL_RADIOLIB_HAL}/esp32_radiolib_hal.cpp",
         "radio_hal/heltec_v4_radio_hal.cpp", "heltec_board_check.cpp", "heltec_v4_secure_random.cpp",
         "heltec_v4_battery.cpp",
         "heltec_v4_oled.cpp", "heltec_startup_display.cpp", "heltec_oled_presentation.cpp",
@@ -4568,6 +4570,19 @@ def test_repeater_build() -> None:
             program.count("loop.pass(now)") == 1 and "profile=repeater" in program and '"REPEATER %.30s"' in program and
             program.index("self_check()") < program.index("g_radio.start()"),
             "the repeater sends only through its loop, says what it is, and checks itself first")
+    # The screen, the button and the GPS never hold up the radio: one step each
+    # per pass, none in a pass that took a frame, and nothing waits for them.
+    gps = (TARGET / "main/repeater_gps.cpp").read_text(encoding="utf-8")
+    main_loop = program[program.index("    for (;;) {\n        const auto now = now_ms();"):]
+    require(main_loop.count("g_pump.step()") == 1 and "while" not in main_loop and main_loop.count("vTaskDelay(1);") == 1 and
+            main_loop.count("vTaskDelay") == 1 and main_loop.index("if (!heard) {") < main_loop.index("gps.service(") <
+            main_loop.index("g_pump.step()") and "uart_read_bytes(kUart, bytes, sizeof(bytes), 0)" in gps and
+            "vTaskDelay" not in gps and "show_rows" not in program,
+            "drawing and GPS must not hold up the repeater's radio")
+    # A stopped repeater says so on its screen, and no position is read or kept.
+    require(program.count('stop("') == 3 and "while (g_pump.step()) {}" in program[:program.index("void log_counters")] and
+            "pager.alert(true, now)" in main_loop and "NmeaSatelliteObserver" not in gps and "position(" not in gps + program,
+            "the repeater shows when it stopped and never takes a position from GPS")
     # The relay-only bench switch: only in a Link Test image, checked twice.
     runtime = (TARGET / "main/board_direct_runtime.cpp").read_text(encoding="utf-8")
     require("#if OPENTRAIL_BENCH_RELAY_ONLY && (OPENTRAIL_V1_PRODUCTION || !OPENTRAIL_LORA_LINK_TEST)\n#error" in runtime and

@@ -62,8 +62,10 @@ public:
         for (std::size_t i = 0; i < firmware_line_bytes_; ++i) firmware_line_[i] = text[i];
     }
 
-    // MeshTrail Repeater only: a page of text rows in place of the logo.
-    [[nodiscard]] bool show_rows(const std::array<std::string_view, ui::oled_presentation::kRows>& rows);
+    // For ui::ScreenPump, after initialize(): one eighth of the picture, 128
+    // bytes from the top (about 3.5 ms), and the panel lit or in its sleep mode.
+    [[nodiscard]] bool draw_strip(std::size_t row, const std::uint8_t* columns);
+    [[nodiscard]] bool light(bool on);
 
     // App-owner task only (V1 F5 R2a): the board pairing line on the normal screen.
     void set_board_pairing(ui::oled_presentation::BoardPairing state);
