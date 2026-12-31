@@ -63,6 +63,8 @@ internal object V1DirectChatRules {
 
     /** I-330: shown when a Send was turned away and no reason came with it (the app between screens, say). */
     const val NOT_SENT = "Not sent. Try again in a moment."
+    /** The device was busy with an earlier text; it goes again by itself (I-627: [V1DirectChatStore.stillSendingOver]). */
+    const val STILL_SENDING = "Your device is still sending. MeshTrail will send it in a moment."
 
     /** I-254: a minute into a chat by code with no device found. */
     const val CODE_NOT_FOUND_TYPED = "No device with this code found yet. Check the code."
@@ -532,6 +534,8 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
     internal var noticeChat: CompanionDirectBinding? = null
     /** #462 review: the device [notice] is about (Block or Unblock by key), if any. */
     internal var noticePeer: String? = null
+    /** I-627: the text a [V1DirectChatRules.STILL_SENDING] notice is about. */
+    internal var stillSendingId: UInt? = null
     /** D-271: a screen wants the board's approval slots read; the open slot, if any. */
     internal var approvalWatch = false
     internal var approval: CompanionDirectResult.ApprovalSlot? = null
@@ -580,8 +584,24 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
     internal fun changeQueue(action: V1DirectAction): Boolean = when (action) {
         is V1DirectAction.EditQueued -> V1DirectChatRules.refusal(action.text) == null &&
             model.edit(action.binding, action.messageId, action.text)
-        is V1DirectAction.DeleteQueued -> model.delete(action.binding, action.messageId)
+        is V1DirectAction.DeleteQueued -> model.delete(action.binding, action.messageId).also { stillSendingOver() }
         else -> false
+    }
+
+    /**
+     * I-627 (2026-12-31 bench): "still sending" stayed under a text that was delivered. It goes once the device took a
+     * text of that chat ([taken]), or the text it is about arrived or was deleted. Other notices stay.
+     */
+    internal fun stillSendingOver(taken: CompanionDirectBinding? = null) {
+        if (notice != V1DirectChatRules.STILL_SENDING) return
+        val chat = noticeChat
+        val text = chat?.let { model.messages(it) }?.firstOrNull { it.outgoing && it.messageId == stillSendingId }
+        val over = if (chat == null) taken != null else taken == chat || text == null ||
+            text.delivery == CompanionDirectDelivery.DELIVERED || text.delivery == CompanionDirectDelivery.COLLECTED
+        if (!over) return
+        notice = null
+        noticeChat = null
+        noticePeer = null
     }
 
     /** I-330: a Send turned away says why in its chat, and the check is logged by name. */
@@ -1463,6 +1483,8 @@ internal class BleDirectSession(
             }
             store.shareChoice = false
         }
+        store.stillSendingOver((command as? CompanionDirectCommand.Send)?.takeIf {
+            result is CompanionDirectResult.Plain && result.status == CompanionDirectStatus.OK }?.let(::chatOf))
         changed()
         return true
     }
@@ -1539,7 +1561,7 @@ internal class BleDirectSession(
             } else notify("Your device didn't unblock it. Try again.", peer = command.peer)
             // A copy sent again by itself says nothing: it goes again later (D-264).
             is CompanionDirectCommand.Send -> if (!ok && user) notify(when (status) {
-                CompanionDirectStatus.BUSY -> "Your device is still sending. MeshTrail will send it in a moment."
+                CompanionDirectStatus.BUSY -> V1DirectChatRules.STILL_SENDING.also { store.stillSendingId = command.text.messageId }
                 CompanionDirectStatus.STALE -> "The secure connection was renewed. MeshTrail will send it again."
                 else -> "Not sent: your device refused this message."
             }, chatOf(command)).also { if (status == CompanionDirectStatus.STALE) readAll() }
