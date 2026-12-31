@@ -56,7 +56,7 @@
         <TextBlock Grid.Column="3" Classes="column number" Text="TOOK" />
         <TextBlock Grid.Column="4" Classes="column" Text="STATUS" Margin="14,0,0,0" />
       </Grid>
-      <TextBlock Grid.Row="3" Classes="quiet" Text="No messages yet. Write the first one below." IsVisible="{Binding NoLines}" />
+      <TextBlock Grid.Row="3" Classes="quiet" Text="{Binding NoLinesText}" IsVisible="{Binding NoLines}" />
       <ScrollViewer Name="Scroll" Grid.Row="3">
         <ItemsControl ItemsSource="{Binding Lines}" Margin="0,0,10,0">
           <ItemsControl.ItemTemplate>
@@ -90,7 +90,7 @@
       </ScrollViewer>
       <TextBlock Grid.Row="4" Classes="said" Classes.head="{Binding Editing}" Text="{Binding Note}" IsVisible="{Binding HasNote}" Margin="0,6,0,0"
                  AutomationProperties.LiveSetting="Polite" />
-      <Grid Grid.Row="5" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="12" Margin="0,8,0,0">
+      <Grid Grid.Row="5" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="12" Margin="0,8,0,0" IsVisible="{Binding CanWrite}">
         <TextBox Name="Write" Text="{Binding Draft.Text}" AutomationProperties.Name="Message" />
         <!-- Avalonia's own hint is drawn at half strength, too faint to read. -->
         <TextBlock Classes="quiet" Text="Message" Margin="10,0" VerticalAlignment="Center" IsHitTestVisible="False"

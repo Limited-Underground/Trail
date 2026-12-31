@@ -22,6 +22,7 @@ foreach (var look in new[] { ThemeVariant.Dark, ThemeVariant.Light })
     Application.Current!.RequestedThemeVariant = look;
     SettingUp(look);
     Talking(look);
+    Closed(look);
 }
 Console.WriteLine($"{Directory.GetFiles(folder, "*.png").Length} pictures in {folder}");
 
@@ -254,6 +255,69 @@ void Talking(ThemeVariant look)
         Peer = Convert.ToHexString(people[i].Peer), Name = people[i].Name, FirstSeen = time.On(9, 0, 30 + i), Sent = sent, Received = received,
         Delivered = i == 0 ? sent - 1 : sent, LastAt = time.On(i == 1 ? 13 : 14, i == 1 ? 5 : 26, daysAgo),
     };
+}
+
+// A group that ended while someone was writing, and one this person is no longer in.
+void Closed(ThemeVariant look)
+{
+    using var computer = new FakeComputer { Light = look == ThemeVariant.Light, Bubbles = bubbles };
+    computer.Boards.Save(new SavedBoard(FakeComputer.Near.Value, true, "Nina"));
+    computer.Board.Name = "Nina";
+    (computer.Board.Region, computer.Board.RegionRevision) = (1, 1);
+    computer.Board.Measured = () => FakeBoard.AllParameters();
+    computer.Board.Chats.Slots[0] = FakeChats.Someone("Ana", 17);
+    var time = new At(new DateTime(2026, 12, 28, 17, 45, 0));
+    var crew = computer.Board.Groups.Add(0, 0x51, "Ridge Crew", ("Marko", 11), ("Ana", 12), ("Nina", FakeGroups.Own), ("Ivana", 13));
+    computer.Board.Groups.Add(1, 0x52, "Lake Weekend", ("Petra", 21), ("Nina", FakeGroups.Own), ("Stefan", 22));
+    uint number = 0;
+    GroupText From(byte key, string name, int hour, int minute, string text, int daysAgo = 0) =>
+        new() { Id = ++number, Text = text, At = time.On(hour, minute, daysAgo), Sender = FakeGroups.Tag(key), From = name };
+    GroupText ToAll(int hour, int minute, string text, int others, int daysAgo = 0)
+    {
+        var at = time.On(hour, minute, daysAgo);
+        return new() { Id = ++number, Mine = true, Text = text, At = at, Number = number, Total = others, Reached = others, Final = true, WentAt = at, ReachedAt = at.AddSeconds(9) };
+    }
+    computer.Chats.Save(new ChatBook
+    {
+        Groups =
+        [
+            new Group
+            {
+                Id = 0x51, Name = "Ridge Crew", Since = time.On(9, 0, 3), Texts =
+                [
+                    From(11, "Marko", 16, 2, "Fire is out, camp is packed"), ToAll(16, 5, "Taking the lower track home.", 3),
+                    From(12, "Ana", 16, 40, "Back on the paved road"), From(13, "Ivana", 17, 15, "Home. Great trip, everyone"),
+                    From(11, "Marko", 17, 31, "Same here. I'll close the group now."),
+                ],
+            },
+            new Group
+            {
+                Id = 0x52, Name = "Lake Weekend", Since = time.On(9, 0, 4), Texts =
+                [
+                    From(21, "Petra", 18, 5, "Boat is booked for Saturday", daysAgo: 1), ToAll(18, 9, "I'll bring two coolers.", 2, daysAgo: 1),
+                    From(22, "Stefan", 18, 20, "Ramp opens at eight", daysAgo: 1),
+                ],
+            },
+        ],
+        NextId = 100,
+    });
+    var main = new Main(computer, new MemoryLog(), time: time);
+    var window = new MainWindow(main);
+    window.Show();
+    main.Start();
+    Until(() => main.Shell.Page is MessagesPage { Title: "Ridge Crew", Places.Length: > 0 } p && p.Subtitle.EndsWith("and you"));
+    ((MessagesPage)main.Shell.Page).Draft.Text = "Thanks Marko, see you";
+    Until(() => main.Shell.Page is MessagesPage { Counter: "21 of 80" });
+    Save(window, "26-before-the-group-ends", look);
+    (crew.State, crew.Version) = (RosterState.Ended, crew.Version + 1);
+    crew.Sign();
+    Until(() => main.Shell.Page is MessagesPage { Note: "This group has ended. You can still read its messages." });
+    Save(window, "27-group-ended", look);
+    computer.Board.Groups.Slots[1] = null;
+    main.Do("choose", ((MessagesPage)main.Shell.Page).Conversations.First(c => c.Name == "Lake Weekend"));
+    Until(() => main.Shell.Page is MessagesPage { Title: "Lake Weekend", Note: "You are no longer in this group. You can still read its messages." });
+    Save(window, "28-no-longer-in-the-group", look);
+    Close(main, window);
 }
 
 void Close(Main main, MainWindow window)
