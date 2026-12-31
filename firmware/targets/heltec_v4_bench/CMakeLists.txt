@@ -29,6 +29,13 @@ option(OPENTRAIL_SERVER_DIRECT "Build direct messages with a group's server" OFF
 # there is no such link yet. This lifts it on the plain development link, for a
 # bench with made-up texts only: anyone on that network can read them.
 option(OPENTRAIL_SERVER_DIRECT_BENCH_LINK "Bench only: direct messages over the plain gateway link" OFF)
+# MeshTrail Repeater (docs/protocol/REPEATER_RELAY_ENVELOPE_V1.md): the ordinary
+# board's side. Off in every normal build and refused in V1 production until it
+# is benched.
+option(OPENTRAIL_RELAY "Private chats may go through a MeshTrail Repeater" OFF)
+# Bench only: this board takes no chat frame from the other board's own radio,
+# only the repeater's copy, so two boards on one desk prove the repeater.
+option(OPENTRAIL_BENCH_RELAY_ONLY "Bench only: take chat frames from a repeater, not directly" OFF)
 # Board-pinned qualification builds keep their existing release-generation path.
 # A V1 tester build must use a qualified product radio and security composition.
 option(OPENTRAIL_V1_PRODUCTION "Request a MeshTrail V1 tester build" OFF)
@@ -45,7 +52,9 @@ if(OPENTRAIL_V1_PRODUCTION)
             OPENTRAIL_F12_CUT_TEST
             OPENTRAIL_GROUPS_NEARBY
             OPENTRAIL_SERVER_DIRECT
-            OPENTRAIL_SERVER_DIRECT_BENCH_LINK)
+            OPENTRAIL_SERVER_DIRECT_BENCH_LINK
+            OPENTRAIL_RELAY
+            OPENTRAIL_BENCH_RELAY_ONLY)
         if(${bench_switch})
             list(APPEND enabled_bench_switches "${bench_switch}")
         endif()
@@ -69,11 +78,25 @@ if(OPENTRAIL_GATEWAY)
         endif()
     endforeach()
 endif()
+# The repeater itself (docs/firmware/REPEATER_BUILD_PROFILE.md): its own program
+# on this board, a development build only. The devices it serves come from a
+# settings file outside the checkout (OPENTRAIL_REPEATER_SETTINGS).
+option(OPENTRAIL_REPEATER "Build the MeshTrail Repeater" OFF)
+if(OPENTRAIL_REPEATER)
+    foreach(repeater_excluded IN ITEMS OPENTRAIL_V1_PRODUCTION OPENTRAIL_LORA_LINK_TEST OPENTRAIL_GATEWAY
+            OPENTRAIL_CONFIRMATION_EVALUATION OPENTRAIL_USB_UPDATE OPENTRAIL_CONNECTION_DIAGNOSTICS
+            OPENTRAIL_GROUPS_NEARBY OPENTRAIL_SERVER_DIRECT OPENTRAIL_RELAY OPENTRAIL_BENCH_RELAY_ONLY)
+        if(${repeater_excluded})
+            message(FATAL_ERROR "The repeater build excludes ${repeater_excluded}")
+        endif()
+    endforeach()
+endif()
 # A11 step 1 (docs/firmware/PRODUCTION_SECURITY_PLAN.md): the radio and messaging
 # runtime (LoRa, board pairing, chats, groups, people nearby, location) is built
 # in Link Test builds, the gateway build and V1 production builds. Only Link
 # Test adds the unauthenticated bench beacons and the bench-only switches above.
-if(OPENTRAIL_LORA_LINK_TEST OR OPENTRAIL_V1_PRODUCTION OR OPENTRAIL_GATEWAY)
+# The repeater takes the radio alone (main/repeater.cmake).
+if(OPENTRAIL_LORA_LINK_TEST OR OPENTRAIL_V1_PRODUCTION OR OPENTRAIL_GATEWAY OR OPENTRAIL_REPEATER)
     set(OPENTRAIL_RADIO_RUNTIME ON CACHE INTERNAL "Radio and messaging runtime built (Link Test or V1 production)" FORCE)
 else()
     set(OPENTRAIL_RADIO_RUNTIME OFF CACHE INTERNAL "Radio and messaging runtime built (Link Test or V1 production)" FORCE)
@@ -87,6 +110,13 @@ if(OPENTRAIL_SERVER_DIRECT AND NOT OPENTRAIL_RADIO_RUNTIME)
 endif()
 if(OPENTRAIL_SERVER_DIRECT_BENCH_LINK AND NOT (OPENTRAIL_GATEWAY AND OPENTRAIL_SERVER_DIRECT))
     message(FATAL_ERROR "OPENTRAIL_SERVER_DIRECT_BENCH_LINK requires OPENTRAIL_GATEWAY and OPENTRAIL_SERVER_DIRECT")
+endif()
+
+if(OPENTRAIL_RELAY AND NOT OPENTRAIL_RADIO_RUNTIME)
+    message(FATAL_ERROR "OPENTRAIL_RELAY requires the radio runtime (Link Test or the gateway build)")
+endif()
+if(OPENTRAIL_BENCH_RELAY_ONLY AND NOT (OPENTRAIL_RELAY AND OPENTRAIL_LORA_LINK_TEST))
+    message(FATAL_ERROR "OPENTRAIL_BENCH_RELAY_ONLY requires OPENTRAIL_RELAY and OPENTRAIL_LORA_LINK_TEST")
 endif()
 
 if(NOT OPENTRAIL_CONNECTION_DIAGNOSTICS AND NOT OPENTRAIL_DIAGNOSTIC_SENSOR_DISPLAY)
@@ -143,6 +173,9 @@ if(OPENTRAIL_RADIO_RUNTIME)
 endif()
 if(OPENTRAIL_LORA_LINK_TEST AND NOT OPENTRAIL_RELEASE_GENERATION STREQUAL "0")
     message(FATAL_ERROR "The LoRa link test is a development build only (release generation 0)")
+endif()
+if(OPENTRAIL_REPEATER AND NOT OPENTRAIL_RELEASE_GENERATION STREQUAL "0")
+    message(FATAL_ERROR "The repeater build is a development build only (release generation 0)")
 endif()
 if(OPENTRAIL_GATEWAY)
     if(NOT OPENTRAIL_RELEASE_GENERATION STREQUAL "0")
@@ -201,6 +234,9 @@ if(NOT OPENTRAIL_BOARD STREQUAL "heltec_v4_2" AND NOT OPENTRAIL_BOARD STREQUAL "
    NOT OPENTRAIL_BOARD STREQUAL "thinknode_g3")
     message(FATAL_ERROR "OPENTRAIL_BOARD must be heltec_v4_2, heltec_v4_3 or thinknode_g3, not '${OPENTRAIL_BOARD}'")
 endif()
+if(OPENTRAIL_REPEATER AND NOT OPENTRAIL_BOARD STREQUAL "heltec_v4_3")
+    message(FATAL_ERROR "The repeater builds for heltec_v4_3 only (-DOPENTRAIL_BOARD=heltec_v4_3)")
+endif()
 if(OPENTRAIL_BOARD STREQUAL "thinknode_g3")
     if(NOT OPENTRAIL_GATEWAY)
         message(FATAL_ERROR "The ThinkNode G3 builds the gateway profile only (-DOPENTRAIL_GATEWAY=ON)")
@@ -249,6 +285,8 @@ if(NOT PROJECT_VER)
     include("${OPENTRAIL_ROOT}/firmware/cmake/part_version.cmake")
     if(OPENTRAIL_GATEWAY)
         set(OPENTRAIL_ROLE gateway)
+    elseif(OPENTRAIL_REPEATER)
+        set(OPENTRAIL_ROLE repeater)
     else()
         set(OPENTRAIL_ROLE firmware)
     endif()

@@ -330,6 +330,8 @@ def run(output, cached_component=None, part="all"):
                    f5_components / "companion/src/companion_device_name_owner.cpp",
                    f5_components / "companion/src/companion_device_name_codec.cpp",
                    f5_components / "companion/src/direct_text_session.cpp",
+                   *[f5_components / "delivery/src" / name for name in
+                     ("relay_envelope.cpp", "repeater_relay.cpp", "relay_route.cpp")],
                    f5_components / "companion/src/direct_conversation_radio.cpp", f5_target / "pairing_nvs_storage.cpp",
                    f5_components / "delivery/src/server_direct_areas.cpp",
                    # D-296: the contact secret both boards derive (discovery tokens).
@@ -352,11 +354,13 @@ def run(output, cached_component=None, part="all"):
                   # I-335/I-350: bench timing (late ACKs) and lost renewal frames.
                   # D-296: the contact secret halves, and Block sends nothing.
                   # I-191: the scope's verified record names another chat: not opened.
+                  # MeshTrail Repeater: a text and its confirmation through one.
                   # I-511: three boards, a chat between each two, after a range walk.
                   cases=("", "cut-restart", "cut-leave", "restart-end", "silent-peer", "peer-name",
                          "late-ack", "renewal-loss", "silent-block", "scope-mismatch", "ended-share", "three-boards", "back-in-reach",
-                         "paired-first", "urgent-first", "held-text-back"),
-                  defines=("-DOPENTRAIL_HOST_F5_NVS_FIXTURE=1",))
+                         "paired-first", "urgent-first", "held-text-back", "repeater"),
+                  # The relay-only switch exists in bench images only; here it is tested.
+                  defines=("-DOPENTRAIL_HOST_F5_NVS_FIXTURE=1", "-DOPENTRAIL_BENCH_RELAY_ONLY=1"))
             # F8 member messages: pair links over the kept QR pair keys, the
             # messenger, roster delivery and the lanes (real libsodium).
             messages_sources = [*common, *f5_sources,

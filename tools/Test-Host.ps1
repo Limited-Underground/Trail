@@ -132,6 +132,7 @@ $fastStructuralTests = @(
     @{ File = 'heltec_v43_radio_check_target_tests.py'; Failure = 'Heltec V4.3 radio check target admission tests failed.' },
     @{ File = 'heltec_v4_ble_stack_config_tests.py'; Failure = 'Heltec V4 BLE stack configuration admission tests failed.' },
     @{ File = 'gateway_settings_tests.py'; Failure = 'Gateway settings tests failed.' },
+    @{ File = 'repeater_settings_tests.py'; Failure = 'Repeater settings tests failed.' },
     @{ File = 'part_version_tests.py'; Failure = 'Version number tests failed.' },
     @{ File = 'command_length_tests.py'; Failure = 'Compile command length tests failed.' },
     @{ File = 'group_urgent_text_tests.py'; Failure = 'Urgent group text tests failed.' },
