@@ -605,7 +605,7 @@ void messages_are_counted_once_and_confirmations_never() {
     hears(text);  // its sender repeats it
     CHECK(r->counters().messages == 1 && r->counters().sent == 2);
     hears(wrap(bob, packet(bob, ana, 1, 1, true)));  // the confirmation
-    hears(renewal(ana, 1));
+    hears(wrap_renewal(ana, bob, renewal(ana, 1)));
     CHECK(r->counters().messages == 1 && r->counters().sent == 4);
     // One that never left is not counted; its repeat is.
     const auto late = wrap(ana, packet(ana, bob, 2, 2));
