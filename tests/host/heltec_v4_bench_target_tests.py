@@ -610,6 +610,7 @@ def test_contract() -> None:
         # MeshTrail Repeater.
         "main/repeater.cmake",
         "main/repeater_main.cpp",
+        "main/repeater_page.hpp",
         "main/repeater_settings.cmake",
         "repeater.settings.example",
     }
@@ -4554,6 +4555,7 @@ def test_repeater_build() -> None:
     require(set(re.findall(r'"([^"\n]+\.(?:cpp|c))"', listed)) == {
         "repeater_main.cpp", "heltec_v4_lora.cpp", "${OPENTRAIL_RADIOLIB_HAL}/esp32_radiolib_hal.cpp",
         "radio_hal/heltec_v4_radio_hal.cpp", "heltec_board_check.cpp", "heltec_v4_secure_random.cpp",
+        "heltec_v4_battery.cpp",
         "heltec_v4_oled.cpp", "heltec_startup_display.cpp", "heltec_oled_presentation.cpp",
         "${OPENTRAIL_COMPONENT_ROOT}/ui/src/oled_presentation.cpp",
         "${OPENTRAIL_COMPONENT_ROOT}/ui/src/compact_status_footer.cpp",

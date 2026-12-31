@@ -1,11 +1,33 @@
 #include <cassert>
 #include <cstdint>
 
+#include <string_view>
+
 #include "../../firmware/targets/heltec_v4_bench/main/heltec_v4_battery.hpp"
+#include "../../firmware/targets/heltec_v4_bench/main/repeater_page.hpp"
 
 using opentrail::heltec_v4::battery_reading_from_millivolts;
 
+namespace {
+// The MeshTrail Repeater's screen rows.
+void repeater_rows() {
+  using opentrail::target::heltec_v4_bench::repeater_page;
+  const auto page = repeater_page("1.0.0-dev-c28870e2", battery_reading_from_millivolts(4019), 2 * 3600 + 5 * 60 + 59);
+  assert(std::string_view(page.firmware.data()) == "1.0.0-dev-c28870e2");
+  assert(std::string_view(page.battery.data()) == "BAT 4.01V 80%");
+  assert(std::string_view(page.uptime.data()) == "UP 2H 05M");
+  const auto days = repeater_page("1.0.0", battery_reading_from_millivolts(3305), 3 * 86400 + 60);
+  assert(std::string_view(days.battery.data()) == "BAT 3.30V 1%");
+  assert(std::string_view(days.uptime.data()) == "UP 3D 00H 01M");
+  // No reading is never shown as an empty battery; the longest rows fit.
+  const auto none = repeater_page("1.0.0", battery_reading_from_millivolts(0), ~0ULL);
+  assert(std::string_view(none.battery.data()) == "BAT ?");
+  assert(std::string_view(none.uptime.data()).size() <= 21);
+}
+}  // namespace
+
 int main() {
+  repeater_rows();
   const auto absent = battery_reading_from_millivolts(0);
   assert(!absent.valid);
   assert(absent.millivolts == 0);

@@ -275,6 +275,16 @@ bool HeltecV4Oled::render(const StartupDisplayView& view) {
     return true;
 }
 
+bool HeltecV4Oled::show_rows(const std::array<std::string_view, ui::oled_presentation::kRows>& rows) {
+    if (!initialized_ || panel_ == nullptr) return false;
+    std::array<std::uint8_t, kTrailStartupLogoBytes> pixels{};
+    for (std::size_t row = 0; row < rows.size(); ++row) ui::oled_presentation::draw_text_row(pixels, row, rows[row]);
+    const auto result = esp_lcd_panel_draw_bitmap(panel_, 0, 0, kDisplayWidth, kDisplayHeight, pixels.data());
+    if (result == ESP_OK) return true;
+    (void)conceal();
+    return record_failure("rows-draw", result);
+}
+
 bool HeltecV4Oled::render_pairing_pin(const PairingPinDisplayView& view) {
     if (!initialized_ || panel_ == nullptr ||
         !pairing_digits_valid(view.digits)) {

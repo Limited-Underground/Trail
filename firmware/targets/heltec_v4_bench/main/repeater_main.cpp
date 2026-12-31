@@ -22,12 +22,14 @@
 
 #include "heltec_board_check.hpp"
 #include "heltec_startup_display.hpp"
+#include "heltec_v4_battery.hpp"
 #include "heltec_v4_lora.hpp"
 #include "heltec_v4_oled.hpp"
 #include "heltec_v4_secure_random.hpp"
 #include "lora_link_test.hpp"
 #include "opentrail/repeater_loop.hpp"
 #include "opentrail/repeater_self_check.hpp"
+#include "repeater_page.hpp"
 #include "repeater_settings.h"
 
 namespace {
@@ -40,6 +42,8 @@ constexpr char kTag[] = "repeater";
 constexpr std::uint64_t kHeartbeatMs = 5000;
 constexpr std::uint64_t kRefusalLogMs = 1000;
 constexpr std::uint64_t kRadioRestartMs = 10000;
+constexpr std::uint64_t kLogoMs = 3000;
+constexpr std::uint64_t kBatterySamplePeriodMs = 30000;  // as on every board
 
 constexpr delivery::relay::PublicKey kServed[]{OPENTRAIL_REPEATER_DEVICES};
 static_assert(sizeof(kServed) / sizeof(kServed[0]) == OPENTRAIL_REPEATER_DEVICE_COUNT &&
@@ -73,6 +77,12 @@ unsigned long running_app_offset() {
         ESP_LOGE(kTag, "stopped: %s; the radio is off", why);
         vTaskDelay(pdMS_TO_TICKS(5000));
     }
+}
+
+void show_page(const char* version, const heltec_v4::BatteryReading& battery, std::uint64_t now) {
+    const auto page = repeater_page(version, battery, now / 1000);
+    (void)g_screen.show_rows({"MESHTRAIL REPEATER", page.firmware.data(), "", page.battery.data(), "",
+                              page.uptime.data(), "", ""});
 }
 
 void log_counters(const RepeaterRelay& relay) {
@@ -138,6 +148,11 @@ extern "C" void app_main() {
     ESP_LOGI(kTag, "radio %s transmit=%s", running ? "started" : "did not start",
              transmit_permitted(nullptr) ? "allowed" : "not allowed");
 
+    // The board's own reading, not corrected (I-268).
+    if (!heltec_v4::battery_init()) ESP_LOGW(kTag, "no battery reading; the repeater goes on");
+    auto battery = heltec_v4::battery_read();
+    std::uint64_t next_battery_ms = now_ms() + kLogoMs;
+
     delivery::RepeaterLoop<HeltecV4Lora> loop{g_radio, relay};
     std::uint64_t next_heartbeat_ms = 0, next_refusal_ms = 0, radio_failed_ms = 0;
     for (;;) {
@@ -158,10 +173,21 @@ extern "C" void app_main() {
         } else if (now - radio_failed_ms >= kRadioRestartMs) {
             esp_restart();  // nobody is there to do it
         }
+        if (now >= next_battery_ms) {
+            next_battery_ms = now + kBatterySamplePeriodMs;
+            battery = heltec_v4::battery_read();
+            show_page(version, battery, now);
+        }
         if (now >= next_heartbeat_ms) {
             next_heartbeat_ms = now + kHeartbeatMs;
             ESP_LOGI(kTag, "lu_ident %s self_check=PASS", identity.data());
             log_counters(relay);
+            if (battery.valid) {
+                ESP_LOGI(kTag, "battery mv=%u percent=%u uptime_s=%" PRIu64, static_cast<unsigned>(battery.millivolts),
+                         static_cast<unsigned>(battery.percent), now / 1000);
+            } else {
+                ESP_LOGI(kTag, "battery mv=? percent=? uptime_s=%" PRIu64, now / 1000);
+            }
             const auto r = g_radio.counters();
             ESP_LOGI(kTag, "radio tx=%" PRIu32 "/%" PRIu32 " refused=%" PRIu32 " busy_dropped=%" PRIu32 " rx=%" PRIu32
                      " rx_err=%" PRIu32 " uptime_s=%" PRIu64 " heap_low=%u stack_low=%u",

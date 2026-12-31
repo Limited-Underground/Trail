@@ -12,6 +12,7 @@ idf_component_register(
         "radio_hal/heltec_v4_radio_hal.cpp"
         "heltec_board_check.cpp"
         "heltec_v4_secure_random.cpp"
+        "heltec_v4_battery.cpp"
         "heltec_v4_oled.cpp"
         "heltec_startup_display.cpp"
         "heltec_oled_presentation.cpp"
@@ -35,7 +36,7 @@ idf_component_register(
         "${OPENTRAIL_COMPONENT_ROOT}/time/include"
         "${OPENTRAIL_COMPONENT_ROOT}/ui/include"
     REQUIRES
-        bootloader_support esp_app_format esp_partition esp_system esp_timer esp_driver_gpio esp_driver_i2c esp_lcd
+        bootloader_support esp_adc esp_app_format esp_partition esp_system esp_timer esp_driver_gpio esp_driver_i2c esp_lcd
         spi_flash
     PRIV_REQUIRES espressif__libsodium jgromes__radiolib esp_driver_spi
 )

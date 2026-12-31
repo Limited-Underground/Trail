@@ -62,6 +62,9 @@ public:
         for (std::size_t i = 0; i < firmware_line_bytes_; ++i) firmware_line_[i] = text[i];
     }
 
+    // MeshTrail Repeater only: a page of text rows in place of the logo.
+    [[nodiscard]] bool show_rows(const std::array<std::string_view, ui::oled_presentation::kRows>& rows);
+
     // App-owner task only (V1 F5 R2a): the board pairing line on the normal screen.
     void set_board_pairing(ui::oled_presentation::BoardPairing state);
 
