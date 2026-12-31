@@ -715,7 +715,10 @@ class BleGroupRosterSessionTest {
         return bytes to wire.scopeFor(bytes).also { it[32] = id.toByte() }
     }
 
-    private fun Harness.other(slot: Int, id: Int) = other(id).let { (bytes, scope) -> roster(slot, bytes = bytes, scope = scope) }
+    private fun Harness.other(slot: Int, id: Int) = other(id).let { (bytes, scope) ->
+        roster(slot, bytes = bytes, scope = scope)
+        read += scope.toList()
+    }
     private fun Harness.unread(slot: Int, status: Int = wire.UNCERTAIN) {
         expect(wire.readRequest(slot))
         deliver(wire.message(wire.READ_ROSTER, status))
@@ -878,7 +881,7 @@ class BleGroupRosterSessionTest {
         val lists = mutableListOf<List<V1BoardGroupSummary>>()
         /** I-619: whether each of those lists had every group. */
         val wholeLists = mutableListOf<Boolean>()
-        private val read = mutableSetOf<List<Byte>>()
+        val read = mutableSetOf<List<Byte>>()
 
         fun expect(payload: ByteArray) = assertContentEquals(payload, last.payload)
 
