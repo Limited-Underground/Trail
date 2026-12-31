@@ -57,6 +57,11 @@ public sealed class Chat
     public int Unread { get; set; }
     /// <summary>The person ended or blocked it here: its texts go when the device lets go of it.</summary>
     public bool EndedHere { get; set; }
+    /// <summary>
+    /// The device last said that this chat is ending, or that it does not have it: only for reading. A chat that starts, that
+    /// makes its connection again, or that the device was not asked about yet, is not.
+    /// </summary>
+    public bool Closed { get; set; }
     /// <summary>The other side's numbers already shown, so a text that comes again is shown once.</summary>
     public List<uint> Seen { get; set; } = [];
     /// <summary>Texts the other side has not yet been told about.</summary>

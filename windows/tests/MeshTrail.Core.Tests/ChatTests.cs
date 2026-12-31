@@ -583,6 +583,38 @@ public class ChatTests
     });
 
     [Fact]
+    public Task A_chat_is_closed_only_when_the_device_says_so() => With(async b =>
+    {
+        async Task<bool> Closed(ChatState? state)
+        {
+            if (state is { } now) (b.Chats.Slots[3] ??= FakeChats.Someone("Ana", 40)).State = now;
+            else b.Chats.Slots[3] = null;
+            b.Clock.Pass(16);
+            await b.Round();
+            return b.Ana.Closed;
+        }
+
+        foreach (var state in new[] { ChatState.WaitingForPeer, ChatState.Accepted, ChatState.Ready }) Assert.False(await Closed(state));
+        b.Client.LinkChanged();
+        Assert.False(b.Ana.Closed); // connecting again
+        b.Restart();
+        Assert.Equal((false, ChatState.Empty), (b.Ana.Closed, b.Ana.State)); // not asked yet
+        Assert.True(await Closed(ChatState.Ending));
+        Assert.False(await Closed(ChatState.WaitingForPeer)); // started again
+        Assert.True(await Closed(ChatState.Ended));
+        Assert.False(await Closed(ChatState.Ready));
+        Assert.True(await Closed(null));
+        b.Client.LinkChanged();
+        Assert.True(b.Ana.Closed); // nothing new is known
+        b.Restart();
+        Assert.True(b.Ana.Closed);
+        Assert.False(await Closed(ChatState.Ready));
+        b.Chats.ReadStatus = DirectStatus.Unavailable;
+        await Closed(null);
+        Assert.False(b.Ana.Closed); // the device did not say which chats it has
+    });
+
+    [Fact]
     public Task A_chat_the_device_lost_keeps_its_texts_until_the_person_ends_it() => With(async b =>
     {
         b.Chats.Slots[3]!.Says("hi");

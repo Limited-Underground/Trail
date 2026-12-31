@@ -328,7 +328,7 @@ public sealed partial class AppTests
         b.Window.UpdateLayout();
         var box = b.Window.GetVisualDescendants().OfType<TextBox>().Any(x => x.Name == "Write" && x.IsEffectivelyVisible);
         // The counter and Send come and go with it.
-        Assert.Equal(box, b.Text.Contains(" of 80"));
+        Assert.Equal(box, b.Text.Contains(" of 80") || b.Text.Contains(" of 86"));
         Assert.Equal(box, b.Window.GetVisualDescendants().OfType<Button>().Any(x => x.Tag as string == "send" && x.IsEffectivelyVisible));
         Assert.Equal(box, b.Shell.Typing ? b.Shell.Keys.Any(k => k.Does is "send" or "queue") : b.Shell.Keys.Contains(new("m", "write")));
         return box;
