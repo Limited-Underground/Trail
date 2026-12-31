@@ -4543,7 +4543,8 @@ def test_v1_production_radio_runtime() -> None:
     switches = re.search(r"foreach\(bench_switch IN ITEMS([^)]*)\)", cmake)
     require(switches is not None and set(switches[1].split()) == {
         "OPENTRAIL_CONNECTION_DIAGNOSTICS", "OPENTRAIL_CONFIRMATION_EVALUATION",
-        "OPENTRAIL_LORA_LINK_TEST", "OPENTRAIL_LORA_F7_TEXT_TEST", "OPENTRAIL_LORA_F7_PHONE_TEST",
+        "OPENTRAIL_LORA_LINK_TEST", "OPENTRAIL_LINK_TEST_QUIET",
+        "OPENTRAIL_LORA_F7_TEXT_TEST", "OPENTRAIL_LORA_F7_PHONE_TEST",
         "OPENTRAIL_LORA_F6_PHONE_TEST", "OPENTRAIL_F12_CUT_TEST", "OPENTRAIL_GROUPS_NEARBY",
         "OPENTRAIL_SERVER_DIRECT", "OPENTRAIL_SERVER_DIRECT_BENCH_LINK"},
             "V1 production must refuse every bench switch")
@@ -4574,10 +4575,14 @@ def test_v1_production_radio_runtime() -> None:
     require(main_cmake.count("if(OPENTRAIL_RADIO_RUNTIME)") == 2 and
             "if(OPENTRAIL_LORA_LINK_TEST)" not in main_cmake,
             "sources and the RadioLib link follow the radio runtime, not Link Test")
-    require("constexpr bool kLinkTestBeacons = OPENTRAIL_LORA_LINK_TEST;" in application and
+    require("constexpr bool kLinkTestBeacons = OPENTRAIL_LORA_LINK_TEST && !OPENTRAIL_LINK_TEST_QUIET;" in application and
             application.count("kLinkTestBeacons") == 5 and
             "if (kLinkTestBeacons && link_test::decode(" in application,
             "bench beacons are sent and heard only in Link Test builds")
+    require(re.search(r'option\(OPENTRAIL_LINK_TEST_QUIET "[^"]+" OFF\)', cmake) is not None and
+            "if(OPENTRAIL_LINK_TEST_QUIET AND NOT OPENTRAIL_LORA_LINK_TEST)" in cmake and
+            "OPENTRAIL_LINK_TEST_QUIET=$<BOOL:${OPENTRAIL_LINK_TEST_QUIET}>" in main_cmake,
+            "the quiet image is a Link Test build and only when asked")
     frame_log = application.split("if (kLinkTestBeacons) {", 1)[1].split("link_test::Beacon incoming{};", 1)[0]
     require("g_lora.measure_noise(kLinkTestBeacons);" in application and
             application.count("measure_noise(") == 1 and
