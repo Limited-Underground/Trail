@@ -42,6 +42,7 @@ struct State {
     bool fail_input_config{};
     std::function<void()> on_draw=[]{};
     int draw_failures{}, power_off_calls{}, panel_off_calls{}, panel_on_calls{};
+    unsigned driver_wait_ms{};  // what the SSD1306 driver's on/off call sleeps
     bool fail_all_draws{false}, fail_panel_off{false}, fail_power_off{false};
     bool bounds_valid{true}, mirrored{false};
     int sda{}, scl{}, address{}, clock_hz{}, reset_pin{}, height{};
@@ -89,13 +90,23 @@ inline int esp_lcd_panel_mirror(esp_lcd_panel_handle_t, bool x, bool y) {
     heltec_oled_stub::state.mirrored = x && y; return ESP_OK;
 }
 inline int esp_lcd_panel_invert_color(esp_lcd_panel_handle_t, bool) { return ESP_OK; }
-inline int esp_lcd_panel_disp_on_off(esp_lcd_panel_handle_t, bool on) {
+inline int heltec_oled_stub_on_off(bool on) {
     if (on) ++heltec_oled_stub::state.panel_on_calls;
     else {
         ++heltec_oled_stub::state.panel_off_calls;
         if (heltec_oled_stub::state.fail_panel_off) return ESP_FAIL;
     }
     return ESP_OK;
+}
+// ESP-IDF 6.0.2: the driver's call sends the command and then sleeps 100 ms.
+inline int esp_lcd_panel_disp_on_off(esp_lcd_panel_handle_t, bool on) {
+    const int result = heltec_oled_stub_on_off(on);
+    if (result == ESP_OK) heltec_oled_stub::state.driver_wait_ms += 100;
+    return result;
+}
+inline int esp_lcd_panel_io_tx_param(esp_lcd_panel_io_handle_t, int command, const void* parameter, std::size_t size) {
+    if ((command != 0xAE && command != 0xAF) || parameter || size) return ESP_FAIL;
+    return heltec_oled_stub_on_off(command == 0xAF);
 }
 inline int esp_lcd_panel_draw_bitmap(esp_lcd_panel_handle_t, int x0, int y0, int x1, int y1, const void* data) {
     auto& s = heltec_oled_stub::state;
