@@ -95,8 +95,10 @@ class V1StripVoltageUiTest {
                 node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layout)
                 val text = layout.single().layoutInput.text.text
                 assertEquals("$text in one line at $at", 1, layout.single().lineCount)
-                // Its width: a line's set height may be a little less than the font asks for, with nothing cut.
-                assertTrue("$text whole at $at", !layout.single().didOverflowWidth)
+                // The text's own width against the room it was given. The overflow flags read here belong to a layout
+                // made again for semantics, with the widest room allowed, so they say "overflow" for whole texts too.
+                val needs = layout.single().let { it.getLineRight(0) - it.getLineLeft(0) }
+                assertTrue("$text whole at $at: needs $needs, has ${node.size.width}", needs <= node.size.width + 1)
                 assertTrue("$text inside at $at", node.boundsInRoot.right <= strip.right - 1 && node.boundsInRoot.width > 0)
                 text
             }
