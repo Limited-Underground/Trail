@@ -510,7 +510,10 @@ struct FakeRadio {
         const auto f = *heard;
         heard.reset();
         std::memcpy(out.data, f.bytes.data(), f.size);
-        return {opentrail::radio::RadioError::none, f.size, {}};
+        opentrail::radio::LinkMetadata signal{};
+        signal.rssi_dbm = -63;
+        signal.rssi_valid = true;
+        return {opentrail::radio::RadioError::none, f.size, signal};
     }
     opentrail::radio::SendResult send(ByteView f, std::uint64_t) {
         if (waiting || sending) return {opentrail::radio::RadioError::queue_full, 0};
@@ -549,6 +552,7 @@ void the_loop_sends_only_what_passed() {
     const auto run = [&](std::uint64_t ms) { for (std::uint64_t end = t + ms; t < end; t += 10) (void)loop.pass(t); };
     run(30000);
     CHECK(radio.launched == 3);  // its announcements
+    CHECK(!loop.last_heard());
     // Refused frames of every sort: nothing goes out.
     auto broken = wrap(ana, packet(ana, bob, 1, 1));
     broken.bytes[broken.size - 1] ^= 1;
@@ -587,6 +591,34 @@ void the_loop_sends_only_what_passed() {
     ++groups;
 }
 
+// The screen's "messages passed on": each message once, when it has left.
+void messages_are_counted_once_and_confirmations_never() {
+    auto r = repeater();
+    FakeRadio radio;
+    opentrail::delivery::RepeaterLoop<FakeRadio> loop{radio, *r};
+    std::uint64_t t = 1000;
+    const auto run = [&](std::uint64_t ms) { for (std::uint64_t end = t + ms; t < end; t += 10) (void)loop.pass(t); };
+    const auto hears = [&](const Frame& f) { radio.heard = f; CHECK(loop.pass(t) == Result::passed_on); run(5000); };
+    const auto text = wrap(ana, packet(ana, bob, 1, 1));
+    hears(text);
+    CHECK(r->counters().messages == 1 && r->counters().sent == 1);
+    hears(text);  // its sender repeats it
+    CHECK(r->counters().messages == 1 && r->counters().sent == 2);
+    hears(wrap(bob, packet(bob, ana, 1, 1, true)));  // the confirmation
+    hears(wrap_renewal(ana, bob, renewal(ana, 1)));
+    CHECK(r->counters().messages == 1 && r->counters().sent == 4);
+    // One that never left is not counted; its repeat is.
+    const auto late = wrap(ana, packet(ana, bob, 2, 2));
+    radio.drop = true;
+    hears(late);
+    CHECK(r->counters().messages == 1 && r->counters().not_sent == 1);
+    radio.drop = false;
+    hears(late);
+    CHECK(r->counters().messages == 2 && r->counters().sent == 5);
+    CHECK(loop.last_heard() && loop.last_heard()->rssi_dbm == -63 && loop.last_heard()->received_at_ms == t - 5000);
+    ++groups;
+}
+
 void the_start_check_is_a_real_frame() {
     CHECK(relay::self_check());
     const auto made = wrap(bob, packet(bob, ana, 1, 1, true));
@@ -621,6 +653,7 @@ int main() {
     direct_first_then_through_the_repeater();
     contacts_are_bounded();
     the_loop_sends_only_what_passed();
+    messages_are_counted_once_and_confirmations_never();
     the_start_check_is_a_real_frame();
     the_family_is_known_and_older_firmware_ignores_it();
     std::printf("PASS %u relay groups (repeater %zu bytes, board %zu bytes)\n", groups, sizeof(RepeaterRelay),

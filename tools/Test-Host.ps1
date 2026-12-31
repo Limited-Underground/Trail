@@ -903,6 +903,14 @@ $builds = @(
         )
     },
     @{
+        Name = 'MeshTrail Repeater screens, paging and GPS clock'
+        Output = Join-Path $buildDirectory 'repeater_screens_tests.exe'
+        Sources = @(
+            (Join-Path $projectRoot 'firmware\components\ui\src\oled_presentation.cpp'),
+            (Join-Path $projectRoot 'tests\host\repeater_screens_tests.cpp')
+        )
+    },
+    @{
         Name = 'Heltec V4 GNSS satellite observer'
         Output = Join-Path $buildDirectory 'heltec_v4_gnss_tests.exe'
         Sources = @(

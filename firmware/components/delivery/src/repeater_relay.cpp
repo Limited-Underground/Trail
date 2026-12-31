@@ -84,7 +84,7 @@ RepeaterRelay::Result RepeaterRelay::decide(radio::ByteView frame, std::uint64_t
     if (!seen) {
         seen = &seen_[next_seen_];
         next_seen_ = (next_seen_ + 1) % seen_.size();
-        *seen = {mark, now, 0};
+        *seen = {mark, now, 0, false};
     }
     seen->at_ms = now;
     ++seen->passes;
@@ -93,6 +93,7 @@ RepeaterRelay::Result RepeaterRelay::decide(radio::ByteView frame, std::uint64_t
     place.bytes[3] |= relay::kPassedOn;
     place.size = frame.size;
     place.at_ms = now;
+    place.message = view.kind == relay::Kind::message && !view.packet.ack ? mark : 0;
     return Result::passed_on;
 }
 
@@ -128,6 +129,12 @@ radio::ByteView RepeaterRelay::next(std::uint64_t now_ms) {
 void RepeaterRelay::sent(std::uint64_t now_ms) {
     latest_ms_ = std::max(latest_ms_, now_ms);
     if (offered_ == Offered::frame) {
+        for (auto& s : seen_) {
+            if (!queue_[0].message || !s.passes || s.mark != queue_[0].message) continue;
+            if (!s.counted) ++counters_.messages;
+            s.counted = true;
+            break;
+        }
         drop_front();
         ++counters_.sent;
     } else if (offered_ == Offered::announcement) {

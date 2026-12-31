@@ -58,6 +58,17 @@ class RepeaterSettings(unittest.TestCase):
             self.assertIn(f"{count} devices served", said)
             self.assertFalse([k for k in keys if k[:12] in said.lower()], "the build must not print a key")
 
+    def test_time_zone(self) -> None:
+        for zone, minutes, summer in ((None, 0, "false"), ("utc", 0, "false"), ("us-eastern", -300, "true"),
+                                      ("us-central", -360, "true"), ("us-mountain", -420, "true"),
+                                      ("us-pacific", -480, "true")):
+            line = f"timezone={zone}\n" if zone else ""
+            done, made = self.generate(f"region=us915\n{line}device={key()}\n")
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn(f"#define OPENTRAIL_REPEATER_ZONE_MINUTES ({minutes})\n", made)
+            self.assertIn(f"#define OPENTRAIL_REPEATER_US_SUMMER_TIME {summer}\n", made)
+            self.assertIn('#define OPENTRAIL_REPEATER_REGION_NAME "US915"\n', made)
+
     def test_refusals(self) -> None:
         good = f"device={key()}\n"
         self.refused(good, "region line is missing")
@@ -71,6 +82,8 @@ class RepeaterSettings(unittest.TestCase):
             self.refused(f"region=us915\ndevice={bad}\n", "64 hex")
         self.refused("region=us915\nwifi=x\n" + good, "unknown key wifi")
         self.refused("region us915\n" + good, "not key=value")
+        self.refused("region=us915\ntimezone=mars\n" + good, "timezone must be")
+        self.refused("region=us915\ntimezone=utc\ntimezone=utc\n" + good, "two timezone lines")
 
     def test_file_place(self) -> None:
         # The example is inside the checkout: refused there, good anywhere else.
