@@ -186,11 +186,11 @@ def lora_airtime_ms(payload_bytes, spreading_factor=7, bandwidth_hz=125_000, cod
 
 # Frame sizes from source (docs/protocol/REPEATER_RELAY_ENVELOPE_V1.md):
 # GroupPairChannel::kFrameMtu is 163 bytes (a full F8 DATA frame); a Packet-v1
-# ACK is 60 + 8 bytes. Relay envelope v1 adds 5 header bytes and a 64-byte
+# ACK is 60 + 8 bytes. The relay message frame adds 8 header bytes and a 64-byte
 # signature; the MAC alternative would add 5 + 16.
 F8_DATA_FRAME_BYTES = 163
 PACKET_V1_ACK_FRAME_BYTES = 68
-ENVELOPE_OVERHEADS = {"direct_no_envelope": 0, "signature_envelope_v1": 69, "group_mac_alternative": 21}
+ENVELOPE_OVERHEADS = {"direct_no_envelope": 0, "signature_envelope_v1": 72, "group_mac_alternative": 21}
 
 
 def relay_budget():

@@ -142,7 +142,7 @@ bool DiscoveryProber::start(std::uint8_t ask) {
     wire::ProbeId id{};
     if (!fill(random_, id) || id == wire::ProbeId{}) return false;
     probe_ = {};
-    probe_.id = id;
+    probe_.id = own_ = id;
     probe_.ask = ask;
     heard_count_ = 0;
     sent_in_search_ = 0;

@@ -105,21 +105,21 @@ class RelayBudgetTests(unittest.TestCase):
     def test_envelope_frames_fit_one_frame_and_the_dwell_limit(self):
         result = relay_budget()
         frames = result["frames"]
-        self.assertEqual(frames["signature_envelope_v1"]["data_bytes"], 232)
-        self.assertEqual(frames["signature_envelope_v1"]["ack_bytes"], 137)
-        self.assertAlmostEqual(frames["signature_envelope_v1"]["data_ms"], 363.776)
-        self.assertAlmostEqual(frames["signature_envelope_v1"]["ack_ms"], 225.536)
+        self.assertEqual(frames["signature_envelope_v1"]["data_bytes"], 235)
+        self.assertEqual(frames["signature_envelope_v1"]["ack_bytes"], 140)
+        self.assertAlmostEqual(frames["signature_envelope_v1"]["data_ms"], 368.896)
+        self.assertAlmostEqual(frames["signature_envelope_v1"]["ack_ms"], 230.656)
         self.assertAlmostEqual(frames["group_mac_alternative"]["data_ms"], 297.216)
         self.assertAlmostEqual(frames["direct_no_envelope"]["data_ms"], 266.496)
         self.assertLess(result["largest_envelope_ms"], result["dwell_limit_ms"])
-        self.assertAlmostEqual(result["relayed_exchange_tx_seconds"], 0.589312)
+        self.assertAlmostEqual(result["relayed_exchange_tx_seconds"], 0.599552)
 
     def test_relay_cases_against_the_d098_target(self):
         rows = {(row["gnss_ma"], row["relayed_exchanges_per_hour"], row["copies_per_frame"]): row
                 for row in relay_budget()["cases"]}
         self.assertEqual(len(rows), 12)
         self.assertEqual(rows[41.0, 60, 2]["repeater_transmissions_per_hour"], 240)
-        self.assertAlmostEqual(rows[41.0, 60, 2]["mean_current_ma"], 60.013849, places=5)
+        self.assertAlmostEqual(rows[41.0, 60, 2]["mean_current_ma"], 60.052317, places=5)
         self.assertEqual(rows[41.0, 15, 1]["nominal_mah_rounded_up_100"], 9000)
         self.assertEqual(rows[41.0, 60, 2]["nominal_mah_rounded_up_100"], 9300)
         self.assertEqual(rows[0.0, 60, 2]["nominal_mah_rounded_up_100"], 3000)

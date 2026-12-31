@@ -481,6 +481,13 @@ def run(output, cached_component=None, part="all"):
                   [f5_components / "companion/include", f5_components / "protocol/include", *base], (),
                   " discovery groups",
                   defines=('-DDISCOVERY_VECTORS="' + (ROOT / "tests/fixtures/discovery_v1.tsv").as_posix() + '"',))
+            suite("relay_tests",
+                  [f5_components / "protocol/src/packet_v1.cpp",
+                   *[f5_components / "delivery/src" / name for name in
+                     ("relay_envelope.cpp", "repeater_relay.cpp", "relay_route.cpp")],
+                   ROOT / "tests/host/relay_tests.cpp"],
+                  [f5_components / part for part in ("delivery/include", "radio/include", "protocol/include")], (),
+                  " relay groups")
             suite("discovery_requests_tests",
                   [f5_components / "companion/src/discovery_tokens.cpp",
                    f5_components / "companion/src/discovery_owner.cpp",
