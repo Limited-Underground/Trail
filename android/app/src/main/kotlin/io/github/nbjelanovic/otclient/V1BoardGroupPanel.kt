@@ -305,7 +305,7 @@ internal fun V1BoardGroupPanel(
     // D-398, D-488: joining starts with the groups nearby. A device in no group shows them on the list itself; the answer
     // to "in no group" is kept while the device is busy, so the list does not come and go.
     var inNoGroup by remember(connected) { mutableStateOf(false) }
-    LaunchedEffect(currentRoster, state.busy, groups) { if (currentRoster && !state.busy) inNoGroup = groups.isEmpty() }
+    LaunchedEffect(currentRoster, state.busy, groups) { if (currentRoster && !state.busy) inNoGroup = groups.isEmpty() && state.unreadable.isEmpty() }
     // The join an approval started here: the group and its name, until the group's chat opens or the join ends.
     var approvedGroup by rememberSaveable { mutableStateOf<Long?>(null) }
     var approvedName by rememberSaveable { mutableStateOf<String?>(null) }
@@ -413,7 +413,8 @@ internal fun V1BoardGroupPanel(
         state.busy -> "Waiting for your device."
         !currentRoster -> "Reading groups from your device."
         readingJoined && joinedGroupMissing(state) -> "Reading the new group from your device."
-        groups.isEmpty() && page == V1GroupPage.List && !nearby.available -> stringResource(R.string.group_list_empty)
+        groups.isEmpty() && state.unreadable.isEmpty() && page == V1GroupPage.List && !nearby.available ->
+            stringResource(R.string.group_list_empty)
         else -> null
     }
     val notices: @Composable () -> Unit = {
@@ -471,6 +472,10 @@ internal fun V1BoardGroupPanel(
                         else -> null
                     }
                     V1GroupListRow(nameOf(group), status) { open(V1GroupPage.Group(group)) }
+                }
+                // I-619: the groups the device could not read; the others are used as always.
+                if (currentRoster) repeat(state.unreadable.size) {
+                    V1GroupListRow(V1GroupNameRules.FALLBACK, stringResource(R.string.group_unreadable), onOpen = null)
                 }
             }
             V1GroupPage.Join -> {

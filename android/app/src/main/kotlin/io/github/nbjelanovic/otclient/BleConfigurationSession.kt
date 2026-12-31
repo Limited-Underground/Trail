@@ -142,8 +142,8 @@ internal class BleConfigurationSession(
             // I-583: a chat that stays still names its senders.
             if (groupChat?.messages?.any { it.groupId == id } != true) groupMembersRead(id, emptyList())
         },
-        onListed = { listed ->
-            groupChat?.groupsListed(listed, groupMembersKnown)
+        onListed = { listed, complete ->
+            groupChat?.groupsListed(listed, complete, groupMembersKnown)
             listed.forEach {
                 groupMembersRead(it.groupId, it.members)
                 groupNameRead(it.groupId, it.name)

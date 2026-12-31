@@ -112,6 +112,21 @@ class V1GroupChatSaveTest {
         assertEquals(mapOf(7uL to V1GroupLeft.ENDED, 8uL to V1GroupLeft.GONE), second.store.left)
     }
 
+    @Test fun aGroupTheDeviceCouldNotReadIsNotAnOldChat() {
+        // I-619: a list that is not complete says nothing about the groups it lacks.
+        val disk = Disk()
+        val run = Run(disk)
+        (5..7).forEach { run.receive(it.toUInt(), "from $it", group = it.toULong()) }
+        run.store.groupsListed(listOf(group(5uL)), complete = false)
+        assertTrue(run.store.left.isEmpty())
+        run.store.groupsListed(listOf(group(5uL), group(6uL)))
+        assertEquals(mapOf(7uL to V1GroupLeft.GONE), run.store.left)
+        run.store.groupsListed(listOf(group(5uL)), complete = false)
+        assertEquals(mapOf(7uL to V1GroupLeft.GONE), run.store.left, "what was known stays")
+        run.store.groupsListed(listOf(group(5uL)))
+        assertEquals(setOf(6uL, 7uL), run.store.left.keys)
+    }
+
     @Test fun aDeletedChatStaysDeletedWhenTheBoardOffersItsTextsAgain() {
         val disk = Disk()
         val first = Run(disk)
