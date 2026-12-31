@@ -292,6 +292,9 @@ def admitted_target_sources(cmake: str) -> list[str]:
                                  "${OPENTRAIL_COMPONENT_ROOT}/companion/src/discovery_requests.cpp",
                                  "${OPENTRAIL_COMPONENT_ROOT}/companion/src/discovery_board.cpp",
                                  "${OPENTRAIL_COMPONENT_ROOT}/companion/src/direct_conversation_radio.cpp",
+                                 # MeshTrail Repeater: the relay form of chat frames.
+                                 "${OPENTRAIL_COMPONENT_ROOT}/delivery/src/relay_envelope.cpp",
+                                 "${OPENTRAIL_COMPONENT_ROOT}/delivery/src/relay_route.cpp",
                                  "board_direct_runtime.cpp",
                                  "${OPENTRAIL_COMPONENT_ROOT}/delivery/src/delivery_controller.cpp",
                                  "${OPENTRAIL_COMPONENT_ROOT}/location/src/v1_location_frame.cpp",
@@ -309,7 +312,7 @@ def admitted_target_sources(cmake: str) -> list[str]:
                                  "${OPENTRAIL_COMPONENT_ROOT}/security/src/aead_nonce.cpp",
                                  "${OPENTRAIL_COMPONENT_ROOT}/persistence/src/persistent_storage_kv.cpp",
                                  "${OPENTRAIL_COMPONENT_ROOT}/persistence/src/outbound_counter_lease_store.cpp"} and
-            len(lora_tokens) == 44 and ordinary.count("${OPENTRAIL_LORA_SOURCES}") == 1,
+            len(lora_tokens) == 46 and ordinary.count("${OPENTRAIL_LORA_SOURCES}") == 1,
             "LoRa link test sources must remain exact and opt-in")
     ordinary = ordinary[:lora_start] + ordinary[lora_end:]
     # Groups nearby (OT-0658) adds exactly its sources, only with its switch.
@@ -604,6 +607,12 @@ def test_contract() -> None:
         "bootloader_components/radio_hold_boot_v43_link/CMakeLists.txt",
         "main/idf_component.yml",
         ".gitignore",
+        # MeshTrail Repeater.
+        "main/repeater.cmake",
+        "main/repeater_main.cpp",
+        "main/repeater_page.hpp",
+        "main/repeater_settings.cmake",
+        "repeater.settings.example",
     }
     observed_files = {
         path.relative_to(TARGET).as_posix()
@@ -4531,6 +4540,41 @@ def test_server_direct_switch() -> None:
             "the gateway's own phone must not clear a group whose private texts still go to the server")
 
 
+def test_repeater_build() -> None:
+    # MeshTrail Repeater: its own program with a short list of sources, a
+    # development build whose device list never comes from the repository.
+    cmake = (TARGET / "CMakeLists.txt").read_text(encoding="utf-8")
+    component = MAIN_CMAKE.read_text(encoding="utf-8")
+    listed = (TARGET / "main/repeater.cmake").read_text(encoding="utf-8")
+    program = (TARGET / "main/repeater_main.cpp").read_text(encoding="utf-8")
+    for switch in ("OPENTRAIL_REPEATER", "OPENTRAIL_RELAY", "OPENTRAIL_BENCH_RELAY_ONLY"):
+        require(re.search(rf'option\({switch} "[^"]+" OFF\)', cmake) is not None, f"{switch} must be off by default")
+    block = component.index("if(OPENTRAIL_REPEATER)\n    include(\"${CMAKE_CURRENT_LIST_DIR}/repeater.cmake\")\n    return()\nendif()")
+    require(block < component.index("OPENTRAIL_LORA_SOURCES") and component.count("OPENTRAIL_REPEATER") == 1,
+            "the repeater must take none of the ordinary board's sources")
+    require(set(re.findall(r'"([^"\n]+\.(?:cpp|c))"', listed)) == {
+        "repeater_main.cpp", "heltec_v4_lora.cpp", "${OPENTRAIL_RADIOLIB_HAL}/esp32_radiolib_hal.cpp",
+        "radio_hal/heltec_v4_radio_hal.cpp", "heltec_board_check.cpp", "heltec_v4_secure_random.cpp",
+        "heltec_v4_battery.cpp",
+        "heltec_v4_oled.cpp", "heltec_startup_display.cpp", "heltec_oled_presentation.cpp",
+        "${OPENTRAIL_COMPONENT_ROOT}/ui/src/oled_presentation.cpp",
+        "${OPENTRAIL_COMPONENT_ROOT}/ui/src/compact_status_footer.cpp",
+        "${OPENTRAIL_COMPONENT_ROOT}/time/src/oled_clock.cpp",
+        "${OPENTRAIL_COMPONENT_ROOT}/delivery/src/relay_envelope.cpp",
+        "${OPENTRAIL_COMPONENT_ROOT}/delivery/src/repeater_relay.cpp"},
+            "the repeater holds no Bluetooth, pairing, chat, group or storage code")
+    require("nvs" not in program and "g_radio.send" not in program and "launch_queued" not in program and
+            program.count("loop.pass(now)") == 1 and "profile=repeater" in program and '"REPEATER %.30s"' in program and
+            program.index("self_check()") < program.index("g_radio.start()"),
+            "the repeater sends only through its loop, says what it is, and checks itself first")
+    # The relay-only bench switch: only in a Link Test image, checked twice.
+    runtime = (TARGET / "main/board_direct_runtime.cpp").read_text(encoding="utf-8")
+    require("#if OPENTRAIL_BENCH_RELAY_ONLY && (OPENTRAIL_V1_PRODUCTION || !OPENTRAIL_LORA_LINK_TEST)\n#error" in runtime and
+            "if(OPENTRAIL_BENCH_RELAY_ONLY AND NOT (OPENTRAIL_RELAY AND OPENTRAIL_LORA_LINK_TEST))" in cmake and
+            "#if OPENTRAIL_RELAY\n        radio->use_repeater(true);" in runtime,
+            "a board uses a repeater, or ignores direct frames, only when its build says so")
+
+
 def test_v1_production_radio_runtime() -> None:
     # A11 step 1 (D-372): OPENTRAIL_V1_PRODUCTION builds the radio, chats,
     # groups and pairing without Link Test; the #301 guard still refuses every
@@ -4546,15 +4590,15 @@ def test_v1_production_radio_runtime() -> None:
         "OPENTRAIL_LORA_LINK_TEST", "OPENTRAIL_LINK_TEST_QUIET",
         "OPENTRAIL_LORA_F7_TEXT_TEST", "OPENTRAIL_LORA_F7_PHONE_TEST",
         "OPENTRAIL_LORA_F6_PHONE_TEST", "OPENTRAIL_F12_CUT_TEST", "OPENTRAIL_GROUPS_NEARBY",
-        "OPENTRAIL_SERVER_DIRECT", "OPENTRAIL_SERVER_DIRECT_BENCH_LINK"},
+        "OPENTRAIL_SERVER_DIRECT", "OPENTRAIL_SERVER_DIRECT_BENCH_LINK", "OPENTRAIL_RELAY", "OPENTRAIL_BENCH_RELAY_ONLY"},
             "V1 production must refuse every bench switch")
     require('MeshTrail V1 production rejects enabled bench switches' in cmake,
             "the refusal must name the enabled bench switches")
     # D-374: and in the gateway build, a development build that refuses Link Test,
     # the evaluations, the USB update path, V1 production and a release generation.
-    require("if(OPENTRAIL_LORA_LINK_TEST OR OPENTRAIL_V1_PRODUCTION OR OPENTRAIL_GATEWAY)\n"
+    require("if(OPENTRAIL_LORA_LINK_TEST OR OPENTRAIL_V1_PRODUCTION OR OPENTRAIL_GATEWAY OR OPENTRAIL_REPEATER)\n"
             "    set(OPENTRAIL_RADIO_RUNTIME ON CACHE INTERNAL" in cmake,
-            "the radio runtime is built in Link Test, gateway and V1 production builds only")
+            "the radio runtime is built in Link Test, gateway, repeater and V1 production builds only")
     gateway = re.search(r"foreach\(gateway_excluded IN ITEMS([^)]*)\)", cmake)
     require(gateway is not None and set(gateway[1].split()) == {
         "OPENTRAIL_V1_PRODUCTION", "OPENTRAIL_LORA_LINK_TEST", "OPENTRAIL_CONFIRMATION_EVALUATION",
@@ -4972,7 +5016,7 @@ def test_efuse_rehearsal_build() -> None:
 
 
 def main() -> int:
-    tests = (test_contract, test_groups_nearby_switch, test_server_direct_switch, test_secure_gateway_link,
+    tests = (test_contract, test_repeater_build, test_groups_nearby_switch, test_server_direct_switch, test_secure_gateway_link,
              test_lora_link_test_filter, test_executed_oled_startup_flash_plan,
              test_physical_flash_plan, test_recovery_partition_layout,
              test_protected_storage_candidate_plan,

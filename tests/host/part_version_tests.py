@@ -50,14 +50,18 @@ class Numbers(unittest.TestCase):
     def test_every_board_the_build_accepts_has_a_number(self) -> None:
         cmake = (TARGET / "CMakeLists.txt").read_text(encoding="utf-8")
         boards = re.search(r"set_property\(CACHE OPENTRAIL_BOARD PROPERTY STRINGS ([^)]+)\)", cmake)[1].split()
-        self.assertEqual(set(VERSIONS), {"firmware", "gateway", "pc_tool", "windows_app"})
+        self.assertEqual(set(VERSIONS), {"firmware", "gateway", "repeater", "pc_tool", "windows_app"})
         self.assertEqual(sorted(VERSIONS["gateway"]), sorted(boards))
         # The G3 builds as a gateway only (checked by the build below).
         self.assertEqual(sorted(VERSIONS["firmware"]), sorted(set(boards) - {"thinknode_g3"}))
         self.assertIsNone(configure("OPENTRAIL_BOARD=thinknode_g3")[0])
+        # The repeater builds for the V4.3 only.
+        self.assertEqual(list(VERSIONS["repeater"]), ["heltec_v4_3"])
+        self.assertIsNone(configure("OPENTRAIL_REPEATER=ON", "OPENTRAIL_BOARD=heltec_v4_2")[0])
 
     def test_format(self) -> None:
-        for number in (*VERSIONS["firmware"].values(), *VERSIONS["gateway"].values(), VERSIONS["pc_tool"],
+        for number in (*VERSIONS["firmware"].values(), *VERSIONS["gateway"].values(),
+                       *VERSIONS["repeater"].values(), VERSIONS["pc_tool"],
                        VERSIONS["windows_app"]):
             self.assertRegex(number, f"^{NUMBER}$")
 
@@ -81,6 +85,28 @@ class Build(unittest.TestCase):
             self.expect("firmware", board, "OPENTRAIL_LORA_LINK_TEST=ON", "OPENTRAIL_LINK_TEST_QUIET=ON")
         for board in VERSIONS["gateway"]:
             self.expect("gateway", board, "OPENTRAIL_GATEWAY=ON")
+        for board in VERSIONS["repeater"]:
+            self.expect("repeater", board, "OPENTRAIL_REPEATER=ON")
+        self.expect("firmware", "heltec_v4_2", "OPENTRAIL_LORA_LINK_TEST=ON", "OPENTRAIL_RELAY=ON",
+                    "OPENTRAIL_BENCH_RELAY_ONLY=ON")
+
+    def test_repeater_switches_stay_apart(self) -> None:
+        production = ("OPENTRAIL_V1_PRODUCTION=ON", "OPENTRAIL_RELEASE_GENERATION=1")
+        for switches, reason in (
+                (("OPENTRAIL_RELAY=ON", *production), "rejects enabled bench switches: OPENTRAIL_RELAY"),
+                (("OPENTRAIL_BENCH_RELAY_ONLY=ON", *production), "bench switches: OPENTRAIL_BENCH_RELAY_ONLY"),
+                (("OPENTRAIL_RELAY=ON",), "OPENTRAIL_RELAY requires the radio runtime"),
+                (("OPENTRAIL_BENCH_RELAY_ONLY=ON", "OPENTRAIL_LORA_LINK_TEST=ON"), "requires OPENTRAIL_RELAY"),
+                (("OPENTRAIL_BENCH_RELAY_ONLY=ON", "OPENTRAIL_RELAY=ON", "OPENTRAIL_GATEWAY=ON"),
+                 "requires OPENTRAIL_RELAY and OPENTRAIL_LORA_LINK_TEST"),
+                (("OPENTRAIL_REPEATER=ON", "OPENTRAIL_BOARD=heltec_v4_3", *production), "excludes OPENTRAIL_V1_PRODUCTION"),
+                (("OPENTRAIL_REPEATER=ON", "OPENTRAIL_GATEWAY=ON"), "excludes OPENTRAIL_GATEWAY"),
+                (("OPENTRAIL_REPEATER=ON", "OPENTRAIL_LORA_LINK_TEST=ON"), "excludes OPENTRAIL_LORA_LINK_TEST"),
+                (("OPENTRAIL_REPEATER=ON", "OPENTRAIL_BOARD=heltec_v4_3", "OPENTRAIL_RELEASE_GENERATION=1"),
+                 "development build only")):
+            version, said = configure(*switches)
+            self.assertIsNone(version, switches)
+            self.assertIn(reason, said)
 
     def test_production(self) -> None:
         production = ("OPENTRAIL_V1_PRODUCTION=ON", "OPENTRAIL_RELEASE_GENERATION=1")

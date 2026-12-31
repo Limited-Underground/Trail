@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <optional>
 
 #include <sodium/crypto_sign.h>
 
@@ -14,7 +15,9 @@
 #include "opentrail/packet_v1.hpp"
 #include "opentrail/relay_envelope.hpp"
 #include "opentrail/relay_route.hpp"
+#include "opentrail/repeater_loop.hpp"
 #include "opentrail/repeater_relay.hpp"
+#include "opentrail/repeater_self_check.hpp"
 
 namespace {
 namespace relay = opentrail::delivery::relay;
@@ -486,6 +489,112 @@ void contacts_are_bounded() {
     ++groups;
 }
 
+// The Heltec driver's behaviour towards the loop: one frame waiting to go, a
+// busy channel that delays it, drops counted.
+struct FakeRadio {
+    struct Counters {
+        std::uint32_t tx_refused{0}, tx_prelaunch_dropped{0};
+    } count{};
+    std::optional<Frame> heard{}, waiting{};
+    unsigned launched{0};
+    std::uint64_t done_ms{0};
+    bool busy{false}, drop{false}, allowed{true}, sending{false};
+    Frame last{};
+
+    Counters counters() const { return count; }
+    void service(std::uint64_t now) {
+        if (sending && now >= done_ms) sending = false;
+    }
+    opentrail::radio::ReceiveResult receive(opentrail::radio::MutableByteView out) {
+        if (!heard) return {opentrail::radio::RadioError::no_data, 0, {}};
+        const auto f = *heard;
+        heard.reset();
+        std::memcpy(out.data, f.bytes.data(), f.size);
+        return {opentrail::radio::RadioError::none, f.size, {}};
+    }
+    opentrail::radio::SendResult send(ByteView f, std::uint64_t) {
+        if (waiting || sending) return {opentrail::radio::RadioError::queue_full, 0};
+        waiting.emplace();
+        std::memcpy(waiting->bytes.data(), f.data, f.size);
+        waiting->size = f.size;
+        return {opentrail::radio::RadioError::none, f.size};
+    }
+    void launch_queued(std::uint64_t now) {
+        if (!waiting || sending || busy) return;
+        if (!allowed || drop) {
+            if (!allowed) ++count.tx_refused;
+            ++count.tx_prelaunch_dropped;
+            waiting.reset();
+            return;
+        }
+        last = *waiting;
+        waiting.reset();
+        sending = true;
+        done_ms = now + 90;
+        ++launched;
+    }
+    opentrail::radio::TransportStatus status() const {
+        opentrail::radio::TransportStatus s{};
+        s.state = sending ? opentrail::radio::RadioState::transmitting : opentrail::radio::RadioState::receiving;
+        s.transmit_queue_depth = waiting ? 1 : 0;
+        return s;
+    }
+};
+
+void the_loop_sends_only_what_passed() {
+    auto r = repeater();
+    FakeRadio radio;
+    opentrail::delivery::RepeaterLoop<FakeRadio> loop{radio, *r};
+    std::uint64_t t = 1000;
+    const auto run = [&](std::uint64_t ms) { for (std::uint64_t end = t + ms; t < end; t += 10) (void)loop.pass(t); };
+    run(30000);
+    CHECK(radio.launched == 3);  // its announcements
+    // Refused frames of every sort: nothing goes out.
+    auto broken = wrap(ana, packet(ana, bob, 1, 1));
+    broken.bytes[broken.size - 1] ^= 1;
+    for (const auto& f : {broken, packet(ana, bob, 1, 1), wrap(stranger, packet(stranger, bob, 1, 1)), renewal(ana, 1),
+                          passed(wrap(ana, packet(ana, bob, 1, 1))), Frame{{}, 40}}) {
+        radio.heard = f;
+        const auto result = loop.pass(t);
+        CHECK(result && *result != Result::passed_on);
+        run(500);
+    }
+    CHECK(radio.launched == 3);
+    // A good one goes once, as the repeater's copy.
+    const auto good = wrap(ana, packet(ana, bob, 2, 2));
+    radio.heard = good;
+    CHECK(loop.pass(t) == Result::passed_on);
+    run(500);
+    CHECK(radio.launched == 4 && same(radio.last.view(), passed(good)) && r->counters().sent == 1);
+    // A busy channel delays it; a dropped or forbidden one is not sent later.
+    radio.busy = true;
+    radio.heard = wrap(ana, packet(ana, bob, 3, 3));
+    run(500);
+    CHECK(radio.launched == 4);
+    radio.busy = false;
+    run(100);
+    CHECK(radio.launched == 5 && r->counters().sent == 2);
+    radio.drop = true;
+    radio.heard = wrap(ana, packet(ana, bob, 4, 4));
+    run(200);
+    radio.drop = false;
+    radio.allowed = false;
+    radio.heard = wrap(ana, packet(ana, bob, 5, 5));
+    run(200);
+    radio.allowed = true;
+    run(2000);
+    CHECK(radio.launched == 5 && r->counters().sent == 2 && r->counters().not_sent == 2);
+    ++groups;
+}
+
+void the_start_check_is_a_real_frame() {
+    CHECK(relay::self_check());
+    const auto made = wrap(bob, packet(bob, ana, 1, 1, true));
+    CHECK(same({relay::kSelfCheckFrame.data(), relay::kSelfCheckFrame.size()}, made) &&
+          relay::kSelfCheckSender == bob.key);
+    ++groups;
+}
+
 void the_family_is_known_and_older_firmware_ignores_it() {
     const auto e = wrap(ana, packet(ana, bob, 1, 1));
     const auto v = air::classify(e.bytes.data(), e.size);
@@ -511,6 +620,8 @@ int main() {
     presence_ends_and_old_announcements_do_not_count();
     direct_first_then_through_the_repeater();
     contacts_are_bounded();
+    the_loop_sends_only_what_passed();
+    the_start_check_is_a_real_frame();
     the_family_is_known_and_older_firmware_ignores_it();
     std::printf("PASS %u relay groups (repeater %zu bytes, board %zu bytes)\n", groups, sizeof(RepeaterRelay),
                 sizeof(RelayRoute));

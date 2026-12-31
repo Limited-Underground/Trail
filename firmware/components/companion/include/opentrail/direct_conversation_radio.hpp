@@ -52,6 +52,7 @@
 #include "opentrail/direct_traffic_port.hpp"
 #include "opentrail/f5_pairing_trust.hpp"
 #include "opentrail/f5_rekey_session.hpp"
+#include "opentrail/relay_route.hpp"
 #include "opentrail/secure_random.hpp"
 #include "opentrail/v1_location_stays_on.hpp"
 
@@ -257,6 +258,41 @@ public:
     [[nodiscard]] const ReceiptCounters& receipt_counters() const { return receipt_counters_; }
     [[nodiscard]] const NameCounters& name_counters() const { return name_counters_; }
     [[nodiscard]] const SecretCounters& secret_counters() const { return secret_counters_; }
+    // MeshTrail Repeater (docs/protocol/REPEATER_RELAY_ENVELOPE_V1.md): whether
+    // chats use one that announces itself for this board and the contact. Off
+    // unless the build turns it on; then the relay frames are not even read.
+    void use_repeater(bool on) { relay_on_ = on; }
+#if OPENTRAIL_BENCH_RELAY_ONLY
+    // Bench only, compiled into no other build: this board does not take a
+    // chat frame it hears from the contact's own radio, only the repeater's copy.
+    void bench_relay_only(bool on) { bench_relay_only_ = on; }
+    // This board's public identity key, for the repeater's list; all zero until
+    // a chat first opened.
+    [[nodiscard]] const delivery::relay::PublicKey& bench_own_key() const { return own_key_; }
+#endif
+    struct RelayCounters {
+        std::uint32_t announcements{0};  // of any repeater
+        std::uint32_t sent{0};           // chat frames handed to the radio in the relay form
+        std::uint32_t not_signed{0};     // sent directly instead
+        std::uint32_t from_repeater{0}, from_sender{0};  // relay frames taken, by whose radio
+        std::uint32_t copies{0};         // taken a moment ago already
+        std::uint32_t bench_ignored{0};  // by the bench switch
+        std::uint32_t sign_most_us{0};
+        bool operator==(const RelayCounters& o) const {
+            return announcements == o.announcements && sent == o.sent && not_signed == o.not_signed &&
+                   from_repeater == o.from_repeater && from_sender == o.from_sender && copies == o.copies &&
+                   bench_ignored == o.bench_ignored && sign_most_us == o.sign_most_us;
+        }
+    };
+    [[nodiscard]] const RelayCounters& relay_counters() const { return relay_counters_; }
+    // The repeater the live chat could use now, and whether its contact was
+    // last reached only through it.
+    [[nodiscard]] bool repeater_there(std::uint64_t now) const {
+        return relay_on_ && live_ && route_.repeater_for(live_->binding.peer, now) != 0;
+    }
+    [[nodiscard]] bool via_repeater(std::uint64_t now) const {
+        return relay_on_ && live_ && route_.via_repeater(live_->binding.peer, now);
+    }
     // D-287: this board's stored public name (the whole name must pass the
     // public-name rules; it is fitted to 44 bytes). Call at start and after
     // each profile change. False, and no name is sent, when it does not pass.
@@ -486,6 +522,13 @@ private:
     static bool trust_guard(void*);
 
     radio::SendResult queue(radio::ByteView frame, std::uint64_t now, Queued kind);
+    // The relay form of a chat frame; its size, 0 when it could not be signed.
+    using RelayFrame = std::array<std::uint8_t, delivery::relay::kMessageOverheadBytes +
+                                                    delivery::relay::kPacketMaximumBytes>;
+    std::size_t relay_form(std::uint32_t repeater, radio::ByteView packet, RelayFrame& out);
+    [[nodiscard]] bool live_chat_frame(radio::ByteView packet) const;
+    void receive_relay(radio::ByteView frame, std::uint64_t now);
+    bool take_packet(radio::ByteView packet, delivery::RelayRoute::Came came, std::uint64_t now);
     bool open(std::size_t slot, const DirectBinding& binding);
     void close_live();
     void rest_live(std::uint64_t now);
@@ -672,6 +715,15 @@ private:
     // them beside the live lease until it is heard again or new keys start.
     bool renew_{false};
     std::uint32_t unanswered_total_{0};
+    delivery::RelayRoute route_{};
+    delivery::relay::PublicKey own_key_{};
+    RelayCounters relay_counters_{};
+    bool relay_on_{false};
+#if OPENTRAIL_BENCH_RELAY_ONLY
+    bool bench_relay_only_{false};
+#else
+    static constexpr bool bench_relay_only_ = false;
+#endif
 };
 
 }  // namespace opentrail::companion

@@ -11,6 +11,15 @@
 #include "opentrail/enrollment_candidate_session.hpp"
 #include "opentrail/enrollment_identity_store.hpp"
 
+namespace opentrail::security_evaluation {
+bool F5RekeySession::sign_relay_message(const std::uint8_t* bytes, std::size_t size,
+                                        std::array<std::uint8_t, 64>& output) {
+    Guard guard(*this);
+    return guard && source_ready_ && delivery::relay::is_message_signing_input(bytes, size) &&
+           identity_.sign(bytes, size, output);
+}
+}  // namespace opentrail::security_evaluation
+
 namespace opentrail::companion {
 namespace {
 
@@ -147,6 +156,8 @@ bool DirectConversationRadio::open(std::size_t slot, const DirectBinding& bindin
             !probe.public_key(local)) local.fill(0);
         probe.retire();
     }
+    own_key_ = local;
+    route_.set_own_key(local);
     step_end(Step::open_identity);
     trust_.emplace(*stores.journal, *stores.evidence, *stores.binding, *stores.completion, local);
     // The scope's verified D-112 transaction must be exactly this conversation.
@@ -432,14 +443,66 @@ radio::SendResult DirectConversationRadio::queue(radio::ByteView frame, std::uin
         return {radio::RadioError::busy, 0};
     if (!frame.data || !frame.size || frame.size > queued_copy_.bytes.size())
         return {radio::RadioError::invalid_argument, 0};
-    const auto sent = radio_.send(frame, now);
-    if (sent.accepted() && sent.accepted_bytes == frame.size) {
+    // MeshTrail Repeater: a chat frame may go in the relay form. The checks
+    // before launch stay on the exact chat frame (queued_copy_).
+    radio::ByteView air = frame;
+    RelayFrame relayed{};
+    const bool routed = relay_on_ && live_ && kind == Queued::text;
+    if (routed) {
+        if (route_.answer_waits(frame, now)) return {radio::RadioError::busy, 0};
+        if (const auto repeater = route_.choose(live_->binding.peer, frame, now)) {
+            if (const auto size = relay_form(repeater, frame, relayed)) air = {relayed.data(), size};
+            else ++relay_counters_.not_signed;
+        }
+    }
+    auto sent = radio_.send(air, now);
+    if (sent.accepted() && sent.accepted_bytes == air.size) {
+        sent.accepted_bytes = frame.size;
+        if (routed) route_.sent(frame);
+        if (air.size != frame.size) ++relay_counters_.sent;
         queued_ = kind;
         queued_copy_ = {};
         queued_copy_.size = frame.size;
         std::memcpy(queued_copy_.bytes.data(), frame.data, frame.size);
     }
     return sent;
+}
+
+std::size_t DirectConversationRadio::relay_form(std::uint32_t repeater, radio::ByteView packet, RelayFrame& out) {
+    std::array<std::uint8_t, delivery::relay::kSigningInputCapacity> input{};
+    const auto size = delivery::relay::message_signing_input(repeater, packet, input);
+    delivery::relay::Signature signature{};
+    const auto started = step_clock_ ? step_clock_() : 0;
+    if (!size || !rekey_ || !rekey_->sign_relay_message(input.data(), size, signature)) return 0;
+    if (step_clock_) {
+        const auto spent = std::max<std::int64_t>(0, step_clock_() - started);
+        relay_counters_.sign_most_us = std::max(relay_counters_.sign_most_us, static_cast<std::uint32_t>(spent));
+    }
+    return delivery::relay::build_message(repeater, packet, signature, out.data(), out.size());
+}
+
+// Whether a Packet-v1 frame names the live chat's contact and this board.
+bool DirectConversationRadio::live_chat_frame(radio::ByteView packet) const {
+    delivery::relay::PacketFacts facts{};
+    return live_ && delivery::relay::parse_packet(packet, facts) &&
+           facts.recipient == delivery::relay::alias8(own_key_) &&
+           facts.sender == delivery::relay::alias8(live_->binding.peer);
+}
+
+void DirectConversationRadio::receive_relay(radio::ByteView frame, std::uint64_t now) {
+    using Came = delivery::RelayRoute::Came;
+    if (route_.on_announcement(frame, now)) {
+        ++relay_counters_.announcements;
+        return;
+    }
+    delivery::relay::View view{};
+    if (delivery::relay::parse(frame, view) != delivery::relay::Error::none ||
+        view.kind != delivery::relay::Kind::message || !live_chat_frame(view.inner)) return;
+    if (bench_relay_only_ && !view.passed_on) {
+        ++relay_counters_.bench_ignored;
+        return;
+    }
+    (void)take_packet(view.inner, view.passed_on ? Came::through_repeater : Came::relay_form, now);
 }
 
 void DirectConversationRadio::offer(const Rekey::Frame& frame) {
@@ -1284,12 +1347,34 @@ bool DirectConversationRadio::on_receive(const std::uint8_t* frame, std::size_t 
         }
         return accepted || offer_frame(frame, size);
     }
+    if (relay_on_ && size >= 2 && frame[0] == delivery::relay::kMagic0 && frame[1] == delivery::relay::kMagic1) {
+        receive_relay({frame, size}, now);
+        return true;
+    }
     if (!packet_frame(frame, size)) return false;
+    if (bench_relay_only_ && text_ && live_chat_frame({frame, size})) {
+        ++relay_counters_.bench_ignored;
+        return true;
+    }
+    return take_packet({frame, size}, delivery::RelayRoute::Came::direct, now);
+}
+
+// One Packet-v1 frame, however it came.
+bool DirectConversationRadio::take_packet(radio::ByteView packet, delivery::RelayRoute::Came came, std::uint64_t now) {
     if (!text_) {
         ask_last_frame(now);
         return false;
     }
-    const auto ingress = text_->receive({frame, size}, now);
+    if (relay_on_ && route_.is_copy(packet, now)) {
+        ++relay_counters_.copies;
+        return true;
+    }
+    const auto ingress = text_->receive(packet, now);
+    if (relay_on_ && live_ && ingress != DirectTextSession::Ingress::refused) {
+        route_.taken(live_->binding.peer, packet, came, ingress != DirectTextSession::Ingress::duplicate, now);
+        if (came == delivery::RelayRoute::Came::through_repeater) ++relay_counters_.from_repeater;
+        if (came == delivery::RelayRoute::Came::relay_form) ++relay_counters_.from_sender;
+    }
     // I-320: the other board answers on these keys (a new authenticated DATA
     // or ACK; a replayed duplicate does not count): no renewal is needed.
     if (ingress != DirectTextSession::Ingress::refused && ingress != DirectTextSession::Ingress::duplicate) {

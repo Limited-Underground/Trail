@@ -13,6 +13,7 @@
 #include "opentrail/direct_text_session.hpp"
 #include "opentrail/direct_conversation_radio.hpp"
 #include "opentrail/discovery_peer_policy.hpp"
+#include "opentrail/repeater_relay.hpp"
 
 #include <optional>
 #include <cstring>
@@ -3240,6 +3241,159 @@ void radio_back_in_reach() {
     }
 }
 
+// MeshTrail Repeater (#281): two boards, and a repeater both of them hear.
+struct RepeaterAir {
+    Chat& chat;
+    delivery::RepeaterRelay* repeater{nullptr};
+    bool in_reach{true};  // the two boards hear each other
+    unsigned direct{0}, relayed{0}, keys{0};  // frames the boards sent
+    std::uint32_t passed{0};
+    std::optional<Packet> copy{};  // the repeater's, one tick later
+
+    void leave(DirectConversationRadio& from, QueuedRadio& queue, DirectConversationRadio& to) {
+        if (!queue.queued) return;
+        const auto frame = *queue.queued;
+        const bool allowed = from.launch_allowed();
+        queue.queued.reset();
+        if (!allowed) from.launch_dropped();
+        from.queue_drained();
+        if (!allowed) return;
+        CHECK(frame.size() <= 236);
+        if (frame[1] == 'R') ++relayed;
+        else if (frame.size() > 4 && std::memcmp(frame.data(), "OTF5", 4) == 0) ++keys;
+        else ++direct;
+        if (in_reach) (void)to.on_receive(frame.data(), frame.size());
+        if (repeater) (void)repeater->on_frame({frame.data(), frame.size()}, chat.sx.now);
+    }
+    void tick() {
+        chat.sx.now += 100;
+        chat.sy.now += 100;
+        if (copy) {
+            (void)chat.radio_x.on_receive(copy->data(), copy->size());
+            (void)chat.radio_y.on_receive(copy->data(), copy->size());
+            copy.reset();
+        }
+        chat.radio_x.service(true, !chat.qx.queued);
+        chat.radio_y.service(true, !chat.qy.queued);
+        leave(chat.radio_x, chat.qx, chat.radio_y);
+        leave(chat.radio_y, chat.qy, chat.radio_x);
+        if (!repeater) return;
+        const auto next = repeater->next(chat.sx.now);
+        if (!next.size) return;
+        copy.emplace(next.data, next.data + next.size);
+        repeater->sent(chat.sx.now);
+        passed = repeater->counters().sent;
+    }
+    void run(std::uint64_t ms) {
+        for (std::uint64_t t = 0; t < ms; t += 100) tick();
+    }
+    // Sends one text and returns how long until its sender knew it arrived;
+    // nothing when it failed. The other phone gets it exactly once.
+    std::optional<std::uint64_t> text(bool from_x, std::uint32_t id) {
+        auto& from = from_x ? chat.radio_x : chat.radio_y;
+        auto& to = from_x ? chat.radio_y : chat.radio_x;
+        auto& owner = from_x ? chat.owner_x : chat.owner_y;
+        auto& other = from_x ? chat.owner_y : chat.owner_x;
+        const auto& binding = from_x ? *chat.binding_x : *chat.binding_y;
+        const auto& other_binding = from_x ? *chat.binding_y : *chat.binding_x;
+        const auto slot = *owner.scope_slot(binding), other_slot = *other.scope_slot(other_binding);
+        const auto gen = generation(owner, binding), other_gen = generation(other, other_binding);
+        // The largest text, so the relayed frame is the largest too.
+        std::array<std::uint8_t, kDirectConfigurationMaxTextBytes> note{};
+        note.fill('m');
+        CHECK(gen && other_gen && from.send(slot, gen, id, note.data(), note.size()) == DirectResult::ok);
+        DirectConfigurationDelivery phase{};
+        std::uint64_t spent = 0;
+        do {
+            tick();
+            spent += 100;
+            CHECK(from.delivery(slot, gen, id, phase) == DirectResult::ok && spent < 40000);
+        } while (phase == DirectConfigurationDelivery::queued);
+        unsigned got = 0;
+        DirectReceivedText in{};
+        auto& after = from_x ? cursor_y : cursor_x;
+        while (to.received(other_slot, other_gen, after, in) == DirectResult::ok) {
+            after = in.message_id;
+            ++got;
+        }
+        const bool delivered = phase == DirectConfigurationDelivery::delivered;
+        CHECK(got == (delivered ? 1U : 0U));
+        run(3000);
+        return delivered ? std::optional<std::uint64_t>{spent} : std::nullopt;
+    }
+    std::uint32_t cursor_x{0}, cursor_y{0};
+};
+
+void radio_through_a_repeater() {
+    f5_test::active_case = "a text and its confirmation through one repeater";
+    Chat chat(1, 81, 7);
+    chat.sx.now = chat.sy.now = 200000;
+    RepeaterAir air{chat};
+    const auto ready = [&] {
+        for (int i = 0; i < 600 && !(chat.owner_x.traffic_grant(*chat.binding_x) &&
+                                     chat.owner_y.traffic_grant(*chat.binding_y)); ++i) air.tick();
+        air.run(20000);
+        return chat.owner_x.traffic_grant(*chat.binding_x) && chat.owner_y.traffic_grant(*chat.binding_y);
+    };
+    CHECK(ready());
+    delivery::RepeaterRelay repeater(0x51A7C0DE);
+    CHECK(repeater.serve(f5_test::local_identity(chat.x)) && repeater.serve(f5_test::local_identity(chat.y)));
+
+    // The switch off, as in every ordinary build: a repeater changes nothing.
+    air.repeater = &repeater;
+    air.run(20000);
+    CHECK(air.text(true, 1) && air.text(false, 1));
+    CHECK(air.relayed == 0 && chat.radio_x.relay_counters() == DirectConversationRadio::RelayCounters{});
+    air.in_reach = false;
+    CHECK(!air.text(true, 2) && air.relayed == 0);
+    air.in_reach = true;
+    air.run(80000);
+    CHECK(ready());
+
+    // On, but no repeater near: everything directly, as before.
+    air.repeater = nullptr;
+    chat.radio_x.use_repeater(true);
+    chat.radio_y.use_repeater(true);
+    CHECK(air.text(true, 3) && air.text(false, 3) && air.relayed == 0);
+    // A repeater there, both in reach: still directly.
+    air.repeater = &repeater;
+    air.run(65000);
+    CHECK(chat.radio_x.repeater_there(chat.sx.now) && chat.radio_y.repeater_there(chat.sy.now));
+    CHECK(air.text(true, 4) && air.text(false, 4) && air.relayed == 0 && air.passed == 0);
+
+    // Out of each other's reach: the second attempt goes through the repeater.
+    air.in_reach = false;
+    const auto first = air.text(true, 5);
+    CHECK(first && *first >= 4000 && *first <= 5500);
+    CHECK(chat.radio_x.via_repeater(chat.sx.now) && chat.radio_y.via_repeater(chat.sy.now));
+    CHECK(air.passed == 2 && air.relayed == 2);  // the text and its confirmation, once each
+    // From now on at once, both ways.
+    const auto next = air.text(true, 6), back = air.text(false, 6);
+    CHECK(next && *next <= 1000 && back && *back <= 1000);
+    CHECK(air.passed == 6);
+    // Nobody accepted a frame twice, and nothing went unsigned.
+    CHECK(chat.radio_x.relay_counters().not_signed == 0 && chat.radio_x.relay_counters().from_sender == 0);
+
+    // In reach again: hearing the other board itself ends it.
+    air.in_reach = true;
+    CHECK(air.text(true, 7));
+    CHECK(!chat.radio_x.via_repeater(chat.sx.now) && !chat.radio_y.via_repeater(chat.sy.now));
+    CHECK(chat.radio_y.relay_counters().from_sender > 0 && chat.radio_y.relay_counters().copies > 0);
+    const auto relayed = air.relayed;
+    CHECK(air.text(true, 8) && air.text(false, 8) && air.relayed == relayed);
+
+    // The bench switch: in reach, but only the repeater's copies are taken.
+    chat.radio_x.bench_relay_only(true);
+    chat.radio_y.bench_relay_only(true);
+    const auto slow = air.text(true, 9), quick = air.text(false, 9);
+    CHECK(slow && *slow >= 4000 && quick && *quick <= 1000);
+    CHECK(chat.radio_x.relay_counters().bench_ignored > 0 && chat.radio_y.relay_counters().bench_ignored > 0);
+    // And without the repeater nothing gets through.
+    air.repeater = nullptr;
+    CHECK(!air.text(true, 10));
+    CHECK(repeater.counters().by_result[static_cast<std::size_t>(delivery::RepeaterRelay::Result::bad_signature)] == 0);
+}
+
 void radio_scope_names_another_chat() {
     namespace se = opentrail::security_evaluation;
     f5_test::active_case = "I-191: chats A-B and C-B, same identity on B";
@@ -4345,6 +4499,12 @@ int main(int argc, char** argv) {
     if (argc == 2 && std::strcmp(argv[1], "silent-block") == 0) {
         direct_text_test::radio_contact_secret_and_silent_block();
         std::cout << "PASS 1 direct protected text groups (silent-block)\n";
+        return 0;
+    }
+    // MeshTrail Repeater: two boards that hear only a repeater.
+    if (argc == 2 && std::strcmp(argv[1], "repeater") == 0) {
+        direct_text_test::radio_through_a_repeater();
+        std::cout << "PASS 1 direct protected text groups (repeater)\n";
         return 0;
     }
     // I-191: the scope's verified record names another chat.

@@ -19,6 +19,12 @@ if(OPENTRAIL_CONFIRMATION_EVALUATION)
     list(APPEND OPENTRAIL_CONFIRMATION_REQUIRES espressif__libsodium)
 endif()
 
+# MeshTrail Repeater: another program, with its own short list of sources.
+if(OPENTRAIL_REPEATER)
+    include("${CMAKE_CURRENT_LIST_DIR}/repeater.cmake")
+    return()
+endif()
+
 set(OPENTRAIL_LORA_SOURCES)
 set(OPENTRAIL_LORA_INCLUDES)
 set(OPENTRAIL_LORA_REQUIRES)
@@ -77,6 +83,9 @@ if(OPENTRAIL_RADIO_RUNTIME)
         "${OPENTRAIL_COMPONENT_ROOT}/companion/src/discovery_requests.cpp"
         "${OPENTRAIL_COMPONENT_ROOT}/companion/src/discovery_board.cpp"
         "${OPENTRAIL_COMPONENT_ROOT}/companion/src/direct_conversation_radio.cpp"
+        # MeshTrail Repeater: the relay form of chat frames (OPENTRAIL_RELAY turns it on).
+        "${OPENTRAIL_COMPONENT_ROOT}/delivery/src/relay_envelope.cpp"
+        "${OPENTRAIL_COMPONENT_ROOT}/delivery/src/relay_route.cpp"
         "board_direct_runtime.cpp"
         "${OPENTRAIL_COMPONENT_ROOT}/delivery/src/delivery_controller.cpp"
         "${OPENTRAIL_COMPONENT_ROOT}/location/src/v1_location_frame.cpp"
@@ -287,6 +296,8 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE
     OPENTRAIL_USB_UPDATE=$<BOOL:${OPENTRAIL_USB_UPDATE}>
     OPENTRAIL_GATEWAY=$<BOOL:${OPENTRAIL_GATEWAY}>
     OPENTRAIL_GROUPS_NEARBY=$<BOOL:${OPENTRAIL_GROUPS_NEARBY}>
+    OPENTRAIL_RELAY=$<BOOL:${OPENTRAIL_RELAY}>
+    OPENTRAIL_BENCH_RELAY_ONLY=$<BOOL:${OPENTRAIL_BENCH_RELAY_ONLY}>
     OPENTRAIL_SERVER_DIRECT=$<BOOL:${OPENTRAIL_SERVER_DIRECT}>
     OPENTRAIL_SERVER_DIRECT_BENCH_LINK=$<BOOL:${OPENTRAIL_SERVER_DIRECT_BENCH_LINK}>
     OPENTRAIL_LORA_F7_TEXT_TEST=$<BOOL:${OPENTRAIL_LORA_F7_TEXT_TEST}>
