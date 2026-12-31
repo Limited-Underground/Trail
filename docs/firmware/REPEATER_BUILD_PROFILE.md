@@ -28,7 +28,7 @@ The logo with `REPEATER <version>` for about 3 seconds, then screen 1. The PRG b
 | --- | --- |
 | 1 | Time, battery, uptime, messages passed on. |
 | 2 | Region and frequency; how long ago the last frame of any kind was heard, its signal and signal-to-noise. |
-| 3 | Frames since the start: heard, passed on, refused, not for a repeater, and how often it waited for a clear channel. |
+| 3 | Frames since the start: heard, passed on, refused, other traffic (not for a repeater), and how often it waited for a clear channel. |
 | 4 | Version, this start's repeater number, how many devices it serves, free memory, GPS. |
 
 ```

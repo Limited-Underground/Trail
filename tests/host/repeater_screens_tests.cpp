@@ -292,6 +292,9 @@ void what_the_pages_say() {
     f.signal = false;
     p = repeater_page(1, f);
     CHECK(row(p, 5, "NOTHING HEARD YET") && row(p, 6, "") && row(p, 7, ""));
+    f.heard = 12'345'678;
+    p = repeater_page(2, f);
+    CHECK(row(p, 3, "HEARD           12.3M") && row(p, 4, "PASSED ON          27") && row(p, 6, "OTHER TRAFFIC    1174"));
     p = repeater_page(3, f);
     CHECK(row(p, 2, "1.0.0-dev-1a2b3c4d") && row(p, 3, "NUMBER 5E0C41A7") && row(p, 4, "SERVES 2 DEVICES"));
     CHECK(row(p, 5, "FREE MEMORY 251 KB") && row(p, 7, "GPS OFF"));

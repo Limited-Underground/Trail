@@ -55,6 +55,14 @@ inline std::array<char, 24> repeater_uptime(std::uint64_t s) {
     return text;
 }
 
+// At most 7 characters: from ten million on "12.3M".
+inline std::array<char, 16> repeater_count(std::uint32_t n) {
+    std::array<char, 16> text{};
+    if (n < 10'000'000) std::snprintf(text.data(), text.size(), "%" PRIu32, n);
+    else std::snprintf(text.data(), text.size(), "%" PRIu32 ".%" PRIu32 "M", n / 1'000'000, n / 100'000 % 10);
+    return text;
+}
+
 inline RepeaterRows repeater_page(std::size_t page, const RepeaterFacts& f) {
     RepeaterRows r{};
     switch (page) {
@@ -94,11 +102,11 @@ inline RepeaterRows repeater_page(std::size_t page, const RepeaterFacts& f) {
     case 2:
         repeater_row(r, 0, "TRAFFIC           3/4");
         repeater_row(r, 1, "FRAMES SINCE START");
-        repeater_row(r, 3, "HEARD     %10" PRIu32, f.heard);
-        repeater_row(r, 4, "PASSED ON %10" PRIu32, f.passed_on);
-        repeater_row(r, 5, "REFUSED   %10" PRIu32, f.refused);
-        repeater_row(r, 6, "NOT RELAY %10" PRIu32, f.other);
-        repeater_row(r, 7, "AIR BUSY  %10" PRIu32, f.waits);
+        repeater_row(r, 3, "%-13s %7s", "HEARD", repeater_count(f.heard).data());
+        repeater_row(r, 4, "%-13s %7s", "PASSED ON", repeater_count(f.passed_on).data());
+        repeater_row(r, 5, "%-13s %7s", "REFUSED", repeater_count(f.refused).data());
+        repeater_row(r, 6, "%-13s %7s", "OTHER TRAFFIC", repeater_count(f.other).data());
+        repeater_row(r, 7, "%-13s %7s", "AIR BUSY", repeater_count(f.waits).data());
         break;
     default:
         repeater_row(r, 0, "DEVICE            4/4");
