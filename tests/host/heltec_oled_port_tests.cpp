@@ -29,6 +29,21 @@ void real_initialization_and_logo() {
     EXPECT(stub::state.bounds_valid);
 }
 
+// OT-0767: the repeater turns its display on and off without the driver's sleep.
+void repeater_display_goes_on_and_off_without_a_wait() {
+    stub::reset(); HeltecV4Oled port;
+    EXPECT(!port.light(true) && stub::state.panel_on_calls == 0);
+    EXPECT(port.initialize());
+    const auto on = stub::state.panel_on_calls, off = stub::state.panel_off_calls;
+    const auto waited = stub::state.driver_wait_ms;
+    EXPECT(waited == 100);  // the start still uses the driver's own call
+    EXPECT(port.light(false) && stub::state.panel_off_calls == off + 1 && stub::state.panel_on_calls == on);
+    EXPECT(port.light(true) && stub::state.panel_on_calls == on + 1);
+    EXPECT(stub::state.driver_wait_ms == waited);
+    stub::state.fail_panel_off = true;
+    EXPECT(!port.light(false));
+}
+
 void real_port_delivers_presentation_frames() {
     stub::reset(); HeltecV4Oled port; HeltecOledPresentation expected;
     EXPECT(port.initialize());
@@ -451,6 +466,7 @@ void board_pairing_result_outlives_messaging_handoff() {
 }
 
 int main() {
+    repeater_display_goes_on_and_off_without_a_wait();
     board_pairing_result_outlives_messaging_handoff();
     review_cells_reach_all_actual_panel_rows();
     review_driver_rejects_clipping_and_conceals_failures();
@@ -469,6 +485,6 @@ int main() {
     pairing_clear_and_failure_use_real_owner_and_port();
     rollback_cannot_be_followed_by_pairing_digits();
     if (failures) return 1;
-    std::cout << "PASS actual Heltec OLED port: 17 groups\n";
+    std::cout << "PASS actual Heltec OLED port: 18 groups\n";
     return 0;
 }

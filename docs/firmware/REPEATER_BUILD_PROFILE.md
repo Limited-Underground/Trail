@@ -1,6 +1,7 @@
 # MeshTrail Repeater build
 
-Status: on a Heltec V4.3 since 2026-12-31 (OT-0763); the screens and the clock (OT-0766) are not on a board yet. The design, the frames and the limits are in
+Status: on a Heltec V4.3 since 2026-12-31 (OT-0763); the screens and the clock
+(OT-0766) too. The design, the frames and the limits are in
 [Relayed frames](../protocol/REPEATER_RELAY_ENVELOPE_V1.md). This page is about the images and the first bench.
 
 It passes private texts, their confirmations and the chat's key renewals through one Heltec V4.3. A development build only.
@@ -29,7 +30,7 @@ The logo with `REPEATER <version>` for about 3 seconds, then screen 1. The PRG b
 | 1 | Time, battery, uptime, messages passed on. |
 | 2 | Region and frequency; how long ago the last frame of any kind was heard, its signal and signal-to-noise. |
 | 3 | Frames since the start: heard, passed on, refused, other traffic (not for a repeater), and how often it waited for a clear channel. |
-| 4 | Version, this start's repeater number, how many devices it serves, free memory, GPS. |
+| 4 | Version, this start's repeater number, how many devices it serves, free memory, and GPS: `SEARCHING`, `IDLE` (it has the time and rests) or `NOT FOUND`. |
 
 ```
 REPEATER          1/4
@@ -53,6 +54,7 @@ MESSAGES PASSED ON
   no valid reading.
 - **Radio first.** Each pass of the loop sends at most one eighth of the picture (about 3.5 ms by calculation) and only
   what changed, and a pass that took a frame sends none. So the radio is read about every 10 to 15 ms.
+  Turning the display on or off is one short command as well.
 
 The paging, the screen saver and the step-by-step drawing are in `ui/screen_pager.hpp`, free of repeater code. Ordinary
 boards don't use them yet.
