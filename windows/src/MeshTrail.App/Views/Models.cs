@@ -55,10 +55,10 @@ public sealed record ShellModel(object Page, string Device = "", string Id = "",
         (HelpDialog or AppearanceDialog, _) => [new("Esc", "close")],
         (not null, _) => [new("Esc", "cancel")],
         (_, MessagesPage { Editing: true }) when Typing => [new("Enter", "save"), new("Esc", "leave it as it was")],
-        (_, MessagesPage m) when Typing => [new("Enter", m.SendLabel.ToLowerInvariant()), new("Esc", "stop writing"), new("Ctrl+1-3", "pages"), new("PgUp PgDn", "scroll")],
+        (_, MessagesPage { CanWrite: true } m) when Typing => [new("Enter", m.SendLabel.ToLowerInvariant()), new("Esc", "stop writing"), new("Ctrl+1-3", "pages"), new("PgUp PgDn", "scroll")],
         (_, MessagesPage { HasChat: false }) => [new("1-3", "pages"), new("n", "start a chat"), new("e", "enter code"), new("j", "join group"),
             new("g", "create group"), new("t", "theme"), new("?", "help")],
-        (_, MessagesPage) => [new("1-3", "pages"), new("↑↓", "choose"), new("m", "write"), new("n", "start a chat"), new("e", "enter code"),
+        (_, MessagesPage m) => [new("1-3", "pages"), new("↑↓", "choose"), .. m.CanWrite ? [new Key("m", "write")] : Array.Empty<Key>(), new("n", "start a chat"), new("e", "enter code"),
             new("j", "join"), new("g", "create group"), new("o", "options"), new("t", "theme"), new("?", "help")],
         (_, ContactsPage { HasPeople: false }) => [new("1-3", "pages"), new("n", "start a chat"), new("e", "enter code"), new("t", "theme"), new("?", "help")],
         (_, ContactsPage) => [new("1-3", "pages"), new("↑↓", "choose"), new("Enter", "open chat"), new("k", "nickname"),
@@ -146,11 +146,14 @@ public sealed record MessagesPage(IReadOnlyList<Conversation> Conversations, IRe
     /// <summary>Queue while an earlier message is not delivered.</summary>
     public string SendLabel { get; init; } = "Send";
     public bool CanSend { get; init; } = true;
+    /// <summary>False when the chat is only for reading: there is no message box then.</summary>
+    public bool CanWrite { get; init; } = true;
     public bool Editing { get; init; }
     public string OptionsLabel { get; init; } = "Chat options";
     public bool HasChat => Peer.Length > 0;
     public bool HasNote => Note.Length > 0;
     public bool NoLines => HasChat && Lines.Count == 0;
+    public string NoLinesText => CanWrite ? "No messages yet. Write the first one below." : "No messages.";
 }
 
 public sealed record Person(string Peer, string Name, string DeviceId, string State, string Sent, string Received, string Last, bool Chosen);

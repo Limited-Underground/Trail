@@ -34,7 +34,7 @@ public sealed partial class Main
             case "send" when OnMessages && OpenGroup is { } to:
                 Try(() => Send(to));
                 return true;
-            case "edit" when OnMessages && Mine(about) is { } text:
+            case "edit" when OnMessages && OpenGroup is { Open: true } && Mine(about) is { } text:
                 (editing, notice) = (text.Id, "");
                 changed.Text = text.Text;
                 return true;
@@ -344,7 +344,7 @@ public sealed partial class Main
         return new(t.Id, Words.Time(Local(t.At)), t.Mine ? "You" : g.NameOf(t), t.Text, Words.Group(g, t, off), Words.Took(t.Took), t.Mine, Day: day)
         {
             Good = t.Mine && t.Reached > 0 && t.Reached == t.Total,
-            CanEdit = t.Here && g.ShownAs(t, off) == Shown.Queued,
+            CanEdit = g.Open && t.Here && g.ShownAs(t, off) == Shown.Queued,
             CanDelete = t.Mine && GroupClient.MayDelete(g, t, off),
             CanAgain = g.MayGoAgain(t),
             AgainLabel = t.Failure == GroupFailure.NotTaken ? "Try again" : "Send again",
@@ -357,7 +357,7 @@ public sealed partial class Main
     private MessagesPage GroupPage(Group g, string places, ConnectionState link)
     {
         Sync(lines, WithDays(g.Texts, t => t.At, (t, day) => Row(g, t, day)));
-        if (editing is { } id && !g.Texts.Exists(t => t.Mine && t.Id == id)) editing = null;
+        if (editing is { } id && !(g.Open && g.Texts.Exists(t => t.Mine && t.Id == id))) editing = null;
         var draft = editing is null ? Draft(g.Key) : changed;
         var urgent = Urgent.Is(draft.Text.Trim());
         var full = editing is null && g.Full && !urgent;
@@ -373,7 +373,8 @@ public sealed partial class Main
             Draft = draft,
             Counter = $"{ChatClient.Size(draft.Text)} of {GroupCommand.TextBytes}",
             SendLabel = editing is not null ? "Save" : full ? ChatClient.QueueFull : urgent || !g.Blocked ? "Send" : "Queue",
-            CanSend = !full && g.Left == GroupLeft.No && !g.Leaving,
+            CanSend = !full && g.Open,
+            CanWrite = g.Open,
             Editing = editing is not null,
         };
     }

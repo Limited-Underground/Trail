@@ -57,7 +57,7 @@
             </DockPanel>
           </StackPanel>
         </DockPanel>
-        <TextBlock Grid.Row="1" Classes="quiet" Text="No messages yet. Write the first one below." IsVisible="{Binding NoLines}" Margin="0,12" />
+        <TextBlock Grid.Row="1" Classes="quiet" Text="{Binding NoLinesText}" IsVisible="{Binding NoLines}" Margin="0,12" />
         <ScrollViewer Name="Scroll" Grid.Row="1" Margin="0,8,0,0">
           <ItemsControl ItemsSource="{Binding Lines}" Margin="0,0,12,0" VerticalAlignment="Bottom">
             <ItemsControl.ItemTemplate>
@@ -87,7 +87,7 @@
         </ScrollViewer>
         <TextBlock Grid.Row="2" Classes="said" Classes.strong="{Binding Editing}" Text="{Binding Note}" IsVisible="{Binding HasNote}" Margin="0,6,0,0"
                    AutomationProperties.LiveSetting="Polite" />
-        <Grid Grid.Row="3" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="10" Margin="0,8,0,0">
+        <Grid Grid.Row="3" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="10" Margin="0,8,0,0" IsVisible="{Binding CanWrite}">
           <TextBox Name="Write" Text="{Binding Draft.Text}" AutomationProperties.Name="Message" />
           <TextBlock Classes="quiet" FontSize="15" Text="Message" Margin="11,0" VerticalAlignment="Center" IsHitTestVisible="False"
                      IsVisible="{Binding #Write.Text, Converter={x:Static StringConverters.IsNullOrEmpty}}" />

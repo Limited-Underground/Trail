@@ -15,10 +15,13 @@ namespace MeshTrail.App.Views;
 /// <summary>Turns buttons and keys into actions of <see cref="Main"/>. Without one it only shows its model (the pictures).</summary>
 public sealed partial class MainWindow : Window
 {
+    private const long WritingPause = 1500;
     private readonly Main? main;
     private string place = "";
     private bool closed;
     private double textSize = 1;
+    /// <summary>When the last letter came after the message box went away under someone who was writing.</summary>
+    private long? stillWriting;
     private readonly LayoutTransformControl larger = new();
 
     /// <summary>The look that is chosen.</summary>
@@ -106,6 +109,8 @@ public sealed partial class MainWindow : Window
     private void Take(ShellModel model)
     {
         var back = (DataContext as ShellModel)?.HasDialog == true && !model.HasDialog;
+        if (Typing && DataContext is ShellModel { HasDialog: false, Page: MessagesPage { CanWrite: true } was } &&
+            model.Page is MessagesPage { CanWrite: false } now && now.Peer == was.Peer) stillWriting = Environment.TickCount64;
         if (model.Bubbles != Shell is BubblesShell) SetLook(model.Bubbles);
         DataContext = model;
         var look = model.Light ? ThemeVariant.Light : ThemeVariant.Dark;
@@ -135,6 +140,11 @@ public sealed partial class MainWindow : Window
         if (e.Handled || main is null) return;
         var control = e.KeyModifiers == KeyModifiers.Control;
         if (!control && (e.KeyModifiers & ~KeyModifiers.Shift) != 0) return;
+        if (!control && !Typing && e.KeySymbol is [var letter, ..] && !char.IsControl(letter) && StillWriting())
+        {
+            e.Handled = true;
+            return;
+        }
         var action = e.Key switch
         {
             Avalonia.Input.Key.Escape when Writing => StopWriting(),
@@ -161,6 +171,15 @@ public sealed partial class MainWindow : Window
         ? this.GetVisualDescendants().OfType<ChatView>().FirstOrDefault() : null;
 
     private bool Writing => Typing && main!.Shell is { HasDialog: false, Page: MessagesPage { Editing: false } };
+
+    /// <summary>The rest of a message that has no box any more must not press shortcuts. It is over after a short pause.</summary>
+    private bool StillWriting()
+    {
+        if (stillWriting is not { } last) return false;
+        var now = Environment.TickCount64;
+        stillWriting = now - last < WritingPause ? now : null;
+        return stillWriting is not null;
+    }
 
     private string StopWriting()
     {

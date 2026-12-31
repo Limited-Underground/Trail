@@ -227,7 +227,9 @@ public sealed class Group
     /// <summary>What the device last said. Null: it does not have this group, or was not asked yet.</summary>
     [JsonIgnore] public GroupScope? Scope { get; internal set; }
     [JsonIgnore] public IReadOnlyDictionary<string, PairState> Pairs { get; internal set; } = new Dictionary<string, PairState>();
-    [JsonIgnore] public bool Ready => Scope is not null && Left == GroupLeft.No && !Leaving;
+    /// <summary>It has not ended and this person has not left it. Else it is only for reading.</summary>
+    [JsonIgnore] public bool Open => Left == GroupLeft.No && !Leaving;
+    [JsonIgnore] public bool Ready => Scope is not null && Open;
     /// <summary>The device names every other member; the one left over is this person.</summary>
     [JsonIgnore] public GroupMember? You => Administers ? Members.FirstOrDefault() :
         Members.Where(m => !Pairs.ContainsKey(m.Tag)).ToList() is [var one] ? one : null;
@@ -243,7 +245,7 @@ public sealed class Group
     [JsonIgnore] public DateTimeOffset LastAt => Texts.Count > 0 ? Texts[^1].At : Since;
 
     /// <summary>The person may send it once more. Not an urgent one while another is still on its way.</summary>
-    public bool MayGoAgain(GroupText t) => t.Choice && Left == GroupLeft.No && !Leaving && !(t.Urgent && Texts.Exists(o => o is { Urgent: true, Waits: true }));
+    public bool MayGoAgain(GroupText t) => t.Choice && Open && !(t.Urgent && Texts.Exists(o => o is { Urgent: true, Waits: true }));
 
     /// <summary>
     /// What goes to the device now: an urgent text whatever else waits, else the first one when nothing holds it up. An urgent

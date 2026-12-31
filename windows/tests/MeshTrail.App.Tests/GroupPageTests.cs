@@ -322,4 +322,105 @@ public sealed partial class AppTests
         await b.Until(() => b.Text.Contains("Your device is now in Ridge Crew."), "it is said");
         Assert.Equal(("Ana", "See you"), (Chat(b).Title, Chat(b).Draft.Text));
     }, WithAna);
+
+    private static bool HasBox(Bench b)
+    {
+        b.Window.UpdateLayout();
+        var box = b.Window.GetVisualDescendants().OfType<TextBox>().Any(x => x.Name == "Write" && x.IsEffectivelyVisible);
+        // The counter and Send come and go with it.
+        Assert.Equal(box, b.Text.Contains(" of 80"));
+        Assert.Equal(box, b.Window.GetVisualDescendants().OfType<Button>().Any(x => x.Tag as string == "send" && x.IsEffectivelyVisible));
+        Assert.Equal(box, b.Shell.Typing ? b.Shell.Keys.Any(k => k.Does is "send" or "queue") : b.Shell.Keys.Contains(new("m", "write")));
+        return box;
+    }
+
+    public enum Closed { Ended, Gone, Leaving }
+
+    private static void Close(Bench b, Closed how)
+    {
+        var held = b.Board.Groups.Slots[1]!;
+        if (how == Closed.Ended) (held.State, held.Version) = (RosterState.Ended, held.Version + 1);
+        if (how == Closed.Gone) b.Board.Groups.Slots[1] = null;
+        else held.Sign();
+        if (how == Closed.Leaving) { b.Main.Do("options"); b.Main.Do("leave"); b.Main.Do("leave-now"); }
+    }
+
+    [Theory]
+    [InlineData(Closed.Ended, false), InlineData(Closed.Ended, true)]
+    [InlineData(Closed.Gone, false), InlineData(Closed.Gone, true)]
+    [InlineData(Closed.Leaving, false), InlineData(Closed.Leaving, true)]
+    public Task A_closed_group_has_no_message_box_and_a_half_typed_text_goes_nowhere(Closed how, bool bubbles) => Run(async b =>
+    {
+        await b.Until(() => Chat(b).Conversations.Count == 2, "the chat and the group are listed");
+        b.Main.Do("choose", Chat(b).Conversations.First(c => c.Name == "Ridge Crew"));
+        await InCrew(b);
+        await Write(b, "Lunch at the lake");
+        await b.Until(() => b.Text.Contains("Sent to all 3"), "sent");
+        b.Type("See you at");
+        await b.Until(() => Chat(b).Draft.Text == "See you at", "half typed");
+        Assert.True(HasBox(b));
+        Close(b, how);
+        await b.Until(() => !Chat(b).CanWrite && !b.Shell.HasDialog && !b.Shell.Typing, "closed");
+        // The rest of the message: every one of these is a shortcut.
+        if (how != Closed.Leaving)
+        {
+            foreach (var key in new[] { PhysicalKey.A, PhysicalKey.N, PhysicalKey.E, PhysicalKey.T, PhysicalKey.O, PhysicalKey.Digit2, PhysicalKey.M }) b.Press(key);
+            b.Press(PhysicalKey.Enter);
+            Assert.Equal((null, "Messages", false), (b.Shell.Dialog, b.Shell.PageName, b.Shell.Light));
+        }
+        Assert.False(HasBox(b));
+        Assert.Contains(how switch
+        {
+            Closed.Ended => "This group has ended. You can still read its messages.",
+            Closed.Gone => "You are no longer in this group. You can still read its messages.",
+            _ => "You are leaving this group.",
+        }, b.Text);
+        Assert.Contains("Lunch at the lake", b.Text);
+        b.Main.Do("send");
+        b.Main.Do("choose", Chat(b).Conversations.First(c => c.Name == "Ana"));
+        await b.Until(() => Chat(b).Title == "Ana" && b.Text.Contains("0 of 86"), "the other chat");
+        Assert.Equal("", Chat(b).Draft.Text);
+        Assert.Equal("", b.Window.GetVisualDescendants().OfType<TextBox>().Single(x => x.Name == "Write" && x.IsEffectivelyVisible).Text ?? "");
+        Assert.Single(b.Board.Groups.Sent);
+        Assert.Empty(b.Board.Chats.Sent);
+        await Task.Delay(1600);
+        b.Press(PhysicalKey.M);
+        await b.Until(() => b.Shell.Typing, "shortcuts work again");
+        Assert.DoesNotContain(b.Computer.Kept().Groups.SelectMany(g => g.Texts), t => t.Text.StartsWith("See you"));
+    }, computer =>
+    {
+        WithCrew(computer);
+        computer.Board.Chats.Add(2, "Ana", 40);
+    }, bubbles);
+
+    [Theory, InlineData(false), InlineData(true)]
+    public Task Changing_a_queued_message_stops_when_the_group_ends(bool bubbles) => Run(async b =>
+    {
+        await InCrew(b);
+        b.Board.Groups.Reached = (0, 0);
+        await Write(b, "Turning back");
+        await Write(b, "Home by six");
+        await b.Until(() => Chat(b).Lines is [_, { CanEdit: true }], "one waits");
+        b.Click("Edit");
+        await b.Until(() => b.Shell.Typing && Chat(b).Editing, "it is changed");
+        b.Type("Home by nine");
+        Close(b, Closed.Ended);
+        await b.Until(() => !Chat(b).CanWrite && !b.Shell.Typing, "ended");
+        Assert.False(HasBox(b));
+        Assert.Contains("This group has ended.", b.Text);
+        Assert.Equal((false, "Home by six", false), (Chat(b).Editing, Chat(b).Lines[1].Text, Chat(b).Lines[1].CanEdit));
+        Assert.Single(b.Board.Groups.Sent);
+    }, WithCrew, bubbles);
+
+    [Theory, InlineData(false), InlineData(true)]
+    public Task A_full_queue_keeps_the_message_box(bool bubbles) => Run(async b =>
+    {
+        await InCrew(b);
+        b.Board.Groups.Reached = (0, 0);
+        for (var i = 0; i < 11; i++) await Write(b, $"Stop {i}");
+        await b.Until(() => Chat(b) is { CanSend: false, CanWrite: true, SendLabel: "Queue is full" }, "no place is left");
+        b.Press(PhysicalKey.Escape);
+        await b.Until(() => !b.Shell.Typing, "not writing");
+        Assert.True(HasBox(b));
+    }, WithCrew, bubbles);
 }

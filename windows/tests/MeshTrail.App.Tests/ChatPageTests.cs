@@ -173,6 +173,22 @@ public sealed partial class AppTests
         await b.Until(() => b.Shell.Page is MessagesPage { Title: "Ana" } && b.Shell.Dialog is null, "the chat opens");
     }, SetUp);
 
+    /// <summary>The device can have the chat before it has the other person's name.</summary>
+    [Theory, InlineData(false), InlineData(true)]
+    public Task The_heading_of_a_chat_by_code_follows_the_name_that_comes_later(bool bubbles) => Run(async b =>
+    {
+        await b.Until(() => b.Text.Contains("chats 0 of 8"), "no chats");
+        b.Board.Chats.Other.Name = "";
+        b.Click("Start a chat");
+        await b.Until(() => b.Shell.Dialog is null && Chat(b).Title.StartsWith("Chat with "), "it opens without a name");
+        b.Board.Chats.Other.Name = "Megan";
+        await b.Until(() => Chat(b).Conversations[0].Name == "Megan", "the name is in the list");
+        b.Window.UpdateLayout();
+        var shown = b.Window.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible && t.Text == "Megan").ToList();
+        Assert.Equal(2, shown.Count); // in the list and over the messages
+        Assert.DoesNotContain("Chat with ", b.Text);
+    }, SetUp, bubbles);
+
     [Fact]
     public Task Contacts_can_be_named_blocked_and_removed() => Run(async b =>
     {
