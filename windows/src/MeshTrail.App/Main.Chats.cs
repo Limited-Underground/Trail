@@ -160,10 +160,10 @@ public sealed partial class Main
                 screen = Screen.Messages;
                 OpenChat(openContact);
                 break;
-            case "send" when OnMessages && Open is { } to:
+            case "send" when OnMessages && Open is { Closed: false } to:
                 Try(() => Send(to));
                 break;
-            case "edit" when OnMessages && about is Line line && Open?.Texts.Find(t => t.Mine && t.Id == line.Id) is { } text:
+            case "edit" when OnMessages && about is Line line && Open is { Closed: false } its && its.Texts.Find(t => t.Mine && t.Id == line.Id) is { } text:
                 (editing, notice) = (text.Id, "");
                 changed.Text = text.Text;
                 break;
@@ -394,7 +394,7 @@ public sealed partial class Main
         var shown = chat.ShownAs(t, Link != ConnectionState.Connected);
         return new(t.Id, Words.Time(Local(t.At)), t.Mine ? "You" : Name(chat.Peer), t.Text, Words.Shown(shown), Words.Took(t.Took), t.Mine, Day: day)
         {
-            Good = shown == Shown.Delivered, CanEdit = shown == Shown.Queued && t.Here, CanDelete = shown is Shown.Queued or Shown.WillRetry,
+            Good = shown == Shown.Delivered, CanEdit = !chat.Closed && shown == Shown.Queued && t.Here, CanDelete = shown is Shown.Queued or Shown.WillRetry,
         };
     }
 
@@ -441,7 +441,7 @@ public sealed partial class Main
             return new MessagesPage(conversations, lines, places);
         }
         Sync(lines, WithDays(chat.Texts, t => t.At, (t, day) => Row(chat, t, day)));
-        if (editing is { } changing && !chat.Texts.Exists(t => t.Mine && t.Id == changing)) editing = null;
+        if (editing is { } changing && (chat.Closed || !chat.Texts.Exists(t => t.Mine && t.Id == changing))) editing = null;
         var draft = editing is null ? Draft(chat.Peer) : changed;
         var urgent = Urgent.Is(draft.Text.Trim());
         var full = editing is null && chat.Full && !urgent;
@@ -457,7 +457,8 @@ public sealed partial class Main
             Draft = draft,
             Counter = $"{ChatClient.Size(draft.Text)} of {DirectCommand.SendTextBytes}",
             SendLabel = editing is not null ? "Save" : full ? ChatClient.QueueFull : urgent || chat.OnItsWay is null ? "Send" : "Queue",
-            CanSend = !full,
+            CanSend = !full && !chat.Closed,
+            CanWrite = !chat.Closed,
             Editing = editing is not null,
         };
     }
@@ -467,15 +468,16 @@ public sealed partial class Main
         ChatState.Ready => "Connected",
         ChatState.WaitingForPeer or ChatState.Accepted => "Connecting",
         ChatState.Ending => "Ending",
-        _ when !chats.Listed => "Connecting",
+        _ when !chats.Listed && !chat.Closed => "Connecting",
         _ => "Not on your device",
     };
 
     private string Note(Chat chat, ConnectionState link) =>
+        chat.State == ChatState.Ending ? "This chat is ending. You can still read its messages." :
+        chat.Closed ? "Your device no longer has this chat. You can still read its messages. Start a chat with a code to talk again." :
         !chat.Ready && link != ConnectionState.Connected ? "Connect your device first. Chats go through your device." :
         link != ConnectionState.Connected ? "Your device isn't connected. Messages you send now go when it's back." :
-        chat.State == ChatState.Empty ? chats.Listed ? "Your device no longer has this chat. Start a chat with a code to talk again." : "" :
-        chat.State == ChatState.Ending ? "This chat is ending." :
+        chat.State == ChatState.Empty ? "" :
         !chat.Ready ? "Chat started. It opens for typing once both devices have a secure connection." :
         chat.WaitingSince is { } since && clock.GetUtcNow() - since >= NotAnswering ? $"Not answering since {Words.When(Local(since), LocalNow)}." : "";
 

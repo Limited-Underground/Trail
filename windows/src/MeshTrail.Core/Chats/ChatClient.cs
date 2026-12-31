@@ -210,7 +210,7 @@ public sealed class ChatClient(ChatBook book, Action save, ISessionLog log, Time
             if (chat.EndedHere && here?.Binding!.Scope != chat.Scope) book.Chats.Remove(chat); // gone, or a new one took its place
             else if (here is null)
             {
-                (chat.State, chat.Generation) = (ChatState.Empty, 0);
+                (chat.State, chat.Generation, chat.Closed) = (ChatState.Empty, 0, true);
                 // Nobody can say any more how far it got.
                 foreach (var t in chat.Waiting.Where(t => t is { Here: false, Phase: DeliveryPhase.None or DeliveryPhase.Queued })) (t.Phase, t.Missed) = (DeliveryPhase.Unconfirmed, true);
             }
@@ -223,6 +223,7 @@ public sealed class ChatClient(ChatBook book, Action save, ISessionLog log, Time
             var again = ready && chat.State is not (ChatState.Ready or ChatState.Empty) && chat.Scope == c.Binding!.Scope && chat.Generation == 0;
             var newKeys = ready && chat.Generation != c.Generation;
             (chat.Scope, chat.State, chat.Slot, chat.Generation) = (c.Binding!.Scope, c.State, c.Slot, c.Generation);
+            chat.Closed = c.State == ChatState.Ending;
             if (again)
                 foreach (var t in chat.Waiting.Where(t => t is { Here: false, Phase: DeliveryPhase.Queued }))
                     (t.Phase, t.NextAt) = (DeliveryPhase.Unconfirmed, Now); // taken while the chat was not ready: it goes again
