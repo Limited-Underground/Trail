@@ -176,7 +176,8 @@ namespace link_test = opentrail::target::heltec_v4_bench::lora_link_test;
 // A11 step 1: the radio runtime runs in Link Test and V1 production builds.
 // The unauthenticated bench beacons (lora_link_test.hpp) are Link Test only:
 // a production build never sends one and ignores any it hears.
-constexpr bool kLinkTestBeacons = OPENTRAIL_LORA_LINK_TEST;
+// OPENTRAIL_LINK_TEST_QUIET builds a Link Test image without them (battery test).
+constexpr bool kLinkTestBeacons = OPENTRAIL_LORA_LINK_TEST && !OPENTRAIL_LINK_TEST_QUIET;
 HeltecV4SecureRandom g_board_pairing_random;
 opentrail::target::heltec_v4_bench::HeltecV4Lora g_lora{g_board_pairing_random};
 opentrail::ui::compact_status_footer::Direction g_lora_activity{
@@ -751,6 +752,7 @@ extern "C" void app_main() {
     }
     g_lora.set_board_check(board_check.identity, board_check.g3_memory);
     g_lora.measure_noise(kLinkTestBeacons);
+    if constexpr (OPENTRAIL_LINK_TEST_QUIET) ESP_LOGI(kLogTag, "lora_link quiet: no beacons, no noise measuring");
     const bool lora_started = g_lora.start();
     if (lora_started) {
         ESP_LOGI(kLogTag, "lora_link start ok tag=%08lx period_ms=%llu",

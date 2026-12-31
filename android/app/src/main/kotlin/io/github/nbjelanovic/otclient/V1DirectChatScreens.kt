@@ -87,10 +87,15 @@ internal const val V1_DIRECT_CODE_TAG = "direct-code"
 /** Which chat texts the person has seen, per chat: the time of the newest one seen. While the app runs. */
 internal object V1DirectChatReadMarks {
     val seen = MutableStateFlow<Map<String, Long>>(emptyMap())
+    /** I-617: keeps the marks with the texts, so an app restart shows no read text as new. */
+    internal var changed: () -> Unit = {}
 
     fun mark(key: String, atMillis: Long) {
         val current = seen.value
-        if ((current[key] ?: 0L) < atMillis) seen.value = current + (key to atMillis)
+        if ((current[key] ?: 0L) < atMillis) {
+            seen.value = current + (key to atMillis)
+            changed()
+        }
     }
 
     fun unread(chat: V1DirectChatEntry, seen: Map<String, Long>): List<V1DirectMessage> =

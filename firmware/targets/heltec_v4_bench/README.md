@@ -484,7 +484,7 @@ Normal builds never start the radio. A development build with
 `-DOPENTRAIL_LORA_LINK_TEST=ON` (release generation 0 only) starts the SX1262
 in receive at boot on the interim MeshTrail bench profile v2 (D-135):
 925.100 MHz, 500 kHz, SF7, CR 4/5, eight preamble symbols, sync word 0x12,
-explicit header with CRC, and a +2 dBm chip command. Both boards must log
+explicit header with CRC, and a chip command of -2 dBm (V4.2) or -5 dBm (V4.3). Both boards must log
 `bench profile=2 frequency_hz=925100000 bandwidth_khz=500 sf=7` before the RF
 trial. The previous 915.000 MHz/125 kHz image cannot exchange packets with this
 image. The bench sends a 21-byte unauthenticated beacon about every 5 s. Each board logs
@@ -501,6 +501,14 @@ owner's app (owner decision D-079); with no region, or any other region, it only
 receives and logs `lora_link transmit held region=<id>`. RSSI and SNR come from
 the chip's packet status (`lora_packet_status.hpp`), not RadioLib's `getRSSI()`,
 which returns the wrong status byte in 7.7.1.
+
+For a battery test, `-DOPENTRAIL_LINK_TEST_QUIET=ON` beside
+`-DOPENTRAIL_LORA_LINK_TEST=ON` builds the same image without its own test
+signals: it sends no beacons, does not read the ones it hears, measures no idle
+noise and does not log each received frame. It logs `lora_link quiet` at the
+start. Chats, groups, people nearby and location work as in the Link Test image.
+The build refuses the option without the Link Test, so production and gateway
+images never have it.
 
 ### F7 phone bench records
 
