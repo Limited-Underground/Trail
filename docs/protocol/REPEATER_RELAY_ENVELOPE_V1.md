@@ -122,7 +122,8 @@ repeater confirms nothing.
 
 **Key renewals** have their form and the repeater's side now, because a chat can't go on without them. Boards send them
 that way in step 2. Until then, two devices that never hear each other can text through the repeater only as long as
-their current keys last: until either restarts, or about 6 hours.
+their current keys last: until either restarts, about 6 hours have passed, or either board turns to another chat (a board
+keeps one chat's keys at a time).
 
 **The chat's other frames** (name, collected receipt, position) are protected frames like a text and follow the same
 table. A position has one attempt, so it is relayed only while the contact is reached through the repeater.
