@@ -146,7 +146,7 @@ void HeltecV4Lora::fault() {
     last_error_ = radio::RadioError::io_failure;
     fem_off();
     discard_queued();
-    rx_bytes_ = 0;
+    rx_count_ = 0;
 }
 
 bool HeltecV4Lora::ok(std::int16_t result) {
@@ -158,6 +158,23 @@ bool HeltecV4Lora::ok(std::int16_t result) {
 bool HeltecV4Lora::arm_receive() {
     if (!ok(radio_.startReceive())) return false;
     receiving_ = true;
+    return true;
+}
+
+// Bench only. Reception ends here and starts again: is a frame on its way in?
+void HeltecV4Lora::note_restart() {
+    if (!measure_noise_ || !receiving_) return;
+    std::uint8_t raw = 0;
+    if (!ok(module_.SPIreadStream(RADIOLIB_SX126X_CMD_GET_RSSI_INST, &raw, 1))) return;
+    if (-static_cast<int>(raw) / 2 > kChannelInUseDbm) ++counters_.rx_restarts_busy;
+}
+
+bool HeltecV4Lora::read_chip_counts(ChipPacketCounts& out) {
+    if (!running_) return false;
+    std::uint8_t raw[6]{};
+    if (!ok(module_.SPIreadStream(RADIOLIB_SX126X_CMD_GET_STATS, raw, sizeof(raw)))) return false;
+    const auto word = [&](std::size_t at) { return static_cast<std::uint16_t>((raw[at] << 8) | raw[at + 1]); };
+    out = {word(0), word(2), word(4)};
     return true;
 }
 
@@ -257,7 +274,7 @@ void HeltecV4Lora::stop() {
     }
     running_ = transmitting_ = receiving_ = false;
     discard_queued();
-    rx_bytes_ = 0;
+    rx_count_ = 0;
 }
 
 radio::TransportStatus HeltecV4Lora::status() const {
@@ -272,7 +289,7 @@ radio::TransportStatus HeltecV4Lora::status() const {
             last_error_,
             kMtu,
             tx_bytes_ != 0 ? 1U : 0U,
-            rx_bytes_ != 0 ? 1U : 0U,
+            rx_count_,
             counters_.tx_completed,
             counters_.rx_frames,
             counters_.rx_errors + counters_.rx_dropped};
@@ -293,17 +310,19 @@ radio::SendResult HeltecV4Lora::send(radio::ByteView frame, std::uint64_t) {
 }
 
 radio::ReceiveResult HeltecV4Lora::receive(radio::MutableByteView destination) {
-    if (rx_bytes_ == 0) {
+    if (rx_count_ == 0) {
         return {running_ ? radio::RadioError::no_data : radio::RadioError::not_ready,
                 0, {}};
     }
-    if (destination.data == nullptr || destination.size < rx_bytes_) {
-        return {radio::RadioError::buffer_too_small, rx_bytes_, rx_metadata_};
+    const auto& oldest = rx_[rx_first_];
+    if (destination.data == nullptr || destination.size < oldest.size) {
+        return {radio::RadioError::buffer_too_small, oldest.size, oldest.metadata};
     }
-    const auto count = rx_bytes_;
-    std::copy_n(rx_.begin(), count, destination.data);
-    rx_bytes_ = 0;
-    return {radio::RadioError::none, count, rx_metadata_};
+    std::copy_n(oldest.bytes.begin(), oldest.size, destination.data);
+    last_packet_status_ = oldest.packet_status;
+    rx_first_ = (rx_first_ + 1) % rx_.size();
+    --rx_count_;
+    return {radio::RadioError::none, oldest.size, oldest.metadata};
 }
 
 bool HeltecV4Lora::read_irq(std::uint16_t& irq) {
@@ -336,30 +355,32 @@ bool HeltecV4Lora::take_received_frame(std::uint16_t irq, std::uint64_t now_ms) 
         return false;
     }
     const std::size_t count = buffer_status[0];
-    if (bad || count == 0 || count > rx_.size()) {
+    if (bad || count == 0 || count > kMtu) {
         ++counters_.rx_errors;
         return true;
     }
-    if (rx_bytes_ != 0) {
-        // The previous frame has not been taken yet; drop the new one.
+    if (rx_count_ == rx_.size()) {
+        // No earlier frame has been taken yet; drop the new one.
         ++counters_.rx_dropped;
         return true;
     }
+    auto& slot = rx_[(rx_first_ + rx_count_) % rx_.size()];
     const std::uint8_t command[2] = {RADIOLIB_SX126X_CMD_READ_BUFFER, buffer_status[1]};
-    if (!ok(module_.SPIreadStream(command, 2, rx_.data(), count))) return false;
-    rx_metadata_ = {};
-    rx_metadata_.received_at_ms = now_ms;
-    rx_metadata_.frequency_hz = kBenchProfile.frequency_hz;
-    rx_metadata_.frequency_valid = true;
+    if (!ok(module_.SPIreadStream(command, 2, slot.bytes.data(), count))) return false;
+    slot.metadata = {};
+    slot.metadata.received_at_ms = now_ms;
+    slot.metadata.frequency_hz = kBenchProfile.frequency_hz;
+    slot.metadata.frequency_valid = true;
     // GetPacketStatus (LoRa): RssiPkt, SnrPkt, SignalRssiPkt, decoded directly
     // (RadioLib's getRSSI() reports the third field, the signal RSSI).
     std::uint8_t packet_status[3]{};
     if (!ok(module_.SPIreadStream(RADIOLIB_SX126X_CMD_GET_PACKET_STATUS, packet_status, 3))) {
         return false;
     }
-    last_packet_status_ = {packet_status[0], packet_status[1], packet_status[2]};
-    decode_lora_packet_status(packet_status, rx_metadata_);
-    rx_bytes_ = count;
+    slot.packet_status = {packet_status[0], packet_status[1], packet_status[2]};
+    decode_lora_packet_status(packet_status, slot.metadata);
+    slot.size = count;
+    ++rx_count_;
     ++counters_.rx_frames;
     return true;
 }
@@ -407,7 +428,8 @@ void HeltecV4Lora::service(std::uint64_t now_ms) {
         std::uint16_t irq = 0;
         if (!read_irq(irq)) return;
         if (!take_received_frame(irq, now_ms)) return;
-        if (!ok(radio_.finishReceive())) return;
+        note_restart();
+        if (!running_ || !ok(radio_.finishReceive())) return;
         (void)arm_receive();
         next_noise_ms_ = now_ms + kNoiseMs;
         return;
@@ -466,7 +488,7 @@ void HeltecV4Lora::back_off(std::uint64_t now_ms) {
 }
 
 void HeltecV4Lora::launch_queued(std::uint64_t now_ms) {
-    if (!running_ || transmitting_ || tx_bytes_ == 0 || rx_bytes_ != 0) return;
+    if (!running_ || transmitting_ || tx_bytes_ == 0 || rx_count_ != 0) return;
     if (!transmit_permitted()) {
         ++counters_.tx_refused;
         discard_queued();
@@ -477,13 +499,14 @@ void HeltecV4Lora::launch_queued(std::uint64_t now_ms) {
     // Standby ends RX without clearing the IRQs. Preserve a frame that
     // completed after service() but before standby. CAD would clear it.
     const auto started_us = esp_timer_get_time();
-    if (!ok(radio_.standby())) return;
+    note_restart();
+    if (!running_ || !ok(radio_.standby())) return;
     receiving_ = false;
     std::uint16_t irq = 0;
     if (!read_irq(irq)) return;
     if (receive_completed(irq)) {
         if (!take_received_frame(irq, now_ms)) return;
-        if (rx_bytes_ != 0) {
+        if (rx_count_ != 0) {
             (void)arm_receive();
             return;
         }

@@ -69,6 +69,10 @@ Every 5 seconds, and nothing about contents or keys:
 A failed self-check, an unusable list or the wrong board leaves the radio off. A radio fault restarts the board after
 10 seconds.
 
+A bench image of a board also logs `lora_link lost` with its counters. `chip_received` above `rx` + `rx_err` + `dropped`
+means frames overwritten in the radio chip; `restarts_busy` counts receptions restarted while someone was sending, so a
+frame was probably cut off.
+
 ## First bench
 
 Devices: boards A and B with the bench image, each with its phone, and the V4.3 for the repeater. Have the images they

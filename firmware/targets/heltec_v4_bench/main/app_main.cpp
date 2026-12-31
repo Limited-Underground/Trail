@@ -43,6 +43,7 @@
 #if OPENTRAIL_RADIO_RUNTIME
 #include "esp_mac.h"
 #include "heltec_v4_lora.hpp"
+#include "radio_pause.hpp"
 #include "f12_cut_hold.hpp"
 #include "lora_link_test.hpp"
 #include "board_pairing_runtime.hpp"
@@ -178,6 +179,8 @@ namespace link_test = opentrail::target::heltec_v4_bench::lora_link_test;
 // a production build never sends one and ignores any it hears.
 // OPENTRAIL_LINK_TEST_QUIET builds a Link Test image without them (battery test).
 constexpr bool kLinkTestBeacons = OPENTRAIL_LORA_LINK_TEST && !OPENTRAIL_LINK_TEST_QUIET;
+// Bench builds: channel power and frames lost inside the radio.
+constexpr bool kMeasureRadio = kLinkTestBeacons || OPENTRAIL_BENCH_RELAY_ONLY;
 HeltecV4SecureRandom g_board_pairing_random;
 opentrail::target::heltec_v4_bench::HeltecV4Lora g_lora{g_board_pairing_random};
 opentrail::ui::compact_status_footer::Direction g_lora_activity{
@@ -751,8 +754,9 @@ extern "C" void app_main() {
                  opentrail::target::heltec_v4_bench::companion_first_region_result());
     }
     g_lora.set_board_check(board_check.identity, board_check.g3_memory);
-    g_lora.measure_noise(kLinkTestBeacons);
-    if constexpr (OPENTRAIL_LINK_TEST_QUIET) ESP_LOGI(kLogTag, "lora_link quiet: no beacons, no noise measuring");
+    g_lora.measure_noise(kMeasureRadio);
+    if constexpr (OPENTRAIL_LINK_TEST_QUIET)
+        ESP_LOGI(kLogTag, "lora_link quiet: no beacons, %s", kMeasureRadio ? "noise measured" : "no noise measuring");
     const bool lora_started = g_lora.start();
     if (lora_started) {
         ESP_LOGI(kLogTag, "lora_link start ok tag=%08lx period_ms=%llu",
@@ -778,6 +782,8 @@ extern "C" void app_main() {
     // and to be read, so the passes bound how late an ACK can be.
 #if OPENTRAIL_RADIO_RUNTIME
     std::int64_t loop_pass_max_us = 0, chat_pass_max_us = 0;
+    auto lora_before_pause = g_lora.counters();
+    bool lora_ran_before_pause = false;
     // I-418 (bench 2026-12-18): board A still had passes of about 1 s outside
     // the chat. Each part of the pass is timed; the longest of each is logged
     // with the heartbeat when the longest pass reached 200 ms.
@@ -915,8 +921,10 @@ extern "C" void app_main() {
 #if OPENTRAIL_GROUPS_NEARBY
         opentrail::target::heltec_v4_bench::group_nearby_tick(elapsed_ms);
 #endif
-        if (g_lora.running()) {
-            const auto before = g_lora.counters();
+        // The radio is also read during the pause (OT-0765). What it did there
+        // counts for this pass, a fault too: its queued frame must be given back.
+        if (g_lora.running() || lora_ran_before_pause) {
+            const auto before = lora_before_pause;
             g_lora.service(elapsed_ms);
             if (g_lora.counters().tx_completed != before.tx_completed) {
                 g_lora_activity = opentrail::ui::compact_status_footer::Direction::tx;
@@ -1328,6 +1336,15 @@ extern "C" void app_main() {
                          static_cast<unsigned long>(c.tx_busy_dropped),
                          static_cast<unsigned long>(c.tx_prelaunch_dropped),
                          static_cast<unsigned long>(g_lora.spi_failures()));
+                // OT-0765, bench builds: frames lost inside the radio. More chip_received than
+                // rx + rx_err + dropped: overwritten there. restarts_busy: probably cut off.
+                if (opentrail::target::heltec_v4_bench::ChipPacketCounts chip{};
+                    kMeasureRadio && g_lora.read_chip_counts(chip))
+                    ESP_LOGI(kLogTag,
+                             "lora_link lost chip_received=%u chip_crc_err=%u chip_header_err=%u restarts_busy=%lu",
+                             static_cast<unsigned>(chip.received), static_cast<unsigned>(chip.crc_errors),
+                             static_cast<unsigned>(chip.header_errors),
+                             static_cast<unsigned long>(c.rx_restarts_busy));
                 // I-512: the channel between packets; a high level means noise around the board.
                 if (const auto noise = g_lora.take_noise(); noise.count != 0)
                     ESP_LOGI(kLogTag, "lora_link idle_rssi median=%d lowest=%d readings=%u",
@@ -1442,6 +1459,12 @@ extern "C" void app_main() {
 #if OPENTRAIL_RADIO_RUNTIME
         sections.mark(LoopSections::rest);
         loop_pass_max_us = std::max<std::int64_t>(loop_pass_max_us, esp_timer_get_time() - pass_started_us);
+        lora_before_pause = g_lora.counters();
+        lora_ran_before_pause = g_lora.running();
+        opentrail::target::heltec_v4_bench::pause_reading_radio(
+            g_lora, pdMS_TO_TICKS(100), [] { vTaskDelay(1); },
+            [] { return static_cast<std::uint64_t>(esp_timer_get_time() / 1000); });
+        continue;  // that was the pause
 #endif
         vTaskDelay(pdMS_TO_TICKS(100));
     }
