@@ -680,8 +680,8 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
      * I-583: every group the device holds, as it just listed them. A chat of any other group is an old one. I-619: with
      * [complete] false the device could not read all of them, so a group that isn't listed stays what it was.
      */
-    internal fun groupsListed(groups: List<V1BoardGroupSummary>, lastMembers: (ULong) -> List<V1BoardGroupMember> = { emptyList() },
-        complete: Boolean = true) {
+    internal fun groupsListed(groups: List<V1BoardGroupSummary>, complete: Boolean = true,
+        lastMembers: (ULong) -> List<V1BoardGroupMember> = { emptyList() }) {
         open()
         val told = tellChanges(groups, lastMembers)
         val asBefore = if (complete) emptyMap() else

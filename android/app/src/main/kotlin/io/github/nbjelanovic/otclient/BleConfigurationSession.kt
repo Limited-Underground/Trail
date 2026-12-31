@@ -143,7 +143,7 @@ internal class BleConfigurationSession(
             if (groupChat?.messages?.any { it.groupId == id } != true) groupMembersRead(id, emptyList())
         },
         onListed = { listed, complete ->
-            groupChat?.groupsListed(listed, groupMembersKnown, complete)
+            groupChat?.groupsListed(listed, complete, groupMembersKnown)
             listed.forEach {
                 groupMembersRead(it.groupId, it.members)
                 groupNameRead(it.groupId, it.name)
