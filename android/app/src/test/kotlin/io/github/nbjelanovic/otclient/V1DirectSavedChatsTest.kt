@@ -8,6 +8,7 @@ import io.github.nbjelanovic.otprotocol.CompanionDirectResult
 import io.github.nbjelanovic.otprotocol.CompanionDirectState
 import io.github.nbjelanovic.otprotocol.CompanionDirectStatus
 import io.github.nbjelanovic.otprotocol.CompanionDirectText
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -103,6 +104,42 @@ class V1DirectSavedChatsTest {
         assertEquals(CompanionDirectDelivery.COLLECTED, history[0].delivery)
         assertEquals("Delivered", V1DirectChatRules.deliveryText(history[0]))
         assertNull(second.resendDue(alice), "a collected text never goes again")
+    }
+
+    @Test
+    fun readTextsStayReadAfterTheAppWasClosed() {
+        // I-617 (2026-12-30 bench): the app was force-closed with the chat open, and its read texts were new again.
+        val disk = Disk()
+        val key = V1ConversationKey.Direct(V1DirectChatRules.tag(alice.peer)).key
+        fun run(marks: MutableStateFlow<Map<String, Long>>) = V1DirectConversations({ now }, 7u).also { it.attach(disk, marks) }
+        fun unread(m: V1DirectConversations, marks: MutableStateFlow<Map<String, Long>>) =
+            m.messages(alice).count { !it.outgoing && it.atMillis > (marks.value[key] ?: 0L) }
+        // As the screen marks them.
+        val seen = V1DirectChatReadMarks.seen.also { it.value = emptyMap() }
+        val first = run(seen)
+        V1DirectChatReadMarks.changed = first::marksChanged
+        read(first, 0 to alice)
+        first.onResult(received(1u, 55u, "one"))
+        now += 1_000
+        first.onResult(received(2u, 56u, "two"))
+        assertEquals(2, unread(first, seen))
+        V1DirectChatReadMarks.mark(key, now)
+        V1DirectChatReadMarks.changed = {}
+        now += 1_000
+        first.onResult(received(3u, 57u, "three"))
+
+        val again = MutableStateFlow<Map<String, Long>>(emptyMap())
+        val second = run(again)
+        read(second, 0 to alice)
+        assertEquals(listOf("one", "two", "three"), second.messages(alice).map { it.text })
+        assertEquals(1, unread(second, again), "only the one that came later is new")
+        // Nothing read since: nothing is written, and the mark stays.
+        val saves = disk.saves
+        second.marksChanged()
+        assertEquals(saves, disk.saves)
+        // A chat that ended leaves no mark for the next one with the same person.
+        second.chatEnded(alice)
+        assertFalse(V1DirectChatSnapshotCodec.decode(checkNotNull(disk.bytes))!!.chats.any { it.readAt != 0L })
     }
 
     @Test

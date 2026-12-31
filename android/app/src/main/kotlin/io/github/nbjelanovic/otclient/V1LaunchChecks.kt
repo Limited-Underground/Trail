@@ -156,10 +156,16 @@ internal object V1PhoneStores {
         // The same order as the service: the elapsed clock first (A-10), then contacts, then the chats.
         store.elapsedMillis = SystemClock::elapsedRealtime
         store.contacts.attach(AndroidV1ContactStorage(app))
-        store.model.attach(AndroidV1DirectChatStorage(app))
+        openDirect(store, app)
         val groups = V1GroupChatStore.process.also { openGroups(it, app) }
         V1ContactPrefsStore.process(app)
         return !store.contacts.readOnly && store.model.opened && groups.opened
+    }
+
+    /** I-236, I-617: the chats outside a group and their read marks. */
+    fun openDirect(store: V1DirectChatStore, context: Context) {
+        store.model.attach(AndroidV1DirectChatStorage(context), V1DirectChatReadMarks.seen)
+        V1DirectChatReadMarks.changed = store.model::marksChanged
     }
 
     /** I-504: the group conversations and their read marks. */
