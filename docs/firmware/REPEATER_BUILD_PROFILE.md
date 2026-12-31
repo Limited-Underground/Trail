@@ -22,7 +22,8 @@ The repeater has its own number in [`versions.json`](../../versions.json). Its `
 
 ## The screen
 
-The logo with `REPEATER <version>` for about 3 seconds, then this page, renewed every 30 seconds with the battery reading:
+The logo with `REPEATER <version>` for about 3 seconds, then this page, renewed every 30 seconds with the battery reading.
+No phone or computer has to be connected for it:
 
 ```
 MESHTRAIL REPEATER
@@ -79,7 +80,7 @@ run now ready to put back. All on one desk.
 | 2 | Phone A, Phone B | Connect. Open the chat between them, or add the other person. | Adding and new keys still go directly. Each board logs `relay settings line: device=...`. |
 | 3 | Phone A | Send a text. | Not delivered after 30 s: no repeater yet. Board B's `bench_ignored=` rises. |
 | 4 | PC | Put both `device=` lines in the settings file and build the repeater image. | The build says `2 devices served`. |
-| 5 | Repeater board | Flash it and restart. | Screen: `MESHTRAIL REPEATER`, the version, battery and uptime. Log: `start id=... devices=2`, `radio started transmit=allowed`. |
+| 5 | Repeater board | Flash it and restart. | Screen: `MESHTRAIL REPEATER`, the version, battery and uptime. Log: `start id=... devices=2`, `radio started transmit=allowed`. `battery mv=` and the screen's battery line show a value although nothing ever connected. |
 | 6 | Board A, Board B | Wait up to a minute. | Both log `relay: repeater for this chat found`. |
 | 7 | Phone A | Send a text. | It arrives after about 5 s and shows Delivered. Repeater: `passed on` twice (text, confirmation). Both boards: `relay: contact reached through the repeater`. |
 | 8 | Phone A, Phone B | Send five texts each way. | Each arrives in about a second, once. Ten minutes after step 7 one text takes about 5 s again. |
