@@ -187,6 +187,10 @@ bool DurableGroupRoster::decode_record(const Record& record, RosterState& state)
     if (!has_current) return false;
     for (auto& digest : state.resolved_) digest = get_bytes<kDigestBytes>(in);
     if ((accepted >> parsed.member_count) != 0 || (!self && accepted != 0)) return false;
+    // I-618: the taps were made while the group was active and stay in the record
+    // when it ends, but accept_member() takes one only while active. Its checks
+    // still apply here; the stored state is set below.
+    state.state_ = State::active;
     for (std::size_t i = 0; i < parsed.member_count; ++i) {
         if ((accepted & (1U << i)) && !state.accept_member(parsed.members[i].key)) return false;
     }
