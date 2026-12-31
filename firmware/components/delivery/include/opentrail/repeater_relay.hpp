@@ -27,6 +27,8 @@ public:
     static constexpr std::uint64_t kCopyMs = 2000;
     // A sender sends one frame at most 3 times; one more for an answer asked again.
     static constexpr std::uint8_t kMaximumPasses = 4;
+    // A key renewal frame goes again until its answer comes, for up to a minute.
+    static constexpr std::uint8_t kMaximumRenewalPasses = 8;
     // A frame that could not leave by now is dropped: its sender tries again.
     static constexpr std::uint64_t kQueueAgeMs = 1500;
     static constexpr std::size_t kQueue = 4;
@@ -48,7 +50,7 @@ public:
         unknown_sender,
         unknown_recipient,
         copy,
-        too_often,          // this frame was passed on kMaximumPasses times
+        too_often,          // this frame was passed on as often as its kind may be
         sender_limit,
         total_limit,
         check_limit,

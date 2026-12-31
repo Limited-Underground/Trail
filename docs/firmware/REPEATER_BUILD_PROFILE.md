@@ -3,7 +3,7 @@
 Status: on a Heltec V4.3 since 2026-12-31 (OT-0763); the screens and the clock (OT-0766) are not on a board yet. The design, the frames and the limits are in
 [Relayed frames](../protocol/REPEATER_RELAY_ENVELOPE_V1.md). This page is about the images and the first bench.
 
-Step 1 passes private texts and their confirmations through one Heltec V4.3. A development build only.
+It passes private texts, their confirmations and the chat's key renewals through one Heltec V4.3. A development build only.
 
 ## The images
 
@@ -115,8 +115,8 @@ run now ready to put back. All on one desk.
 
 | Step | Device | Action | Info |
 | --- | --- | --- | --- |
-| 1 | Board A, Board B | Flash the bench image and restart. | Log: `relay BENCH ONLY: chat frames are taken from a repeater, never directly`. |
-| 2 | Phone A, Phone B | Connect. Open the chat between them, or add the other person. | Adding and new keys still go directly. Each board logs `relay settings line: device=...`. |
+| 1 | Board A, Board B | Flash the bench image and restart. | Log: `relay BENCH ONLY: chat and key renewal frames are taken from a repeater, never directly`. |
+| 2 | Phone A, Phone B | Connect. Open the chat between them, or add the other person. | Adding still goes directly; the chat's keys now need the repeater. Each board logs `relay settings line: device=...`. |
 | 3 | Phone A | Send a text. | Not delivered after 30 s: no repeater yet. Board B's `bench_ignored=` rises. |
 | 4 | PC | Put both `device=` lines in the settings file and build the repeater image. | The build says `2 devices served`. |
 | 5 | Repeater board | Flash it and restart. | Screen 1: battery and uptime. Log: `start id=... devices=2`, `radio started transmit=allowed`. `battery mv=` and the screen's battery line show a value although nothing ever connected. |
@@ -131,11 +131,28 @@ run now ready to put back. All on one desk.
 Passed when steps 7, 8, 11 and 12 deliver every text exactly once, steps 3 and 10 deliver none, and the repeater's
 `sent` never exceeds `passed_on`.
 
-Don't restart A or B between steps 3 and 11 with the boards apart: their new keys go directly until step 2 of the plan.
+## Second bench: key renewals
+
+The same devices, all running images with OT-0768, the boards with the bench switch. `keys_sent` and `keys_taken` are in
+each board's `relay` log line.
+
+| Step | Device | Action | Info |
+| --- | --- | --- | --- |
+| 1 | Phone A, Phone B | Send a text each way through the repeater. | Delivered. |
+| 2 | Board A | Restart it. Wait up to two minutes and touch nothing. | First `relay: repeater for this chat found`, up to a minute later new keys. `keys_sent` and `keys_taken` rise on both boards. |
+| 3 | Phone A, Phone B | Send a text each way. | Each arrives in about a second, once. |
+| 4 | Board B | Restart it and repeat step 3. | As before. |
+| 5 | Board A, Board B | Restart both and repeat step 3. | As before. |
+| 6 | Repeater board | Unplug it, restart board A, wait two minutes, send a text. | Not delivered: no keys without the repeater. |
+| 7 | Repeater board | Plug it in, wait up to three minutes. | New keys, and the waiting text arrives once. |
+| 8 | Repeater board | Read `refused`. | `bad signature` and `too often` stay 0 or nearly so. |
+| 9 | Board A, Board B | Flash the board image without the bench switch, restart board A and send texts, first with the repeater, then without it. | New keys and texts as quickly as before. |
+
+Passed when steps 3, 4, 5, 7 and 9 deliver every text exactly once and step 6 delivers none.
 
 ## Tests
 
 `repeater_screens_tests` (screens, paging, screen saver, drawing steps, clock, GPS sentences; with a folder as argument it
 draws every screen as a picture), `relay_tests` (the rules, the loop between radio and rules, the self-check), `direct_protected_text_tests repeater` (two
-whole chat radios and a repeater: switch off, no repeater, both in reach, out of reach, back in reach, bench switch),
+whole chat radios and a repeater: switch off, no repeater, both in reach, out of reach, back in reach, bench switch; key renewals with restarts, lost, forged and repeated frames and an older contact),
 `repeater_settings_tests.py`, `part_version_tests.py` and `heltec_v4_bench_target_tests.py`.

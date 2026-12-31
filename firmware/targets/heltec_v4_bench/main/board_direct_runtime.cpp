@@ -577,7 +577,7 @@ companion::DirectConversationRadio& direct_radio() {
 #endif
 #if OPENTRAIL_BENCH_RELAY_ONLY
         radio->bench_relay_only(true);
-        ESP_LOGW(kTag, "relay BENCH ONLY: chat frames are taken from a repeater, never directly");
+        ESP_LOGW(kTag, "relay BENCH ONLY: chat and key renewal frames are taken from a repeater, never directly");
 #endif
         return radio;
     }();
@@ -668,11 +668,12 @@ static void log_relay() {
     if (!(now == last))
         ESP_LOGI(kTag,
                  "relay announcements=%u sent=%u from_repeater=%u from_sender=%u copies=%u not_signed=%u "
-                 "bench_ignored=%u sign_most_ms=%u",
+                 "bench_ignored=%u sign_most_ms=%u keys_sent=%u keys_taken=%u",
                  static_cast<unsigned>(now.announcements), static_cast<unsigned>(now.sent),
                  static_cast<unsigned>(now.from_repeater), static_cast<unsigned>(now.from_sender),
                  static_cast<unsigned>(now.copies), static_cast<unsigned>(now.not_signed),
-                 static_cast<unsigned>(now.bench_ignored), static_cast<unsigned>(now.sign_most_us / 1000));
+                 static_cast<unsigned>(now.bench_ignored), static_cast<unsigned>(now.sign_most_us / 1000),
+                 static_cast<unsigned>(now.keys_sent), static_cast<unsigned>(now.keys_taken));
     last = now;
     last_there = there;
     last_via = via;
