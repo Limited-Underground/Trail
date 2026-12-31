@@ -78,6 +78,7 @@ class Build(unittest.TestCase):
         for board in VERSIONS["firmware"]:
             self.expect("firmware", board)
             self.expect("firmware", board, "OPENTRAIL_LORA_LINK_TEST=ON")
+            self.expect("firmware", board, "OPENTRAIL_LORA_LINK_TEST=ON", "OPENTRAIL_LINK_TEST_QUIET=ON")
         for board in VERSIONS["gateway"]:
             self.expect("gateway", board, "OPENTRAIL_GATEWAY=ON")
 
@@ -94,6 +95,17 @@ class Build(unittest.TestCase):
         version, said = configure(*production, "PROJECT_VER=mine")
         self.assertIsNone(version)
         self.assertIn("takes its version from versions.json", said)
+
+    def test_quiet_image_is_link_test_only(self) -> None:
+        quiet = "OPENTRAIL_LINK_TEST_QUIET=ON"
+        for others, reason in (
+                ((), "requires OPENTRAIL_LORA_LINK_TEST"),
+                (("OPENTRAIL_GATEWAY=ON",), "requires OPENTRAIL_LORA_LINK_TEST"),
+                (("OPENTRAIL_V1_PRODUCTION=ON", "OPENTRAIL_RELEASE_GENERATION=1"), "rejects enabled bench switches"),
+                (("OPENTRAIL_LORA_LINK_TEST=ON", "OPENTRAIL_RELEASE_GENERATION=1"), "development build only")):
+            version, said = configure(quiet, *others)
+            self.assertIsNone(version)
+            self.assertIn(reason, " ".join(said.split()))
 
     def test_evaluation_and_diagnostic_builds_keep_their_names(self) -> None:
         self.assertEqual(configure("OPENTRAIL_CONFIRMATION_EVALUATION=ON")[0], "ot216-ble-confirmation-v1")

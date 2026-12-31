@@ -6,6 +6,9 @@ option(OPENTRAIL_CONFIRMATION_EVALUATION "Enable OT216 protected BLE confirmatio
 # F5 step R1: bench LoRa link test (unauthenticated beacons between boards). Off in
 # every normal build; never combine with a release generation.
 option(OPENTRAIL_LORA_LINK_TEST "Enable the bench LoRa link test beacons" OFF)
+# The same bench image without its own test signals (battery test): it sends no
+# beacons, ignores those it hears and measures no idle noise. Link Test only.
+option(OPENTRAIL_LINK_TEST_QUIET "Link Test image without the bench beacons and noise measuring" OFF)
 option(OPENTRAIL_LORA_F7_TEXT_TEST "Exercise typed board-to-board text in the LoRa link test" OFF)
 option(OPENTRAIL_LORA_F6_PHONE_TEST "Exercise bounded phone-to-phone quick statuses in the LoRa Link Test" OFF)
 # F12 B12 bench image: hold after every send counter and receive floor write so the
@@ -35,6 +38,7 @@ if(OPENTRAIL_V1_PRODUCTION)
             OPENTRAIL_CONNECTION_DIAGNOSTICS
             OPENTRAIL_CONFIRMATION_EVALUATION
             OPENTRAIL_LORA_LINK_TEST
+            OPENTRAIL_LINK_TEST_QUIET
             OPENTRAIL_LORA_F7_TEXT_TEST
             OPENTRAIL_LORA_F7_PHONE_TEST
             OPENTRAIL_LORA_F6_PHONE_TEST
@@ -87,6 +91,9 @@ endif()
 
 if(NOT OPENTRAIL_CONNECTION_DIAGNOSTICS AND NOT OPENTRAIL_DIAGNOSTIC_SENSOR_DISPLAY)
     message(FATAL_ERROR "Sensor display isolation requires connection diagnostics")
+endif()
+if(OPENTRAIL_LINK_TEST_QUIET AND NOT OPENTRAIL_LORA_LINK_TEST)
+    message(FATAL_ERROR "OPENTRAIL_LINK_TEST_QUIET requires OPENTRAIL_LORA_LINK_TEST")
 endif()
 if(OPENTRAIL_LORA_F7_TEXT_TEST AND NOT OPENTRAIL_LORA_LINK_TEST)
     message(FATAL_ERROR "The F7 text test requires the LoRa link test")
