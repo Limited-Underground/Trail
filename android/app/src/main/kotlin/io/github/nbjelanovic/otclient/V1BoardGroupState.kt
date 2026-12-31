@@ -10,6 +10,8 @@ data class V1BoardGroupState(
     val busy: Boolean = false,
     val canCreate: Boolean = false,
     val groups: List<V1BoardGroupSummary> = emptyList(),
+    /** I-619: the places whose group the device could not read. Which group that is, it did not say. */
+    val unreadable: Set<Int> = emptySet(),
     val notice: String? = null,
     /** The live invite this board just issued, for display until it expires. */
     val invite: V1BoardGroupInvite? = null,

@@ -171,8 +171,10 @@ internal fun V1GroupListButtons(
  * longer live here ([status]: ended, removed, leaving) says so under its name.
  */
 @Composable
-internal fun V1GroupListRow(name: String, status: String? = null, onOpen: () -> Unit) {
-    Card(onClick = onOpen, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
+internal fun V1GroupListRow(name: String, status: String? = null, onOpen: (() -> Unit)?) {
+    val shape = RoundedCornerShape(12.dp)
+    val size = Modifier.fillMaxWidth().heightIn(min = 56.dp)
+    val row: @Composable () -> Unit = {
         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -182,9 +184,12 @@ internal fun V1GroupListRow(name: String, status: String? = null, onOpen: () -> 
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            V1GroupChevron()
+            if (onOpen != null) V1GroupChevron()
         }
     }
+    // I-619: a group the device could not read has no page to open.
+    if (onOpen != null) Card(onClick = onOpen, shape = shape, modifier = size) { row() }
+    else Card(shape = shape, modifier = size) { row() }
 }
 
 /**
