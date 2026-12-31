@@ -23,9 +23,14 @@ public:
     static constexpr std::uint64_t kViaRepeaterMs = 600000;
     // The same frame again this soon is the repeater's copy.
     static constexpr std::uint64_t kCopyMs = 2000;
-    // An answer to a relayed frame waits until the repeater's copy is over.
+    // An answer to a frame in the relay form heard from its sender waits until
+    // the repeater's copy is over.
     static constexpr std::uint64_t kAnswerWaitMs = 400;
     static constexpr std::size_t kContacts = 16;
+
+    // How a frame came: directly, in the relay form from its sender's own radio,
+    // or as the repeater's copy.
+    enum class Came : std::uint8_t { direct, relay_form, through_repeater };
 
     void set_own_key(const relay::PublicKey& key) { own_ = key; }
 
@@ -35,7 +40,7 @@ public:
     [[nodiscard]] std::uint32_t repeater_for(const relay::PublicKey& contact, std::uint64_t now_ms) const;
 
     // The repeater this copy of a Packet-v1 frame goes through, 0 for a direct
-    // copy. An answer goes in the form its frame came in. Copies of a DATA: the
+    // copy. An answer goes in the form its frame came in (either relay one). Copies of a DATA: the
     // first directly, the second relayed, later ones relayed when the contact is
     // known to read that form, else directly.
     [[nodiscard]] std::uint32_t choose(const relay::PublicKey& contact, radio::ByteView packet,
@@ -49,7 +54,7 @@ public:
     [[nodiscard]] bool is_copy(radio::ByteView packet, std::uint64_t now_ms) const;
     // A frame of this contact was taken (it decrypted). fresh: not a repeat, so
     // it proves which way the contact is reached.
-    void taken(const relay::PublicKey& contact, radio::ByteView packet, bool relayed, bool fresh,
+    void taken(const relay::PublicKey& contact, radio::ByteView packet, Came came, bool fresh,
                std::uint64_t now_ms);
     [[nodiscard]] bool via_repeater(const relay::PublicKey& contact, std::uint64_t now_ms) const;
 

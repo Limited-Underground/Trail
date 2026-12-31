@@ -85,7 +85,8 @@ Error parse(radio::ByteView frame, View& out) {
     if (p[2] > kVersion) return Error::other_version;
     if (p[2] != kVersion) return Error::malformed;
     View view{};
-    view.kind = static_cast<Kind>(p[3]);
+    view.kind = static_cast<Kind>(p[3] & static_cast<std::uint8_t>(~kPassedOn));
+    view.passed_on = (p[3] & kPassedOn) != 0;
     view.repeater = static_cast<std::uint32_t>(get(p + 4, 4));
     if (!view.repeater) return Error::malformed;
     switch (view.kind) {
@@ -113,7 +114,7 @@ Error parse(radio::ByteView frame, View& out) {
         if (frame.size < kAnnouncementMinimumBytes) return Error::malformed;
         view.number = static_cast<std::uint32_t>(get(p + 8, 4));
         view.tags = p[12];
-        if (!view.number || view.tags > kMaximumServed || frame.size != kAnnouncementMinimumBytes + 4 * view.tags)
+        if (view.passed_on || !view.number || view.tags > kMaximumServed || frame.size != kAnnouncementMinimumBytes + 4 * view.tags)
             return Error::malformed;
         view.tag_bytes = p + kAnnouncementMinimumBytes;
         break;

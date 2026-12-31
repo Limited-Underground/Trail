@@ -24,6 +24,7 @@ using opentrail::delivery::RelayRoute;
 using opentrail::delivery::RepeaterRelay;
 using opentrail::radio::ByteView;
 using Result = RepeaterRelay::Result;
+using Came = RelayRoute::Came;
 
 unsigned groups = 0;
 void check(bool ok, const char* what, int line) {
@@ -56,6 +57,11 @@ struct Frame {
     ByteView view() const { return {bytes.data(), size}; }
 };
 bool same(ByteView a, const Frame& b) { return a.size == b.size && a.data && !std::memcmp(a.data, b.bytes.data(), a.size); }
+// The repeater's copy of a frame: one bit more.
+Frame passed(Frame f) {
+    f.bytes[3] |= relay::kPassedOn;
+    return f;
+}
 
 // A Packet-v1 frame from the real codec. The ciphertext is a stand-in: nobody
 // between the two devices can read it anyway.
@@ -147,7 +153,8 @@ unsigned drain(RepeaterRelay& r, std::uint64_t now, const Frame* expected = null
         CHECK(relay::parse(f, v) == relay::Error::none);
         if (v.kind != relay::Kind::announcement) {
             ++n;
-            if (expected) CHECK(same(f, *expected));
+            CHECK(v.passed_on);
+            if (expected) CHECK(same(f, passed(*expected)));
         }
         r.sent(now);
     }
@@ -242,7 +249,12 @@ void only_served_devices_and_exact_bytes() {
     (void)drain(*r, t);
     const auto e = wrap(ana, packet(ana, bob, 1, 1));
     CHECK(r->on_frame(e.view(), t) == Result::passed_on);
-    CHECK(drain(*r, t, &e) == 1 && drain(*r, t) == 0);  // once, unchanged
+    CHECK(drain(*r, t, &e) == 1 && drain(*r, t) == 0);  // once, only the bit added
+    CHECK(r->on_frame(passed(e).view(), t + 60000) == Result::already_passed);  // never twice
+    relay::View v{};
+    CHECK(relay::parse(passed(e).view(), v) == relay::Error::none && v.passed_on && v.kind == relay::Kind::message);
+    CHECK(relay::signature_valid(v, ana.key));  // still its sender's frame
+    CHECK(relay::parse(passed(announcement(9, 1, {&ana})).view(), v) == relay::Error::malformed);
     const auto k = wrap_renewal(bob, ana, renewal(bob, 2));
     CHECK(r->on_frame(k.view(), t) == Result::passed_on && drain(*r, t, &k) == 1);
     CHECK(r->on_frame(wrap(stranger, packet(stranger, bob, 1, 1)).view(), t) == Result::unknown_sender);
@@ -256,7 +268,7 @@ void only_served_devices_and_exact_bytes() {
     CHECK(r->on_frame(newer.view(), t) == Result::other_version);
     CHECK(drain(*r, t) == 0);
     const auto& c = r->counters();
-    CHECK(c.heard == 9 && c.by_result[0] == 2 && c.sent == 2 && c.signature_checks == 3);
+    CHECK(c.heard == 10 && c.by_result[0] == 2 && c.sent == 2 && c.signature_checks == 3);
     CHECK(!std::strcmp(RepeaterRelay::name(Result::bad_signature), "bad_signature") &&
           !std::strcmp(RepeaterRelay::name(Result::count), "?"));
     // The list: no device twice, none beyond its size.
@@ -366,7 +378,7 @@ void announcements() {
     // A frame to pass on goes before an announcement.
     auto q = repeater();
     const auto e = wrap(ana, packet(ana, bob, 1, 1));
-    CHECK(q->on_frame(e.view(), 0) == Result::passed_on && same(q->next(0), e));
+    CHECK(q->on_frame(e.view(), 0) == Result::passed_on && same(q->next(0), passed(e)));
     // The tags change with every number.
     const auto a = announcement(kRepeater, 1, {&ana}), b = announcement(kRepeater, 2, {&ana});
     CHECK(std::memcmp(a.bytes.data() + 13, b.bytes.data() + 13, 4) != 0);
@@ -427,20 +439,22 @@ void direct_first_then_through_the_repeater() {
     // The relayed one arrives: the answer goes the same way, after the copy.
     t += 5000;
     CHECK(!b.is_copy(data.view(), t));
-    b.taken(ana.key, data.view(), true, true, t);
+    b.taken(ana.key, data.view(), Came::relay_form, true, t);
+    CHECK(!b.via_repeater(ana.key, t) && b.answer_waits(packet(bob, ana, 1, 1, true).view(), t + 399));
+    b.taken(ana.key, data.view(), Came::through_repeater, true, t);
     CHECK(b.is_copy(data.view(), t + 200) && !b.is_copy(data.view(), t + 4000));
     const auto ack = packet(bob, ana, 1, 1, true);
     CHECK(b.choose(ana.key, ack.view(), t) == kRepeater);
-    CHECK(b.answer_waits(ack.view(), t + 399) && !b.answer_waits(ack.view(), t + 400));
+    CHECK(!b.answer_waits(ack.view(), t));  // the repeater's copy is over
     CHECK(!b.answer_waits(packet(bob, ana, 2, 2, true).view(), t));
-    a.taken(bob.key, ack.view(), true, true, t + 500);
+    a.taken(bob.key, ack.view(), Came::through_repeater, true, t + 500);
 
     // Now both use it at once, for ten minutes; then a direct try comes first.
     CHECK(a.via_repeater(bob.key, t) && b.via_repeater(ana.key, t));
     data = packet(ana, bob, 2, 2);
     CHECK(a.choose(bob.key, data.view(), t + 1000) == kRepeater);
     // More of them do not make it longer.
-    a.taken(bob.key, packet(bob, ana, 2, 2, true).view(), true, true, t + 300000);
+    a.taken(bob.key, packet(bob, ana, 2, 2, true).view(), Came::through_repeater, true, t + 300000);
     const auto later = t + 500 + RelayRoute::kViaRepeaterMs;
     CHECK(a.on_announcement(announcement(kRepeater, 9, {&ana, &bob}).view(), later - 1000));
     CHECK(a.choose(bob.key, data.view(), later - 1) == kRepeater);
@@ -452,12 +466,12 @@ void direct_first_then_through_the_repeater() {
     CHECK(a.choose(bob.key, data.view(), later) == kRepeater);
 
     // A direct frame ends it at once; its answer is direct. A repeat proves nothing.
-    a.taken(bob.key, packet(bob, ana, 7, 7).view(), true, true, later);
+    a.taken(bob.key, packet(bob, ana, 7, 7).view(), Came::through_repeater, true, later);
     CHECK(a.via_repeater(bob.key, later));
     const auto direct = packet(bob, ana, 8, 8);
-    a.taken(bob.key, direct.view(), false, false, later);
+    a.taken(bob.key, direct.view(), Came::direct, false, later);
     CHECK(a.via_repeater(bob.key, later));
-    a.taken(bob.key, direct.view(), false, true, later);
+    a.taken(bob.key, direct.view(), Came::direct, true, later);
     CHECK(!a.via_repeater(bob.key, later) && a.choose(bob.key, packet(ana, bob, 8, 9, true).view(), later) == 0);
     ++groups;
 }
@@ -466,7 +480,7 @@ void contacts_are_bounded() {
     RelayRoute route;
     route.set_own_key(ana.key);
     for (std::uint8_t i = 20; i < 20 + RelayRoute::kContacts + 1; ++i)
-        route.taken(Device(i).key, packet(Device(i), ana, i, i).view(), true, true, i);
+        route.taken(Device(i).key, packet(Device(i), ana, i, i).view(), Came::through_repeater, true, i);
     CHECK(!route.via_repeater(Device(20).key, 100));  // the oldest made room
     CHECK(route.via_repeater(Device(21).key, 100) && route.via_repeater(Device(36).key, 100));
     ++groups;

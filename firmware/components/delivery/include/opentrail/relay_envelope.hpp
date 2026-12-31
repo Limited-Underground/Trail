@@ -7,9 +7,14 @@
 //   2 key renewal:  sender (4) | recipient (4) | the exact OTF5 frame, which
 //                   already ends in its sender's signature
 //   3 announcement: number (4) | count (1) | count tags (4 each)
+// In kinds 1 and 2 the repeater sets kPassedOn in the kind byte of the copy it
+// sends, and nothing else changes. So a repeater never passes a frame on twice
+// and a board can tell the repeater's copy from the sender's own. The bit is not
+// signed: it only steers, and proves nothing.
 //
 // A message's signature is the sender's Ed25519 identity signature over
-// kMessageDomain (with its NUL) and every frame byte before the signature. It
+// kMessageDomain (with its NUL) and every frame byte before the signature, with
+// kPassedOn clear. It
 // names no group and no key generation. The repeater ID in it means another
 // repeater never passes the same frame on.
 //
@@ -27,6 +32,8 @@ inline constexpr std::uint8_t kMagic1 = 0x52;  // 'R'
 inline constexpr std::uint8_t kVersion = 1;
 
 enum class Kind : std::uint8_t { message = 1, renewal = 2, announcement = 3 };
+
+inline constexpr std::uint8_t kPassedOn = 0x80;
 
 inline constexpr std::size_t kHeaderBytes = 8;
 inline constexpr std::size_t kSignatureBytes = 64;
@@ -79,6 +86,7 @@ struct View {
     Kind kind{Kind::message};
     std::uint32_t repeater{0};
     // message and renewal
+    bool passed_on{false};          // the repeater's copy
     radio::ByteView inner{};        // the exact inner frame
     radio::ByteView signed_part{};  // what the signature covers (a message's without the domain)
     radio::ByteView signature{};

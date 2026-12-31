@@ -32,12 +32,16 @@ All integers are big endian. Every frame starts with the same 8 bytes:
 | 2 key renewal | sender (4), recipient (4), the exact `OTF5` frame | 236 + 16 = 252 |
 | 3 announcement | number (4), count (1), a 4-byte tag per allowed device (16 at most) | 77 |
 
+**The repeater's copy.** In kinds 1 and 2 the repeater sets the top bit of the kind byte (0x81, 0x82) in the copy it sends.
+Nothing else changes. So no repeater passes a frame on twice, and a board can tell the repeater's copy from the sender's
+own, which is how it knows whether it still hears the contact directly. The bit is not signed: it only steers.
+
 A confirmation is 68 bytes, 140 relayed. The boards never send a Packet-v1 frame above 163 bytes
 (`DirectTextSession`, `GroupPairChannel`), and a larger one is refused rather than wrapped. `relay_envelope.hpp` checks
 the largest sizes when it is compiled, and `relay_tests` builds them.
 
 **Message signature:** the sender's Ed25519 identity key over
-`"MeshTrail relay message v1" NUL | every frame byte before the signature`. The board's identity signs it only as
+`"MeshTrail relay message v1" NUL | every frame byte before the signature`, with that bit clear. The board's identity signs it only as
 exactly this input: the purpose text, a well-formed header and one whole Packet-v1 frame.
 
 **Key renewal:** an `OTF5` frame already ends in its sender's signature over its own first bytes. The repeater checks
@@ -51,9 +55,9 @@ repeater could be made to pass a captured renewal on once more. The two devices 
 ## What the repeater does
 
 It decides from the frame and its list of allowed keys. It needs no group, no epoch and no message key. The checks run
-cheapest first, and only a frame that passes all of them is sent, once, with its bytes unchanged:
+cheapest first, and only a frame that passes all of them is sent, once, with only the bit above added:
 
-1. an `O R` frame of version 1 and a known kind, with an exact shape;
+1. an `O R` frame of version 1 and a known kind, with an exact shape, not passed on already;
 2. names this repeater;
 3. the sender and the recipient are both allowed devices;
 4. not the same frame within 2 s (an echo), and not passed on 4 times already;
@@ -105,13 +109,14 @@ the repeater's key.
 - The relayed attempt comes 4 s after the direct one. That is the existing interval, and close to the 5 s planned.
 - A contact is known to read the form once a relayed frame from it was accepted. A contact with older firmware still gets
   two of the three attempts in a form it reads.
-- A relayed frame accepted from a contact means "reached through the repeater" for 10 minutes on that side. More relayed
-  frames do not extend it: after 10 minutes one text goes directly first again. A direct frame from the contact ends it
-  at once. A frame that arrived twice proves nothing either way.
+- The repeater's copy accepted from a contact means "reached through the repeater" for 10 minutes on that side. More of
+  them do not extend it: after 10 minutes one text goes directly first again. A frame heard from the contact's own radio,
+  in either form, ends it at once. A frame that arrived twice proves nothing either way.
 - Each copy carries the same Packet-v1 bytes. The recipient's existing replay check takes the first and drops the rest.
 
-**A confirmation** goes back in the form its text came in. The recipient waits 400 ms first, so that the repeater's
-copy of the text is over, and it ignores that copy: one text, one confirmation. If the confirmation is lost, the sender's
+**A confirmation** goes back in the form its text came in. When the recipient heard the relayed form from the
+sender itself, it waits 400 ms first, so that the repeater's copy of the text is over, and it ignores that copy: one text,
+one confirmation. If the confirmation is lost, the sender's
 next attempt asks for it again, as today. "Delivered" still means only that the other person's device confirmed it; the
 repeater confirms nothing.
 
@@ -135,7 +140,7 @@ A repeater never passes on a people nearby search, but a board now also ignores 
 | Match announcement tags | Only for a public key they already have: whether that device is allowed at this repeater. |
 | Repeat a captured frame | The repeater passes one frame on at most 4 times while it remembers it. After 512 newer frames it can be passed on again, always within the sender's and the total share, until the repeater restarts. The recipient drops it. |
 | Use up a sender's share that way | Possible with enough captured frames of that sender. It slows that sender's relayed texts; direct ones are untouched. |
-| Pass a direct frame on in the relayed form | The recipient still accepts only what decrypts, once. It may answer in the relayed form for a while. |
+| Set or clear the repeater's bit, or pass a direct frame on in the relayed form | The recipient still accepts only what decrypts, once. It may use the relayed form for a while. |
 | Send forged frames | Refused; they can use up the 5 signature checks a second and so delay relaying. Jamming the channel does the same more simply. |
 
 ## Airtime

@@ -7,8 +7,8 @@ namespace opentrail::delivery {
 
 const char* RepeaterRelay::name(Result result) {
     static constexpr const char* kNames[kResults] = {
-        "passed_on", "not_relay", "other_version", "malformed", "other_repeater", "unknown_sender",
-        "unknown_recipient", "copy", "too_often", "sender_limit", "total_limit", "check_limit", "queue_full",
+        "passed_on", "not_relay", "other_version", "malformed", "already_passed", "other_repeater",
+        "unknown_sender", "unknown_recipient", "copy", "too_often", "sender_limit", "total_limit", "check_limit", "queue_full",
         "bad_signature"};
     const auto i = static_cast<std::size_t>(result);
     return i < kResults ? kNames[i] : "?";
@@ -51,6 +51,7 @@ RepeaterRelay::Result RepeaterRelay::decide(radio::ByteView frame, std::uint64_t
     case relay::Error::other_version: return Result::other_version;
     case relay::Error::malformed: return Result::malformed;
     }
+    if (view.passed_on) return Result::already_passed;
     if (view.kind == relay::Kind::announcement || view.repeater != id_) return Result::other_repeater;
     auto* sender = find(view, true);
     if (!sender) return Result::unknown_sender;
@@ -89,6 +90,7 @@ RepeaterRelay::Result RepeaterRelay::decide(radio::ByteView frame, std::uint64_t
     ++seen->passes;
     auto& place = queue_[queued_++];
     std::memcpy(place.bytes.data(), frame.data, frame.size);
+    place.bytes[3] |= relay::kPassedOn;
     place.size = frame.size;
     place.at_ms = now;
     return Result::passed_on;

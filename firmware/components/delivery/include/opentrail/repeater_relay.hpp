@@ -1,12 +1,12 @@
 #pragma once
 // What a MeshTrail Repeater passes on (docs/protocol/REPEATER_RELAY_ENVELOPE_V1.md).
-// It takes received frames, decides, and hands back the exact same bytes to
-// send once. It holds the public keys of the devices it serves and nothing
+// It takes received frames, decides, and hands back the same bytes to send
+// once, with only the passed-on bit set. It holds the public keys of the devices it serves and nothing
 // secret. RAM only: a restart forgets everything and gets a new repeater ID,
 // so frames captured before it are no longer passed on.
 //
 // Checks, cheapest first; the signature comes last and no refusal ever sends:
-//   shape, this repeater, both devices on the list, not a copy just heard, not
+//   shape, not passed on already, this repeater, both devices on the list, not a copy just heard, not
 //   passed on too often, room in the sender's and the total allowance and in
 //   the queue, then the sender's signature. Only a valid signature spends an
 //   allowance, so nobody can use up another device's.
@@ -43,6 +43,7 @@ public:
         not_relay,          // any other frame
         other_version,
         malformed,
+        already_passed,     // a repeater's copy
         other_repeater,     // names another repeater, or is its announcement
         unknown_sender,
         unknown_recipient,

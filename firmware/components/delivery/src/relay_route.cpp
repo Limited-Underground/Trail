@@ -103,7 +103,7 @@ bool RelayRoute::is_copy(radio::ByteView packet, std::uint64_t now_ms) const {
     return in_any_ && tag_of(packet, tag) && tag == in_ && within(in_ms_, now_ms, kCopyMs);
 }
 
-void RelayRoute::taken(const relay::PublicKey& contact, radio::ByteView packet, bool relayed, bool fresh,
+void RelayRoute::taken(const relay::PublicKey& contact, radio::ByteView packet, Came came, bool fresh,
                        std::uint64_t now_ms) {
     relay::PacketFacts facts{};
     Tag tag{};
@@ -113,18 +113,19 @@ void RelayRoute::taken(const relay::PublicKey& contact, radio::ByteView packet, 
     in_any_ = true;
     if (!facts.ack) {
         answers_id_ = facts.message_id;
-        answer_relayed_ = relayed;
-        answer_from_ms_ = now_ms + kAnswerWaitMs;
+        answer_relayed_ = came != Came::direct;
+        answer_from_ms_ = now_ms + (came == Came::relay_form ? kAnswerWaitMs : 0);
     }
     if (!fresh) return;
-    if (relayed) {
-        auto& c = place(contact);
-        c.at_ms = now_ms;
-        // Not longer with every frame: direct has its turn again.
-        if (now_ms >= c.via_until_ms) c.via_until_ms = now_ms + kViaRepeaterMs;
-    } else {
+    if (came == Came::direct) {
         for (auto& c : contacts_) if (c.used && c.key == contact) c.via_until_ms = 0;
+        return;
     }
+    auto& c = place(contact);  // it reads the relay form
+    c.at_ms = now_ms;
+    if (came == Came::relay_form) c.via_until_ms = 0;  // heard from the contact itself
+    // Not longer with every frame: direct has its turn again.
+    else if (now_ms >= c.via_until_ms) c.via_until_ms = now_ms + kViaRepeaterMs;
 }
 
 }  // namespace opentrail::delivery
