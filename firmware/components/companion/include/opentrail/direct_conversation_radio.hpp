@@ -526,6 +526,7 @@ private:
     using RelayFrame = std::array<std::uint8_t, delivery::relay::kMessageOverheadBytes +
                                                     delivery::relay::kPacketMaximumBytes>;
     std::size_t relay_form(std::uint32_t repeater, radio::ByteView packet, RelayFrame& out);
+    [[nodiscard]] bool live_chat_frame(radio::ByteView packet) const;
     void receive_relay(radio::ByteView frame, std::uint64_t now);
     bool take_packet(radio::ByteView packet, delivery::RelayRoute::Came came, std::uint64_t now);
     bool open(std::size_t slot, const DirectBinding& binding);

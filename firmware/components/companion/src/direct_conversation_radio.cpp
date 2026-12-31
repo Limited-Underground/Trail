@@ -481,6 +481,14 @@ std::size_t DirectConversationRadio::relay_form(std::uint32_t repeater, radio::B
     return delivery::relay::build_message(repeater, packet, signature, out.data(), out.size());
 }
 
+// Whether a Packet-v1 frame names the live chat's contact and this board.
+bool DirectConversationRadio::live_chat_frame(radio::ByteView packet) const {
+    delivery::relay::PacketFacts facts{};
+    return live_ && delivery::relay::parse_packet(packet, facts) &&
+           facts.recipient == delivery::relay::alias8(own_key_) &&
+           facts.sender == delivery::relay::alias8(live_->binding.peer);
+}
+
 void DirectConversationRadio::receive_relay(radio::ByteView frame, std::uint64_t now) {
     using Came = delivery::RelayRoute::Came;
     if (route_.on_announcement(frame, now)) {
@@ -489,9 +497,7 @@ void DirectConversationRadio::receive_relay(radio::ByteView frame, std::uint64_t
     }
     delivery::relay::View view{};
     if (delivery::relay::parse(frame, view) != delivery::relay::Error::none ||
-        view.kind != delivery::relay::Kind::message || !live_ ||
-        view.packet.recipient != delivery::relay::alias8(own_key_) ||
-        view.packet.sender != delivery::relay::alias8(live_->binding.peer)) return;
+        view.kind != delivery::relay::Kind::message || !live_chat_frame(view.inner)) return;
     if (bench_relay_only_ && !view.passed_on) {
         ++relay_counters_.bench_ignored;
         return;
@@ -1346,7 +1352,7 @@ bool DirectConversationRadio::on_receive(const std::uint8_t* frame, std::size_t 
         return true;
     }
     if (!packet_frame(frame, size)) return false;
-    if (bench_relay_only_) {
+    if (bench_relay_only_ && text_ && live_chat_frame({frame, size})) {
         ++relay_counters_.bench_ignored;
         return true;
     }
