@@ -54,12 +54,13 @@ class V1StripVoltageUiTest {
     @get:Rule val host = withRobolectricComposeHost(ui)
     private var width by mutableIntStateOf(360)
     private var font by mutableFloatStateOf(1f)
+    private var look by mutableStateOf(MeshTrailLook.DARK)
     private var state by mutableStateOf(stripState(-58, 9, 79, 4_010, false))
 
     private fun show() = ui.setContent {
         CompositionLocalProvider(LocalV1Heading provides { _: Boolean -> V1Heading(0f, false) },
             LocalDensity provides Density(LocalDensity.current.density, font)) {
-            TrailTheme { Surface { Box(Modifier.width(width.dp).testTag("strip")) { V1StatusStrip(state, showBuildLabel = false) } } }
+            TrailTheme(look) { Surface { Box(Modifier.width(width.dp).testTag("strip")) { V1StatusStrip(state, showBuildLabel = false) } } }
         }
     }
 
@@ -80,10 +81,12 @@ class V1StripVoltageUiTest {
     @Test fun nothingIsCutOffWithTheLongestValuesAtAnyTextSize() {
         state = stripState(-100, 99, 100, 4_400, true)
         show()
-        for (w in listOf(320, 360, 411)) for (f in listOf(1f, 1.15f, 1.3f, 1.5f, 1.8f, 2f)) {
-            width = w; font = f
+        val noNeedle = mutableListOf<String>()
+        for (l in listOf(MeshTrailLook.DARK, MeshTrailLook.LIGHT)) for (w in listOf(320, 360, 411)) for (f in listOf(1f, 1.15f, 1.3f, 1.5f, 1.8f, 2f)) {
+            look = l; width = w; font = f
             ui.waitForIdle()
-            val at = "$w dp, text $f"
+            val at = "$l, $w dp, text $f"
+            if (ui.onAllNodesWithContentDescription("North is ahead").fetchSemanticsNodes().isEmpty()) noNeedle += at
             val strip = ui.onNodeWithTag("strip").fetchSemanticsNode().boundsInRoot
             val texts = ui.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true)
                 .fetchSemanticsNodes()
@@ -92,6 +95,7 @@ class V1StripVoltageUiTest {
                 node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layout)
                 val text = layout.single().layoutInput.text.text
                 assertEquals("$text in one line at $at", 1, layout.single().lineCount)
+                // Its width: a line's set height may be a little less than the font asks for, with nothing cut.
                 assertTrue("$text whole at $at", !layout.single().didOverflowWidth)
                 assertTrue("$text inside at $at", node.boundsInRoot.right <= strip.right - 1 && node.boundsInRoot.width > 0)
                 text
@@ -100,5 +104,7 @@ class V1StripVoltageUiTest {
             val row = texts.map { it.boundsInRoot }.sortedBy { it.left }
             assertTrue("arrows last at $at", row.last().right <= strip.right - 11 * ui.density.density)
         }
+        // The needle gives way only here.
+        assertEquals(listOf("LIGHT, 320 dp, text 2.0"), noNeedle)
     }
 }
