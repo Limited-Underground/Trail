@@ -28,13 +28,14 @@ enum class Family : std::uint8_t {
     introduced_pairs,  // 'OTGP', version at [4]
     f5_rekey,          // 'OTF5', version at [4] (direct conversation start and rekey)
     pair_packet,       // 'O' 'T', binary version at [2], header size 44 at [5] (Packet-v1)
+    relay,             // 'O' 'R', version at [2], kind at [3] (MeshTrail Repeater)
 };
-inline constexpr std::size_t kFamilyCount = 9;
+inline constexpr std::size_t kFamilyCount = 10;
 
 // For bench logs.
 [[nodiscard]] constexpr const char* name(Family family) {
     constexpr const char* kNames[kFamilyCount] = {"unknown", "link_test", "discovery", "pairing", "qr_join",
-                                                  "qr_noise", "introduced_pairs", "f5_rekey", "pair_packet"};
+                                                  "qr_noise", "introduced_pairs", "f5_rekey", "pair_packet", "relay"};
     const auto i = static_cast<std::size_t>(family);
     return i < kFamilyCount ? kNames[i] : kNames[0];
 }
@@ -56,12 +57,14 @@ inline constexpr std::uint8_t kQrNoiseVersion = 1;
 inline constexpr std::uint8_t kIntroducedPairsVersion = 1;
 inline constexpr std::uint8_t kF5RekeyVersion = 2;
 inline constexpr std::uint8_t kPairPacketVersion = 1;
+inline constexpr std::uint8_t kRelayVersion = 1;
 
 [[nodiscard]] inline FrameVersion classify(const std::uint8_t* frame, std::size_t size) {
     if (frame == nullptr || size < 3 || frame[0] != 'O') return {};
     // #584 review: people nearby keeps its type in the low nibble, like pairing.
     if (frame[1] == 'D') return {Family::discovery, static_cast<std::uint8_t>(frame[2] >> 4), kDiscoveryVersion};
     if (frame[1] == 'P') return {Family::pairing, static_cast<std::uint8_t>(frame[2] >> 4), kPairingVersion};
+    if (frame[1] == 'R') return {Family::relay, frame[2], kRelayVersion};
     if (frame[1] != 'T') return {};
     // Packet-v1: a binary version byte (ASCII magics use letters here) and
     // its fixed 44-byte header length at [5].
@@ -89,12 +92,13 @@ inline constexpr std::uint8_t kPairPacketVersion = 1;
 }
 
 // The frame's own type where its header has one in the clear, else 0: people
-// nearby and pairing in the low nibble, Packet-v1 at [3]. For bench logs.
+// nearby and pairing in the low nibble, Packet-v1 and relay at [3]. For bench logs.
 [[nodiscard]] inline std::uint8_t frame_type(const std::uint8_t* frame, std::size_t size) {
     switch (classify(frame, size).family) {
     case Family::discovery:
     case Family::pairing: return static_cast<std::uint8_t>(frame[2] & 0x0f);
     case Family::pair_packet: return frame[3];
+    case Family::relay: return size > 3 ? frame[3] : 0;
     default: return 0;
     }
 }

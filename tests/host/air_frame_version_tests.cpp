@@ -98,6 +98,14 @@ void families_and_versions() {
     std::array<std::uint8_t, 3> pairing{'O', 'P', static_cast<std::uint8_t>((5u << 4) | 1u)};
     CHECK(air::classify(pairing.data(), pairing.size()).newer());
 
+    // The repeater's frames: version at [2], kind at [3].
+    std::array<std::uint8_t, 4> relay{'O', 'R', 1, 2};
+    v = air::classify(relay.data(), relay.size());
+    CHECK(v.family == air::Family::relay && !v.newer() && air::frame_type(relay.data(), relay.size()) == 2);
+    CHECK(air::frame_type(relay.data(), 3) == 0);
+    relay[2] = 2;
+    CHECK(air::classify(relay.data(), relay.size()).newer());
+
     // Unknown families are not "newer": they are simply not ours.
     for (const char* other : {"OTZZ", "OXYZ", "XTGJ"}) {
         auto f = ascii(other, 9);

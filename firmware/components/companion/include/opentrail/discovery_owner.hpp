@@ -156,6 +156,9 @@ public:
     }
     [[nodiscard]] bool searching() const { return searching_; }
     [[nodiscard]] const wire::ProbeId& probe_id() const { return probe_.id; }
+    // This probe is this board's own newest one, sent back by a repeater or a
+    // replay (I-557). Known also after the search ends or is forgotten.
+    [[nodiscard]] bool own(const wire::ProbeId& id) const { return id != wire::ProbeId{} && id == own_; }
     // The next probe to transmit now (with the filter of what was heard), or
     // nothing when this search has sent its 3 or the board its 6 per window.
     // A returned probe counts as sent.
@@ -171,6 +174,7 @@ private:
     bool searching_{false};
     unsigned sent_in_search_{0};
     wire::Probe probe_{};
+    wire::ProbeId own_{};
     std::array<wire::PersonReply, kMaxHeard> heard_{};
     std::size_t heard_count_{0};
     std::array<std::uint64_t, 16> probe_times_{};

@@ -158,6 +158,9 @@ bool BoardDiscovery::on_frame(const std::uint8_t* data, std::size_t size, std::u
     if (decoded != wire::DecodeResult::ok) return true;  // ours, malformed: dropped quietly
     switch (frame.type) {
         case wire::FrameType::probe:
+            // I-557: this board's own search, sent back by a repeater: nobody
+            // asks here, so no answer, no count and nothing of the budget.
+            if (prober_.own(frame.probe.id)) break;
             ++probe_counters_.heard;
             // D-295: never an answer to a device this board blocked (no
             // presence leak); its probe spends nothing of the reply budget.

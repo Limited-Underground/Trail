@@ -1,19 +1,24 @@
 #pragma once
-// MeshTrail Repeater relay envelope v1: a HOST CANDIDATE, not a selected wire
-// format (docs/protocol/REPEATER_RELAY_ENVELOPE_V1.md). Nothing on a board
-// builds or sends it; the P1-Pro target does not compile it.
+// The radio frames of the MeshTrail Repeater (docs/protocol/REPEATER_RELAY_ENVELOPE_V1.md).
+// All integers big endian. Every frame starts
+//   'O' 'R' | version (1) | kind | repeater ID (4)
+// and continues, per kind:
+//   1 message:      the exact Packet-v1 frame | the sender's signature (64)
+//   2 key renewal:  sender (4) | recipient (4) | the exact OTF5 frame, which
+//                   already ends in its sender's signature
+//   3 announcement: number (4) | count (1) | count tags (4 each)
+// In kinds 1 and 2 the repeater sets kPassedOn in the kind byte of the copy it
+// sends, and nothing else changes. So a repeater never passes a frame on twice
+// and a board can tell the repeater's copy from the sender's own. The bit is not
+// signed: it only steers, and proves nothing.
 //
-// Layout (all integers big endian):
-//   'O' 'R' | version (1) | proof kind (1) | inner length (1) |
-//   inner Packet-v1 frame, exact and opaque | sender signature (64)
-// Signature input = kSignatureDomain (with its NUL) | group ID (8) |
-//   every envelope byte before the signature.
+// A message's signature is the sender's Ed25519 identity signature over
+// kMessageDomain (with its NUL) and every frame byte before the signature, with
+// kPassedOn clear. It
+// names no group and no key generation. The repeater ID in it means another
+// repeater never passes the same frame on.
 //
-// The proof is the sender's Ed25519 identity signature. A relay checks it with
-// public keys from the admin-signed group roster only; it never holds a
-// private, agreement, traffic or ACK key and never opens the inner frame.
-// The signature algorithm itself is injected (RelaySignatureVerifier), so this
-// code carries no cryptographic library.
+// Nothing here holds a secret or keeps state.
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -26,103 +31,98 @@ inline constexpr std::uint8_t kMagic0 = 0x4F;  // 'O'
 inline constexpr std::uint8_t kMagic1 = 0x52;  // 'R'
 inline constexpr std::uint8_t kVersion = 1;
 
-enum class ProofKind : std::uint8_t { sender_identity_signature = 1 };
+enum class Kind : std::uint8_t { message = 1, renewal = 2, announcement = 3 };
 
-inline constexpr std::size_t kEnvelopeHeaderBytes = 5;
+inline constexpr std::uint8_t kPassedOn = 0x80;
+
+inline constexpr std::size_t kHeaderBytes = 8;
 inline constexpr std::size_t kSignatureBytes = 64;
 inline constexpr std::size_t kPublicKeyBytes = 32;
-inline constexpr std::size_t kOverheadBytes = kEnvelopeHeaderBytes + kSignatureBytes;
-inline constexpr std::size_t kMaximumInnerBytes =
-    radio::kMaximumFrameBytes - kOverheadBytes;
-static_assert(kMaximumInnerBytes == 186);
+inline constexpr std::size_t kMessageOverheadBytes = kHeaderBytes + kSignatureBytes;
+inline constexpr std::size_t kRenewalOverheadBytes = kHeaderBytes + 8;
 
-// Packet-v1 public header facts (firmware/components/protocol/src/packet_v1.cpp).
-// The relay reads them without keys; host tests cross-check against the codec.
+// Packet-v1 facts (protocol/src/packet_v1.cpp), read without keys.
 inline constexpr std::size_t kPacketHeaderBytes = 44;
 inline constexpr std::size_t kPacketTagBytes = 16;
 inline constexpr std::size_t kPacketMinimumBytes = kPacketHeaderBytes + kPacketTagBytes;
-inline constexpr std::size_t kPacketMaximumCiphertextBytes = 195;
-inline constexpr std::size_t kPacketMaximumFragments = 16;
-inline constexpr std::size_t kPacketAckCiphertextBytes = 8;
+inline constexpr std::size_t kPacketAckBytes = kPacketMinimumBytes + 8;
+// The most a board sends or accepts (DirectTextSession, GroupPairChannel).
+inline constexpr std::size_t kPacketMaximumBytes = 163;
+// F5RekeySession: kinds 1 and 2 sign their first 172 bytes, 3 to 7 their first 40.
+inline constexpr std::size_t kRenewalOfferBytes = 236;
+inline constexpr std::size_t kRenewalControlBytes = 104;
 
-inline constexpr char kSignatureDomain[] = "MeshTrail relay envelope v1";
-inline constexpr std::size_t kSignatureDomainBytes = sizeof(kSignatureDomain);
+inline constexpr std::size_t kMaximumServed = 16;
+inline constexpr std::size_t kAnnouncementMinimumBytes = kHeaderBytes + 5;
+inline constexpr std::size_t kAnnouncementMaximumBytes = kAnnouncementMinimumBytes + 4 * kMaximumServed;
+
+static_assert(kMessageOverheadBytes + kPacketMaximumBytes == 235);
+static_assert(kRenewalOverheadBytes + kRenewalOfferBytes == 252);
+static_assert(kRenewalOverheadBytes + kRenewalOfferBytes <= radio::kMaximumFrameBytes);
+
+inline constexpr char kMessageDomain[] = "MeshTrail relay message v1";
+inline constexpr std::size_t kMessageDomainBytes = sizeof(kMessageDomain);
 inline constexpr std::size_t kSigningInputCapacity =
-    kSignatureDomainBytes + 8 + kEnvelopeHeaderBytes + kMaximumInnerBytes;
+    kMessageDomainBytes + kHeaderBytes + kPacketMaximumBytes;
 
 using PublicKey = std::array<std::uint8_t, kPublicKeyBytes>;
 using Signature = std::array<std::uint8_t, kSignatureBytes>;
 
-enum class EnvelopeError : std::uint8_t {
+enum class Error : std::uint8_t {
     none = 0,
-    invalid_argument,
-    not_envelope,         // not 'O' 'R' (raw Packet-v1, F5 pairing, anything else)
-    unsupported_version,
-    unsupported_proof,
-    malformed,            // envelope or inner Packet-v1 public header breaks a rule
-    bounds,
+    not_relay,      // not 'O' 'R': anything else on the air
+    other_version,  // a newer version or kind: ignored, never parsed
+    malformed,
 };
 
-enum class PacketType : std::uint8_t { data = 1, ack = 2 };
-
-struct PublicPacketHeader {
-    PacketType type{PacketType::data};
-    std::uint32_t epoch{0};
-    std::uint64_t sender_alias{0};
-    std::uint64_t recipient_alias{0};
+struct PacketFacts {
+    bool ack{false};
+    std::uint64_t sender{0};     // the first 8 bytes of the sender's key
+    std::uint64_t recipient{0};
     std::uint32_t message_id{0};
-    std::uint64_t counter{0};
-    std::uint8_t fragment_index{0};
-    std::uint8_t fragment_count{1};
-    std::uint16_t ciphertext_bytes{0};
 };
 
-struct EnvelopeView {
-    radio::ByteView signed_part{};  // envelope header and inner frame
-    radio::ByteView inner{};        // exact Packet-v1 frame
-    radio::ByteView tag{};          // Packet-v1 AEAD tag inside `inner`
+struct View {
+    Kind kind{Kind::message};
+    std::uint32_t repeater{0};
+    // message and renewal
+    bool passed_on{false};          // the repeater's copy
+    radio::ByteView inner{};        // the exact inner frame
+    radio::ByteView signed_part{};  // what the signature covers (a message's without the domain)
     radio::ByteView signature{};
-    PublicPacketHeader header{};
+    PacketFacts packet{};           // message
+    std::uint32_t sender{0}, recipient{0};  // the first 4 bytes of each key, both kinds
+    // announcement
+    std::uint32_t number{0};
+    std::size_t tags{0};
+    const std::uint8_t* tag_bytes{nullptr};
 };
 
-struct EnvelopeParse {
-    EnvelopeError error{EnvelopeError::invalid_argument};
-    EnvelopeView view{};
-};
+// Views point into `frame`.
+[[nodiscard]] Error parse(radio::ByteView frame, View& out);
+// The clear header of one whole Packet-v1 frame as the boards send it.
+[[nodiscard]] bool parse_packet(radio::ByteView inner, PacketFacts& out);
 
-// Keyless parse; allocates nothing and keeps no state.
-[[nodiscard]] EnvelopeParse parse_envelope(radio::ByteView frame);
-[[nodiscard]] EnvelopeError parse_public_packet_header(
-    radio::ByteView inner, PublicPacketHeader& out);
+// What a sender signs for `inner` through `repeater`; its size, 0 when refused.
+[[nodiscard]] std::size_t message_signing_input(std::uint32_t repeater, radio::ByteView inner,
+                                                std::array<std::uint8_t, kSigningInputCapacity>& out);
+// True only for exactly such an input: the identity signs nothing else for a relay.
+[[nodiscard]] bool is_message_signing_input(const std::uint8_t* bytes, std::size_t size);
 
-// Writes the signature input; returns its size, or 0 on a bad argument.
-[[nodiscard]] std::size_t signing_input(
-    std::uint64_t group, radio::ByteView signed_part,
-    std::uint8_t* out, std::size_t capacity);
+// Each writes one whole frame and returns its size, 0 when refused.
+[[nodiscard]] std::size_t build_message(std::uint32_t repeater, radio::ByteView inner, const Signature& signature,
+                                        std::uint8_t* out, std::size_t capacity);
+[[nodiscard]] std::size_t build_renewal(std::uint32_t repeater, const PublicKey& sender, const PublicKey& recipient,
+                                        radio::ByteView inner, std::uint8_t* out, std::size_t capacity);
+[[nodiscard]] std::size_t build_announcement(std::uint32_t repeater, std::uint32_t number, const PublicKey* served,
+                                             std::size_t count, std::uint8_t* out, std::size_t capacity);
 
-// Endpoint side (host tests and a future sender): wraps an exact inner frame.
-class EnvelopeSigner {
-public:
-    virtual ~EnvelopeSigner() = default;
-    [[nodiscard]] virtual bool sign(radio::ByteView input, Signature& out) noexcept = 0;
-};
+// The sender's signature on a message or a renewal frame.
+[[nodiscard]] bool signature_valid(const View& view, const PublicKey& sender);
+// The announcement names this key.
+[[nodiscard]] bool names(const View& announcement, const PublicKey& key);
 
-struct EnvelopeBuild {
-    EnvelopeError error{EnvelopeError::invalid_argument};
-    std::size_t size{0};
-};
-
-[[nodiscard]] EnvelopeBuild build_envelope(
-    std::uint64_t group, radio::ByteView inner, EnvelopeSigner& signer,
-    std::uint8_t* out, std::size_t capacity);
-
-// Replay identity for the Repeater's duplicate window: one value per distinct
-// frame. Fragments of one message and DATA/ACK of one exchange differ; an exact
-// endpoint retry (same retained bytes) gives the same value. Never zero.
-[[nodiscard]] std::uint32_t frame_identity(const EnvelopeView& view);
-
-// Alias rule of the V1 group pairs: the first eight identity key bytes, big
-// endian (GroupPairChannel, group_pair_channel.cpp).
-[[nodiscard]] std::uint64_t alias_of(const PublicKey& key);
+[[nodiscard]] std::uint64_t alias8(const PublicKey& key);
+[[nodiscard]] std::uint32_t alias4(const PublicKey& key);
 
 }  // namespace opentrail::delivery::relay

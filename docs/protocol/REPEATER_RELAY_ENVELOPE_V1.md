@@ -1,144 +1,177 @@
-# MeshTrail Repeater relay over protected frames (relay envelope v1)
+# MeshTrail Repeater: relayed frames
 
-Status: host candidate, 2026-12-01. Not a selected wire format. I chose
-option A, the sender's signature, as the relay authority on 2026-12-10 (D-277;
-the options are at the end). No board builds, sends or relays this; the P1-Pro image keeps refusing
-(`verify_frame` refuses, transmit is stubbed, D-134). Part of issue #281.
+Status: design and shared code, 2026-12-31. No board sends or passes on these frames yet. This page replaces the
+candidate of 2026-12-01, which was never on the air, so the version byte stays 1. Part of issue #281.
 
-## What it solves
+A MeshTrail Repeater passes on what two devices send each other when they can't hear each other. It holds public keys
+only, reads nothing, stores nothing and needs no phone. This page is the first step: private texts and their
+confirmations through one repeater. Without a repeater nearby, boards send exactly what they send today.
 
-[SINGLE_REPEATER_FORWARDING_V0.md](SINGLE_REPEATER_FORWARDING_V0.md) needs a
-"protected-packet adapter" that proves, for the exact bytes, the source, the
-destination, current membership and epoch, and permission to relay, without
-the Repeater holding any endpoint key. Until now nothing could produce that
-proof: V1 traffic is pairwise Packet-v1 under symmetric pair keys, so a third
-party cannot check the AEAD tag.
+## What changed since the candidate, and why
 
-## Facts it builds on (Trail main `94279595`)
+| Candidate | Now | Why |
+| --- | --- | --- |
+| The repeater holds a group's signed roster and one epoch | A list of allowed devices: their public identity keys | Keys are per pair of devices, private chats have no roster, and the epoch changes after a restart and about every 6 hours. A repeater that must know it would refuse good frames after every renewal. |
+| The signature names the group | It names the repeater and the purpose | A private chat has no group. The purpose keeps the signature from being used elsewhere; the repeater ID stops a second repeater from passing the same frame on, and ends the life of captured frames when the repeater restarts. |
+| The replay key is alias, epoch and message ID with a highest number seen | Exact frames are remembered | A private chat and a group pair between the same two people count separately, so one highest number would refuse good frames. |
+| One kind of envelope | A kind byte: message, key renewal, announcement | A renewal frame of 236 bytes plus a second signature would be 308 bytes, more than the radio's 255. |
 
-| Fact | Source |
+The decision that the sender signs what is relayed (D-277) stands.
+
+## Frames
+
+All integers are big endian. Every frame starts with the same 8 bytes:
+
+```
+'O' 'R' | version 1 | kind | repeater ID (4)
+```
+
+| Kind | After the 8 bytes | Largest |
+| --- | --- | ---: |
+| 1 message | the exact Packet-v1 frame, then the sender's signature (64) | 163 + 72 = 235 |
+| 2 key renewal | sender (4), recipient (4), the exact `OTF5` frame | 236 + 16 = 252 |
+| 3 announcement | number (4), count (1), a 4-byte tag per allowed device (16 at most) | 77 |
+
+**The repeater's copy.** In kinds 1 and 2 the repeater sets the top bit of the kind byte (0x81, 0x82) in the copy it sends.
+Nothing else changes. So no repeater passes a frame on twice, and a board can tell the repeater's copy from the sender's
+own, which is how it knows whether it still hears the contact directly. The bit is not signed: it only steers.
+
+A confirmation is 68 bytes, 140 relayed. The boards never send a Packet-v1 frame above 163 bytes
+(`DirectTextSession`, `GroupPairChannel`), and a larger one is refused rather than wrapped. `relay_envelope.hpp` checks
+the largest sizes when it is compiled, and `relay_tests` builds them.
+
+**Message signature:** the sender's Ed25519 identity key over
+`"MeshTrail relay message v1" NUL | every frame byte before the signature`, with that bit clear. The board's identity signs it only as
+exactly this input: the purpose text, a well-formed header and one whole Packet-v1 frame.
+
+**Key renewal:** an `OTF5` frame already ends in its sender's signature over its own first bytes. The repeater checks
+that one. The two 4-byte names (the start of each device's key) only choose which allowed key to check with; changing
+them makes the check fail or the frame go to a device that ignores it. The repeater ID is not signed here, so a second
+repeater could be made to pass a captured renewal on once more. The two devices refuse old renewals themselves.
+
+**Older firmware** does not know `O R`. It ignores the frame, never answers it, and does not call it newer: see
+[COMPATIBILITY.md](COMPATIBILITY.md). A later version or kind is ignored the same way by the firmware that has this page.
+
+## What the repeater does
+
+It decides from the frame and its list of allowed keys. It needs no group, no epoch and no message key. The checks run
+cheapest first, and only a frame that passes all of them is sent, once, with only the bit above added:
+
+1. an `O R` frame of version 1 and a known kind, with an exact shape, not passed on already;
+2. names this repeater;
+3. the sender and the recipient are both allowed devices;
+4. not the same frame within 2 s (an echo), and not passed on 4 times already;
+5. room in the sender's share, in the total and in the queue;
+6. the sender's signature over the exact bytes.
+
+A refused frame never causes a transmission, and each refusal is counted with its reason.
+
+| Limit | Value | Reason |
+| --- | --- | --- |
+| Echo window | 2 s | Shorter than the 4 s between a chat's attempts, so a real second attempt goes. |
+| Passes per frame | 4 | A sender uses at most 3 relayed attempts. |
+| Per sender | 10 at once, then one per 2 s | A text and its confirmation are one frame each. |
+| All together | 20 at once, then one per second | At 92 ms a frame, at most about 9 % of the air. |
+| Signature checks | 20 at once, then 5 per second | Forged frames can't take the processor. Only a valid signature spends a sender's share. |
+| Waiting to be sent | 4 frames, 1.5 s | After that the sender's next attempt is the better copy. |
+| Frames remembered | 512 | At the highest rate, the last 8.5 minutes. |
+
+The repeater ID is random and new at every start. The list survives a restart; the memory of passed frames does not, and
+does not need to: a frame captured earlier names an ID that no longer exists. There is nothing to write to flash.
+
+**Memory:** about 14 KB of RAM on the repeater and under 2 KB on a board. The repeater's code writes nothing to storage.
+
+## How a board knows a repeater is there for it
+
+The repeater announces itself three times in the first 15 seconds, then once a minute. The announcement carries one tag
+per allowed device: the first 4 bytes of `SHA-256("MeshTrail relay served v1" NUL | repeater ID | number | public key)`.
+A board looks for its own tag and its contact's. Both must be there. Without that, everything goes directly. Three missed
+announcements and a little (200 s) end it. An announcement with a number already heard is ignored.
+
+The announcement is a hint and is not signed. Someone who knows both public keys, or repeats a recorded announcement of
+an earlier start, can make a board address a repeater that is not there until the real one is heard again, at most about
+a minute later. That can cost relayed attempts, as jamming can. It can't make a text count as delivered, reveal one or
+send it to anyone else. A signed announcement can be added as a new kind once the app sets repeaters up and boards know
+the repeater's key.
+
+## When a board uses the relayed form
+
+**A text** has 3 attempts, 4 s apart, within 30 s (`DirectTextSession`). That is the policy for private chats; the 5 s,
+4 attempts and 40 s belong to the pair channels of groups. Neither changes.
+
+| Situation | Attempt 1 | Attempt 2 | Attempt 3 |
+| --- | --- | --- | --- |
+| No repeater for both devices | direct | direct | direct |
+| Repeater there, contact not known to read this form | direct | relayed | direct |
+| Repeater there, contact known to read it | direct | relayed | relayed |
+| Contact reached only through the repeater | relayed | relayed | relayed |
+
+- The relayed attempt comes 4 s after the direct one. That is the existing interval, and close to the 5 s planned.
+- A contact is known to read the form once a relayed frame from it was accepted. A contact with older firmware still gets
+  two of the three attempts in a form it reads.
+- The repeater's copy accepted from a contact means "reached through the repeater" for 10 minutes on that side. More of
+  them do not extend it: after 10 minutes one text goes directly first again. A frame heard from the contact's own radio,
+  in either form, ends it at once. A frame that arrived twice proves nothing either way.
+- Each copy carries the same Packet-v1 bytes. The recipient's existing replay check takes the first and drops the rest.
+
+**A confirmation** goes back in the form its text came in. When the recipient heard the relayed form from the
+sender itself, it waits 400 ms first, so that the repeater's copy of the text is over, and it ignores that copy: one text,
+one confirmation. If the confirmation is lost, the sender's
+next attempt asks for it again, as today. "Delivered" still means only that the other person's device confirmed it; the
+repeater confirms nothing.
+
+**Key renewals** have their form and the repeater's side now, because a chat can't go on without them. Boards send them
+that way in step 2. Until then, two devices that never hear each other can text through the repeater only as long as
+their current keys last: until either restarts, about 6 hours have passed, or either board turns to another chat (a board
+keeps one chat's keys at a time).
+
+**The chat's other frames** (name, collected receipt, position) are protected frames like a text and follow the same
+table. A position has one attempt, so it is relayed only while the contact is reached through the repeater.
+
+**Always direct:** adding a person, people nearby and joining a group. Groups stay direct until step 2.
+
+A repeater never passes on a people nearby search, but a board now also ignores its own search when it hears it back
+(I-557), so nothing on the air can make it answer itself.
+
+## What an outsider sees and can do
+
+| Someone nearby can | Result |
 | --- | --- |
-| Every board has an Ed25519 identity key; the group admin signs the roster that lists each member's public key. | `docs/security/GROUP_PAIRWISE_V1.md`, `identity/include/opentrail/group_roster.hpp` |
-| A member's Packet-v1 alias is the first 8 bytes of its identity public key, big endian. | `GroupPairChannel`, `companion/src/group_pair_channel.cpp` |
-| Packet-v1 keeps epoch, both aliases, message ID, counter, fragment index/count and length in a 44-byte clear header; the group ID is only in the AEAD associated data. | `protocol/src/packet_v1.cpp` |
-| A full F8 group DATA frame is 163 bytes (`kFrameMtu`); a Packet-v1 ACK is 68 bytes. | `group_pair_channel.hpp` |
-| An endpoint retry sends the exact retained bytes again; F8 sends a frame at most 4 times, 5 s apart, within 40 s. | `PACKET-V1-HOST-PROFILE.md`, `group_pair_channel.cpp` (`kPolicy`) |
-| The forwarder's replay key is (source alias, epoch, message ID). | `single_repeater_forwarder.cpp` |
+| Listen | Sees what direct frames already show (which two devices, when, how long) plus that a repeater is used. No text. The signature proves who sent the frame to anyone who knows the key. |
+| Match announcement tags | Only for a public key they already have: whether that device is allowed at this repeater. |
+| Repeat a captured frame | The repeater passes one frame on at most 4 times while it remembers it. After 512 newer frames it can be passed on again, always within the sender's and the total share, until the repeater restarts. The recipient drops it. |
+| Use up a sender's share that way | Possible with enough captured frames of that sender. It slows that sender's relayed texts; direct ones are untouched. |
+| Set or clear the repeater's bit, or pass a direct frame on in the relayed form | The recipient still accepts only what decrypts, once. It may use the relayed form for a while. |
+| Send forged frames | Refused; they can use up the 5 signature checks a second and so delay relaying. Jamming the channel does the same more simply. |
 
-## The design
+## Airtime
 
-A sender that wants a frame relayed wraps the unchanged Packet-v1 frame in an
-envelope and signs it with its identity key:
+SF7, coding rate 4/5, from the datasheet formula, not measured:
 
-```
-'O' 'R' | version 1 | proof kind 1 | inner length | inner Packet-v1 frame | signature (64)
-signature input = "MeshTrail relay envelope v1" NUL | group ID (8) | envelope bytes before the signature
-```
+| Frame | Bytes | 500 kHz (Heltec V4) | 125 kHz |
+| --- | ---: | ---: | ---: |
+| Text, direct / relayed | 163 / 235 | 66.624 / 92.224 ms | 266.496 / 368.896 ms |
+| Confirmation, direct / relayed | 68 / 140 | 30.784 / 57.664 ms | 123.136 / 230.656 ms |
+| Renewal offer, direct / relayed | 236 / 252 | 92.224 / 98.624 ms | 368.896 / 394.496 ms |
+| Announcement, 2 / 16 devices | 21 / 77 | 14.144 / 34.624 ms | 56.576 / 138.496 ms |
 
-- The Repeater holds only the admin-signed roster: public keys, the group ID,
-  the epoch and a per-member relay permission. No private, agreement, traffic
-  or ACK key; it never opens the inner frame.
-- Checks run cheapest first, and the signature only when everything else
-  passed: shape, epoch, not from or to the Repeater, both ends are members,
-  both allow relaying, then the signature by the claimed sender over the exact
-  bytes and the group.
-- The Repeater sends the whole envelope unchanged. Recipients strip the 5-byte
-  header and 64-byte signature and decode the inner frame as today; their
-  replay floor drops the copy that also arrived directly.
-- One relay only: clients never relay, there is no hop counter, and the
-  forwarder allows exactly one authorized Repeater.
-- Replay identity: the forwarder's message ID slot gets a per-frame value from
-  recipient, counter, message ID, fragment, type and the AEAD tag. Fragments
-  of one message and the DATA and ACK of one exchange stay distinct (the
-  forwarding doc's "never collapse distinct fragments"). An exact retry gets
-  the same value.
-- Retry rule: the duplicate window's retention must be shorter than the
-  endpoint retry (5 s for F8). A retry inside it is dropped; a retry after it
-  is relayed again, which repairs a lost relay. The forwarder's rate limit
-  still caps how often that can happen.
-- Sizes: F8 DATA 163 → 232 bytes, ACK 68 → 137. The largest inner frame is
-  186 bytes, so every envelope fits 255 bytes.
-- Not relayed: raw Packet-v1, F5 pairing (`OP`), QR join, anything unknown,
-  malformed, of another epoch or another group.
+All stay below 400 ms. `tools/repeater_power_session.py relay-budget` has 72-hour battery cases.
 
-## Code and host tests
+## Code and tests
 
 | File | What |
 | --- | --- |
-| `firmware/components/delivery/include/opentrail/relay_envelope.hpp`, `src/relay_envelope.cpp` | Keyless envelope and Packet-v1 public-header parse, signing input, builder, frame identity. |
-| `firmware/components/delivery/include/opentrail/protected_relay_adapter.hpp`, `src/protected_relay_adapter.cpp` | Roster checks and admission into `VerifiedForwardingMetadata`; the signature check is injected. |
-| `tests/host/protected_relay_adapter_tests.cpp` | 13 groups: header cross-checked with the real Packet-v1 codec, sizes, DATA and ACK admission, every single-byte change refused, wrong signer or group, refusals before any signature check, non-envelope traffic, invalid rosters, the forwarder releasing identical bytes, fragments not collapsed, retry after retention, new-epoch roster. |
-| `tools/repeater_power_session.py relay-budget` | LoRa airtime from the datasheet formula and 72-hour cases for relayed exchanges. |
+| `firmware/components/delivery/include/opentrail/relay_envelope.hpp` | The frames: read, build, sign input, check. |
+| `firmware/components/delivery/include/opentrail/repeater_relay.hpp` | The repeater: list, limits, queue, announcements, counters. |
+| `firmware/components/delivery/include/opentrail/relay_route.hpp` | A board's side: presence, which form, confirmations. |
+| `tests/host/relay_tests.cpp` | Real Ed25519 and the real Packet-v1 codec: every changed byte and every other length refused, one purpose per signature, copies, retries, replays, floods, announcements, both sides' choices. |
 
-The test signature is a deterministic stand-in, not cryptography. Binding a
-real Ed25519 verifier is a later step on the chosen construction.
-
-## Airtime and power (planning figures, not measured)
-
-Dispatch-contract PHY: SF7, BW125, CR4/5, 8 preamble symbols, explicit header,
-CRC, LDRO off. The formula reproduces the US915 review's 128.256, 307.456 and
-399.616 ms.
-
-| Frame | Direct | Signature envelope v1 | Group MAC alternative (16 B) |
-| --- | ---: | ---: | ---: |
-| F8 DATA | 163 B, 266.496 ms | 232 B, 363.776 ms | 184 B, 297.216 ms |
-| ACK | 68 B, 123.136 ms | 137 B, 225.536 ms | 89 B, 153.856 ms |
-
-The largest envelope (363.776 ms) stays under a 400 ms dwell. A relayed
-exchange costs the Repeater 0.589 s of transmit.
-
-72-hour cases, D-098 currents and factors (118 mA transmit is the +22 dBm
-planning bound; nothing lower is measured):
-
-| GNSS | Exchanges/h | Copies | Nominal pack needed |
-| --- | ---: | ---: | ---: |
-| on (41 mA) | 15 | 1 | 9,000 mAh |
-| on | 60 | 2 | 9,300 mAh |
-| on | 60 | 4 (every F8 attempt) | 9,700 mAh |
-| off | 15 | 1 | 2,700 mAh |
-| off | 60 | 4 | 3,300 mAh |
-
-Every case fits the assumed 13,400 mAh pack. Only GNSS left on pushes a case
-past the 9,000 mAh D-098 target; relay traffic adds at most about 4.4 mA
-(60 exchanges an hour, every frame sent 4 times). Not
-modelled: signature-check CPU time on the nRF52840, the real transmit current
-at the chosen power, GNSS duty, CAD and receive-rearm gaps.
-
-## What the Repeater must adopt from the shared region profiles (I-155)
-
-Not changed here. The shared plans landed with PR #350 in
-`firmware/components/radio/include/opentrail/region_radio_plan.hpp`
-(`RegionRadioPlan`, header-only): a board declares its own
-`BoardBandCoverage` and asks `region_transmit_decision`. Adopting it in the
-Repeater is on hold by the owner's order (2026-12-01). The Repeater needs:
-
-1. its radio settings from the same versioned profile as the Heltec boards
-   (REVIEW-US915 F2), not its own constants;
-2. the dispatch contract (`repeater_dispatch_controller.cpp:78-95`, BW125/SF7
-   only, 399,616 µs maximum frame) derived from that profile, with the airtime
-   debit recomputed and unsupported profiles still refused;
-3. the profile's channel plan and dwell rule (64-channel hybrid for the US,
-   D-133/D-136), counted per physical transmission including relayed retries;
-4. its transmit permission still off in the first US release (D-134).
+The older host candidates (`single_repeater_forwarder`, `single_repeater_replay_coordinator`,
+`repeater_dispatch_controller`, `repeater_lifecycle_controller`) are not used by this path: they need a group, an epoch
+and saved replay state. They stay as they are until the first relay passes on the bench.
 
 ## Still open
 
-- A real Ed25519 verifier on the nRF52840 and its time per frame.
-- Sender side: which frames go in an envelope and when (all group traffic
-  once a Repeater is in the roster, or only after a direct failure).
-- The roster carrying the Repeater and a per-member relay permission
-  (`GROUP_PAIRWISE_V1.md` has no Repeater role yet; lifecycle v0 had one).
-- Persistence and wiring: replay coordinator, P2/P3 budgets, a receive path
-  on the P1-Pro, the radio profile above. Transmit stays refused.
-
-## Decided: the sender authorizes a relay (D-277)
-
-| Option | Repeater holds | Cost per frame | Proves |
-| --- | --- | --- | --- |
-| A. Sender signs each relayed frame (this candidate) | Public keys from the signed roster | +69 bytes, about +97 ms on a full DATA frame | The exact sender, the exact bytes and the group |
-| B. Group relay key (shared MAC) | One secret relay key per group | +21 bytes, about +31 ms | Some group member sent it; any member can pose as another, and a stolen Repeater can forge relay tags |
-| C. Relay anything well-formed from roster aliases | Nothing secret | None | Nothing; anyone who hears an alias can spend the Repeater's airtime. Breaks D-026 (D4) |
-
-I chose A on 2026-12-10. It needs no new key, keeps the Repeater free of secrets,
-matches D-026 (D4/D5), and the envelope still fits one frame within the
-400 ms dwell.
+- The time of one signature check on the board, and everything on the air: the bench of step 1.
+- Boards sending renewals, group messages and joins' later traffic through the repeater: step 2.
+- Setting the list from the app: step 3. Until then a bench build takes it from a local file.

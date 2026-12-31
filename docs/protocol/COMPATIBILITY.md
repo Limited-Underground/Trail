@@ -107,6 +107,7 @@ Every family of frames one board sends another carries its own version: there is
 | Introduced pairs | `OTGP` | byte 4 | 1 |
 | F5 rekey and direct conversation start | `OTF5` | byte 4 | 2 |
 | Pair packet (Packet-v1: group, direct, F5 status) | `O T`, binary byte 2, header 44 at byte 5 | byte 2 | 1 |
+| [Repeater relay](REPEATER_RELAY_ENVELOPE_V1.md) (after V1) | `O R` | byte 2 | 1 |
 
 `firmware/components/protocol/include/opentrail/air_frame_version.hpp` names them. A frame of a known family with a higher version is from a newer partner. It is ignored, counted, and never parsed or answered.
 

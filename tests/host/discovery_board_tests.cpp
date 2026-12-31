@@ -1021,6 +1021,34 @@ void probe_outcomes_are_counted() {
     ++groups;
 }
 
+// I-557: a repeater sends every frame of a search back to the board that
+// searches. It must not answer itself, during the search or after it.
+void a_board_never_answers_its_own_search() {
+    scenario = "I-557 own search heard back";
+    Board ana(81, "Ana"), bob(82, "Bob");
+    const std::uint64_t t = 110000;
+    CHECK(ana.simple(Op::search, t, 1).status == Status::ok);
+    std::array<std::uint8_t, w::kMaxFrameBytes> out{};
+    std::size_t size = 0;
+    std::uint64_t u = t;
+    while (!ana.discovery.next_frame(u, out.data(), size)) CHECK((u += 10) < t + 9000);
+    const auto probe = out;
+    const auto probe_size = size;
+    CHECK(ana.discovery.on_frame(probe.data(), probe_size, u + 100));
+    CHECK((ana.discovery.probe_counters() == BoardDiscovery::ProbeCounters{}));
+    CHECK(ana.discovery.responder().replies_in_window(u + 100) == 0);
+    CHECK(ana.simple(Op::search, u + 200, 2).status == Status::ok);  // the search stops
+    CHECK(ana.discovery.on_frame(probe.data(), probe_size, u + 300));
+    CHECK(ana.discovery.queued_frames() == 0);
+    // Everyone else answers it, and Ana answers others.
+    CHECK(bob.discovery.on_frame(probe.data(), probe_size, u + 100) && bob.discovery.queued_frames() == 1);
+    CHECK(bob.simple(Op::search, u, 1).status == Status::ok);
+    for (u += 30000; !bob.discovery.next_frame(u, out.data(), size) ||
+                     (out[2] & 0x0fU) != static_cast<std::uint8_t>(w::FrameType::probe); u += 10) CHECK(u < t + 60000);
+    CHECK(ana.discovery.on_frame(out.data(), size, u) && ana.discovery.probe_counters().answered == 1);
+    ++groups;
+}
+
 // The heard entry with this name's first letter.
 DirectConfigurationResult heard_named(Board& board, char first, std::uint64_t now) {
     for (std::uint8_t i = 0; i < 16; ++i) {
@@ -1615,6 +1643,7 @@ int main() {
     the_holding_boards_start_waits_two_minutes_for_its_phone();
     the_holding_board_hears_the_answer_to_its_request();
     probe_outcomes_are_counted();
+    a_board_never_answers_its_own_search();
     a_settled_request_to_start_again_stops();
     a_working_chat_is_not_started_again();
     a_restart_nobody_will_run_is_not_answered();
