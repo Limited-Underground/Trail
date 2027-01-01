@@ -394,6 +394,7 @@ public sealed partial class Main
         var shown = chat.ShownAs(t, Link != ConnectionState.Connected);
         return new(t.Id, Words.Time(Local(t.At)), t.Mine ? "You" : Name(chat.Peer), t.Text, Words.Shown(shown), Words.Took(t.Took), t.Mine, Day: day)
         {
+            Urgent = t.Urgent,
             Good = shown == Shown.Delivered, CanEdit = !chat.Closed && shown == Shown.Queued && t.Here, CanDelete = shown is Shown.Queued or Shown.WillRetry,
         };
     }
@@ -419,8 +420,9 @@ public sealed partial class Main
         return last.Length == 0 ? "" : $"Last message {Words.When(Local(last.Max()), LocalNow)}";
     }
 
-    private Conversation Listed(Chat c) => new(c.Peer, Name(c.Peer), c.Texts.LastOrDefault() is { } last ? last.Mine ? $"You: {last.Text}" : last.Text : "No messages yet.",
-        Words.When(Local(c.LastAt), LocalNow), c.Unread, c.Peer == openChat);
+    private Conversation Listed(Chat c) => new(c.Peer, Name(c.Peer),
+        c.Assistance?.Text ?? (c.Texts.LastOrDefault() is { } last ? last.Mine ? $"You: {last.Text}" : last.Text : "No messages yet."),
+        Words.When(Local(c.LastAt), LocalNow), c.Unread, c.Peer == openChat, c.Assistance is not null);
 
     private MessagesPage Messages(ConnectionState link)
     {

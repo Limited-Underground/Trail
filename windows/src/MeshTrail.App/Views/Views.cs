@@ -10,6 +10,9 @@ public sealed partial class SetupView : UserControl { public SetupView() => Aval
 public sealed partial class BubblesContactsView : UserControl { public BubblesContactsView() => AvaloniaXamlLoader.Load(this); }
 public sealed partial class BubblesDeviceView : UserControl { public BubblesDeviceView() => AvaloniaXamlLoader.Load(this); }
 
+/// <summary>A "Need assistance" nobody has seen here stays across the top of every page, also over a dialog, until its chat is opened.</summary>
+public sealed partial class AssistanceStrip : UserControl { public AssistanceStrip() => AvaloniaXamlLoader.Load(this); }
+
 /// <summary>Everything around a page, once for each look. Both have a "PagePlace" and a "DialogPlace".</summary>
 public sealed partial class TerminalShell : UserControl { public TerminalShell() => AvaloniaXamlLoader.Load(this); }
 public sealed partial class BubblesShell : UserControl { public BubblesShell() => AvaloniaXamlLoader.Load(this); }

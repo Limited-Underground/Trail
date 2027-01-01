@@ -87,6 +87,8 @@ public sealed class Chat
     [JsonIgnore] public int Queued => Math.Max(0, Waiting.Count() - 1);
     [JsonIgnore] public bool Full => Queued >= ChatClient.QueueLimit;
     [JsonIgnore] public DateTimeOffset LastAt => Texts.Count > 0 ? Texts[^1].At : Since;
+    /// <summary>The newest "Need assistance" that came in and that the person has not seen; null when there is none.</summary>
+    [JsonIgnore] public ChatText? Assistance => Texts.Where(t => !t.Mine).TakeLast(Unread).LastOrDefault(t => t.Urgent);
     internal DirectBinding Binding => new(Peer, Scope);
 
     /// <param name="deviceOff">This person's own device is not connected.</param>
@@ -248,6 +250,8 @@ public sealed class Group
     /// <summary>The device never took a text, so the ones after it wait for the person. An urgent one holds up none.</summary>
     [JsonIgnore] public bool Stopped => Texts.Exists(t => t.Failure == GroupFailure.NotTaken && !t.Urgent);
     [JsonIgnore] public DateTimeOffset LastAt => Texts.Count > 0 ? Texts[^1].At : Since;
+    /// <summary>The newest "Need assistance" that came in and that the person has not seen; null when there is none.</summary>
+    [JsonIgnore] public GroupText? Assistance => Texts.Where(t => !t.Mine).TakeLast(Unread).LastOrDefault(t => t.Urgent);
 
     /// <summary>The person may send it once more. Not an urgent one while another is still on its way.</summary>
     public bool MayGoAgain(GroupText t) => t.Choice && Open && !(t.Urgent && Texts.Exists(o => o is { Urgent: true, Waits: true }));
@@ -294,6 +298,10 @@ public sealed class ChatBook
     public Chat? Chat(string peer) => Chats.Find(c => c.Peer == peer);
     public Contact? Contact(string peer) => Contacts.Find(c => c.Peer == peer);
     public Group? Group(string key) => Groups.Find(g => g.Key == key);
+
+    /// <summary>The chat or group with the newest "Need assistance" nobody has seen here; null when there is none.</summary>
+    [JsonIgnore] public string? Assistance => Chats.Where(c => !c.EndedHere).Select(c => (c.Assistance?.At, Key: c.Peer))
+        .Concat(Groups.Select(g => (g.Assistance?.At, g.Key))).Where(x => x.At is not null).OrderByDescending(x => x.At).Select(x => x.Key).FirstOrDefault();
 
     internal uint TakeId()
     {

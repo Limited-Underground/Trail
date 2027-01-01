@@ -65,6 +65,8 @@ The rules are the Android app's (`V1DirectConversations.kt`) and the PC test too
   its way goes on after it with its number. While one is still to arrive, sending it again adds nothing, but one that
   failed or that the board did not take yet is tried at once. A board that can
   (feature bit 22) also sends it before the texts it holds.
+- "Need assistance" is shown in the warning red, sent and received, in chats and groups. One that came in and was not seen
+  stays in a strip across the top of every page until its chat is opened.
 - One message per chat is on its way; up to ten wait behind it. A message goes again with the same number until the other
   person's phone or computer has it. Only then it says Delivered.
 - A waiting message can be changed or deleted. One that was already given to the device can only be deleted, and only

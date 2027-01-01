@@ -9,6 +9,11 @@
   <Style Selector="TextBlock.quiet"><Setter Property="Foreground" Value="{DynamicResource Quiet}" /></Style>
   <Style Selector="TextBlock.accent"><Setter Property="Foreground" Value="{DynamicResource Accent}" /></Style>
   <Style Selector="TextBlock.bad"><Setter Property="Foreground" Value="{DynamicResource Bad}" /></Style>
+  <!-- "Need assistance": a filled box and bold letters, so it stands out without the colour too. -->
+  <Style Selector="TextBlock.alarm">
+    <Setter Property="Background" Value="{DynamicResource Alarm}" /><Setter Property="Foreground" Value="{DynamicResource OnAlarm}" />
+    <Setter Property="FontWeight" Value="Bold" /><Setter Property="Padding" Value="7,0" /><Setter Property="HorizontalAlignment" Value="Left" />
+  </Style>
   <Style Selector="TextBlock.strong"><Setter Property="FontWeight" Value="Bold" /></Style>
   <Style Selector="TextBlock.head"><Setter Property="FontWeight" Value="Bold" /><Setter Property="Foreground" Value="{DynamicResource Accent}" /></Style>
   <Style Selector="TextBlock.said"><Setter Property="TextWrapping" Value="Wrap" /><Setter Property="LineHeight" Value="21" /></Style>
@@ -44,6 +49,10 @@
   </Style>
   <Style Selector="Button.danger">
     <Setter Property="BorderBrush" Value="{DynamicResource Bad}" /><Setter Property="Foreground" Value="{DynamicResource Bad}" />
+  </Style>
+  <Style Selector="Button.alarm">
+    <Setter Property="Background" Value="{DynamicResource OnAlarm}" /><Setter Property="BorderBrush" Value="{DynamicResource OnAlarm}" />
+    <Setter Property="Foreground" Value="{DynamicResource Alarm}" /><Setter Property="FontWeight" Value="Bold" />
   </Style>
   <Style Selector="Button:pointerover /template/ ContentPresenter#PART_ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource Chosen}" /><Setter Property="BorderBrush" Value="{DynamicResource Accent}" />

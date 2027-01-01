@@ -24,6 +24,7 @@ foreach (var look in new[] { ThemeVariant.Dark, ThemeVariant.Light })
     Talking(look);
     Closed(look);
     ClosedChats(look);
+    Assistance(look);
 }
 Console.WriteLine($"{Directory.GetFiles(folder, "*.png").Length} pictures in {folder}");
 
@@ -372,6 +373,90 @@ void ClosedChats(ThemeVariant look)
     Until(() => main.Shell.Page is MessagesPage { Title: "Luka" } p && p.Subtitle.Contains("Connecting"));
     Save(window, "32-chat-starting", look);
     Close(main, window);
+}
+
+// "Need assistance": one that nobody has seen here on every page, and how it looks in a chat and a group, received and sent.
+void Assistance(ThemeVariant look)
+{
+    using var computer = new FakeComputer { Light = look == ThemeVariant.Light, Bubbles = bubbles };
+    computer.Boards.Save(new SavedBoard(FakeComputer.Near.Value, true, "Nina"));
+    computer.Board.Name = "Nina";
+    (computer.Board.Region, computer.Board.RegionRevision) = (1, 1);
+    computer.Board.Measured = () => FakeBoard.AllParameters();
+    var time = new At(new DateTime(2026, 12, 28, 15, 12, 0));
+    var people = new[] { "Ana", "Marko", "Luka" }.Select((name, i) => FakeChats.Someone(name, (byte)(17 + 13 * i))).ToArray();
+    foreach (var i in new[] { 0, 1, 2 }) computer.Board.Chats.Slots[i] = people[i];
+    computer.Board.Groups.Add(0, 0x51, "Ridge Crew", ("Marko", 11), ("Ana", 12), ("Nina", FakeGroups.Own), ("Ivana", 13));
+    computer.Board.Groups.Add(1, 0x52, "Lake Weekend", ("Petra", 21), ("Nina", FakeGroups.Own), ("Stefan", 22));
+    uint number = 0;
+    ChatText In(int hour, int minute, string text, int daysAgo = 0) => new() { Id = ++number, Text = text, At = time.On(hour, minute, daysAgo) };
+    ChatText Out(int hour, int minute, string text, int took, int daysAgo = 0)
+    {
+        var at = time.On(hour, minute, daysAgo);
+        return new() { Id = ++number, Mine = true, Text = text, At = at, Tries = 1, WentAt = at, Phase = DeliveryPhase.Collected, ArrivedAt = at.AddSeconds(took) };
+    }
+    GroupText From(byte key, string name, int hour, int minute, string text, int daysAgo = 0) =>
+        new() { Id = ++number, Text = text, At = time.On(hour, minute, daysAgo), Sender = FakeGroups.Tag(key), From = name };
+    GroupText ToAll(int hour, int minute, string text, int others, int daysAgo = 0)
+    {
+        var at = time.On(hour, minute, daysAgo);
+        return new() { Id = ++number, Mine = true, Text = text, At = at, Number = number, Total = others, Reached = others, Final = true, WentAt = at, ReachedAt = at.AddSeconds(9) };
+    }
+    Chat Chat(int i, params ChatText[] texts) => new() { Peer = Convert.ToHexString(people[i].Peer), Since = time.On(9, 0, 2), Texts = [.. texts] };
+    computer.Chats.Save(new ChatBook
+    {
+        Chats =
+        [
+            Chat(0, In(14, 20, "Ten minutes from the cabin"), Out(14, 22, "Kettle is on.", 3), In(14, 41, "Here. Where do I park?"), Out(14, 42, "Next to the wood pile.", 4)),
+            Chat(1, In(13, 30, "Taking the upper track, it looks dry"), Out(13, 33, "Careful past the creek.", 4)),
+            Chat(2, In(10, 15, "Anyone near the quarry road?"), Out(10, 21, "Sliding toward the ditch, both wheels off", 4), Out(10, 22, "Need assistance", 3),
+                In(10, 24, "Coming with the winch. Stay in the car.")),
+        ],
+        Groups =
+        [
+            new Group { Id = 0x51, Name = "Ridge Crew", Since = time.On(9, 0, 3), Texts =
+                [From(11, "Marko", 11, 2, "Gate at the ridge road is locked"), ToAll(11, 5, "Copy. Lower track it is.", 3), From(12, "Ana", 11, 40, "Two trees down past the creek")] },
+            new Group { Id = 0x52, Name = "Lake Weekend", Since = time.On(9, 0, 4), Texts =
+                [From(21, "Petra", 9, 5, "Boat is in the water"), ToAll(9, 31, "Engine died past the island", 2), ToAll(9, 32, "Need assistance", 2), From(22, "Stefan", 9, 34, "On my way with the tow rope")] },
+        ],
+        Contacts = [.. people.Select(p => new Contact { Peer = Convert.ToHexString(p.Peer), Name = p.Name, FirstSeen = time.On(9, 0, 30), Sent = 2, Delivered = 2, Received = 2, LastAt = time.On(14, 42, 0) })],
+        NextId = 100,
+    });
+    var main = new Main(computer, new MemoryLog(), time: time);
+    var window = new MainWindow(main);
+    window.Show();
+    main.Start();
+    Until(() => main.Shell.Page is MessagesPage { Title: "Ana", Places.Length: > 0 } p && p.Subtitle.Contains("Connected"));
+    people[1].Says("Need assistance");
+    Until(() => main.Shell.HasAssistance);
+    Save(window, "33-assistance-strip", look);
+    main.Do("page2");
+    Until(() => main.Shell.Page is ContactsPage);
+    Save(window, "34-assistance-contacts", look);
+    main.Do("page3");
+    Until(() => main.Shell.Page is DevicePage { Fills.Count: 3 });
+    Save(window, "35-assistance-device", look);
+    main.Do("open-assistance");
+    Until(() => main.Shell is { HasAssistance: false, Page: MessagesPage { Title: "Marko" } });
+    Save(window, "36-assistance-received", look);
+    Open("Ana");
+    computer.Board.Groups.Says(0x51, 13, 5, "Need assistance");
+    Until(() => main.Shell.Assistance == "Ridge Crew");
+    Save(window, "37-assistance-strip-group", look);
+    main.Do("open-assistance");
+    Until(() => main.Shell is { HasAssistance: false, Page: MessagesPage { Title: "Ridge Crew" } });
+    Save(window, "38-assistance-received-group", look);
+    Open("Luka");
+    Save(window, "39-assistance-sent", look);
+    Open("Lake Weekend");
+    Save(window, "40-assistance-sent-group", look);
+    Close(main, window);
+
+    void Open(string name)
+    {
+        main.Do("choose", ((MessagesPage)main.Shell.Page).Conversations.First(c => c.Name == name));
+        Until(() => main.Shell.Page is MessagesPage p && p.Title == name);
+    }
 }
 
 void Close(Main main, MainWindow window)
