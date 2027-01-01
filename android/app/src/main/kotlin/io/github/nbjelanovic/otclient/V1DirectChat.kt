@@ -884,6 +884,8 @@ internal class BleDirectSession(
         if (queue.isNotEmpty() || settling()) return DIRECT_POLL_FAST_MILLIS
         // I-511: so does a text that is due to go again.
         if (store.model.resendReady()) return DIRECT_POLL_FAST_MILLIS
+        // I-632: and one the device was too busy for, and the texts that may follow one that just came.
+        if (store.model.heldBack() || store.model.textJustCame()) return DIRECT_POLL_FAST_MILLIS
         return when {
             store.model.rows.isNotEmpty() -> DIRECT_POLL_MILLIS
             // D-295: a chat may be started again from the other side.
