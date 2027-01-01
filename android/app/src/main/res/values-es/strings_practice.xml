@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2027-01-01 (D-192, I-640 practice, hints and Ready check). Needs a native speaker's review before release. -->
+<resources>
+    <string name="practice_title">Práctica</string>
+    <string name="practice_first">Practicar primero (1 minuto)</string>
+    <string name="practice_offer_title">Nuevo: mensajes urgentes y respuestas</string>
+    <string name="practice_offer">Pruébalos en una práctica de un minuto. No se envía nada.</string>
+    <string name="practice_start">Empezar la práctica</string>
+    <string name="practice_no">No, gracias</string>
+    <string name="practice_help">Prueba a enviar, un mensaje urgente y una respuesta con una persona inventada. Dura más o menos un minuto y no se envía nada.</string>
+    <string name="practice_step">PRÁCTICA · %1$d de %2$d</string>
+    <string name="practice_done_title">PRÁCTICA · Terminada</string>
+    <string name="practice_skip">Omitir</string>
+    <string name="practice_close">Cerrar</string>
+    <string name="practice_person">Robin</string>
+    <string name="practice_hello">Hola</string>
+    <string name="practice_hi">¡Hola! Te leo.</string>
+    <string name="practice_send">Robin es una persona inventada y nada sale de este teléfono. Toca Enviar.</string>
+    <string name="practice_ok">Supón que pediste ayuda. Robin va de camino. Cuando estés bien, toca Ya estoy bien.</string>
+    <string name="practice_answer">Ahora Robin te necesita. Toca la barra roja y elige una respuesta.</string>
+    <string name="practice_done">Eso es todo. Puedes volver a practicar en Ayuda y soporte.</string>
+    <string name="practice_real">Esto es real. Al abrirlo termina la práctica.</string>
+    <string name="tip_answer">Toca la barra roja para responder.</string>
+    <string name="tip_ok">Toca Ya estoy bien cuando estés bien.</string>
+    <string name="tip_edit">Toca Editar para crear tus propios botones.</string>
+    <string name="tip_got_it">Entendido</string>
+    <string name="ready_title">Comprobar si están listos</string>
+    <string name="ready_help">Pregunta a todos si están listos para salir.</string>
+    <string name="ready_start">Preguntar si están listos</string>
+    <string name="ready_go">¿Listos para salir?</string>
+    <string name="ready_asks">%1$s pregunta a todos</string>
+    <string name="ready_im">Ya estoy</string>
+    <string name="ready_count">%1$d de %2$d listos</string>
+    <string name="ready_asked">preguntado: %1$s</string>
+    <string name="ready_at">Listo · %1$s</string>
+    <string name="ready_again">Preguntar otra vez a los demás</string>
+    <string name="ready_finish">Terminar</string>
+    <plurals name="ready_ago">
+        <item quantity="one">hace %1$d minuto</item>
+        <item quantity="many">hace %1$d de minutos</item>
+        <item quantity="other">hace %1$d minutos</item>
+    </plurals>
+</resources>

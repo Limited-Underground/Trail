@@ -80,6 +80,12 @@ internal sealed interface V1GroupPage {
         override val parent get() = group
     }
 
+    /** I-640: the administrator's Ready check of [group]. */
+    data class Ready(val group: Group) : V1GroupPage {
+        override val key get() = "ready:${group.slot}:${group.groupId.toString(16)}"
+        override val parent get() = Settings(group)
+    }
+
     /** 2.9: one member of [group], by their place in its roster. */
     data class Member(val group: Group, val index: Int) : V1GroupPage {
         override val key get() = "member:${group.slot}:${group.groupId.toString(16)}:$index"
@@ -90,6 +96,7 @@ internal sealed interface V1GroupPage {
     val owner: Group? get() = when (this) {
         is Group -> this
         is Settings -> group
+        is Ready -> group
         is Member -> group
         else -> null
     }
@@ -109,6 +116,7 @@ internal sealed interface V1GroupPage {
                 group == null -> List
                 parts.size == 3 && parts[0] == "group" -> group
                 parts.size == 3 && parts[0] == "settings" -> Settings(group)
+                parts.size == 3 && parts[0] == "ready" -> Ready(group)
                 parts.size == 4 && parts[0] == "member" -> parts[3].toIntOrNull()?.let { Member(group, it) } ?: group
                 else -> List
             }

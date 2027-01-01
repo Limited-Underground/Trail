@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2027-01-01 (D-192, I-640 practice, hints and Ready check). Needs a native speaker's review before release. -->
+<resources>
+    <string name="practice_title">Üben</string>
+    <string name="practice_first">Zuerst üben (1 Minute)</string>
+    <string name="practice_offer_title">Neu: dringende Nachrichten und Antworten</string>
+    <string name="practice_offer">Probiere sie in einer Minute aus. Es wird nichts gesendet.</string>
+    <string name="practice_start">Übung starten</string>
+    <string name="practice_no">Nein danke</string>
+    <string name="practice_help">Probiere das Senden, eine dringende Nachricht und eine Antwort mit einer erfundenen Person aus. Es dauert etwa eine Minute, und es wird nichts gesendet.</string>
+    <string name="practice_step">ÜBUNG · %1$d von %2$d</string>
+    <string name="practice_done_title">ÜBUNG · Fertig</string>
+    <string name="practice_skip">Überspringen</string>
+    <string name="practice_close">Schließen</string>
+    <string name="practice_person">Robin</string>
+    <string name="practice_hello">Hallo</string>
+    <string name="practice_hi">Hi! Ich kann dich lesen.</string>
+    <string name="practice_send">Robin ist erfunden, und nichts verlässt dieses Telefon. Tippe auf Senden.</string>
+    <string name="practice_ok">Angenommen, du hast um Hilfe gebeten. Robin kommt. Wenn alles in Ordnung ist, tippe auf Mir geht es gut.</string>
+    <string name="practice_answer">Jetzt braucht Robin dich. Tippe auf den roten Balken und wähle eine Antwort.</string>
+    <string name="practice_done">Das war alles. Du kannst unter Hilfe &amp; Support noch einmal üben.</string>
+    <string name="practice_real">Das ist echt. Öffnen beendet die Übung.</string>
+    <string name="tip_answer">Tippe auf den roten Balken, um zu antworten.</string>
+    <string name="tip_ok">Tippe auf Mir geht es gut, wenn alles in Ordnung ist.</string>
+    <string name="tip_edit">Tippe auf Bearbeiten, um eigene Tasten anzulegen.</string>
+    <string name="tip_got_it">Verstanden</string>
+    <string name="ready_title">Bereit-Abfrage</string>
+    <string name="ready_help">Frage alle, ob sie startbereit sind.</string>
+    <string name="ready_start">Bereit-Abfrage starten</string>
+    <string name="ready_go">Bereit zum Aufbruch?</string>
+    <string name="ready_asks">%1$s fragt alle</string>
+    <string name="ready_im">Ich bin bereit</string>
+    <string name="ready_count">%1$d von %2$d bereit</string>
+    <string name="ready_asked">gefragt um %1$s</string>
+    <string name="ready_at">Bereit · %1$s</string>
+    <string name="ready_again">Die anderen noch einmal fragen</string>
+    <string name="ready_finish">Beenden</string>
+    <plurals name="ready_ago">
+        <item quantity="one">vor %1$d Minute</item>
+        <item quantity="other">vor %1$d Minuten</item>
+    </plurals>
+</resources>

@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2027-01-01 (D-192, I-640 practice, hints and Ready check). Needs a native speaker's review before release. -->
+<resources>
+    <string name="practice_title">Entraînement</string>
+    <string name="practice_first">S’entraîner d’abord (1 minute)</string>
+    <string name="practice_offer_title">Nouveau : messages urgents et réponses</string>
+    <string name="practice_offer">Essayez-les en une minute. Rien n’est envoyé.</string>
+    <string name="practice_start">Commencer l’entraînement</string>
+    <string name="practice_no">Non merci</string>
+    <string name="practice_help">Essayez l’envoi, un message urgent et une réponse avec une personne inventée. Cela prend environ une minute et rien n’est envoyé.</string>
+    <string name="practice_step">ENTRAÎNEMENT · %1$d sur %2$d</string>
+    <string name="practice_done_title">ENTRAÎNEMENT · Terminé</string>
+    <string name="practice_skip">Passer</string>
+    <string name="practice_close">Fermer</string>
+    <string name="practice_person">Robin</string>
+    <string name="practice_hello">Bonjour</string>
+    <string name="practice_hi">Bonjour ! Je vous lis.</string>
+    <string name="practice_send">Robin est une personne inventée et rien ne quitte ce téléphone. Touchez Envoyer.</string>
+    <string name="practice_ok">Supposons que vous avez demandé de l’aide. Robin arrive. Quand tout va bien, touchez Je vais bien maintenant.</string>
+    <string name="practice_answer">Maintenant, Robin a besoin de vous. Touchez la barre rouge et choisissez une réponse.</string>
+    <string name="practice_done">C’est tout. Vous pouvez recommencer dans Aide et assistance.</string>
+    <string name="practice_real">C’est réel. L’ouvrir met fin à l’entraînement.</string>
+    <string name="tip_answer">Touchez la barre rouge pour répondre.</string>
+    <string name="tip_ok">Touchez Je vais bien maintenant quand tout va bien.</string>
+    <string name="tip_edit">Touchez Modifier pour créer vos propres boutons.</string>
+    <string name="tip_got_it">Compris</string>
+    <string name="ready_title">Tout le monde est prêt ?</string>
+    <string name="ready_help">Demandez à tous s’ils sont prêts à partir.</string>
+    <string name="ready_start">Demander si tous sont prêts</string>
+    <string name="ready_go">Prêt à partir ?</string>
+    <string name="ready_asks">%1$s demande à tous</string>
+    <string name="ready_im">Je suis prêt</string>
+    <string name="ready_count">%1$d sur %2$d prêts</string>
+    <string name="ready_asked">demandé à %1$s</string>
+    <string name="ready_at">Prêt · %1$s</string>
+    <string name="ready_again">Redemander aux autres</string>
+    <string name="ready_finish">Terminer</string>
+    <plurals name="ready_ago">
+        <item quantity="one">il y a %1$d minute</item>
+        <item quantity="many">il y a %1$d de minutes</item>
+        <item quantity="other">il y a %1$d minutes</item>
+    </plurals>
+</resources>

@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2027-01-01 (D-192, I-640 practice, hints and Ready check). Needs a native speaker's review before release. -->
+<resources>
+    <string name="practice_title">Тренировка</string>
+    <string name="practice_first">Сначала потренироваться (1 минута)</string>
+    <string name="practice_offer_title">Новое: срочные сообщения и ответы</string>
+    <string name="practice_offer">Попробуйте их за одну минуту. Ничего не отправляется.</string>
+    <string name="practice_start">Начать тренировку</string>
+    <string name="practice_no">Нет, спасибо</string>
+    <string name="practice_help">Попробуйте отправку, срочное сообщение и ответ с вымышленным человеком. Это займёт около минуты, и ничего не отправляется.</string>
+    <string name="practice_step">ТРЕНИРОВКА · %1$d из %2$d</string>
+    <string name="practice_done_title">ТРЕНИРОВКА · Готово</string>
+    <string name="practice_skip">Пропустить</string>
+    <string name="practice_close">Закрыть</string>
+    <string name="practice_person">Робин</string>
+    <string name="practice_hello">Привет</string>
+    <string name="practice_hi">Привет! Читаю тебя.</string>
+    <string name="practice_send">Робин — вымышленный человек, и ничего не покидает этот телефон. Нажмите «Отправить».</string>
+    <string name="practice_ok">Допустим, вы попросили о помощи. Робин в пути. Когда всё будет хорошо, нажмите «Теперь я в порядке».</string>
+    <string name="practice_answer">Теперь Робину нужны вы. Нажмите на красную полосу и выберите ответ.</string>
+    <string name="practice_done">Это всё. Потренироваться снова можно в разделе «Помощь и поддержка».</string>
+    <string name="practice_real">Это по-настоящему. Если открыть, тренировка закончится.</string>
+    <string name="tip_answer">Нажмите на красную полосу, чтобы ответить.</string>
+    <string name="tip_ok">Нажмите «Теперь я в порядке», когда всё будет хорошо.</string>
+    <string name="tip_edit">Нажмите «Изменить», чтобы создать свои кнопки.</string>
+    <string name="tip_got_it">Понятно</string>
+    <string name="ready_title">Проверка готовности</string>
+    <string name="ready_help">Спросите всех, готовы ли они идти.</string>
+    <string name="ready_start">Начать проверку готовности</string>
+    <string name="ready_go">Готовы идти?</string>
+    <string name="ready_asks">%1$s спрашивает всех</string>
+    <string name="ready_im">Я в сборе</string>
+    <string name="ready_count">Готовы: %1$d из %2$d</string>
+    <string name="ready_asked">вопрос отправлен в %1$s</string>
+    <string name="ready_at">Есть готовность · %1$s</string>
+    <string name="ready_again">Спросить остальных ещё раз</string>
+    <string name="ready_finish">Завершить</string>
+    <plurals name="ready_ago">
+        <item quantity="one">%1$d минуту назад</item>
+        <item quantity="few">%1$d минуты назад</item>
+        <item quantity="many">%1$d минут назад</item>
+        <item quantity="other">%1$d минуты назад</item>
+    </plurals>
+</resources>

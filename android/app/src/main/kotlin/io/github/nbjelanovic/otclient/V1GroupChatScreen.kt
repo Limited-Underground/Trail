@@ -108,6 +108,7 @@ internal class V1GroupConversationEntry(
     fun senderName(tag: String) = V1GroupChatRules.senderName(tag, group, administrator, lastMembers, lines)
     /** [senderName] without the role, for a sentence. */
     fun plainName(tag: String) = senderName(tag).removeSuffix(" · Administrator")
+    fun administers(tag: String) = tag.isNotEmpty() && (group?.members ?: lastMembers).any { it.administrator && it.senderTag == tag }
 }
 
 @Composable
@@ -282,8 +283,13 @@ internal fun V1GroupConversationScreen(
         }
         val marks = rememberV1CallMarks()
         val seen by V1GroupChatReadMarks.seen.collectAsState()
-        V1CallBars(V1Calls.of(V1Calls.lines(entry, messages, seen), marks).filter { left == null || !it.own }, canSend,
+        val calls = V1Calls.of(V1Calls.lines(entry, messages, seen), marks).filter { left == null || !it.own }
+        V1CallBars(calls, canSend,
             readOnly = left != null, nowMillis = nowMillis(), onSend = ::send)
+        // I-640: an administrator's question about being ready, until it is answered.
+        if (left == null && entry.administrator != true) V1ReadyCheck.asked(messages, entry::administers, nowMillis())?.let {
+            V1ReadyQuestion(it, entry.plainName(it.senderTag), canSend && queue.allows(V1ReadyCheck.READY), nowMillis()) { send(V1ReadyCheck.READY) }
+        }
         Column(Modifier.weight(1f).fillMaxWidth().testTag(V1_CONVERSATION_HISTORY_TAG).verticalScroll(historyScroll)
             .padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (left == null) Text(V1GroupChatRules.reachText(entry.administrator), style = MaterialTheme.typography.bodySmall,
@@ -344,7 +350,8 @@ internal fun V1GroupConversationScreen(
         // D-481: Need assistance always goes, ahead of the queue; the other quick messages are queued like a text.
         V1QuickRow(choices, queue.waits,
             enabled = { canSend && queue.allows(it) && V1GroupChatRules.refusal(it) == null },
-            onSend = { send(it) }, onEdit = onCustomize, editable = templatesReadable)
+            onSend = { send(it) }, onEdit = { V1Tips.done(V1Tip.EDIT); onCustomize() }, editable = templatesReadable)
+        V1TipLine(calls)
         val written = if (editing != null) editText else draft
         val refusal = V1GroupChatRules.refusal(written).takeIf { written.isNotEmpty() }
         val full = editing == null && canSend && queue.full

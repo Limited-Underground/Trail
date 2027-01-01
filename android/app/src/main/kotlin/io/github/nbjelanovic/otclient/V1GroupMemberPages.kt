@@ -34,6 +34,8 @@ internal fun V1GroupSettingsScreen(
     onEnd: () -> Unit,
     /** D-488: the switch that lets people nearby find the group; null when the device has no such thing. */
     discoverable: (@Composable () -> Unit)? = null,
+    /** I-640: the Ready check; null while the device can't send group messages. */
+    ready: (@Composable () -> Unit)? = null,
 ) {
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     // 2026-12-21 bench: a live invitation's QR and countdown come first, so the person showing it finds it at once.
@@ -47,6 +49,7 @@ internal fun V1GroupSettingsScreen(
             V1GroupDetail(stringResource(R.string.group_settings_rule), stringResource(groupRuleText(group.locationRule)))
         }
     }
+    ready?.invoke()
     discoverable?.invoke()
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

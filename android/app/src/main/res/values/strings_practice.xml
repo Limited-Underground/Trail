@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- I-640: the practice, the hints and the Ready check. -->
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <string name="practice_title">Practice</string>
+    <string name="practice_first">Practice first (1 minute)</string>
+    <string name="practice_offer_title">New: urgent messages and answers</string>
+    <string name="practice_offer">Try them in a one-minute practice. Nothing is sent.</string>
+    <string name="practice_start">Start practice</string>
+    <string name="practice_no">No thanks</string>
+    <string name="practice_help">Try sending, an urgent message and an answer with a made-up person. It takes about a minute and nothing is sent.</string>
+    <string name="practice_step">PRACTICE · %1$d of %2$d</string>
+    <string name="practice_done_title">PRACTICE · Done</string>
+    <string name="practice_skip">Skip</string>
+    <string name="practice_close">Close</string>
+    <string name="practice_person">Robin</string>
+    <string name="practice_hello">Hello</string>
+    <string name="practice_hi">Hi! I read you.</string>
+    <string name="practice_send">Robin is made up, and nothing leaves this phone. Tap Send.</string>
+    <string name="practice_ok">Say you asked for assistance. Robin is coming. When you\'re fine, tap I\'m OK now.</string>
+    <string name="practice_answer">Now Robin needs you. Tap the red bar and choose an answer.</string>
+    <string name="practice_done">That\'s all. You can practice again in Help &amp; support.</string>
+    <string name="practice_real">This is real. Opening it ends the practice.</string>
+    <string name="tip_answer">Tap the red bar to answer.</string>
+    <string name="tip_ok">Tap I\'m OK now when you\'re fine.</string>
+    <string name="tip_edit">Tap Edit to make your own buttons.</string>
+    <string name="tip_got_it">Got it</string>
+    <string name="ready_title">Ready check</string>
+    <string name="ready_help">Ask everyone if they\'re ready to go.</string>
+    <string name="ready_start">Start a ready check</string>
+    <string name="ready_go">Ready to go?</string>
+    <string name="ready_asks">%1$s asks everyone</string>
+    <string name="ready_im">I\'m ready</string>
+    <string name="ready_count" tools:ignore="PluralsCandidate">%1$d of %2$d ready</string>
+    <string name="ready_asked">asked at %1$s</string>
+    <string name="ready_at">Ready · %1$s</string>
+    <string name="ready_again">Ask the others again</string>
+    <string name="ready_finish">Finish</string>
+    <plurals name="ready_ago">
+        <item quantity="one">%1$d minute ago</item>
+        <item quantity="other">%1$d minutes ago</item>
+    </plurals>
+</resources>

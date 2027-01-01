@@ -226,6 +226,8 @@ it does not amend the frozen OTAR plan, its identifiers, or its release promises
   their read marks too. One private notification per received group text shows the group name, the
   sender as the Group tab names members, and the text in the shade; the lock screen shows only "New
   message" or "Urgent message", as for the paired conversation.
+- Practice and hints (OT-0775): `v1-app-settings` also keeps whether the practice is still offered after an
+  update and which hints were read. The practice itself stays in memory and is never stored or sent.
 - Calls for assistance (OT-0774): `v1-calls` keeps which "Need assistance" messages this phone hid or
   answered, so their bar stays away after a restart: per call a short hash, its time and the ready answer
   given, and since when the app counts. No name, chat, location or received text.

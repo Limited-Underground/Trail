@@ -82,6 +82,8 @@ internal fun V1BoardGroupPanel(
     onNearby: (V1GroupNearbyAction) -> Boolean = { false },
     /** The name the administrator sees when this device asks to join. */
     ownName: String? = null,
+    /** I-640: the groups' chats, for the Ready check; null while the device can't send group messages. */
+    ready: V1ReadyMessages? = null,
     confirmationContent: @Composable () -> Unit = {},
 ) {
     val canRead = connected && !state.busy
@@ -272,8 +274,8 @@ internal fun V1BoardGroupPanel(
         when {
             page.owner != null && opened == null -> move(V1GroupPage.List)
             page is V1GroupPage.Member && opened != null && page.index !in opened.members.indices -> move(page.group)
-            page is V1GroupPage.Settings && opened != null &&
-                (!opened.active || known[opened.groupId]?.administrator != true) -> move(page.group)
+            (page is V1GroupPage.Settings || page is V1GroupPage.Ready) && opened != null &&
+                (!opened.active || known[opened.groupId]?.administrator != true) -> move(page.owner ?: V1GroupPage.List)
         }
     }
     // Create waits on its page for the device's answer, then the new group shows on the list.
@@ -610,7 +612,16 @@ internal fun V1BoardGroupPanel(
                             onNearby(V1GroupNearbyAction.Discoverable(group.groupId, it))
                         } }
                     } else null,
+                    ready = ready?.let { { V1ReadyCard(group, it) { open(V1GroupPage.Ready(page.group)) } } },
                 )
+            }
+            is V1GroupPage.Ready -> {
+                V1PageHeader(stringResource(R.string.ready_title),
+                    stringResource(R.string.group_back_to, stringResource(R.string.group_settings)), onBack = { open(page.parent) })
+                notices()
+                requests()
+                val group = opened
+                if (group != null && ready != null) V1ReadyPage(group, ready) { open(page.parent) }
             }
             is V1GroupPage.Member -> {
                 val group = opened
