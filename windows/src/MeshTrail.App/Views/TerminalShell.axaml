@@ -1,6 +1,8 @@
 <UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:v="using:MeshTrail.App.Views" xmlns:l="using:MeshTrail.App.Look"
              x:Class="MeshTrail.App.Views.TerminalShell" x:DataType="v:ShellModel">
+  <DockPanel>
+  <v:AssistanceStrip DockPanel.Dock="Top" IsVisible="{Binding HasAssistance}" />
   <Panel>
     <Grid RowDefinitions="Auto,*,Auto,Auto" Margin="16,10,16,8">
       <StackPanel>
@@ -63,6 +65,7 @@
       </Border>
     </Border>
   </Panel>
+  </DockPanel>
   <UserControl.DataTemplates>
     <DataTemplate DataType="v:MessagesPage"><v:MessagesView /></DataTemplate>
     <DataTemplate DataType="v:ContactsPage"><v:ContactsView /></DataTemplate>

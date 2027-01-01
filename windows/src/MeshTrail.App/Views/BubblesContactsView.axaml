@@ -64,7 +64,7 @@
                     <Grid ColumnDefinitions="60,52,*,Auto" ColumnSpacing="6" Margin="0,1">
                       <TextBlock Classes="quiet" Text="{Binding Time}" />
                       <TextBlock Grid.Column="1" Classes="strong" FontSize="13" Text="{Binding From}" TextTrimming="CharacterEllipsis" />
-                      <TextBlock Grid.Column="2" FontSize="13" Text="{Binding Text}" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Grid.Column="2" FontSize="13" Classes.alarm="{Binding Urgent}" Text="{Binding Text}" TextTrimming="CharacterEllipsis" />
                       <TextBlock Grid.Column="3" FontSize="13" Classes.accent="{Binding Good}" Classes.quiet="{Binding !Good}" Text="{Binding Status}" />
                     </Grid>
                   </DataTemplate>

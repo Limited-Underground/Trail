@@ -238,10 +238,12 @@ public sealed partial class AppTests
     [Theory, InlineData(false), InlineData(true)]
     public Task Everything_fits_a_small_window_and_larger_text(bool bubbles) => Run(async b =>
     {
-        await InChat(b);
+        await Choose(b, "Ana");
         await Write(b, "A message that is long enough to need more than one line in it, really");
         b.Press(PhysicalKey.Escape);
         await b.Until(() => !b.Shell.Typing && Chat(b).Lines.Count == 1, "not writing");
+        b.Board.Chats.Slots[3]!.Says(Urgent.Text); // the strip takes room too
+        await b.Until(() => b.Shell.HasAssistance, "the strip");
         Assert.True(b.Window.Width > 1180 * 1.4, "the window starts larger with larger text");
         foreach (var (width, height, size, by) in new[] { (940, 560, 1.0, 1.0), (940, 560, 2.25, 1.0), (1410, 840, 2.25, 1.5), (1880, 1120, 1.5, 1.5) })
         {
@@ -276,6 +278,7 @@ public sealed partial class AppTests
     }, computer =>
     {
         WithAna(computer);
+        computer.Board.Chats.Add(3, "Marko", 90);
         computer.TextSize = 1.5;
     }, bubbles);
 

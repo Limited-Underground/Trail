@@ -40,6 +40,11 @@
   <Style Selector="TextBlock.who">
     <Setter Property="FontSize" Value="13" /><Setter Property="FontWeight" Value="SemiBold" /><Setter Property="Foreground" Value="{DynamicResource Accent}" />
   </Style>
+  <!-- After the others: every line of this bubble has its own letters. -->
+  <Style Selector="Window.bubbles Border.bubble.alarm"><Setter Property="Background" Value="{DynamicResource Alarm}" /></Style>
+  <Style Selector="Window.bubbles Border.bubble.alarm TextBlock"><Setter Property="Foreground" Value="{DynamicResource OnAlarm}" /></Style>
+  <Style Selector="Window.bubbles Border.bubble.alarm TextBlock.said"><Setter Property="FontWeight" Value="Bold" /></Style>
+  <Style Selector="Window.bubbles Border.bubble.alarm TextBlock.said.quiet"><Setter Property="FontWeight" Value="Normal" /></Style>
 
   <!-- A frame is a card with its name inside; in a dialog the box itself is the card. -->
   <Style Selector="Window.bubbles HeaderedContentControl.frame">
@@ -85,6 +90,11 @@
     <Setter Property="FontSize" Value="13" /><Setter Property="FontWeight" Value="SemiBold" /><Setter Property="Foreground" Value="{DynamicResource Accent}" />
   </Style>
   <Style Selector="Window.bubbles Button.word.danger"><Setter Property="Foreground" Value="{DynamicResource Bad}" /></Style>
+  <Style Selector="Window.bubbles Border.bubble.alarm Button.word"><Setter Property="Foreground" Value="{DynamicResource OnAlarm}" /></Style>
+  <Style Selector="Window.bubbles Button.alarm">
+    <Setter Property="Background" Value="{DynamicResource OnAlarm}" /><Setter Property="BorderBrush" Value="{DynamicResource OnAlarm}" />
+    <Setter Property="Foreground" Value="{DynamicResource Alarm}" />
+  </Style>
   <Style Selector="Window.bubbles Button.tab">
     <Setter Property="Background" Value="Transparent" /><Setter Property="BorderBrush" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0,0,0,3" /><Setter Property="CornerRadius" Value="0" />

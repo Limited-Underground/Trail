@@ -174,6 +174,37 @@ public class ChatTests
         Assert.DoesNotContain("two", b.Log.Text);
     });
 
+    [Fact]
+    public void The_newest_unseen_need_assistance_is_found_in_chats_and_groups()
+    {
+        var at = DateTimeOffset.UnixEpoch;
+        ChatText In(string text, bool mine = false) => new() { Text = text, Mine = mine, At = at = at.AddMinutes(1) };
+        GroupText InGroup(string text, bool mine = false) => new() { Text = text, Mine = mine, At = at = at.AddMinutes(1) };
+        var book = new ChatBook();
+        Assert.Null(book.Assistance);
+        var (ana, marko, crew) = (new Chat { Peer = "A" }, new Chat { Peer = "B" }, new Group { Id = 0x51 });
+        book.Chats.AddRange([ana, marko]);
+        book.Groups.Add(crew);
+
+        (ana.Texts, ana.Unread) = ([In(Urgent.Text), In("Found a way down")], 1);
+        Assert.Null(ana.Assistance); // that one was seen
+        (ana.Texts, ana.Unread) = ([In("one"), In(Urgent.Text), In(Urgent.Text, mine: true), In("two")], 2);
+        Assert.Same(ana.Texts[1], ana.Assistance); // also behind others; your own does not count
+        Assert.Equal("A", book.Assistance);
+        (marko.Texts, marko.Unread) = ([In(Urgent.Text, mine: true), In("need assistance")], 1);
+        Assert.Null(marko.Assistance); // only in just these words
+        (crew.Texts, crew.Unread) = ([InGroup(Urgent.Text), InGroup(Urgent.Text, mine: true)], 1);
+        Assert.Equal(crew.Key, book.Assistance);
+        (marko.Texts, marko.Unread) = ([In(Urgent.Text)], 5); // the older ones are no longer kept
+        Assert.Equal("B", book.Assistance);
+        marko.EndedHere = true;
+        Assert.Equal(crew.Key, book.Assistance);
+        crew.Unread = 0;
+        Assert.Equal("A", book.Assistance);
+        ana.Unread = 0;
+        Assert.Null(book.Assistance);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)] // an older device, which has no way of its own for it

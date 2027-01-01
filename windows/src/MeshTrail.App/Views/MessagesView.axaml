@@ -18,7 +18,7 @@
                   </DockPanel>
                   <DockPanel HorizontalSpacing="8">
                     <TextBlock DockPanel.Dock="Right" Classes="head" Text="{Binding New}" IsVisible="{Binding HasUnread}" />
-                    <TextBlock Classes="quiet" Text="{Binding Preview}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Classes="quiet" Classes.alarm="{Binding Urgent}" Text="{Binding Preview}" TextTrimming="CharacterEllipsis" />
                   </DockPanel>
                 </StackPanel>
               </Button>
@@ -67,7 +67,7 @@
                   <TextBlock Classes="quiet" Text="{Binding Time}" LineHeight="21" />
                   <TextBlock Grid.Column="1" Classes="strong" Classes.accent="{Binding !Mine}" Text="{Binding From}" LineHeight="21" TextTrimming="CharacterEllipsis" />
                   <StackPanel Grid.Column="2">
-                    <TextBlock Classes="said" Text="{Binding Text}" />
+                    <TextBlock Classes="said" Classes.alarm="{Binding Urgent}" Text="{Binding Text}" />
                     <TextBlock Classes="said quiet" Text="{Binding Remark}" IsVisible="{Binding HasRemark}" />
                   </StackPanel>
                   <TextBlock Grid.Column="3" Classes="quiet number" Text="{Binding Took}" LineHeight="21" />

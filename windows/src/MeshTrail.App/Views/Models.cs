@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using MeshTrail.Core.Chats;
 using MeshTrail.Core.Connection;
 using MeshTrail.Core.Protocol;
 
@@ -30,6 +31,10 @@ public sealed record ShellModel(object Page, string Device = "", string Id = "",
     public bool Light { get; init; }
     /// <summary>The look with cards and chat bubbles instead of the terminal one. It shows the same things.</summary>
     public bool Bubbles { get; init; }
+    /// <summary>Who sent the newest "Need assistance" nobody has seen here, or in which group it came; empty when there is none.</summary>
+    public string Assistance { get; init; } = "";
+    public bool HasAssistance => Assistance.Length > 0;
+    public string AssistanceName => $"{Urgent.Text} from {Assistance}";
     public bool HasNotice => Notice.Length > 0;
     public bool HasId => Id.Length > 0;
     public string PageName => Page switch { MessagesPage => "Messages", ContactsPage => "Contacts", DevicePage => "Device", _ => "Set up" };
@@ -45,7 +50,9 @@ public sealed record ShellModel(object Page, string Device = "", string Id = "",
         (IReadOnlyList<Tab>)[.. new[] { "1 Messages", "2 Contacts", "3 Device" }.Select(n => new Tab(n, n.EndsWith(open)))])];
     public IReadOnlyList<Tab> Tabs => EveryTabs[PageName switch { "Contacts" => 1, "Device" => 2, _ => 0 }];
 
-    public IReadOnlyList<Key> Keys => (Dialog, Page) switch
+    public IReadOnlyList<Key> Keys => HasAssistance && !HasDialog && !Typing ? [new("a", "open Need assistance"), .. PageKeys] : PageKeys;
+
+    private IReadOnlyList<Key> PageKeys => (Dialog, Page) switch
     {
         (EnterCodeDialog { Connecting: false }, _) => [new("Enter", "connect"), new("Esc", "cancel")],
         (NameDialog or NicknameDialog, _) => [new("Enter", "save"), new("Esc", "cancel")],
@@ -71,7 +78,7 @@ public sealed record ShellModel(object Page, string Device = "", string Id = "",
     };
 }
 
-public sealed record Conversation(string Peer, string Name, string Preview, string Time, int Unread, bool Chosen)
+public sealed record Conversation(string Peer, string Name, string Preview, string Time, int Unread, bool Chosen, bool Urgent = false)
 {
     public bool HasUnread => Unread > 0;
     public string New => $"{Unread} new";
@@ -95,6 +102,8 @@ public sealed record Line(uint Id, string Time, string From, string Text, string
     string Bytes = "", string Tries = "", string Day = "")
 {
     public bool HasDay => Day.Length > 0;
+    /// <summary>"Need assistance", sent or received: it stands out.</summary>
+    public bool Urgent { get; init; }
     /// <summary>Everyone it was for has it.</summary>
     public bool Good { get; init; }
     public bool CanEdit { get; init; }
