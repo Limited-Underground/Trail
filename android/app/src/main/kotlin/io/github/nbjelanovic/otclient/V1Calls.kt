@@ -167,8 +167,8 @@ internal object V1Calls {
 @Composable
 internal fun rememberV1CallMarks(): V1CallMarkState {
     val context = LocalContext.current
-    remember(context) { V1CallMarks.open(context) }
-    val marks by V1CallMarks.state.collectAsState()
+    val store = remember(context) { V1CallMarks.also { it.open(context) } }
+    val marks by store.state.collectAsState()
     return marks
 }
 

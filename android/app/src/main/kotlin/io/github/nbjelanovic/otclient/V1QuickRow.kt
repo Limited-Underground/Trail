@@ -59,7 +59,7 @@ internal fun V1QuickRow(
     @Composable fun spoken(value: String) =
         stringResource(if (waits && value != V1Calls.CALL) R.string.direct_queue_quick else R.string.direct_send_quick, value)
     @Composable fun Call(modifier: Modifier = Modifier) =
-        V1RedButton(V1Calls.CALL, enabled(V1Calls.CALL), spoken(V1Calls.CALL), modifier) { onSend(V1Calls.CALL) }
+        V1RedButton(V1Calls.CALL, modifier, enabled(V1Calls.CALL), spoken(V1Calls.CALL)) { onSend(V1Calls.CALL) }
     @Composable fun Others(modifier: Modifier) = Row(modifier.testTag(V1_QUICK_MESSAGES_TAG).horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         choices.filter { it != V1Calls.CALL }.forEach { value ->
@@ -85,7 +85,7 @@ internal fun V1QuickRow(
 
 /** Need assistance, as its button and, without [onClick], as its picture in the editor. */
 @Composable
-internal fun V1RedButton(text: String, enabled: Boolean = true, spoken: String? = null, modifier: Modifier = Modifier,
+internal fun V1RedButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, spoken: String? = null,
     onClick: (() -> Unit)? = null) {
     val look: @Composable () -> Unit = {
         Row(Modifier.heightIn(min = 40.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically,

@@ -187,7 +187,10 @@ class V1ChatOptionsLayoutTest(private val window: String, private val fontScale:
             try {
                 if (hasAnyAncestor(hasScrollAction()).matches(node.fetchSemanticsNode())) node.performScrollTo()
                 ui.waitForIdle()
-                checkWhole(label, node, rootBounds)
+                // I-642: beside Need assistance and Edit a quick message can be longer than the room for it, and scrolls.
+                val quick = hasAnyAncestor(androidx.compose.ui.test.hasTestTag(V1_QUICK_MESSAGES_TAG)).matches(node.fetchSemanticsNode())
+                val seen = node.getBoundsInRoot()
+                if (!quick || seen.right - seen.left < 24.dp || seen.bottom - seen.top < 16.dp) checkWhole(label, node, rootBounds)
             } catch (error: AssertionError) {
                 problems += "$label: ${error.message?.lineSequence()?.first()}"
             }
