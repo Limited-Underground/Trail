@@ -188,7 +188,6 @@ internal object V1ChatIcons {
         moveTo(12f, 7.5f); lineTo(12f, 7.6f)
     }
 
-    /** A triangle with "!": Need assistance. */
     val Check: ImageVector = outline("Check") { moveTo(4.5f, 12.5f); lineTo(10f, 18f); lineTo(19.5f, 7f) }
 
     /** A clock: no answer yet. */
@@ -197,6 +196,7 @@ internal object V1ChatIcons {
         moveTo(12f, 7.5f); lineTo(12f, 12f); lineTo(15f, 14f)
     }
 
+    /** A triangle with "!": Need assistance. */
     val Warning: ImageVector = outline("Warning") {
         moveTo(12f, 3.5f); lineTo(21.5f, 20f); lineTo(2.5f, 20f); close()
         moveTo(12f, 10f); lineTo(12f, 14f)

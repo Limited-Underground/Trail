@@ -17,6 +17,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import io.github.nbjelanovic.otprotocol.CompanionDirectBinding
 import io.github.nbjelanovic.otprotocol.CompanionDirectState
+import io.github.nbjelanovic.otprotocol.CompanionGroupDelivery
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -190,13 +191,34 @@ class V1PracticeTest {
         assertEquals(1L, asked(ask))
         assertNull(asked(m(1, "bb", "Ready to go?", 0)))
         assertNull(asked(ask, m(2, null, "I'm ready", 1)))
-        // Asking the others again doesn't ask this one twice; a later check does.
-        assertNull(asked(ask, m(2, null, "I'm ready", 1), m(3, "aa", "Ready to go?", 10)))
+        // A later check asks everybody.
         assertEquals(4L, asked(ask, m(2, null, "I'm ready", 1), m(3, "aa", "Ready check finished: 1 of 2 ready", 5), m(4, "aa", "Ready to go?", 10)))
-        assertEquals(3L, asked(ask, m(2, null, "I'm ready", 1), m(3, "aa", "Ready to go?", 90), minute = 91))
+        assertEquals(3L, asked(ask, answer(2, 2), m(3, "aa", "Ready to go?", 90), minute = 91))
         assertNull(asked(ask, m(2, "aa", "Ready check finished: 0 of 2 ready", 5)))
         assertNull(asked(ask, minute = 12 * 60))
-        assertEquals(1L, asked(ask, m(2, null, "I'm ready", 1, V1GroupHold.STOPPED)))
+        // It may never have left the phone; a second try takes the question away again.
+        listOf(V1GroupHold.STOPPED, V1GroupHold.UNCONFIRMED).forEach { assertEquals(1L, asked(ask, m(2, null, "I'm ready", 1, it))) }
+        assertNull(asked(ask, m(2, null, "I'm ready", 1, V1GroupHold.UNCONFIRMED), m(3, null, "I'm ready", 2, V1GroupHold.QUEUED)))
+    }
+
+    private fun answer(delivered: Int, total: Int, failed: Int = 0, noPair: Int = 0, final: Boolean = false, waiting: Boolean = false, hold: V1GroupHold? = null) =
+        V1GroupChatMessage(2, 5uL, false, "", "I'm ready", at + 60_000, 2u, CompanionGroupDelivery(5uL, 2u, total, noPair, delivered, failed),
+            deliveryFinal = final, waiting = waiting, hold = hold)
+
+    @Test fun askedAgainOnlyAnAnswerThatSurelyArrivedKeepsTheQuestionAway() {
+        fun again(answer: V1GroupChatMessage, vararg more: V1GroupChatMessage) = V1ReadyCheck.asked(
+            listOf(m(1, "aa", "Ready to go?", 0), answer, *more, m(9, "aa", "Ready to go?", 10)), { it == "aa" }, at + 11 * 60_000)?.id
+        assertNull("delivered", again(answer(2, 2)))
+        assertEquals("failed", 9L, again(answer(0, 2, failed = 2, final = true)))
+        assertEquals("partly", 9L, again(answer(1, 2)))
+        assertEquals("partly, final", 9L, again(answer(1, 2, failed = 1, final = true)))
+        assertEquals("waiting", 9L, again(answer(0, 2, waiting = true)))
+        assertEquals("nobody", 9L, again(answer(0, 0)))
+        assertEquals("one not connected", 9L, again(answer(1, 1, noPair = 1)))
+        assertEquals("no counts yet", 9L, again(m(2, null, "I'm ready", 1)))
+        V1GroupHold.entries.forEach { assertEquals(it.name, 9L, again(answer(2, 2, hold = it))) }
+        // A later try that is still on its way doesn't undo one that arrived.
+        assertNull(again(answer(2, 2), m(3, null, "I'm ready", 2)))
     }
 
     @Test fun theMemberAnswersWithOneTap() {

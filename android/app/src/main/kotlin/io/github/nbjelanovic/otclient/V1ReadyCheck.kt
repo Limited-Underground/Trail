@@ -44,7 +44,7 @@ internal object V1ReadyCheck {
 
     /** A check nobody finished doesn't stay open for the next day's. */
     const val OPEN_MS = 12 * 60 * 60_000L
-    /** Asked again this soon, it is still the same check, and who answered isn't asked twice. */
+    /** Asked again this soon, it is still the same check, and whose answer surely arrived isn't asked twice. */
     const val AGAIN_MS = 60 * 60_000L
     const val LATE_MS = 15 * 60_000L
 
@@ -66,13 +66,19 @@ internal object V1ReadyCheck {
         val index = messages.indexOfLast { it.incoming && it.text == ASK && administrator(it.senderTag) }
         val ask = messages.getOrNull(index)?.takeIf { nowMillis - it.atMillis < OPEN_MS } ?: return null
         fun ends(it: V1GroupChatMessage) = it.incoming && it.senderTag == ask.senderTag && end.matches(it.text)
-        fun answers(it: V1GroupChatMessage) = !it.incoming && it.goes() && it.text == READY
-        if (messages.drop(index + 1).any { ends(it) || answers(it) }) return null
+        fun answers(it: V1GroupChatMessage) = !it.incoming && it.text == READY
+        // An answer on its way is enough here; one that may not have left brings the question back.
+        if (messages.drop(index + 1).any { ends(it) || answers(it) && it.goes() && it.hold != V1GroupHold.UNCONFIRMED }) return null
+        // Asked again: perhaps because this answer never arrived, so only one that surely did counts.
         val before = messages.take(index)
-        val answered = before.indexOfLast(::answers)
-        if (answered >= 0 && ask.atMillis - before[answered].atMillis < AGAIN_MS && before.drop(answered).none(::ends)) return null
+        if (before.drop(before.indexOfLast(::ends) + 1).any {
+            answers(it) && ask.atMillis - it.atMillis < AGAIN_MS && arrived(it) }) return null
         return ask
     }
+
+    /** The counts don't say which member has a text, so it is sure only once every member's device does. */
+    private fun arrived(it: V1GroupChatMessage) = it.hold == null &&
+        it.delivery?.let { d -> d.total > 0 && d.delivered >= d.total && d.noPair == 0 } == true
 }
 
 /** On top of a member's chat until it is answered. */
