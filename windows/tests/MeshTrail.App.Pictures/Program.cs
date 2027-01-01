@@ -450,6 +450,28 @@ void Assistance(ThemeVariant look)
     Save(window, "39-assistance-sent", look);
     Open("Lake Weekend");
     Save(window, "40-assistance-sent-group", look);
+
+    // Quick messages: the built-in ones, the editor, and some of the person's own.
+    Open("Ana");
+    Save(window, "41-quick", look);
+    main.Do("edit-quick-messages");
+    foreach (var text in new[] { "At the trailhead", "Camp is set", "Low on water", "Turning back, trail is washed out" })
+    {
+        ((QuickMessagesDialog)main.Shell.Dialog!).Text.Text = text;
+        main.Do("save-quick");
+        Until(() => main.Shell.Dialog is QuickMessagesDialog d && d.Own.Any(o => o.Text == text));
+    }
+    Save(window, "42-quick-editor", look);
+    main.Do("quick-edit", ((QuickMessagesDialog)main.Shell.Dialog!).Own[1]);
+    Until(() => main.Shell is { Typing: true, Dialog: QuickMessagesDialog { Editing: true } });
+    Save(window, "43-quick-editor-change", look);
+    main.Do("cancel");
+    main.Do("cancel");
+    Open("Ridge Crew");
+    Save(window, "44-quick-own-group", look);
+    (window.Width, window.Height) = (window.MinWidth, window.MinHeight);
+    Open("Ana");
+    Save(window, "45-quick-small-window", look);
     Close(main, window);
 
     void Open(string name)

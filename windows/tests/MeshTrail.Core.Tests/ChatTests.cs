@@ -14,6 +14,32 @@ public class ChatTests
     private const string Fixtures = "companion_direct_configuration_v1.tsv";
 
     [Fact]
+    public void Own_quick_messages_keep_the_android_apps_rules()
+    {
+        List<QuickMessage> Of(params string[] texts) => [.. texts.Select(t => new QuickMessage(t))];
+        var own = Of("A", "B", "C");
+        Assert.Equal(Of("A", "B", "C", "Camp is set"), QuickMessages.Add(own, "  Camp is set "));
+        foreach (var bad in new[] { "", " ", "A", " A ", "a\nb", new string('x', 161), "On my way", Urgent.Text })
+        {
+            Assert.Null(QuickMessages.Add(own, bad));
+            Assert.Null(QuickMessages.Edit(own, "B", bad));
+        }
+        Assert.Equal(Of("A", new string('x', 160), "C"), QuickMessages.Edit(own, "B", new string('x', 160)));
+        Assert.Equal(own, QuickMessages.Edit(own, "B", "B"));
+        Assert.Null(QuickMessages.Edit(own, "gone", "D"));
+        var full = Of([.. Enumerable.Range(1, 12).Select(i => $"M{i}")]);
+        Assert.Null(QuickMessages.Add(full, "one more"));
+        Assert.Equal("changed", QuickMessages.Edit(full, "M12", "changed")![11].Text);
+        Assert.Equal(Of("B", "A", "C"), QuickMessages.Move(own, "B", -1));
+        Assert.Equal(Of("A", "C", "B"), QuickMessages.Move(own, "B", 1));
+        Assert.Equal(own, QuickMessages.Move(own, "A", -1));
+        Assert.Equal(own, QuickMessages.Move(own, "C", 1));
+        Assert.Equal(Of("A", "C"), QuickMessages.Remove(own, "B"));
+        // A file from before quick messages has none.
+        Assert.Empty(JsonSerializer.Deserialize<ChatBook>("{\"NextId\":4}")!.Quick);
+    }
+
+    [Fact]
     public void Chat_commands_and_answers_match_the_shared_vectors()
     {
         int commands = 0, answers = 0;

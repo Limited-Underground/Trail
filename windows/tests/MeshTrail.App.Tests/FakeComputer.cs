@@ -28,6 +28,9 @@ internal sealed class FakeComputer : IComputer, IDisposable
     public SavedChats Chats { get; }
     /// <summary>What another start of the app reads.</summary>
     public ChatBook Kept() => new SavedChats(ChatsPath).Load();
+    /// <summary>Nothing more can be written to the chats file.</summary>
+    public void Block() => Directory.CreateDirectory(ChatsPath + ".new");
+    public void Unblock() => Directory.Delete(ChatsPath + ".new");
     public bool Light { get; set; }
     public bool Bubbles { get; set; }
     public double TextSize { get; set; } = 1;

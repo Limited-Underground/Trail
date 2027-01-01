@@ -111,6 +111,7 @@ public sealed partial class Main(IComputer computer, ISessionLog log, MainTiming
                 break;
             case "cancel":
                 if (saving) return;
+                if (DoQuick(action, about)) break;
                 if (dialog is YourCodeDialog or EnterCodeDialog) StopStarting();
                 else if (dialog is not null) dialog = null;
                 else if (editing is not null) editing = null;
@@ -168,7 +169,7 @@ public sealed partial class Main(IComputer computer, ISessionLog log, MainTiming
                 dialog = new ForgetDialog();
                 break;
             default:
-                if (!DoGroups(action, about)) DoChats(action, about);
+                if (!DoQuick(action, about) && !DoGroups(action, about)) DoChats(action, about);
                 break;
         }
         Show();

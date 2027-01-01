@@ -45,7 +45,7 @@
       </StackPanel>
     </Border>
     <Border Grid.Column="1" Classes="card" IsVisible="{Binding HasChat}">
-      <Grid RowDefinitions="Auto,*,Auto,Auto">
+      <Grid RowDefinitions="Auto,*,Auto,Auto,Auto">
         <DockPanel HorizontalSpacing="14">
           <Button DockPanel.Dock="Right" Classes="small" Tag="options" Content="{Binding OptionsLabel}" VerticalAlignment="Center" />
           <StackPanel>
@@ -87,7 +87,8 @@
         </ScrollViewer>
         <TextBlock Grid.Row="2" Classes="said" Classes.strong="{Binding Editing}" Text="{Binding Note}" IsVisible="{Binding HasNote}" Margin="0,6,0,0"
                    AutomationProperties.LiveSetting="Polite" />
-        <Grid Grid.Row="3" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="10" Margin="0,8,0,0" IsVisible="{Binding CanWrite}">
+        <v:QuickBar Grid.Row="3" Margin="0,8,0,0" IsVisible="{Binding CanWrite}" />
+        <Grid Grid.Row="4" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="10" Margin="0,8,0,0" IsVisible="{Binding CanWrite}">
           <TextBox Name="Write" Text="{Binding Draft.Text}" AutomationProperties.Name="Message" />
           <TextBlock Classes="quiet" FontSize="15" Text="Message" Margin="11,0" VerticalAlignment="Center" IsHitTestVisible="False"
                      IsVisible="{Binding #Write.Text, Converter={x:Static StringConverters.IsNullOrEmpty}}" />

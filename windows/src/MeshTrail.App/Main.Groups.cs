@@ -262,6 +262,7 @@ public sealed partial class Main
         JoinGroupDialog => Joining(),
         GroupOptionsDialog o => Book.Group(o.Key) is { } group ? Options(group) : null,
         InviteDialog d => Inviting(d),
+        QuickMessagesDialog => Quick(),
         AppearanceDialog => new AppearanceDialog(computer.Bubbles, computer.Light),
         _ => open,
     };
@@ -363,7 +364,7 @@ public sealed partial class Main
         var urgent = Urgent.Is(draft.Text.Trim());
         var full = editing is null && g.Full && !urgent;
         var others = g.Members.Where(m => m != g.You).Select(m => m.Name).ToList();
-        return new MessagesPage(conversations, lines, places)
+        return WithQuick(new MessagesPage(conversations, lines, places)
         {
             Peer = g.Key,
             Title = g.Title,
@@ -377,7 +378,7 @@ public sealed partial class Main
             CanSend = !full && g.Open,
             CanWrite = g.Open,
             Editing = editing is not null,
-        };
+        }, g.Open, g.Full, g.Blocked, GroupClient.Refusal);
     }
 
     private static string GroupNote(Group g, ConnectionState link) =>

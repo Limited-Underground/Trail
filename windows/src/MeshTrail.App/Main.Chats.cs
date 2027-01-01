@@ -54,7 +54,7 @@ public sealed partial class Main
         chats.Resume();
         groups = new GroupClient(book, Save, log, clock, times.Chats);
         groups.Resume();
-        foreach (var field in new[] { changed, code, nickname, invitation, groupName }) field.PropertyChanged += (_, _) => Show();
+        foreach (var field in new[] { changed, code, nickname, invitation, groupName, newQuick, changedQuick }) field.PropertyChanged += (_, _) => Show();
     }
 
     private void Save()
@@ -448,7 +448,7 @@ public sealed partial class Main
         var urgent = Urgent.Is(draft.Text.Trim());
         var full = editing is null && chat.Full && !urgent;
         var id = DeviceId.Of(Convert.FromHexString(chat.Peer)) ?? "";
-        return new MessagesPage(conversations, lines, places)
+        return WithQuick(new MessagesPage(conversations, lines, places)
         {
             Peer = chat.Peer,
             Title = Name(chat.Peer),
@@ -462,7 +462,7 @@ public sealed partial class Main
             CanSend = !full && !chat.Closed,
             CanWrite = !chat.Closed,
             Editing = editing is not null,
-        };
+        }, chat is { Closed: false, Ready: true }, chat.Full, chat.OnItsWay is not null, ChatClient.Refusal);
     }
 
     private string State(Chat chat, ConnectionState link) => link != ConnectionState.Connected ? "Your device is not connected" : chat.State switch
