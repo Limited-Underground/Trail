@@ -15,6 +15,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 #include "heltec_board_selection.hpp"
 #include "heltec_v4_radio_hal.hpp"
@@ -97,6 +98,8 @@ public:
     // I-512: channel power read while receiving and no packet waits, at most
     // every kNoiseMs; the readings since the last call.
     static constexpr std::uint64_t kNoiseMs = 250;
+    // No frame is longer on the air (255 bytes: 100 ms), with a margin.
+    static constexpr std::uint64_t kLongestFrameMs = 120;
     void measure_noise(bool on) { measure_noise_ = on; }  // off unless a bench build asks
     [[nodiscard]] ChannelNoise::Reading take_noise() { return noise_.take(); }
     // One short SPI read; false when the radio is off or the read failed.
@@ -184,6 +187,7 @@ private:
     std::uint64_t tx_started_ms_{0};
     radio::AirAccess access_{};
     radio::AirPriority tx_priority_{radio::AirPriority::prompt};
+    std::optional<std::uint64_t> header_since_ms_{};  // a frame on its way in was first seen
     bool access_started_{false};  // its first wait runs from the first chance to launch
     LoraCounters counters_{};
     std::array<std::uint8_t, 3> last_packet_status_{};

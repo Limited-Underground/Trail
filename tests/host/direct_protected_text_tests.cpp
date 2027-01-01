@@ -126,6 +126,12 @@ public:
         queued.emplace(frame.data, frame.data + frame.size);
         return {radio::RadioError::none, frame.size};
     }
+    radio::SendResult send_as(radio::ByteView frame, std::uint64_t now, radio::AirPriority priority) override {
+        const auto sent = send(frame, now);
+        if (sent.accepted()) asked = priority;
+        return sent;
+    }
+    radio::AirPriority asked{};  // how soon the queued frame may go (I-633)
     radio::ReceiveResult receive(radio::MutableByteView) override { return {}; }
     void service(std::uint64_t) override {}
     Packet launch(Text& session, std::uint64_t now) {
@@ -3779,6 +3785,8 @@ struct Trio {
     std::uint32_t noise{12345};
     struct InFlight { std::uint64_t due; std::size_t from; Packet frame; };
     std::vector<InFlight> flying{};
+    // Sees each frame before it goes; false: it does not leave the radio.
+    std::function<bool(std::size_t, const Packet&, radio::AirPriority)> on_launch{};
     // What each board's radio did when it left a chat: by its own choice right
     // after that chat's START, before an answer could come (early), or with new
     // keys not in use yet (unused_keys).
@@ -3852,8 +3860,9 @@ struct Trio {
             h.phone();
             if (!h.queue.queued) continue;
             const auto frame = *h.queue.queued;
-            const bool go = h.radio.launch_allowed();
+            bool go = h.radio.launch_allowed();
             h.queue.queued.reset();
+            if (go && on_launch) go = on_launch(i, frame, h.queue.asked);
             if (!go) h.radio.launch_dropped();
             h.radio.queue_drained();
             if (go) {
@@ -4202,6 +4211,73 @@ void radio_urgent_text_first() {
     CHECK(std::all_of(there(live).begin(), there(live).end(), [](std::uint32_t id) { return id == 501; }));
 }
 
+// I-633: how soon each frame of a private chat may go, and a frame the radio
+// gave up on a busy channel is no attempt.
+void radio_air_priorities() {
+    using P = radio::AirPriority;
+    f5_test::active_case = "I-633: priorities of a private chat";
+    fake::reset();
+    auto ab = std::make_unique<Chat>(1, 81, 1);
+    auto cb = std::make_unique<Chat>(5, 81, 11);
+    auto ca = std::make_unique<Chat>(5, 1, 21);
+    auto a = std::make_unique<Hub>(ab->x, std::array{&ab->px, &ca->py}, std::array{*ab->binding_x, *ca->binding_y}, 41);
+    auto b = std::make_unique<Hub>(ab->y, std::array{&ab->py, &cb->py}, std::array{*ab->binding_y, *cb->binding_y}, 42);
+    auto c = std::make_unique<Hub>(cb->x, std::array{&cb->px, &ca->px}, std::array{*cb->binding_x, *ca->binding_x}, 43);
+    Trio air{{a.get(), b.get(), c.get()}};
+    const auto data = [](const Packet& f) {
+        return f.size() > 3 && f[0] == 'O' && f[1] == 'T' && f[3] == static_cast<std::uint8_t>(protocol::v1::Type::data);
+    };
+    unsigned starts = 0, answers = 0, confirmations = 0;
+    air.on_launch = [&](std::size_t, const Packet& f, P asked) {
+        if (const auto kind = Trio::rekey_kind(f); kind != 0) {
+            CHECK(asked == (kind == 1 ? P::normal : P::prompt));
+            ++(kind == 1 ? starts : answers);
+        } else if (data(f)) {
+            CHECK(asked == P::normal || asked == P::background);
+        } else {
+            CHECK(asked == P::prompt);
+            ++confirmations;
+        }
+        return true;
+    };
+    a->text(0, 1);
+    CHECK(air.until_delivered(600000) <= 300000);
+    CHECK(starts > 0 && answers > 0 && confirmations > 0);
+    const auto chat = [&] { return a->radio.live_slot() && *a->radio.live_slot() == a->at[0]; };
+    for (int i = 0; i < 3000 && !chat(); ++i) air.tick();
+    CHECK(chat());
+    air.run(5000);
+
+    f5_test::active_case = "I-633: need assistance in a private chat, on a channel that stays busy";
+    const auto gen = a->owner.held_generation(a->chats[0]);
+    const Packet bytes{'h'};
+    unsigned urgent = 0, left = 0;
+    air.on_launch = [&](std::size_t i, const Packet& f, P asked) {
+        if (i != 0 || !data(f) || asked != P::urgent) return true;
+        if (++urgent <= 8) {
+            a->radio.launch_busy();
+            return false;
+        }
+        ++left;
+        return true;
+    };
+    CHECK(!a->radio.urgent_waiting());
+    DirectResult taken = DirectResult::busy;
+    for (int i = 0; i < 100 && taken != DirectResult::ok; ++i) {
+        taken = a->radio.send_first(a->at[0], gen, 601, bytes.data(), bytes.size());
+        if (taken != DirectResult::ok) air.tick();
+    }
+    CHECK(taken == DirectResult::ok && a->radio.urgent_waiting());
+    DirectConfigurationDelivery phase{};
+    for (int i = 0; i < 60; ++i) {
+        air.tick();
+        CHECK(a->radio.delivery(a->at[0], gen, 601, phase) == DirectResult::ok);
+        if (phase == DirectConfigurationDelivery::delivered || phase == DirectConfigurationDelivery::collected) break;
+    }
+    CHECK(phase == DirectConfigurationDelivery::delivered || phase == DirectConfigurationDelivery::collected);
+    CHECK(urgent == 9 && left == 1 && !a->radio.urgent_waiting());
+}
+
 // I-563: held texts are in RAM only. After a restart the phone sends again.
 void radio_urgent_text_and_restart() {
     using Phase = DirectConfigurationDelivery;
@@ -4539,7 +4615,8 @@ int main(int argc, char** argv) {
     if (argc == 2 && std::strcmp(argv[1], "urgent-first") == 0) {
         direct_text_test::radio_urgent_text_first();
         direct_text_test::radio_urgent_text_and_restart();
-        std::cout << "PASS 2 direct protected text groups (urgent-first)\n";
+        direct_text_test::radio_air_priorities();
+        std::cout << "PASS 3 direct protected text groups (urgent-first)\n";
         return 0;
     }
     // I-538: End chat while someone shares location.

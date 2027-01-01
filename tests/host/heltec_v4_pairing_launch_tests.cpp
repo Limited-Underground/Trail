@@ -154,7 +154,7 @@ void case_floor(FrameType target,bool version2,bool resend,unsigned backoffs,boo
     limits.peer_confirmed_completion=version2;limits.quiet_after_rx_ms=0;limits.responder_turn_delay_ms=0;
     Coordinator a(sa,true,123456,limits),b(sb,false,123456,limits);
     const auto floor=resend?limits.final_send_floor_ms:limits.final_first_send_floor_ms;
-    const std::uint64_t slack=(backoffs || inside_scan)?10:0;
+    const std::uint64_t slack=backoffs?40:inside_scan?10:0;  // a busy channel: 10 ms or more each time
     FrameBuffer selected{};std::size_t bytes=0;std::uint64_t admitted=0;
     const bool ready=select_copy(a,b,sa,target,resend,floor,slack,selected,bytes,admitted);
     CHECK(ready);if(!ready)return;
@@ -164,10 +164,10 @@ void case_floor(FrameType target,bool version2,bool resend,unsigned backoffs,boo
     CHECK(radio.send({selected.data(),bytes},admitted).accepted());
     mock::airtime_us=1000;
     for(unsigned i=0;i<backoffs;++i) {
-        mock::now_us=static_cast<std::int64_t>((admitted+2*i)*1000);
+        mock::now_us=static_cast<std::int64_t>((admitted+12*i)*1000);
         mock::cad_result=RADIOLIB_LORA_DETECTED;
         mock::callback=[](const std::string& op){if(op=="cad_result")mock::now_us+=1000;};
-        radio.launch_queued(admitted+2*i);
+        radio.launch_queued(admitted+12*i);
         CHECK(mock::count("start_tx")==0 && radio.status().transmit_queue_depth==1);
     }
     const auto edge=admitted+slack;
@@ -351,7 +351,7 @@ void discovery_launch_cases() {
                 radio.launch_queued(now);
                 CHECK(mock::count("start_tx") == 0 && radio.status().transmit_queue_depth == 1);
                 if (when == 1) g_discovery.wanted = false;  // hidden while it waits
-                now += 10;
+                now += 12;
                 mock::now_us = static_cast<std::int64_t>(now * 1000);
                 mock::cad_result = RADIOLIB_CHANNEL_FREE;
                 mock::callback = [when](const std::string& op) {

@@ -157,6 +157,7 @@ bool HeltecV4Lora::ok(std::int16_t result) {
 bool HeltecV4Lora::arm_receive() {
     if (!ok(radio_.startReceive())) return false;
     receiving_ = true;
+    header_since_ms_.reset();
     return true;
 }
 
@@ -471,14 +472,13 @@ void HeltecV4Lora::back_off(std::uint64_t now_ms) {
     const auto random = random_number(drawn);
     if (!drawn || !access_.busy(now_ms, random)) {
         ++counters_.tx_busy_dropped;
+        ESP_LOGI("lora_link", "channel busy: given up after %lu ms priority=%u",
+                 static_cast<unsigned long>(access_.waited_ms(now_ms)), static_cast<unsigned>(access_.priority()));
         discard_queued();
         return;
     }
 
     ++counters_.cad_backoffs_scheduled;
-    ESP_LOGI("lora_link", "CAD busy: wait=%lu ms priority=%u waited=%lu ms",
-             static_cast<unsigned long>(access_.try_ms() - now_ms), static_cast<unsigned>(access_.priority()),
-             static_cast<unsigned long>(access_.waited_ms(now_ms)));
 }
 
 std::uint32_t HeltecV4Lora::random_number(bool& ok) {
@@ -509,13 +509,25 @@ void HeltecV4Lora::launch_queued(std::uint64_t now_ms) {
     }
     if (!access_.may_try(now_ms)) return;
 
+    // I-633: a frame on its way in (its header was read) is a busy channel. A
+    // check would end its reception, so none is made while it can still come.
+    std::uint16_t irq = 0;
+    if (receiving_) {
+        if (!read_irq(irq)) return;
+        const bool coming = (irq & RADIOLIB_SX126X_IRQ_HEADER_VALID) != 0 && !receive_completed(irq);
+        if (coming && !header_since_ms_) header_since_ms_ = now_ms;
+        if (coming && now_ms - *header_since_ms_ < kLongestFrameMs) {
+            back_off(now_ms);
+            return;
+        }
+    }
+
     // Standby ends RX without clearing the IRQs. Preserve a frame that
     // completed after service() but before standby. CAD would clear it.
     const auto started_us = esp_timer_get_time();
     note_restart();
     if (!running_ || !ok(radio_.standby())) return;
     receiving_ = false;
-    std::uint16_t irq = 0;
     if (!read_irq(irq)) return;
     if (receive_completed(irq)) {
         if (!take_received_frame(irq, now_ms)) return;

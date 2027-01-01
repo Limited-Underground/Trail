@@ -2111,6 +2111,14 @@ $builds = @(
         )
     },
     @{
+        Name = 'waits before the air by priority, several boards on one channel (I-633)'
+        Output = Join-Path $buildDirectory 'air_access_tests.exe'
+        Sources = @(
+            (Join-Path $projectRoot 'firmware\components\radio\src\lora_airtime.cpp'),
+            (Join-Path $projectRoot 'tests\host\air_access_tests.cpp')
+        )
+    },
+    @{
         Name = 'group load model'
         Output = Join-Path $buildDirectory 'group_load_model_tests.exe'
         Sources = @(

@@ -4,7 +4,8 @@
 // The channel is a model, not a measurement. Assumed: a check misses 5 % of the
 // frames on the air, half of the overlapping frames are still read, 1 % of the
 // others are lost, boards start to send 3 ms after a check, and boards of one
-// group hear each other. Each board handles one frame per pass of its loop.
+// group hear each other. A check ends the reception of a frame on its way in;
+// now none is made once that frame's header (6 ms) was read. Each board handles one frame per pass of its loop.
 
 #include <algorithm>
 #include <array>
@@ -129,6 +130,7 @@ struct Board {
 struct Air {
     Frame frame{};
     std::uint64_t from{}, until{};
+    std::uint64_t cut{0};  // boards whose own check ended its reception
 };
 
 Result simulate(const Case& c, bool now_rules, unsigned seed, std::uint64_t length_ms) {
@@ -188,9 +190,19 @@ Result simulate(const Case& c, bool now_rules, unsigned seed, std::uint64_t leng
         auto& b = boards[self];
         if (!b.queued || t < b.sending_until || !b.heard.empty()) return;
         if (now_rules ? !b.access.may_try(t) : t < b.retry_ms) return;
-        const bool busy = std::any_of(air.begin(), air.end(), [&](const Air& a) {
-            return a.from <= t && t < a.until && a.frame.from != self && hears[self][a.frame.from] && !chance(0.05);
+        const auto bit = std::uint64_t{1} << self;
+        const auto here = [&](const Air& a) {
+            return a.from <= t && t < a.until && a.frame.from != self && hears[self][a.frame.from];
+        };
+        bool busy = now_rules && std::any_of(air.begin(), air.end(), [&](const Air& a) {
+            return here(a) && t >= a.from + 6 && !(a.cut & bit);
         });
+        if (!busy)
+            for (auto& a : air)
+                if (here(a)) {
+                    a.cut |= bit;
+                    if (!chance(0.05)) busy = true;
+                }
         if (!busy) {
             b.queued = false;
             const auto ms = airtime_ms(b.frame.bytes);
@@ -279,7 +291,7 @@ Result simulate(const Case& c, bool now_rules, unsigned seed, std::uint64_t leng
             if (a.until != t) continue;
             for (unsigned r = 0; r < n; ++r) {
                 if (r == a.frame.from || !hears[r][a.frame.from]) continue;
-                bool read = !chance(0.01);
+                bool read = !chance(0.01) && !(a.cut & (std::uint64_t{1} << r));
                 for (const auto& o : air) {
                     if (o.from == a.from && o.frame.from == a.frame.from) continue;
                     if (o.from >= a.until || o.until <= a.from) continue;
