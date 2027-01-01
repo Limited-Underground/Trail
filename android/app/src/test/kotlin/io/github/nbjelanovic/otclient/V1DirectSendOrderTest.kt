@@ -10,6 +10,7 @@ import io.github.nbjelanovic.otprotocol.CompanionDirectStatus
 import io.github.nbjelanovic.otprotocol.CompanionDirectText
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -127,8 +128,56 @@ class V1DirectSendOrderTest {
         assertEquals(one, resent())
         answered(CompanionDirectStatus.BUSY)
         assertNull(resent(), "the device is still sending: the older one waits its few seconds, the newer one behind it")
+        now += DIRECT_BUSY_SOON_MILLIS
+        assertEquals(one, resent())
+    }
+
+    @Test
+    fun aBusyDeviceIsOfferedTheTextSoonAtFirstAndThenLessOften() {
+        // I-632 (2026-12-31 bench): a text refused as busy went again after 7 to 16 s.
+        at(10, 0)
+        assertTrue(model.write(alice, "first"))
+        val one = resent()
+        answered(CompanionDirectStatus.BUSY)
+        val start = now
+        val offers = mutableListOf<Long>()
+        while (now - start < 40_000L) {
+            now += 500L
+            assertTrue(model.heldBack(), "asked at the fast pace")
+            if (resent() == one) { offers += now - start; answered(CompanionDirectStatus.BUSY) }
+        }
+        assertTrue(offers.first() <= 2_000L, "$offers")
+        val (soon, later) = offers.zipWithNext { a, b -> a to b - a }.partition { it.first < DIRECT_BUSY_SOON_FOR_MILLIS }
+        assertTrue(soon.all { it.second == DIRECT_BUSY_SOON_MILLIS }, "$offers")
+        assertTrue(later.isNotEmpty() && later.all { it.second == DIRECT_BUSY_RETRY_MILLIS }, "$offers")
         now += DIRECT_BUSY_RETRY_MILLIS
         assertEquals(one, resent())
+        answered()
+        assertFalse(model.heldBack())
+    }
+
+    @Test
+    fun aFailedTextTheirPhoneHasAllTheSameLetsTheNextOneGo() {
+        // I-632: its receipt came after the device gave up; only the next copy, a minute later, asked about it.
+        at(10, 0)
+        val one = send("first")
+        model.write(alice, "second")
+        delivery(one, CompanionDirectDelivery.FAILED, 5uL)
+        assertNull(resent())
+        now += 5_000L
+        assertEquals(one, (model.pollDelivery(alice) as? CompanionDirectCommand.PollDelivery)?.messageId)
+        delivery(one, CompanionDirectDelivery.COLLECTED, 5uL)
+        assertEquals("second", (model.resendDue(alice) as? CompanionDirectCommand.Send)?.text?.text)
+    }
+
+    @Test
+    fun aFailedTextIsNotAskedAboutForLong() {
+        at(10, 0)
+        val one = send("first")
+        model.write(alice, "second")
+        delivery(one, CompanionDirectDelivery.FAILED, 5uL)
+        now += DIRECT_RECEIPT_GRACE_MILLIS
+        assertNull(model.pollDelivery(alice))
     }
 
     @Test

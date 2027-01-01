@@ -88,6 +88,15 @@ internal const val DIRECT_SEEN_IDS = 256
 internal const val DIRECT_COLLECTED_WAITING = 32
 /** A board that is busy (sending a text or receipt) is asked again this soon. */
 internal const val DIRECT_BUSY_RETRY_MILLIS = 5_000L
+/**
+ * I-632: a text the device was too busy for is offered again this soon at first: what keeps it busy (a text or receipt
+ * of its own) mostly ends within a few seconds. Longer than a poll, so every other poll still asks for new texts.
+ * After [DIRECT_BUSY_SOON_FOR_MILLIS] the device's longest single send is over, and the usual waits hold.
+ */
+internal const val DIRECT_BUSY_SOON_MILLIS = 1_500L
+internal const val DIRECT_BUSY_SOON_FOR_MILLIS = 15_000L
+/** I-632: how long after a text came the phone asks every second for the next one. */
+internal const val DIRECT_TEXT_CAME_MILLIS = 20_000L
 /** D-428: Need assistance waits only until the text now on the radio ends (12 s at most), so it is offered more often. */
 internal const val DIRECT_URGENT_RETRY_MILLIS = 2_000L
 /** I-538: how long an ended chat the device opened by itself waits for its first text before it is shown without. */
@@ -254,6 +263,8 @@ class V1DirectConversations(
     private val copyOut = HashMap<CompanionDirectBinding, Copy>()
     /** When a message last went again, in any chat; null: not since the app started. */
     private var lastRepeat: Long? = null
+    /** I-632: when a new text last came, in any chat; null: not since the app started. */
+    private var lastTextCame: Long? = null
     /** Chats whose other device was just heard, or whose person here just wrote: a repeat there waits for no other chat. */
     private val repeatNow = HashSet<CompanionDirectBinding>()
     private var nextMessageId = firstMessageId.coerceIn(1u, TEXT_ID_MAX)
@@ -932,18 +943,41 @@ class V1DirectConversations(
     }
 
     /**
+     * I-632: the device was too busy for the message on its way less than a minute ago: it is asked at the fast pace,
+     * so the text is offered again when its wait ends and not at a later poll.
+     */
+    fun heldBack(): Boolean {
+        val now = elapsedMillis()
+        return conversations.any { chat ->
+            val list = messages[chat.binding].orEmpty()
+            val since = list.getOrNull(V1DirectQueue.head(list))?.heldSinceMillis ?: 0L
+            chat.composerEnabled && since > 0L && now - since < DIRECT_NO_ANSWER_MILLIS
+        }
+    }
+
+    /**
+     * I-632: a text came moments ago, so more may follow: the other phone sends its next one only once this phone has
+     * the last ([V1DirectQueue]).
+     */
+    fun textJustCame(): Boolean = lastTextCame?.let { elapsedMillis() - it in 0 until DIRECT_TEXT_CAME_MILLIS } == true
+
+    /**
      * The delivery question for the message on its way; taking turns with it, for others that went out before it and may
-     * still arrive (D-428: put back behind Need assistance).
+     * still arrive (D-428: put back behind Need assistance). I-632: while others wait behind it, the one on its
+     * way is asked about for [DIRECT_RECEIPT_GRACE_MILLIS] after its copy went also when it failed: the other phone may
+     * have it all the same, and its receipt then lets the next one go at once.
      */
     fun pollDelivery(binding: CompanionDirectBinding): CompanionDirectCommand? {
         val conversation = conversation(binding)?.takeIf { it.composerEnabled } ?: return null
         val list = messages[binding] ?: return null
-        val asked = list.filter { it.retrying && !it.onPhone && it.generation == conversation.generation &&
-            (it.delivery == null || it.delivery == CompanionDirectDelivery.QUEUED || it.delivery == CompanionDirectDelivery.DELIVERED) }
+        val first = V1DirectQueue.head(list)
+        val late = queue(binding).queued > 0 && lastIssue[binding]?.let { elapsedMillis() - it.elapsed < DIRECT_RECEIPT_GRACE_MILLIS } == true
+        val asked = list.filterIndexed { i, it -> it.retrying && !it.onPhone && it.generation == conversation.generation &&
+            (it.delivery == null || i == first && late && it.delivery == CompanionDirectDelivery.FAILED || it.delivery == CompanionDirectDelivery.QUEUED || it.delivery == CompanionDirectDelivery.DELIVERED) }
         if (asked.isEmpty()) return null
         val turn = deliveryTurns[binding] ?: 0
         deliveryTurns[binding] = (turn + 1) and 0xffff
-        val head = list.getOrNull(V1DirectQueue.head(list))?.takeIf { it in asked }
+        val head = list.getOrNull(first)?.takeIf { it in asked }
         val others = asked.filter { it !== head }
         val next = if (head != null && (turn % 2 == 0 || others.isEmpty())) head
             else others[(if (head != null) turn / 2 else turn) % others.size]
@@ -1046,6 +1080,7 @@ class V1DirectConversations(
                 val cursor = cursors[binding]?.takeIf { it.first == conversation.generation }?.second ?: 0u
                 if (result.text.messageId > cursor) {
                     cursors[binding] = conversation.generation to result.text.messageId
+                    lastTextCame = elapsedMillis()
                     heard(binding)
                     // I-351: the other device was just heard: texts held for it go again now, in order.
                     dueNow(binding, elapsedMillis())
@@ -1179,7 +1214,11 @@ class V1DirectConversations(
                     // copy didn't go, so it isn't counted as one and goes again soon, not after the full wait.
                     // Held back a whole minute, it counts as unanswered (I-320, noteUnanswered).
                     CompanionDirectStatus.BUSY -> m.copy(delivery = next, attempts = (m.attempts - 1).coerceAtLeast(0),
-                        nextAttemptMillis = at + if (V1DirectQueue.urgent(m.text)) DIRECT_URGENT_RETRY_MILLIS else DIRECT_BUSY_RETRY_MILLIS,
+                        nextAttemptMillis = at + when {
+                            m.heldSinceMillis <= 0L || at - m.heldSinceMillis < DIRECT_BUSY_SOON_FOR_MILLIS -> DIRECT_BUSY_SOON_MILLIS
+                            V1DirectQueue.urgent(m.text) -> DIRECT_URGENT_RETRY_MILLIS
+                            else -> DIRECT_BUSY_RETRY_MILLIS
+                        },
                         heldSinceMillis = m.heldSinceMillis.takeIf { it > 0L } ?: at, onPhone = first)
                     else -> m.copy(delivery = next, heldSinceMillis = 0L, onPhone = first)
                 }
