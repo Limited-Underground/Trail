@@ -57,6 +57,12 @@ public sealed partial class MainWindow : Window
             else main.Do(action, about);
             AfterClick(action, about);
         });
+        AddHandler(UrgentButton.PressEvent, (_, e) =>
+        {
+            var sent = main.PressUrgent(e.Step);
+            if (e.Step is not (UrgentStep.End or UrgentStep.Invoke)) return;
+            if (wasWriting || sent) AfterClick("quick", null);
+        });
         AddHandler(LostFocusEvent, (_, e) => wasWriting =
             e is FocusChangedEventArgs { NavigationMethod: NavigationMethod.Pointer, OldFocusedElement: TextBox { Name: "Write" }, NewFocusedElement: Button { Tag: "quick" } }, handledEventsToo: true);
         Activated += (_, _) =>

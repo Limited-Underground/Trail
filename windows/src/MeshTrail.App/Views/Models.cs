@@ -60,7 +60,7 @@ public sealed record ShellModel(object Page, string Device = "", string Id = "",
         (CreateGroupDialog { Creating: false }, _) => [new("Enter", "create group"), new("Esc", "cancel")],
         (InviteDialog or GroupOptionsDialog or JoinGroupDialog { Busy: true }, _) => [new("Esc", "close")],
         (QuickMessagesDialog d, _) => [new("Enter", "save"), new("Esc", d.Editing ? "cancel edit" : "close")],
-        (HelpDialog or AppearanceDialog, _) => [new("Esc", "close")],
+        (HelpDialog or SettingsDialog, _) => [new("Esc", "close")],
         (not null, _) => [new("Esc", "cancel")],
         (_, MessagesPage { Editing: true }) when Typing => [new("Enter", "save"), new("Esc", "leave it as it was")],
         (_, MessagesPage { CanWrite: true } m) when Typing => [new("Enter", m.SendLabel.ToLowerInvariant()), new("Esc", "stop writing"), new("Ctrl+1-3", "pages"), new("PgUp PgDn", "scroll")],
@@ -159,7 +159,7 @@ public sealed record MessagesPage(IReadOnlyList<Conversation> Conversations, IRe
     /// <summary>False when the chat is only for reading: there is no message box then.</summary>
     public bool CanWrite { get; init; } = true;
     public bool Editing { get; init; }
-    public QuickButton Help { get; init; } = new(Urgent.Text);
+    public UrgentQuick Help { get; init; } = new(Urgent.Text);
     /// <summary>The other messages that go with one click.</summary>
     public IReadOnlyList<QuickButton> Quick { get; init; } = [];
     public string OptionsLabel { get; init; } = "Chat options";
@@ -243,17 +243,36 @@ public sealed class NearbyDevice(string code, string distance, string signal, st
 }
 
 /// <summary>A message that goes with one click. It changes in place, so it keeps the keyboard.</summary>
-public sealed class QuickButton(string text) : Changing
+public class QuickButton(string text) : Changing
 {
     public string Text => text;
     public bool On { get; private set; }
     private bool waits;
-    public string Spoken => $"{(waits ? "Queue" : "Send")}: {text}";
+    public virtual string Spoken => $"{(waits ? "Queue" : "Send")}: {text}";
 
     public void Set(bool on, bool queued)
     {
         if ((On, waits) == (on, queued)) return;
         (On, waits) = (on, queued);
+        Changed();
+    }
+}
+
+/// <summary>The red button. It is held, or pressed twice.</summary>
+public sealed class UrgentQuick(string text) : QuickButton(text)
+{
+    /// <summary>It was pressed once.</summary>
+    public bool Armed { get; private set; }
+    /// <summary>How much of it is red: all, or what is done of holding it.</summary>
+    public double Red { get; private set; } = 1;
+    public string Hint { get; private set; } = "";
+    public string Again => "Press again to send";
+    public override string Spoken => Armed ? $"{Again}: {Text}" : Text;
+
+    public void Show(bool armed, double red, string hint)
+    {
+        if ((Armed, Red, Hint) == (armed, red, hint)) return;
+        (Armed, Red, Hint) = (armed, red, hint);
         Changed();
     }
 }
@@ -362,6 +381,6 @@ public sealed record AskDialog(string Title, string Text, string No, string Yes,
 public sealed record ForgetDialog;
 
 /// <summary>Where the person chooses the look and the colours.</summary>
-public sealed record AppearanceDialog(bool Bubbles, bool Light);
+public sealed record SettingsDialog(bool Bubbles, bool Light, bool PressTwice);
 
 public sealed record HelpDialog(IReadOnlyList<Key> Keys);

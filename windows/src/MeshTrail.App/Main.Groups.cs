@@ -263,7 +263,7 @@ public sealed partial class Main
         GroupOptionsDialog o => Book.Group(o.Key) is { } group ? Options(group) : null,
         InviteDialog d => Inviting(d),
         QuickMessagesDialog => Quick(),
-        AppearanceDialog => new AppearanceDialog(computer.Bubbles, computer.Light),
+        SettingsDialog => Settings(),
         _ => open,
     };
 

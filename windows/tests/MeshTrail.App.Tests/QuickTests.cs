@@ -63,8 +63,10 @@ public sealed partial class AppTests
         var before = Said(b).Length;
         b.Main.Do("quick", Ready(b, "Stopping here").DataContext);
         Assert.Equal(before, Said(b).Length);
-        Assert.Equal("Send: Need assistance", ((QuickButton)Ready(b, Urgent.Text).DataContext!).Spoken);
-        b.Click(Ready(b, Urgent.Text));
+        b.Main.Do("quick", Ready(b, Urgent.Text).DataContext); // it has its own way
+        Assert.Equal(before, Said(b).Length);
+        Down(b);
+        b.Clock.Jump(61);
         await b.Until(() => Said(b).Count(t => t == Urgent.Text) == 1, "it goes");
     }, WithAnaMarkoAndCrew);
 
@@ -85,8 +87,10 @@ public sealed partial class AppTests
         b.Press(PhysicalKey.Q);
         b.Press(PhysicalKey.ArrowLeft);
         Assert.Equal(Urgent.Text, HasKeyboard(b));
-        b.Press(PhysicalKey.Enter);
+        KeyDown(b);
+        b.Clock.Jump(61);
         await b.Until(() => Said(b).Contains(Urgent.Text), "sent too");
+        KeyUp(b);
         b.Press(PhysicalKey.M);
         await b.Until(() => b.Shell.Typing, "writing");
         b.Type("q");
@@ -160,11 +164,12 @@ public sealed partial class AppTests
             Assert.True(end.X <= b.Window.Width && end.Y <= b.Window.Height, $"{button.Tag} {end}");
         }
         var help = Ready(b, Urgent.Text);
-        Assert.Equal((Named(b, "Alarm"), Named(b, "OnAlarm")), (Of(help.Background), Of(help.Foreground)));
-        Assert.Equal(Named(b, "OnAlarm"), Of(help.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().Single().Fill));
+        Assert.Equal((Named(b, "Alarm"), Named(b, "OnAlarm")), (Of(help.GetVisualDescendants().OfType<ContentControl>().Single(x => x.Classes.Contains("red")).Background), Of(help.GetVisualDescendants().OfType<ContentControl>().Single(x => x.Classes.Contains("red")).Foreground)));
+        Assert.Equal(Named(b, "OnAlarm"), Of(help.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().Last().Fill));
         Assert.NotEqual(Named(b, "Alarm"), Of(Ready(b, "I'm OK").Background));
         // There is still room to read, and the buttons can be reached.
-        Assert.True(b.Window.GetVisualDescendants().OfType<ScrollViewer>().Single(x => x.Name == "Scroll" && x.IsEffectivelyVisible).Bounds.Height > 60);
+        var room = b.Window.GetVisualDescendants().OfType<ScrollViewer>().Single(x => x.Name == "Scroll" && x.IsEffectivelyVisible).Bounds.Height;
+        Assert.True(room > 60, $"{room}");
     }, computer =>
     {
         WithAna(computer);

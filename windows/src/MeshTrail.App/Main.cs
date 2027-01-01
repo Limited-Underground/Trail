@@ -20,6 +20,10 @@ public sealed record MainTimings
     public TimeSpan ScanAgain { get; init; } = TimeSpan.FromSeconds(3);
     /// <summary>A board that sent nothing for this long leaves the list.</summary>
     public TimeSpan Gone { get; init; } = TimeSpan.FromSeconds(15);
+    /// <summary>"Need assistance" goes when its button is held so long, or pressed again within the last of these, but not at once.</summary>
+    public TimeSpan UrgentHold { get; init; } = TimeSpan.FromSeconds(1);
+    public TimeSpan UrgentPause { get; init; } = TimeSpan.FromMilliseconds(500);
+    public TimeSpan UrgentArmed { get; init; } = TimeSpan.FromSeconds(3);
     public SessionTimings Session { get; init; } = new();
     public ChatTimings Chats { get; init; } = new();
 }
@@ -121,14 +125,17 @@ public sealed partial class Main(IComputer computer, ISessionLog log, MainTiming
             case "theme":
                 Run(() => { computer.Light = !computer.Light; return Task.CompletedTask; });
                 break;
-            case "appearance":
-                dialog ??= new AppearanceDialog(computer.Bubbles, computer.Light);
+            case "settings":
+                dialog ??= Settings();
                 break;
-            case "look-terminal" or "look-bubbles" when dialog is AppearanceDialog:
+            case "look-terminal" or "look-bubbles" when dialog is SettingsDialog:
                 Run(() => { computer.Bubbles = action == "look-bubbles"; return Task.CompletedTask; });
                 break;
-            case "colors-dark" or "colors-light" when dialog is AppearanceDialog:
+            case "colors-dark" or "colors-light" when dialog is SettingsDialog:
                 Run(() => { computer.Light = action == "colors-light"; return Task.CompletedTask; });
+                break;
+            case "urgent-hold" or "urgent-twice" when dialog is SettingsDialog:
+                Run(() => { computer.PressTwice = action == "urgent-twice"; return Task.CompletedTask; });
                 break;
             case "pick" when step == SetupStep.Find && about is NearbyDevice device:
                 Run(() => PairAsync(device));
@@ -174,6 +181,8 @@ public sealed partial class Main(IComputer computer, ISessionLog log, MainTiming
         }
         Show();
     }
+
+    private SettingsDialog Settings() => new(computer.Bubbles, computer.Light, computer.PressTwice);
 
     private bool OnDevicePage => step is null && dialog is null && screen == Screen.Device;
 
@@ -584,6 +593,7 @@ public sealed partial class Main(IComputer computer, ISessionLog log, MainTiming
             Screen.Contacts => Contacts(),
             _ => Device(link),
         };
+        CheckPress();
         var firmware = readings.Last?.FirmwareVersion;
         var assistance = step is null ? Book.Assistance : null;
         Shell = new ShellModel(page, step is null ? savedName ?? board?.Name ?? "" : "", "", firmware is null ? "" : $"Firmware {firmware}",

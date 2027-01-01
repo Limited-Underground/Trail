@@ -66,7 +66,7 @@ public sealed partial class AppTests
         b.Press(PhysicalKey.Escape);
         await b.Until(() => Chat(b).Lines is [{ CanDelete: true, CanEdit: false }, { CanEdit: true }], "one failed, one waits");
         await SameInBoth(b, "chat");
-        foreach (var action in new[] { "options", "nickname", "start-chat", "enter-code", "join-group", "create-group", "appearance", "help" })
+        foreach (var action in new[] { "options", "nickname", "start-chat", "enter-code", "join-group", "create-group", "settings", "help" })
         {
             if (action == "nickname") b.Main.Do("options");
             b.Main.Do(action);
@@ -133,7 +133,7 @@ public sealed partial class AppTests
         await b.Until(() => b.Shell.Typing, "writing");
         b.Type("See you at");
         var before = b.Window.Background;
-        b.Click("Appearance");
+        b.Click("Settings");
         await b.Until(() => b.Text.Contains("Both looks do the same things."), "the box is open");
         b.Click(Tagged(b, "look-bubbles"));
         await b.Until(() => b.Window.Shell is BubblesShell && b.Text.Contains("Both looks do the same things."), "the box stays open in the other look");
@@ -158,7 +158,7 @@ public sealed partial class AppTests
         b.Click("Help");
         await b.Until(() => b.Text.Contains("Shortcuts on this page") && b.Text.Contains("start a chat"), "the shortcuts are listed");
         b.Press(PhysicalKey.Escape);
-        b.Click("Appearance");
+        b.Click("Settings");
         await b.Until(() => b.Text.Contains("Both looks do the same things."), "open again");
         b.Click(Tagged(b, "look-terminal"));
         await b.Until(() => b.Window.Shell is TerminalShell, "back");
@@ -181,8 +181,8 @@ public sealed partial class AppTests
         var (sent, lines) = (b.Board.Groups.Sent.Count, Chat(b).Lines.ToArray());
         async Task Change(string look)
         {
-            b.Click("Appearance");
-            await b.Until(() => b.Shell is { Dialog: AppearanceDialog, Typing: false }, "the box is open");
+            b.Click("Settings");
+            await b.Until(() => b.Shell is { Dialog: SettingsDialog, Typing: false }, "the box is open");
             b.Click(Tagged(b, look));
             b.Press(PhysicalKey.Escape);
             await b.Until(() => !b.Shell.HasDialog && b.Text.Contains("Home by six"), "closed");
@@ -220,9 +220,9 @@ public sealed partial class AppTests
                 await b.Until(() => true, "");
             }
         }
-        await To("appearance");
+        await To("settings");
         b.Press(PhysicalKey.Enter);
-        await b.Until(() => b.Shell.Dialog is AppearanceDialog && (b.Window.FocusManager!.GetFocusedElement() as Button)?.Tag as string == "cancel", "the keyboard is on Close");
+        await b.Until(() => b.Shell.Dialog is SettingsDialog && (b.Window.FocusManager!.GetFocusedElement() as Button)?.Tag as string == "cancel", "the keyboard is on Close");
         await To(bubbles ? "look-terminal" : "look-bubbles");
         b.Press(PhysicalKey.Space);
         await b.Until(() => b.Window.Shell is BubblesShell != bubbles && b.Window.FocusManager!.GetFocusedElement() is Button, "the other look, the keyboard still in the box");
@@ -253,7 +253,7 @@ public sealed partial class AppTests
             b.Window.Show();
             b.Window.Activate();
             await b.Until(() => b.Window.Bounds.Width == width, "the size");
-            foreach (var action in new[] { "page1", "options", "join-group", "create-group", "enter-code", "appearance", "page2", "page3" })
+            foreach (var action in new[] { "page1", "options", "join-group", "create-group", "enter-code", "settings", "page2", "page3" })
             {
                 b.Main.Do("page1");
                 b.Main.Do(action);
