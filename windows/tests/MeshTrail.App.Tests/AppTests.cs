@@ -28,6 +28,8 @@ public sealed partial class AppTests
     {
         Tick = Tick, ReadShown = Tick, ReadHidden = Tick, TryAgain = Tick, ScanAgain = Tick,
         Gone = TimeSpan.FromHours(1), // a slow computer must not lose the made-up devices; tests about that give their own time
+        // Minutes instead of seconds, and a clock that jumps, so a slow computer changes nothing.
+        UrgentHold = TimeSpan.FromSeconds(60), UrgentPause = TimeSpan.FromSeconds(30), UrgentArmed = TimeSpan.FromSeconds(180),
         Session = new()
         {
             BusyWait = Tick, Request = TimeSpan.FromMilliseconds(400), FirstConnectWaits = [], ReconnectWaits = [Tick], ReconnectPeriod = Tick,
@@ -36,11 +38,20 @@ public sealed partial class AppTests
         Chats = new() { Poll = Tick, List = Tick, ListUnready = Tick },
     };
 
-    private sealed class Bench(FakeComputer computer, MemoryLog log, Main main, MainWindow window)
+    /// <summary>The real time, and what a test adds to it.</summary>
+    private sealed class JumpingClock : TimeProvider
+    {
+        private TimeSpan ahead;
+        public void Jump(int seconds) => ahead += TimeSpan.FromSeconds(seconds);
+        public override long GetTimestamp() => base.GetTimestamp() + (long)(ahead.TotalSeconds * TimestampFrequency);
+    }
+
+    private sealed class Bench(FakeComputer computer, MemoryLog log, Main main, MainWindow window, JumpingClock clock)
     {
         public FakeComputer Computer => computer;
         public FakeBoard Board => computer.Board;
         public MemoryLog Log => log;
+        public JumpingClock Clock => clock;
         public Main Main => main;
         public MainWindow Window => window;
         public ShellModel Shell => main.Shell;
@@ -100,11 +111,12 @@ public sealed partial class AppTests
         prepare?.Invoke(computer);
         computer.Bubbles = bubbles;
         var log = new MemoryLog();
-        var main = new Main(computer, log, Quick with { Gone = gone ?? Quick.Gone });
+        var clock = new JumpingClock();
+        var main = new Main(computer, log, Quick with { Gone = gone ?? Quick.Gone }, clock);
         var window = new MainWindow(main);
         window.Show();
         main.Start();
-        try { await test(new Bench(computer, log, main, window)); }
+        try { await test(new Bench(computer, log, main, window, clock)); }
         finally { await main.DisposeAsync(); }
         return true;
     }, CancellationToken.None);

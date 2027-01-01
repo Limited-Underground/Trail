@@ -13,9 +13,11 @@ public interface IComputer
     OpenLink LinkTo(BoardAddress address);
     SavedBoards Boards { get; }
     SavedChats Chats { get; }
-    /// <summary>How the window looks. Both are kept for the next start.</summary>
+    /// <summary>How the window looks. This and the next two are kept for the next start.</summary>
     bool Light { get; set; }
     bool Bubbles { get; set; }
+    /// <summary>An urgent message goes when its button is pressed twice; else the button is held.</summary>
+    bool PressTwice { get; set; }
     /// <summary>The text size of the Windows settings, from 1 to 2.25.</summary>
     double TextSize { get; }
 }
@@ -38,23 +40,29 @@ public sealed class WindowsComputer(string folder) : IComputer
     public bool Light
     {
         get => Look.Contains("light");
-        set => Keep(value, Bubbles);
+        set => Keep(value, Bubbles, PressTwice);
     }
 
     public bool Bubbles
     {
         get => Look.Contains("bubbles");
-        set => Keep(Light, value);
+        set => Keep(Light, value, PressTwice);
+    }
+
+    public bool PressTwice
+    {
+        get => Look.Contains("twice");
+        set => Keep(Light, Bubbles, value);
     }
 
     public double TextSize => new Windows.UI.ViewManagement.UISettings().TextScaleFactor;
 
-    /// <summary>Two words, such as "dark terminal". A file from before the second look has only the first.</summary>
+    /// <summary>Words, such as "dark terminal hold". An older file has fewer, and then the first choice counts.</summary>
     private string[] Look => chosen ??= File.Exists(look) ? File.ReadAllText(look).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries) : [];
 
-    private void Keep(bool light, bool bubbles)
+    private void Keep(bool light, bool bubbles, bool twice)
     {
-        chosen = [light ? "light" : "dark", bubbles ? "bubbles" : "terminal"];
+        chosen = [light ? "light" : "dark", bubbles ? "bubbles" : "terminal", twice ? "twice" : "hold"];
         Directory.CreateDirectory(folder);
         File.WriteAllText(look, string.Join(' ', chosen));
     }

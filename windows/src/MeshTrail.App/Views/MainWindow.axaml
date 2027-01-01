@@ -28,8 +28,8 @@
         </StackPanel>
       </HeaderedContentControl>
     </DataTemplate>
-    <DataTemplate DataType="v:AppearanceDialog">
-      <HeaderedContentControl Classes="frame" Header="Appearance">
+    <DataTemplate DataType="v:SettingsDialog">
+      <HeaderedContentControl Classes="frame" Header="Settings">
         <StackPanel Spacing="12" Margin="6,4">
           <TextBlock Classes="quiet" Text="Look" />
           <UniformGrid Rows="1" ColumnSpacing="10">
@@ -52,6 +52,22 @@
             <Button Classes="choice big" Classes.on="{Binding Light}" Tag="colors-light" Content="Light" />
           </UniformGrid>
           <TextBlock Classes="said quiet" Text="Both looks do the same things. The app remembers your choice." />
+          <TextBlock Classes="quiet" Text="How to send urgent messages" />
+          <UniformGrid Rows="1" ColumnSpacing="10">
+            <Button Classes="choice big" Classes.on="{Binding !PressTwice}" Tag="urgent-hold" AutomationProperties.Name="Hold the button until it's red">
+              <StackPanel>
+                <TextBlock Classes="strong said" Text="Hold the button until it's red" />
+                <TextBlock Classes="said quiet" FontWeight="Normal" Text="It takes 1 second" />
+              </StackPanel>
+            </Button>
+            <Button Classes="choice big" Classes.on="{Binding PressTwice}" Tag="urgent-twice" AutomationProperties.Name="Press, then press again">
+              <StackPanel>
+                <TextBlock Classes="strong said" Text="Press, then press again" />
+                <TextBlock Classes="said quiet" FontWeight="Normal" Text="Within 3 seconds" />
+              </StackPanel>
+            </Button>
+          </UniformGrid>
+          <TextBlock Classes="said quiet" Text="For Need assistance. Enter on the button works the same way." />
           <Button Classes="first" Tag="cancel" Content="Close" HorizontalAlignment="Right" />
         </StackPanel>
       </HeaderedContentControl>

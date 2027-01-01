@@ -8,7 +8,7 @@
       <StackPanel>
         <DockPanel>
           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="9">
-            <Button Tag="appearance" Content="Appearance" Padding="11,1" Margin="0,-2,7,-2" />
+            <Button Tag="settings" Content="Settings" Padding="11,1" Margin="0,-2,7,-2" />
             <Ellipse Width="9" Height="9" Fill="{DynamicResource Accent}" IsVisible="{Binding Connected}" />
             <Ellipse Width="9" Height="9" Stroke="{DynamicResource Quiet}" StrokeThickness="1.5" IsVisible="{Binding !Connected}" />
             <TextBlock Classes="quiet" Text="{Binding Link}" />

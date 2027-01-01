@@ -1,4 +1,5 @@
-<Styles xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+<Styles xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:v="using:MeshTrail.App.Views">
   <!-- One lettering and one size everywhere; weight and colour do the rest. -->
   <Style Selector="Window">
     <Setter Property="Background" Value="{DynamicResource Ground}" />
@@ -68,14 +69,24 @@
   </Style>
   <!-- A message that goes with one click. -->
   <Style Selector="Button.quick"><Setter Property="Padding" Value="9,3" /><Setter Property="MaxWidth" Value="280" /></Style>
+  <!-- "Need assistance" is two layers: letters on the ground, and over them the red one, as far as it reaches. -->
   <Style Selector="Button.help">
-    <Setter Property="Background" Value="{DynamicResource Alarm}" /><Setter Property="BorderBrush" Value="{DynamicResource Alarm}" />
-    <Setter Property="Foreground" Value="{DynamicResource OnAlarm}" /><Setter Property="FontWeight" Value="Bold" />
+    <Setter Property="Padding" Value="0" /><Setter Property="BorderThickness" Value="2" /><Setter Property="FontWeight" Value="Bold" />
+    <Setter Property="Background" Value="{DynamicResource Ground}" /><Setter Property="BorderBrush" Value="{DynamicResource Alarm}" />
   </Style>
   <Style Selector="Button.help:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="{DynamicResource Alarm}" /><Setter Property="BorderBrush" Value="{DynamicResource Text}" />
-    <Setter Property="Foreground" Value="{DynamicResource OnAlarm}" />
+    <Setter Property="Background" Value="{DynamicResource Ground}" /><Setter Property="BorderBrush" Value="{DynamicResource Alarm}" />
   </Style>
+  <Style Selector="Button.help ContentControl">
+    <Setter Property="Padding" Value="8,2" /><Setter Property="Foreground" Value="{DynamicResource Text}" />
+  </Style>
+  <Style Selector="Button.help ContentControl.red">
+    <Setter Property="Background" Value="{DynamicResource Alarm}" /><Setter Property="Foreground" Value="{DynamicResource OnAlarm}" />
+  </Style>
+  <Style Selector="Button.help:disabled ContentControl"><Setter Property="Foreground" Value="{DynamicResource Quiet}" /></Style>
+  <Style Selector="Button.help:disabled v|LeftPart.red"><Setter Property="IsVisible" Value="False" /></Style>
+  <Style Selector="Button.help TextBlock.gone"><Setter Property="Opacity" Value="0" /></Style>
+  <Style Selector="TextBlock.hint"><Setter Property="FontSize" Value="13" /><Setter Property="LineHeight" Value="15" /></Style>
   <!-- Two rows; more of them scroll. -->
   <Style Selector="ScrollViewer.quick"><Setter Property="MaxHeight" Value="62" /></Style>
   <!-- One of a few choices. -->

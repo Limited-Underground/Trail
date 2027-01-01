@@ -32,8 +32,8 @@ The version check names only what this app can do now: group messages (bit 0), i
 Every action has a button. `?` or F1 shows the shortcuts of the open page, and the terminal look also lists them in its bottom
 line. Single letters and numbers do nothing while someone types in a box.
 
-The Appearance button at the top of every page chooses the look and the colours, dark or light. The app keeps the choice in
-`look.txt`. A new installation starts with the terminal look, dark.
+Settings at the top of every page has the look, the colours, dark or light, and how urgent messages are sent. The app keeps
+the choices in `look.txt`. A new installation starts with the terminal look, dark.
 
 | Look | What it is |
 |---|---|
@@ -67,7 +67,12 @@ The rules are the Android app's (`V1DirectConversations.kt`) and the PC test too
   (feature bit 22) also sends it before the texts it holds.
 - "Need assistance" is shown in the warning red, sent and received, in chats and groups. One that came in and was not seen
   stays in a strip across the top of every page until its chat is opened.
-- Quick messages above the message box go with one click, with the Android app's words, also in groups. "Need assistance" comes
+- The red "Need assistance" button goes when it is held for 1 second, or when it is pressed and then pressed again within 3
+  seconds. Settings chooses which; holding is the default. A second press in the first half second doesn't count, so a double
+  click sends nothing. Enter and Space work like the mouse, and a key that is kept down is one press. Another chat or page, a
+  box, another window or the other setting ends a press that was begun, and nothing is sent. A screen reader can't hold a
+  button, so its press always counts as one of two. Written in the message box, the words go as before.
+- Quick messages above the message box go with one click, except the red one, with the Android app's words, also in groups. "Need assistance" comes
   first, in the warning red. Edit quick messages adds up to 12 of the person's own, none longer than a group message can be; they are kept in `chats.dat`.
 - One message per chat is on its way; up to ten wait behind it. A message goes again with the same number until the other
   person's phone or computer has it. Only then it says Delivered.

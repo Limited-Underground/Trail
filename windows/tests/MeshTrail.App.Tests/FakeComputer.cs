@@ -33,6 +33,7 @@ internal sealed class FakeComputer : IComputer, IDisposable
     public void Unblock() => Directory.Delete(ChatsPath + ".new");
     public bool Light { get; set; }
     public bool Bubbles { get; set; }
+    public bool PressTwice { get; set; }
     public double TextSize { get; set; } = 1;
 
     public async Task ScanAsync(Action<FoundBoard> found, CancellationToken cancel)

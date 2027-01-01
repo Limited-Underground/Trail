@@ -170,8 +170,8 @@ void Talking(ThemeVariant look)
     main.Do("page1");
     main.Do("help");
     Shown("17-help");
-    main.Do("appearance");
-    Shown("25-appearance");
+    main.Do("settings");
+    Shown("25-settings");
     main.Do("choose", ((MessagesPage)main.Shell.Page).Conversations.First(c => c.Name == "Ridge Crew"));
     Until(() => main.Shell.Page is MessagesPage { Title: "Ridge Crew" } p && p.Subtitle.EndsWith("and you"));
     Write("On the last climb now");
@@ -472,6 +472,36 @@ void Assistance(ThemeVariant look)
     (window.Width, window.Height) = (window.MinWidth, window.MinHeight);
     Open("Ana");
     Save(window, "45-quick-small-window", look);
+    (window.Width, window.Height) = (1180, 760);
+
+    // Need assistance: held, or pressed twice.
+    UrgentQuick Red() => ((MessagesPage)main.Shell.Page).Help;
+    main.Do("settings");
+    Until(() => main.Shell.Dialog is SettingsDialog);
+    Save(window, "46-settings-urgent", look);
+    main.Do("cancel");
+    Save(window, "47-hold", look);
+    main.PressUrgent(UrgentStep.Start);
+    Until(() => Red().Red is > 0.55 and < 1);
+    Save(window, "48-holding", look);
+    main.PressUrgent(UrgentStep.End);
+    Save(window, "49-let-go-early", look);
+    computer.PressTwice = true;
+    Open("Ridge Crew");
+    Save(window, "50-press-twice", look);
+    main.PressUrgent(UrgentStep.Start);
+    main.PressUrgent(UrgentStep.End);
+    Save(window, "51-pressed-once", look);
+    Until(() => !Red().Armed);
+    Save(window, "52-not-sent", look);
+    (window.Width, window.Height) = (window.MinWidth, window.MinHeight);
+    Open("Ana");
+    main.PressUrgent(UrgentStep.Start);
+    main.PressUrgent(UrgentStep.End);
+    Save(window, "53-pressed-once-small", look);
+    main.Do("settings");
+    Until(() => main.Shell.Dialog is SettingsDialog);
+    Save(window, "54-settings-small", look);
     Close(main, window);
 
     void Open(string name)
