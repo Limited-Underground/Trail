@@ -1080,6 +1080,7 @@ private fun SettingsScreen(
                         Text(stringResource(R.string.quick_edit_all))
                     }
                 }
+                V1UrgentWaySetting()
                 if (onOpenDiagnostics != null) {
                     V1SettingsCard("Diagnostics") {
                         Text("Live signal strength and device readings, for testing.")

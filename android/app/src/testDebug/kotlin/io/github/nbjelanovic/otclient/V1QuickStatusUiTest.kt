@@ -45,7 +45,7 @@ class V1QuickStatusUiTest {
             onSubmitQuickStatus={r,s->calls.add(r to s);false}) } }
         // The saved copy of a built-in status is one chip, not two.
         ui.onAllNodesWithContentDescription("Send: Need assistance").assertCountEquals(1)
-        chip("Need assistance").performClick()
+        chip("Need assistance").hold()
         ui.runOnIdle { assertEquals(listOf(recipient to CompanionQuickStatus.NEED_ASSISTANCE),calls) }
         ui.onNodeWithText("Check whether your status arrived before sending it again.").assertExists()
         assertEquals("Need assistance",prefs.getString("template-0",null))

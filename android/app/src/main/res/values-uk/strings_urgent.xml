@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2027-01-01 (D-192, D-560 hold or tap twice). Needs a native speaker's review before release. -->
+<resources>
+    <string name="urgent_way_title">Як надсилати термінові повідомлення</string>
+    <string name="urgent_way_hold">Утримувати кнопку, доки вона не стане червоною</string>
+    <string name="urgent_way_twice">Натиснути, потім натиснути ще раз</string>
+    <string name="urgent_way_for">Для Need assistance.</string>
+    <string name="urgent_keep_holding">Утримуйте, щоб надіслати Need assistance</string>
+    <string name="urgent_hold_hint">Утримуйте червону кнопку, щоб попросити про допомогу.</string>
+    <string name="urgent_twice_hint">Натисніть червону кнопку двічі, щоб попросити про допомогу.</string>
+    <string name="urgent_tap_again">Натисніть ще раз</string>
+    <string name="urgent_tap_again_spoken">Натисніть ще раз, щоб надіслати.</string>
+    <string name="urgent_not_sent">Не надіслано.</string>
+</resources>

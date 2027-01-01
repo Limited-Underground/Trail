@@ -139,16 +139,20 @@ class V1PracticeTest {
 
     @Test fun oneHintAtATimeAndOnlyTheOneAboutAnOpenCall() {
         fun call(own: Boolean, answer: String? = null) = V1OpenCall("a", listOf("a"), "Megan", at, own, answer)
-        assertEquals(V1Tip.EDIT, V1Tips.next(emptyList(), emptySet()))
-        assertEquals(V1Tip.ANSWER, V1Tips.next(listOf(call(false)), emptySet()))
-        assertEquals(V1Tip.OK, V1Tips.next(listOf(call(true)), emptySet()))
+        fun next(calls: List<V1OpenCall>, seen: Set<String>) = V1Tips.next(calls, seen, V1UrgentWay.HOLD)
+        assertEquals(V1Tip.HOLD, next(emptyList(), emptySet()))
+        assertEquals(V1Tip.TWICE, V1Tips.next(emptyList(), setOf("hold"), V1UrgentWay.TWICE))
+        assertEquals(V1Tip.EDIT, next(emptyList(), setOf("hold")))
+        assertEquals(V1Tip.ANSWER, next(listOf(call(false)), emptySet()))
+        assertEquals(V1Tip.OK, next(listOf(call(true)), emptySet()))
         // An open call leaves no room for the one about the buttons.
-        assertNull(V1Tips.next(listOf(call(false)), setOf("answer")))
-        assertNull(V1Tips.next(listOf(call(false, V1Calls.ON_MY_WAY)), emptySet()))
-        assertNull(V1Tips.next(emptyList(), setOf("edit")))
+        assertNull(next(listOf(call(false)), setOf("answer")))
+        assertNull(next(listOf(call(false, V1Calls.ON_MY_WAY)), emptySet()))
+        assertNull(next(emptyList(), setOf("edit", "hold")))
     }
 
     @Test fun aHintGoesForGoodWithGotItOrWithTheThingItself() {
+        V1Tips.done(V1Tip.HOLD)
         var texts by mutableStateOf(listOf(V1DirectMessage(1u, false, "Hi", null, at)))
         ui.setContent { MaterialTheme {
             val chat = V1DirectChatEntry(V1DirectConversation(0, CompanionDirectState.READY, 3uL, binding), texts)
@@ -164,7 +168,7 @@ class V1PracticeTest {
         ui.onNodeWithText("Answer").performClick()
         ui.onNodeWithText("On my way").performClick()
         ui.onAllNodesWithText("Got it").assertCountEquals(0)
-        assertEquals(setOf("edit", "answer"), AppDisplayPreferences(app).tipsDone())
+        assertEquals(setOf("edit", "answer", "hold"), AppDisplayPreferences(app).tipsDone())
     }
 
     private val people = listOf(V1BoardGroupMember("Luke", true, "aa"), V1BoardGroupMember("Megan", false, "bb"), V1BoardGroupMember("Owen", false, "cc"))

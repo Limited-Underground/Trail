@@ -34,4 +34,9 @@ internal class AppDisplayPreferences(context: Context) : LookStore {
 
     fun setTipsDone(keys: Set<String>): Boolean =
         preferences.edit().putString("tips-done", keys.sorted().joinToString(",")).commit()
+
+    /** D-560: how a call for assistance is sent, "hold" (the default) or "twice". */
+    fun urgentWay(): String? = preferences.getString("urgent-way", null)
+
+    fun setUrgentWay(way: String): Boolean = preferences.edit().putString("urgent-way", way).commit()
 }

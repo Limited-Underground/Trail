@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2027-01-01 (D-192, D-560 hold or tap twice). Needs a native speaker's review before release. -->
+<resources>
+    <string name="urgent_way_title">Comment envoyer des messages urgents</string>
+    <string name="urgent_way_hold">Maintenir le bouton jusqu’à ce qu’il soit rouge</string>
+    <string name="urgent_way_twice">Toucher, puis toucher à nouveau</string>
+    <string name="urgent_way_for">Pour Need assistance.</string>
+    <string name="urgent_keep_holding">Continuez à appuyer pour envoyer Need assistance</string>
+    <string name="urgent_hold_hint">Maintenez le bouton rouge pour demander de l’aide.</string>
+    <string name="urgent_twice_hint">Touchez deux fois le bouton rouge pour demander de l’aide.</string>
+    <string name="urgent_tap_again">Touchez encore pour envoyer</string>
+    <string name="urgent_tap_again_spoken">Touchez encore pour envoyer.</string>
+    <string name="urgent_not_sent">Non envoyé.</string>
+</resources>

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2027-01-01 (D-192, D-560 hold or tap twice). Needs a native speaker's review before release. -->
+<resources>
+    <string name="urgent_way_title">Kako poslati hitne poruke</string>
+    <string name="urgent_way_hold">Držite dugme dok ne postane crveno</string>
+    <string name="urgent_way_twice">Dodirnite, pa dodirnite ponovo</string>
+    <string name="urgent_way_for">Za Need assistance.</string>
+    <string name="urgent_keep_holding">Držite dalje za slanje Need assistance</string>
+    <string name="urgent_hold_hint">Držite crveno dugme da zatražite pomoć.</string>
+    <string name="urgent_twice_hint">Dvaput dodirnite crveno dugme da zatražite pomoć.</string>
+    <string name="urgent_tap_again">Dodirnite ponovo za slanje</string>
+    <string name="urgent_tap_again_spoken">Dodirnite ponovo za slanje.</string>
+    <string name="urgent_not_sent">Nije poslato.</string>
+</resources>

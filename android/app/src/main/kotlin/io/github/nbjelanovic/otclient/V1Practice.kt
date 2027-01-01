@@ -172,7 +172,7 @@ internal fun v1PracticeOffered(preferences: AppDisplayPreferences, kind: V1Launc
 }
 
 /** Hints about what the app has today; the others come with what they are about. */
-internal enum class V1Tip(val key: String) { ANSWER("answer"), OK("ok"), EDIT("edit") }
+internal enum class V1Tip(val key: String) { ANSWER("answer"), OK("ok"), EDIT("edit"), HOLD("hold"), TWICE("twice") }
 
 /** The hints that are done with: read, or the thing itself was done. */
 internal object V1Tips {
@@ -192,10 +192,10 @@ internal object V1Tips {
     }
 
     /** One at a time, and while a call is open only the one about it. */
-    fun next(calls: List<V1OpenCall>, seen: Set<String>): V1Tip? = when {
+    fun next(calls: List<V1OpenCall>, seen: Set<String>, way: V1UrgentWay): V1Tip? = when {
         calls.any { !it.own && !it.calm && it.answer == null } -> V1Tip.ANSWER
         calls.any { it.own } -> V1Tip.OK
-        calls.isEmpty() -> V1Tip.EDIT
+        calls.isEmpty() -> (if (way == V1UrgentWay.HOLD) V1Tip.HOLD else V1Tip.TWICE).takeIf { it.key !in seen } ?: V1Tip.EDIT
         else -> null
     }?.takeIf { it.key !in seen }
 }
@@ -207,19 +207,27 @@ internal fun V1TipLine(calls: List<V1OpenCall>) {
     val context = LocalContext.current
     val store = remember(context) { V1Tips.also { it.open(context) } }
     val seen by store.seen.collectAsState()
-    val tip = V1Tips.next(calls, seen) ?: return
+    val tip = V1Tips.next(calls, seen, v1UrgentWay()) ?: return
     if (WindowInsets.isImeVisible || v1WindowHeight() / LocalDensity.current.fontScale < 400.dp) return
+    V1TipBubble(stringResource(when (tip) {
+        V1Tip.ANSWER -> R.string.tip_answer
+        V1Tip.OK -> R.string.tip_ok
+        V1Tip.EDIT -> R.string.tip_edit
+        V1Tip.HOLD -> R.string.urgent_hold_hint
+        V1Tip.TWICE -> R.string.urgent_twice_hint
+    })) { store.done(tip) }
+}
+
+/** With [onGotIt] a hint that stays until then; without, a word about what is happening now. */
+@Composable
+internal fun V1TipBubble(text: String, onGotIt: (() -> Unit)? = null) =
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.End) {
         Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest,
             contentColor = MaterialTheme.colorScheme.onSurface) {
-            Row(Modifier.padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(when (tip) {
-                    V1Tip.ANSWER -> R.string.tip_answer
-                    V1Tip.OK -> R.string.tip_ok
-                    V1Tip.EDIT -> R.string.tip_edit
-                }), Modifier.weight(1f, fill = false).padding(vertical = 8.dp), style = MaterialTheme.typography.bodyMedium)
-                TextButton({ store.done(tip) }, Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.tip_got_it)) }
+            Row(Modifier.padding(start = 12.dp, end = if (onGotIt == null) 12.dp else 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(text, Modifier.weight(1f, fill = false).padding(vertical = 8.dp)
+                    .semantics { if (onGotIt == null) liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodyMedium)
+                if (onGotIt != null) TextButton(onGotIt, Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.tip_got_it)) }
             }
         }
     }
-}

@@ -86,7 +86,7 @@ class V1GroupChatScreenTest {
             compose.onNodeWithContentDescription("Queue: $it").assertIsEnabled()
         }
         compose.onNodeWithText("Queue").assertIsEnabled()
-        compose.onNodeWithContentDescription("Send: Need assistance").performClick()
+        compose.onNodeWithContentDescription("Send: Need assistance").hold()
         compose.onNodeWithText("Queue").performClick()
         assertEquals(listOf("Need assistance", "Hello"), sent)
     }

@@ -228,6 +228,8 @@ it does not amend the frozen OTAR plan, its identifiers, or its release promises
   message" or "Urgent message", as for the paired conversation.
 - Practice and hints (OT-0775): `v1-app-settings` also keeps whether the practice is still offered after an
   update and which hints were read. The practice itself stays in memory and is never stored or sent.
+- Sending a call for assistance (OT-0776): `v1-app-settings` also keeps the way chosen in Settings, holding the
+  button or tapping it twice. It stays on this phone. A started hold or a first tap is never stored.
 - Calls for assistance (OT-0774): `v1-calls` keeps which "Need assistance" messages this phone hid or
   answered, so their bar stays away after a restart: per call a short hash, its time and the ready answer
   given, and since when the app counts. No name, chat, location or received text.

@@ -218,7 +218,7 @@ class V1GroupChatUiTest {
         ui.onNodeWithText("Message").performTextClearance()
         ui.onNodeWithText("Message").performTextInput("Camp at 6")
         ui.onNodeWithText("Send").performClick()
-        ui.onNodeWithContentDescription("Send: Need assistance").performClick()
+        ui.onNodeWithContentDescription("Send: Need assistance").hold()
         ui.runOnIdle {
             assertEquals(listOf(GROUP to "Camp at 6", GROUP to "Need assistance"), sent)
         }
@@ -387,12 +387,12 @@ class V1GroupChatUiTest {
         ui.onNodeWithText("Crew").performClick()
         ui.onNodeWithText(stopped).assertExists()
         ui.onNodeWithContentDescription("Try again: Lunch").assertExists()
-        ui.onNodeWithContentDescription("Send: Need assistance").performClick()
+        ui.onNodeWithContentDescription("Send: Need assistance").hold()
         ui.runOnIdle { chat.value = V1GroupChatState(true, listOf(held(1, "Lunch", V1GroupHold.UNCONFIRMED),
             held(2, "Left path", V1GroupHold.UNCONFIRMED), held(3, "Ice", V1GroupHold.QUEUED))) }
         ui.onNodeWithText("Queued messages wait", substring = true).assertDoesNotExist()
         ui.onNodeWithText(stopped).assertDoesNotExist()
-        ui.onNodeWithContentDescription("Send: Need assistance").performClick()
+        ui.onNodeWithContentDescription("Send: Need assistance").hold()
         ui.runOnIdle {
             assertEquals(listOf("Need assistance", "Need assistance"), sent)
             chat.value = V1GroupChatState(true, listOf(held(1, "Lunch", V1GroupHold.STOPPED)))

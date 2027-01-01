@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- D-560: holding or tapping twice to send a call for assistance. -->
+<resources>
+    <string name="urgent_way_title">How to send urgent messages</string>
+    <string name="urgent_way_hold">Hold the button until it\'s red</string>
+    <string name="urgent_way_twice">Tap, then tap again</string>
+    <string name="urgent_way_for">For Need assistance.</string>
+    <string name="urgent_keep_holding">Keep holding to send Need assistance</string>
+    <string name="urgent_hold_hint">Hold the red button to ask for assistance.</string>
+    <string name="urgent_twice_hint">Tap the red button twice to ask for assistance.</string>
+    <string name="urgent_tap_again">Tap again to send</string>
+    <string name="urgent_tap_again_spoken">Tap again to send.</string>
+    <string name="urgent_not_sent">Not sent.</string>
+</resources>

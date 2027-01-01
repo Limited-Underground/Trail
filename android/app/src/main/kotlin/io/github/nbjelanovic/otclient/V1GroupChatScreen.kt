@@ -350,8 +350,8 @@ internal fun V1GroupConversationScreen(
         // D-481: Need assistance always goes, ahead of the queue; the other quick messages are queued like a text.
         V1QuickRow(choices, queue.waits,
             enabled = { canSend && queue.allows(it) && V1GroupChatRules.refusal(it) == null },
-            onSend = { send(it) }, onEdit = { V1Tips.done(V1Tip.EDIT); onCustomize() }, editable = templatesReadable)
-        V1TipLine(calls)
+            onSend = { send(it) }, onEdit = { V1Tips.done(V1Tip.EDIT); onCustomize() }, editable = templatesReadable,
+            chat = key, tips = calls)
         val written = if (editing != null) editText else draft
         val refusal = V1GroupChatRules.refusal(written).takeIf { written.isNotEmpty() }
         val full = editing == null && canSend && queue.full

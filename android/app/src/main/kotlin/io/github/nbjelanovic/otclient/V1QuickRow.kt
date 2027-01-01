@@ -31,7 +31,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
@@ -55,11 +54,26 @@ internal fun V1QuickRow(
     onSend: (String) -> Unit,
     onEdit: () -> Unit,
     editable: Boolean = true,
-) = BoxWithConstraints(Modifier.fillMaxWidth()) {
+    /** The chat these go to; a hold or a first tap never carries over to another one. */
+    chat: Any? = null,
+    /** The open calls, for the hint below; null: no hints. */
+    tips: List<V1OpenCall>? = null,
+) {
+    val way = v1UrgentWay()
+    val press = remember(chat, way) { V1UrgentPress(way) }
+    Column(Modifier.fillMaxWidth()) {
+        V1QuickButtons(choices, waits, enabled, onSend, onEdit, editable, press)
+        if (!V1UrgentLine(press) && tips != null) V1TipLine(tips)
+    }
+}
+
+@Composable
+private fun V1QuickButtons(choices: List<String>, waits: Boolean, enabled: (String) -> Boolean, onSend: (String) -> Unit,
+    onEdit: () -> Unit, editable: Boolean, press: V1UrgentPress) = BoxWithConstraints(Modifier.fillMaxWidth()) {
     @Composable fun spoken(value: String) =
         stringResource(if (waits && value != V1Calls.CALL) R.string.direct_queue_quick else R.string.direct_send_quick, value)
     @Composable fun Call(modifier: Modifier = Modifier) =
-        V1RedButton(V1Calls.CALL, modifier, enabled(V1Calls.CALL), spoken(V1Calls.CALL)) { onSend(V1Calls.CALL) }
+        V1UrgentButton(V1Calls.CALL, press, modifier, enabled(V1Calls.CALL), spoken(V1Calls.CALL)) { onSend(V1Calls.CALL) }
     @Composable fun Others(modifier: Modifier) = Row(modifier.testTag(V1_QUICK_MESSAGES_TAG).horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         choices.filter { it != V1Calls.CALL }.forEach { value ->
@@ -83,22 +97,17 @@ internal fun V1QuickRow(
     }
 }
 
-/** Need assistance, as its button and, without [onClick], as its picture in the editor. */
+/** Need assistance's picture in the editor. */
 @Composable
-internal fun V1RedButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, spoken: String? = null,
-    onClick: (() -> Unit)? = null) {
-    val look: @Composable () -> Unit = {
-        Row(Modifier.heightIn(min = 40.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Icon(V1ChatIcons.Warning, contentDescription = null, modifier = Modifier.size(18.dp))
-            Text(text, style = MaterialTheme.typography.labelLarge)
-        }
-    }
-    val red = MaterialTheme.colorScheme.errorContainer
-    val on = MaterialTheme.colorScheme.onErrorContainer
-    if (onClick == null) Surface(shape = RoundedCornerShape(8.dp), color = red, contentColor = on, content = look)
-    else Surface(onClick, modifier.alpha(if (enabled) 1f else 0.5f).semantics { spoken?.let { contentDescription = it } }, enabled,
-        RoundedCornerShape(8.dp), red, on, content = look)
+internal fun V1RedButton(text: String) = Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.errorContainer) {
+    V1RedLabel(text, MaterialTheme.colorScheme.onErrorContainer)
+}
+
+@Composable
+internal fun V1RedLabel(text: String, ink: Color) = Row(Modifier.heightIn(min = 40.dp).padding(horizontal = 10.dp),
+    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    Icon(V1ChatIcons.Warning, contentDescription = null, modifier = Modifier.size(18.dp), tint = ink)
+    Text(text, color = ink, style = MaterialTheme.typography.labelLarge)
 }
 
 /** As a suggestion chip looks; that one takes no long press. */

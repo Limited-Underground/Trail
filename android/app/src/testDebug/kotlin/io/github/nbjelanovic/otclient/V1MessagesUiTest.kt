@@ -139,12 +139,12 @@ class V1MessagesUiTest {
         ui.onNodeWithText("0/86").assertExists()
     }
 
-    @Test fun oneTapOnAQuickMessageChipSendsIt() {
+    @Test fun holdingNeedAssistanceSendsIt() {
         val statuses = mutableListOf<CompanionQuickStatus>()
         ui.setContent { MaterialTheme { V1MessagesScreen("Device connected", {}, initiallyOpen = true,
             quickStatus = V1QuickStatusState(V1QuickStatusRecipient()),
             onSubmitQuickStatus = { _, status -> statuses += status; true }) } }
-        ui.onNodeWithContentDescription("Send: Need assistance").performClick()
+        ui.onNodeWithContentDescription("Send: Need assistance").hold()
         ui.runOnIdle { assertEquals(listOf(CompanionQuickStatus.NEED_ASSISTANCE), statuses) }
     }
 

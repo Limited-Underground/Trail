@@ -509,8 +509,8 @@ internal fun V1DirectConversationScreen(
         V1QuickRow(choices, queue.waits,
             // A real call can't be made from the practice, so its button doesn't look as if it could.
             enabled = { practice == null && canSend && queue.allows(it) && V1DirectChatRules.refusal(it) == null },
-            onSend = { send(it) }, onEdit = { V1Tips.done(V1Tip.EDIT); onCustomize() }, editable = templatesReadable)
-        if (practice == null) V1TipLine(calls)
+            onSend = { send(it) }, onEdit = { V1Tips.done(V1Tip.EDIT); onCustomize() }, editable = templatesReadable,
+            chat = key, tips = calls.takeIf { practice == null })
         val written = if (editing != null) editText else draft
         val refusal = V1DirectChatRules.refusal(written).takeIf { written.isNotEmpty() }
         val full = editing == null && canSend && queue.full

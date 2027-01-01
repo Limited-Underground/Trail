@@ -772,8 +772,8 @@ private fun V1ConversationScreen(
         V1QuickRow(choices, waits = false, enabled = { value ->
             if (V1QuickStatusComposer.fromTemplate(value) != null) quickStatus.recipient != null
             else textMessages.recipient != null && V1TextComposer.refusal(value) == null && textMessages.pause.allows(value)
-        }, onSend = onChoose, onEdit = { V1Tips.done(V1Tip.EDIT); onCustomize() }, editable = templatesReadable)
-        V1TipLine(emptyList())
+        }, onSend = onChoose, onEdit = { V1Tips.done(V1Tip.EDIT); onCustomize() }, editable = templatesReadable,
+            tips = emptyList())
         // D-219 rule 8: the box and Send stay at the bottom, above the keyboard.
         val refusal = V1TextComposer.refusal(draft).takeIf { draft.isNotEmpty() }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
