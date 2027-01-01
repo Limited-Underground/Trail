@@ -10,11 +10,7 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
@@ -27,6 +23,9 @@ internal fun V1HomeScreen(
     onConfirmGroupConfirmation: (V1GroupConfirmationOffer) -> Boolean = { false },
     onCancelGroupConfirmation: (V1GroupConfirmationOffer) -> Boolean = { false },
     additionalDeviceTools: @Composable () -> Unit = {},
+    /** I-642: counts up when Settings asks for the quick message editor. */
+    quickEditorRequest: Int = 0,
+    onQuickEditorClosed: () -> Unit = {},
     onSubmitQuickStatus: (V1QuickStatusRecipient, io.github.nbjelanovic.otprotocol.CompanionQuickStatus) -> Boolean = { _, _ -> false },
     onSubmitText: (V1QuickStatusRecipient, String) -> Boolean = { _, _ -> false },
     onBoardGroupAction: (V1BoardGroupAction) -> Boolean = { false },
@@ -99,7 +98,9 @@ internal fun V1HomeScreen(
         directChat.chats.any { V1DirectChatReadMarks.unread(it, directSeen).isNotEmpty() } ||
         serverChat.shown.any { it.unread.isNotEmpty() }
     val assistance = V1ConversationRules.pendingAssistance(history, seenThrough)
-    val groupAssistance = V1GroupChatUnread.pendingAssistance(groupChat.messages, groupSeen)
+    // I-635: every other open call, from groups and private chats, until it is answered or hidden in its chat.
+    val calls = rememberV1CallsElsewhere(groupChat, bluetooth?.groupRoster ?: V1BoardGroupState(), directChat, groupSeen, directSeen) +
+        listOfNotNull(assistance?.let { V1CallElsewhere(V1ConversationKey.Paired, null, V1_PAIRED_CONVERSATION_NAME, it.atMillis) })
     var openConversationRequest by rememberSaveable { mutableIntStateOf(0) }
     var openConversationTarget by rememberSaveable { mutableStateOf(V1ConversationKey.Paired.key) }
     fun openConversation(target: V1ConversationKey) {
@@ -126,10 +127,16 @@ internal fun V1HomeScreen(
     Column(Modifier.fillMaxSize()) {
     // D-354: the app or the device must be updated first; messages stay readable.
     V1UpdateNeededBanner(readySession?.configuration?.compatibility)
-    if (assistance != null || groupAssistance != null) V1AssistanceBanner(onOpen = {
-        openConversation(if (assistance != null) V1ConversationKey.Paired
-            else V1ConversationKey.Group(checkNotNull(groupAssistance).groupId))
-    })
+    var handledEditorRequest by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(quickEditorRequest) {
+        if (quickEditorRequest > handledEditorRequest) {
+            navigation = navigation.select(V1AppDestination.MESSAGES)
+            openConversationTarget = V1_OPEN_QUICK_EDITOR
+            openConversationRequest++
+        }
+        handledEditorRequest = quickEditorRequest
+    }
+    V1CallStrip(calls, System.currentTimeMillis(), ::openConversation)
     V1AppShell(
         state = V1AppNavigationState.empty().select(destination),
         onDestinationSelected = { navigation = navigation.select(it) },
@@ -150,6 +157,11 @@ internal fun V1HomeScreen(
                 discoverable = readySession?.configuration?.publiclyDiscoverable,
                 onReadPublicProfile = onReadPublicProfile,
                 onOpenGroupTab = { navigation = navigation.select(V1AppDestination.GROUP) },
+                // I-642: the editor was opened from Settings, so it goes back there.
+                onSettingsEditorClosed = {
+                    navigation = navigation.select(V1AppDestination.DEVICE)
+                    onQuickEditorClosed()
+                },
                 // D-295: Discoverable off, keeping the name people nearby see.
                 onHideFromNearby = {
                     readySession?.configuration?.publicName?.let { onWritePublicProfile(it, false) } ?: false
@@ -241,23 +253,6 @@ internal fun V1HomeScreen(
         } },
     )
     }
-    }
-}
-
-/** D-221 Q-3: a received "Need assistance" stays across the top of the app until the conversation is opened. */
-@Composable
-private fun V1AssistanceBanner(onOpen: () -> Unit) {
-    Surface(color = MaterialTheme.colorScheme.errorContainer, contentColor = MaterialTheme.colorScheme.onErrorContainer,
-        modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Assertive }) {
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            // One line, so it leaves room on small screens at large font; the conversation shows who and when.
-            Text("Need assistance", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f)
-                .semantics { contentDescription = "Need assistance from $V1_PAIRED_CONVERSATION_NAME" })
-            Button(onClick = onOpen, modifier = Modifier.heightIn(min = 48.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error,
-                    contentColor = MaterialTheme.colorScheme.onError)) { Text("Open") }
-        }
     }
 }
 

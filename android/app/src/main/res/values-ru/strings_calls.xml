@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2027-01-01 (D-192, I-635 and I-642 urgent bar and quick messages). Needs a native speaker's review before release. -->
+<resources>
+    <string name="call_needs">%1$s: нужна помощь</string>
+    <string name="call_answer">Ответить</string>
+    <string name="call_hide">Скрыть</string>
+    <string name="call_hide_here">Скрыть на этом телефоне</string>
+    <string name="call_you_go">Вы в пути</string>
+    <string name="call_you_help">Вы сообщили, что помощь в пути</string>
+    <string name="call_asked">%1$s: запрос в %2$s</string>
+    <string name="call_you">Вы</string>
+    <string name="call_you_asked">Вы попросили о помощи</string>
+    <string name="call_no_answer">Пока нет ответа</string>
+    <string name="call_ok_now">Теперь я в порядке</string>
+    <string name="call_mistake">Отправлено по ошибке</string>
+    <string name="call_show_all">Показать все</string>
+    <string name="call_show_fewer">Показать меньше</string>
+    <string name="call_names_first">%1$s. Первый запрос в %2$s.</string>
+    <string name="call_private">Личный чат</string>
+    <string name="call_open">Открыть</string>
+    <string name="quick_edit">Изменить</string>
+    <string name="quick_edit_all">Изменить быстрые сообщения</string>
+    <string name="quick_back">Назад</string>
+    <string name="quick_fixed">Всегда первое и всегда срочное. Его нельзя изменить или удалить.</string>
+    <string name="quick_settings_help">Кнопки над полем сообщения.</string>
+    <string name="quick_limit">До 80 латинских букв; кириллица, буквы со знаками и эмодзи занимают больше.</string>
+    <string name="quick_counter_long">Слишком длинное: %1$d/80 · %2$d/12 своих сообщений</string>
+    <string name="quick_long">Слишком длинное для отправки: %1$d из 80. Нажмите Edit, чтобы сократить.</string>
+    <string name="quick_long_groups">Слишком длинное для групп: %1$d из 80. В личных чатах оно работает.</string>
+    <plurals name="call_people">
+        <item quantity="one">%1$d человеку нужна помощь</item>
+        <item quantity="few">%1$d людям нужна помощь</item>
+        <item quantity="many">%1$d людям нужна помощь</item>
+        <item quantity="other">%1$d человека просят о помощи</item>
+    </plurals>
+</resources>

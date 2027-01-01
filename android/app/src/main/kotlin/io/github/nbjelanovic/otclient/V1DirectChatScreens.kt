@@ -2,7 +2,6 @@ package io.github.nbjelanovic.otclient
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,13 +33,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -75,7 +74,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
-import io.github.nbjelanovic.otprotocol.CompanionDirectDelivery
 import io.github.nbjelanovic.otprotocol.CompanionDirectRole
 import io.github.nbjelanovic.otprotocol.CompanionDirectState
 import io.github.nbjelanovic.otprotocol.CompanionFeature
@@ -368,6 +366,9 @@ internal fun V1DirectConversationScreen(
     /** D-423: the contact this one looks like since it changed its name; null: none. */
     lookalike: String? = null,
     onOptions: () -> Unit = {},
+    /** I-642: opens the quick message editor; [templatesReadable] false: the saved ones can't be read. */
+    onCustomize: () -> Unit = {},
+    templatesReadable: Boolean = true,
 ) {
     val key = chat.key.key
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -460,6 +461,9 @@ internal fun V1DirectConversationScreen(
             }
             IconButton(onClick = onOptions) { Icon(V1ChatIcons.Info, contentDescription = V1ChatOptionsText.OPTIONS) }
         }
+        val marks = rememberV1CallMarks()
+        val seen by V1DirectChatReadMarks.seen.collectAsState()
+        V1CallBars(V1Calls.of(V1Calls.lines(chat, personName ?: chat.name, seen), marks), canSend, nowMillis = nowMillis(), onSend = ::send)
         Column(Modifier.weight(1f).fillMaxWidth().testTag(V1_CONVERSATION_HISTORY_TAG).verticalScroll(historyScroll)
             .padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             // While Connected the title bar is enough (Chat options says "Connected"); otherwise this says why Send is off.
@@ -495,17 +499,10 @@ internal fun V1DirectConversationScreen(
             if (editMissed) Text(stringResource(R.string.direct_edit_missed), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error)
         }
-        Row(Modifier.fillMaxWidth().testTag(V1_QUICK_MESSAGES_TAG).horizontalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            choices.forEach { value ->
-                // D-428: Need assistance always goes, ahead of the queue; the other quick messages are queued like a text.
-                val spoken = stringResource(if (queue.waits && !V1DirectQueue.urgent(value)) R.string.direct_queue_quick
-                    else R.string.direct_send_quick, value)
-                SuggestionChip(onClick = { send(value) },
-                    enabled = canSend && queue.allows(value) && V1DirectChatRules.refusal(value) == null,
-                    label = { Text(value) }, modifier = Modifier.semantics { contentDescription = spoken })
-            }
-        }
+        // D-428: Need assistance always goes, ahead of the queue; the other quick messages are queued like a text.
+        V1QuickRow(choices, queue.waits,
+            enabled = { canSend && queue.allows(it) && V1DirectChatRules.refusal(it) == null },
+            onSend = { send(it) }, onEdit = onCustomize, editable = templatesReadable)
         val written = if (editing != null) editText else draft
         val refusal = V1DirectChatRules.refusal(written).takeIf { written.isNotEmpty() }
         val full = editing == null && canSend && queue.full
@@ -577,7 +574,8 @@ private fun DirectBubble(message: V1DirectMessage, nowMillis: Long, shown: V1Dir
                         stringResource(shown.resource).takeIf { message.outgoing },
                     ).joinToString(" · ")
                     if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.bodySmall,
-                        color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                        color = if (failed) MaterialTheme.colorScheme.error
+                            else if (urgent) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }

@@ -17,14 +17,13 @@
     <string name="messages_queue_unavailable">Gespeicherte Nachrichten konnten nicht geöffnet oder aktualisiert werden.</string>
     <string name="messages_templates_unreadable">MeshTrail konnte deine gespeicherten Schnellnachrichten nicht lesen.</string>
     <string name="messages_quick_title">Schnellnachrichten</string>
-    <string name="messages_quick_done">Fertig</string>
-    <string name="messages_quick_body">Schnellstatus geht an das andere gekoppelte Gerät.\nGespeicherte Nachrichten bleiben auf diesem Telefon, bis du sie sendest.</string>
+    <string name="messages_quick_body">Gespeicherte Nachrichten bleiben auf diesem Telefon, bis du sie sendest.</string>
     <string name="messages_draft_kept">Dein Entwurf ist noch da, weil MeshTrail das Speichern nicht bestätigen konnte.</string>
     <string name="messages_quick_label_new">Deine Schnellnachricht</string>
     <string name="messages_quick_label_edit">Schnellnachricht bearbeiten</string>
     <string name="messages_quick_stale">Diese Schnellnachricht hat sich geändert. Brich die Bearbeitung ab, bevor du sie erneut wählst.</string>
-    <string name="messages_quick_invalid">Gib eine andere Nachricht mit 1–160 Zeichen einfachem Text ein.</string>
-    <string name="messages_quick_counter">%1$d/160 · %2$d/12 eigene Nachrichten</string>
+    <string name="messages_quick_invalid">Gib eine andere Nachricht mit 1–80 Zeichen einfachem Text ein.</string>
+    <string name="messages_quick_counter">%1$d/80 · %2$d/12 eigene Nachrichten</string>
     <string name="messages_quick_save_new">Schnellnachricht speichern</string>
     <string name="messages_quick_save_edit">Änderungen speichern</string>
     <string name="messages_quick_cancel">Bearbeitung abbrechen</string>

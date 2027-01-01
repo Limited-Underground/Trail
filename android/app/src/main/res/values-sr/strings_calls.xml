@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2027-01-01 (D-192, I-635 and I-642 urgent bar and quick messages). Needs a native speaker's review before release. -->
+<resources>
+    <string name="call_needs">%1$s треба помоћ</string>
+    <string name="call_answer">Одговори</string>
+    <string name="call_hide">Сакриј</string>
+    <string name="call_hide_here">Сакриј на овом телефону</string>
+    <string name="call_you_go">На путу сте</string>
+    <string name="call_you_help">Рекли сте да помоћ стиже</string>
+    <string name="call_asked">%1$s тражи помоћ од %2$s</string>
+    <string name="call_you">Ви</string>
+    <string name="call_you_asked">Затражили сте помоћ</string>
+    <string name="call_no_answer">Још нема одговора</string>
+    <string name="call_ok_now">Сада сам добро</string>
+    <string name="call_mistake">Послато грешком</string>
+    <string name="call_show_all">Прикажи све</string>
+    <string name="call_show_fewer">Прикажи мање</string>
+    <string name="call_names_first">%1$s. Први позив у %2$s.</string>
+    <string name="call_private">Приватни разговор</string>
+    <string name="call_open">Отвори</string>
+    <string name="quick_edit">Измени</string>
+    <string name="quick_edit_all">Измени брзе поруке</string>
+    <string name="quick_back">Назад</string>
+    <string name="quick_fixed">Увек прва и увек хитна. Не може да се промени ни уклони.</string>
+    <string name="quick_settings_help">Дугмад изнад поља за поруку.</string>
+    <string name="quick_limit">До 80 латиничних слова; ћирилица, слова са квачицама и емоџији заузимају више.</string>
+    <string name="quick_counter_long">Предуго: %1$d/80 · %2$d/12 сопствених порука</string>
+    <string name="quick_long">Предуго за слање: %1$d од 80. Додирните дугме за измену да је скратите.</string>
+    <string name="quick_long_groups">Предуго за групе: %1$d од 80. У приватним разговорима и даље ради.</string>
+    <plurals name="call_people">
+        <item quantity="one">%1$d особи треба помоћ</item>
+        <item quantity="few">%1$d особе траже помоћ</item>
+        <item quantity="other">%1$d особа тражи помоћ</item>
+    </plurals>
+</resources>

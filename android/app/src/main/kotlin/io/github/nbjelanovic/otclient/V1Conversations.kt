@@ -137,7 +137,11 @@ internal sealed interface V1ConversationKey {
 
 /** The conversation open on screen, if any; no notification is posted for what the person is reading. */
 internal object V1ConversationOnScreen {
-    @Volatile var openKey: String? = null
+    /** The chat on screen, for the strip that shows calls from the others. */
+    val key = MutableStateFlow<String?>(null)
+    var openKey: String?
+        get() = key.value
+        set(value) { key.value = value }
     var open: Boolean
         get() = openKey != null
         set(value) { openKey = if (value) V1ConversationKey.Paired.key else null }

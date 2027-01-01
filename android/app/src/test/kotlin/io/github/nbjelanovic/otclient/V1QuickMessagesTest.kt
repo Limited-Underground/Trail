@@ -41,8 +41,23 @@ class V1QuickMessagesTest {
             assertNull(V1QuickMessages.edit(original, 1, "B", value), value)
             assertEquals(listOf("A", "B", "C"), original)
         }
-        assertEquals(listOf("A", "x".repeat(160), "C"),
-            V1QuickMessages.edit(original, 1, "B", "x".repeat(160)))
+        assertEquals(listOf("A", "x".repeat(80), "C"),
+            V1QuickMessages.edit(original, 1, "B", "x".repeat(80)))
+    }
+
+    /** I-642: a new one fits a group, counted in bytes; an older longer one is kept whole, moved and saved as it is. */
+    @Test fun newOnesTakeEightyBytesAndOlderLongerOnesStay() {
+        assertNull(V1QuickMessages.add(emptyList(), "x".repeat(81)))
+        assertNull(V1QuickMessages.add(emptyList(), "ž".repeat(41)))
+        assertEquals(listOf("ž".repeat(40)), V1QuickMessages.add(emptyList(), "ž".repeat(40)))
+        val long = "x".repeat(160)
+        val kept = assertNotNull(V1QuickMessages.load(mapOf(0 to long, 1 to "A")::get))
+        assertEquals(listOf(long, "A"), kept)
+        var saved = emptyList<String>()
+        assertTrue(V1QuickMessages.save(V1QuickMessages.move(assertNotNull(V1QuickMessages.add(kept, "B")), 0, 1)) { saved = it; true })
+        assertEquals(listOf("A", long, "B"), saved)
+        assertNull(V1QuickMessages.edit(kept, 0, long, "x".repeat(81)))
+        assertEquals(listOf("Short", "A"), V1QuickMessages.edit(kept, 0, long, "Short"))
     }
 
     @Test fun staleIndexValueOrReorderCannotEditAnotherTemplate() {

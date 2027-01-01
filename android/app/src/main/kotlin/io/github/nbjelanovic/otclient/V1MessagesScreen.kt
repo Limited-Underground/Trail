@@ -9,13 +9,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.wrapContentWidth
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -24,7 +22,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -125,6 +122,8 @@ internal fun V1MessagesScreen(
     onOpenGroupTab: () -> Unit = {},
     /** D-295: after a Block, "Also hide from people nearby?" turns Discoverable off (false: not sent). */
     onHideFromNearby: () -> Boolean = { false },
+    /** I-642: the quick message editor, opened from Settings ([V1_OPEN_QUICK_EDITOR]), was closed. */
+    onSettingsEditorClosed: () -> Unit = {},
 ) {
     var page by rememberSaveable {
         mutableStateOf(when {
@@ -136,12 +135,16 @@ internal fun V1MessagesScreen(
     var selected by rememberSaveable { mutableStateOf(V1ConversationKey.Paired.key) }
     var selectedContact by rememberSaveable { mutableStateOf("") }
     var handledOpenRequest by rememberSaveable { mutableIntStateOf(0) }
+    var editorFromSettings by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(openRequest) {
         if (openRequest > handledOpenRequest) {
             handledOpenRequest = openRequest
             // I-415: a request notification opens the list, where its card is.
             if (openTarget == V1ConversationKey.Requests.key) {
                 page = V1MessagesPage.LIST
+            } else if (openTarget == V1_OPEN_QUICK_EDITOR) {
+                editorFromSettings = true
+                page = V1MessagesPage.CUSTOMIZE
             } else if (openTarget.startsWith(V1_OPEN_CONTACT_PREFIX)) {
                 // Visual Batch 2 item 2.9 (D-349 Q4): a group member's "View contact" opens their Contact page.
                 selectedContact = openTarget.removePrefix(V1_OPEN_CONTACT_PREFIX)
@@ -156,25 +159,7 @@ internal fun V1MessagesScreen(
     // and per group that already has messages.
     val names = rememberV1GroupNames()
     val groupSeen by V1GroupChatReadMarks.seen.collectAsState()
-    val groupEntries = remember(groups, groupChat, names) {
-        val active = groups.groups.filter { !it.distrusted }
-        // I-583: an ended group shows only while it has messages, so its chat can be deleted.
-        val ids = (if (groupChat.available == true) active.filter { it.active }.map { it.groupId } else emptyList()) +
-            groupChat.messages.map { it.groupId }
-        ids.distinct().map { id ->
-            val group = active.firstOrNull { it.groupId == id }
-            V1GroupConversationEntry(id, V1GroupNameRules.shown(group, id, names), group,
-                V1GroupNameRules.administrator(id, names, groups),
-                lastMembers = if (group == null) names.members(id) else emptyList(),
-                left = when {
-                    group == null -> groupChat.left[id]
-                    group.ended -> V1GroupLeft.ENDED
-                    else -> null
-                },
-                lines = groupChat.lines.filter { it.groupId == id },
-                notRead = if (group == null) V1GroupNotRead.of(groups) else null)
-        }
-    }
+    val groupEntries = rememberV1GroupEntries(groups, groupChat, names)
     val selectedGroup = (V1ConversationKey.parse(selected) as? V1ConversationKey.Group)?.let { key ->
         groupEntries.firstOrNull { it.groupId == key.groupId }
     }
@@ -201,9 +186,13 @@ internal fun V1MessagesScreen(
     var optionsBack by rememberSaveable { mutableStateOf(V1MessagesPage.CONVERSATION) }
     val hasConversation = textMessages.recipient != null || quickStatus.recipient != null ||
         textMessages.history.isNotEmpty() || textMessages.queued.isNotEmpty() || textMessages.received != null
+    fun closeEditor() {
+        page = if (!editorFromSettings && (hasConversation || selectedGroup != null || selectedDirect != null))
+            V1MessagesPage.CONVERSATION else V1MessagesPage.LIST
+        if (editorFromSettings) { editorFromSettings = false; onSettingsEditorClosed() }
+    }
     androidx.activity.compose.BackHandler(enabled = page != V1MessagesPage.LIST) {
-        page = when (page) {
-            V1MessagesPage.CUSTOMIZE -> if (hasConversation) V1MessagesPage.CONVERSATION else V1MessagesPage.LIST
+        if (page == V1MessagesPage.CUSTOMIZE) closeEditor() else page = when (page) {
             V1MessagesPage.CHAT_OPTIONS -> optionsBack
             V1MessagesPage.CONTACT -> V1MessagesPage.CONTACTS
             else -> V1MessagesPage.LIST
@@ -298,6 +287,8 @@ internal fun V1MessagesScreen(
             sharingMine = sharing.sharing,
             lookalike = V1ContactNames.lookalike(selectedDirect.binding.peer, contacts, contactPrefs),
             onOptions = { optionsBack = V1MessagesPage.CONVERSATION; page = V1MessagesPage.CHAT_OPTIONS },
+            onCustomize = { page = V1MessagesPage.CUSTOMIZE },
+            templatesReadable = loadedTemplates != null,
         ) else V1ChatOptionsScreen(
             chat = selectedDirect,
             state = directChat,
@@ -392,9 +383,7 @@ internal fun V1MessagesScreen(
             editable = loadedTemplates != null,
             saveFailed = saveFailed,
             persist = ::persist,
-            onDone = {
-                page = if (hasConversation || selectedGroup != null) V1MessagesPage.CONVERSATION else V1MessagesPage.LIST
-            },
+            onDone = ::closeEditor,
         )
         // The chat ended or this device no longer has it.
         V1MessagesPage.CHAT_OPTIONS -> LaunchedEffect(selectedDirectKey) {
@@ -775,18 +764,10 @@ private fun V1ConversationScreen(
             }
         }
         // D-221 Q-2: quick messages as one-tap chips above the box.
-        Row(Modifier.fillMaxWidth().testTag(V1_QUICK_MESSAGES_TAG).horizontalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            choices.forEach { value ->
-                val mapped = V1QuickStatusComposer.fromTemplate(value) != null
-                val enabled = if (mapped) quickStatus.recipient != null
-                    else textMessages.recipient != null && V1TextComposer.refusal(value) == null &&
-                        textMessages.pause.allows(value)
-                SuggestionChip(onClick = { onChoose(value) }, enabled = enabled, label = { Text(value) },
-                    modifier = Modifier.semantics { contentDescription = "Send: $value" })
-            }
-            AssistChip(onClick = onCustomize, enabled = templatesReadable, label = { Text("Customize") })
-        }
+        V1QuickRow(choices, waits = false, enabled = { value ->
+            if (V1QuickStatusComposer.fromTemplate(value) != null) quickStatus.recipient != null
+            else textMessages.recipient != null && V1TextComposer.refusal(value) == null && textMessages.pause.allows(value)
+        }, onSend = onChoose, onEdit = onCustomize, editable = templatesReadable)
         // D-219 rule 8: the box and Send stay at the bottom, above the keyboard.
         val refusal = V1TextComposer.refusal(draft).takeIf { draft.isNotEmpty() }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
@@ -834,14 +815,16 @@ private fun V1MessageBubble(message: V1ConversationText, nowMillis: Long) {
                         message.status.takeIf { !message.incoming },
                     ).joinToString(" · ")
                     if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.bodySmall,
-                        color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                        color = if (failed) MaterialTheme.colorScheme.error
+                            else if (urgent) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
     }
 }
 
-/** The quick-message editor (Customize): the built-in messages and up to 12 of the person's own. */
+/** The quick-message editor (I-642): Need assistance, which stays, and up to 12 of the person's own. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun V1QuickMessageEditor(
     templates: List<String>,
@@ -870,12 +853,7 @@ private fun V1QuickMessageEditor(
     Column(Modifier.fillMaxSize()) {
     Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.messages_quick_title), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            TextButton(onClick = { if (editingIndex == null) onDone() }, enabled = editable && editingIndex == null) {
-                Text(stringResource(R.string.messages_quick_done))
-            }
-        }
+        V1PageHeader(stringResource(R.string.quick_edit_all), stringResource(R.string.quick_back), onDone)
         Text(stringResource(R.string.messages_quick_body),
             style = MaterialTheme.typography.bodySmall)
         if (!editable) {
@@ -883,15 +861,22 @@ private fun V1QuickMessageEditor(
         } else if (saveFailed) {
             Text(stringResource(R.string.messages_draft_kept))
         }
-        V1QuickMessages.builtIn.forEach { Text(it) }
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                V1RedButton(V1Calls.CALL)
+                Text(stringResource(R.string.quick_fixed), style = MaterialTheme.typography.bodySmall)
+            }
+        }
         templates.forEachIndexed { index, template ->
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp)) {
                     Text(template)
-                    // A saved message longer than one radio message can't be sent until it is shortened.
-                    if (V1QuickStatusComposer.fromTemplate(template) == null) {
-                        V1TextComposer.refusal(template)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                    }
+                    // Saved before the limit: kept whole, and marked where it can't be sent.
+                    val size = V1QuickMessages.bytes(template)
+                    if (size > V1QuickMessages.MAX_BYTES) Text(stringResource(
+                        if (V1DirectChatRules.refusal(template) == null) R.string.quick_long_groups else R.string.quick_long, size),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    androidx.compose.foundation.layout.FlowRow {
                     TextButton(onClick = {
                         if (editingIndex == null && templates.getOrNull(index) == template) {
                             editingIndex = index
@@ -902,7 +887,6 @@ private fun V1QuickMessageEditor(
                         modifier = Modifier.semantics { contentDescription = "Edit quick message ${index + 1}" }) {
                         Text("Edit")
                     }
-                    Row {
                         TextButton(onClick = {
                             if (editingIndex == null && templates.getOrNull(index) == template)
                                 persist(V1QuickMessages.move(templates, index, -1))
@@ -949,12 +933,17 @@ private fun V1QuickMessageEditor(
                         true
                     } else false
                 }, supportingText = {
+                val size = V1QuickMessages.bytes(formText)
                 Text(when {
                     staleEdit -> stringResource(R.string.messages_quick_stale)
+                    size > V1QuickMessages.MAX_BYTES -> stringResource(R.string.quick_counter_long, size, templates.size)
                     formText.isNotEmpty() && candidate() == null -> stringResource(R.string.messages_quick_invalid)
-                    else -> stringResource(R.string.messages_quick_counter, formText.length, templates.size)
+                    else -> stringResource(R.string.messages_quick_counter, size, templates.size)
                 })
             })
+        // On its own line, so the box still fits a small screen with large text.
+        Text(stringResource(R.string.quick_limit), style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
     }
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1012,3 +1001,29 @@ internal fun V1ChatRequestCardView(
 
 /** [V1MessagesScreen]'s open target for a contact's page: this prefix and [V1DirectChatRules.tag]. */
 internal const val V1_OPEN_CONTACT_PREFIX = "contact:"
+
+/** [V1MessagesScreen]'s open target for the quick message editor (I-642). */
+internal const val V1_OPEN_QUICK_EDITOR = "quick-messages"
+
+/** Task 5: one conversation per group the device holds, and per group that already has messages. */
+@Composable
+internal fun rememberV1GroupEntries(groups: V1BoardGroupState, groupChat: V1GroupChatState,
+    names: V1GroupNameStore = rememberV1GroupNames()): List<V1GroupConversationEntry> = remember(groups, groupChat, names) {
+    val active = groups.groups.filter { !it.distrusted }
+    // I-583: an ended group shows only while it has messages, so its chat can be deleted.
+    val ids = (if (groupChat.available == true) active.filter { it.active }.map { it.groupId } else emptyList()) +
+        groupChat.messages.map { it.groupId }
+    ids.distinct().map { id ->
+        val group = active.firstOrNull { it.groupId == id }
+        V1GroupConversationEntry(id, V1GroupNameRules.shown(group, id, names), group,
+            V1GroupNameRules.administrator(id, names, groups),
+            lastMembers = if (group == null) names.members(id) else emptyList(),
+            left = when {
+                group == null -> groupChat.left[id]
+                group.ended -> V1GroupLeft.ENDED
+                else -> null
+            },
+            lines = groupChat.lines.filter { it.groupId == id },
+            notRead = if (group == null) V1GroupNotRead.of(groups) else null)
+    }
+}

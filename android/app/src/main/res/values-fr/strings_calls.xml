@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2027-01-01 (D-192, I-635 and I-642 urgent bar and quick messages). Needs a native speaker's review before release. -->
+<resources>
+    <string name="call_needs">%1$s a besoin d’aide</string>
+    <string name="call_answer">Répondre</string>
+    <string name="call_hide">Masquer</string>
+    <string name="call_hide_here">Masquer sur ce téléphone</string>
+    <string name="call_you_go">Vous êtes en route</string>
+    <string name="call_you_help">Vous avez dit que l’aide est en route</string>
+    <string name="call_asked">%1$s a demandé à %2$s</string>
+    <string name="call_you">Vous</string>
+    <string name="call_you_asked">Vous avez demandé de l’aide</string>
+    <string name="call_no_answer">Pas encore de réponse</string>
+    <string name="call_ok_now">Je vais bien maintenant</string>
+    <string name="call_mistake">Envoyé par erreur</string>
+    <string name="call_show_all">Tout afficher</string>
+    <string name="call_show_fewer">Afficher moins</string>
+    <string name="call_names_first">%1$s. Première demande à %2$s.</string>
+    <string name="call_private">Chat privé</string>
+    <string name="call_open">Ouvrir</string>
+    <string name="quick_edit">Modifier</string>
+    <string name="quick_edit_all">Modifier les messages rapides</string>
+    <string name="quick_back">Retour</string>
+    <string name="quick_fixed">Toujours en premier et toujours urgent. Il ne peut être ni modifié ni supprimé.</string>
+    <string name="quick_settings_help">Les boutons au-dessus du champ de message.</string>
+    <string name="quick_limit">Jusqu’à 80 caractères ; les lettres accentuées et les emojis en prennent plus d’un.</string>
+    <string name="quick_counter_long">Trop long : %1$d/80 · %2$d/12 messages personnels</string>
+    <string name="quick_long">Trop long pour être envoyé : %1$d sur 80. Touchez Edit pour le raccourcir.</string>
+    <string name="quick_long_groups">Trop long pour les groupes : %1$d sur 80. Il fonctionne toujours dans les chats privés.</string>
+    <plurals name="call_people">
+        <item quantity="one">%1$d personne a besoin d’aide</item>
+        <item quantity="many">%1$d de personnes ont besoin d’aide</item>
+        <item quantity="other">%1$d personnes ont besoin d’aide</item>
+    </plurals>
+</resources>

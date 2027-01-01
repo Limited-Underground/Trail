@@ -17,14 +17,13 @@
     <string name="messages_queue_unavailable">Не удалось открыть или обновить сохранённые сообщения.</string>
     <string name="messages_templates_unreadable">MeshTrail не удалось прочитать ваши сохранённые быстрые сообщения.</string>
     <string name="messages_quick_title">Быстрые сообщения</string>
-    <string name="messages_quick_done">Готово</string>
-    <string name="messages_quick_body">Быстрые статусы уходят на другое сопряжённое устройство.\nСохранённые сообщения остаются на этом телефоне, пока вы их не отправите.</string>
+    <string name="messages_quick_body">Сохранённые сообщения остаются на этом телефоне, пока вы их не отправите.</string>
     <string name="messages_draft_kept">Черновик сохранён, потому что MeshTrail не смог подтвердить сохранение.</string>
     <string name="messages_quick_label_new">Ваше быстрое сообщение</string>
     <string name="messages_quick_label_edit">Изменить быстрое сообщение</string>
     <string name="messages_quick_stale">Это быстрое сообщение изменилось. Отмените изменение, прежде чем выбрать его снова.</string>
-    <string name="messages_quick_invalid">Введите другое сообщение: 1–160 символов простого текста.</string>
-    <string name="messages_quick_counter">%1$d/160 · %2$d/12 своих сообщений</string>
+    <string name="messages_quick_invalid">Введите другое сообщение: 1–80 символов простого текста.</string>
+    <string name="messages_quick_counter">%1$d/80 · %2$d/12 своих сообщений</string>
     <string name="messages_quick_save_new">Сохранить быстрое сообщение</string>
     <string name="messages_quick_save_edit">Сохранить изменения</string>
     <string name="messages_quick_cancel">Отменить изменение</string>

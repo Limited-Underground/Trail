@@ -1,17 +1,26 @@
 package io.github.nbjelanovic.otclient
 
+import io.github.nbjelanovic.otprotocol.CompanionGroupConfigurationCodec
+
 /** Local templates, not queue entries or delivery receipts. */
 object V1QuickMessages {
     const val MAX_CUSTOM = 12
+    /** What may be kept: messages saved before I-642 can be this long. They stay as they are. */
     const val MAX_CHARS = 160
+    /** What a new or changed one may take, in UTF-8 bytes: it fits a group and a private chat. */
+    const val MAX_BYTES = CompanionGroupConfigurationCodec.MAX_GROUP_TEXT_BYTES
     val builtIn = listOf("I'm OK", "Stopping here", "On my way", "Please check in")
 
     fun normalize(value: String): String? = value.trim().takeIf {
         it.isNotEmpty() && it.length <= MAX_CHARS && it.none(Char::isISOControl)
     }
 
+    fun bytes(value: String) = value.trim().encodeToByteArray().size
+
+    private fun fitting(value: String) = normalize(value)?.takeIf { bytes(it) <= MAX_BYTES }
+
     fun add(current: List<String>, value: String): List<String>? {
-        val normalized = normalize(value) ?: return null
+        val normalized = fitting(value) ?: return null
         if (current.size >= MAX_CUSTOM || normalized in current) return null
         return current + normalized
     }
@@ -19,7 +28,7 @@ object V1QuickMessages {
     /** The original value fences a restored editor against a changed or reordered entry. */
     fun edit(current: List<String>, index: Int, original: String, value: String): List<String>? {
         if (current.size > MAX_CUSTOM || index !in current.indices || current[index] != original) return null
-        val normalized = normalize(value) ?: return null
+        val normalized = fitting(value) ?: return null
         if (current.indices.any { it != index && current[it] == normalized }) return null
         return current.toMutableList().apply { this[index] = normalized }
     }

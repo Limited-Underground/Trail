@@ -17,14 +17,13 @@
     <string name="messages_queue_unavailable">Impossible d’ouvrir ou de mettre à jour les messages enregistrés.</string>
     <string name="messages_templates_unreadable">MeshTrail n’a pas pu lire vos messages rapides enregistrés.</string>
     <string name="messages_quick_title">Messages rapides</string>
-    <string name="messages_quick_done">Terminé</string>
-    <string name="messages_quick_body">Les statuts rapides vont à l’autre appareil associé.\nLes messages enregistrés restent sur ce téléphone jusqu’à leur envoi.</string>
+    <string name="messages_quick_body">Les messages enregistrés restent sur ce téléphone jusqu’à leur envoi.</string>
     <string name="messages_draft_kept">Votre brouillon est toujours là, car MeshTrail n’a pas pu confirmer l’enregistrement.</string>
     <string name="messages_quick_label_new">Votre message rapide</string>
     <string name="messages_quick_label_edit">Modifier le message rapide</string>
     <string name="messages_quick_stale">Ce message rapide a changé. Annulez la modification avant de le choisir à nouveau.</string>
-    <string name="messages_quick_invalid">Saisissez un autre message de 1 à 160 caractères de texte simple.</string>
-    <string name="messages_quick_counter">%1$d/160 · %2$d/12 messages personnels</string>
+    <string name="messages_quick_invalid">Saisissez un autre message de 1 à 80 caractères de texte simple.</string>
+    <string name="messages_quick_counter">%1$d/80 · %2$d/12 messages personnels</string>
     <string name="messages_quick_save_new">Enregistrer le message rapide</string>
     <string name="messages_quick_save_edit">Enregistrer les modifications</string>
     <string name="messages_quick_cancel">Annuler la modification</string>

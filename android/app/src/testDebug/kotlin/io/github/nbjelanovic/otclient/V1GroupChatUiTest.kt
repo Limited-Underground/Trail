@@ -66,6 +66,7 @@ class V1GroupChatUiTest {
     @Before fun isolated() {
         check(app.getSharedPreferences("v1-conversation-read", 0).edit().clear().commit())
         check(app.getSharedPreferences("v1-local-templates", 0).edit().clear().commit())
+        check(app.getSharedPreferences(V1CallMarks.FILE, 0).edit().clear().putLong("since", 1L).commit())
         V1GroupChatReadMarks.seen.value = emptyMap()
         V1ConversationOpenRequests.consume()
         V1ConversationOnScreen.openKey = null
@@ -162,7 +163,7 @@ class V1GroupChatUiTest {
             ui.onNodeWithText("Crew").assertExists()
             ui.onNodeWithText("Late 8").assertExists()
             ui.onNodeWithText(words).assertExists()
-            listOf("Message", "Send", "Customize", "Connect to your device to send to this group.",
+            listOf("Message", "Send", "Edit", "Connect to your device to send to this group.",
                 V1GroupChatRules.reachText(true)).forEach { ui.onNodeWithText(it).assertDoesNotExist() }
             ui.onNodeWithContentDescription("Send: Need assistance").assertDoesNotExist()
         }
@@ -217,7 +218,7 @@ class V1GroupChatUiTest {
         ui.onNodeWithText("Message").performTextClearance()
         ui.onNodeWithText("Message").performTextInput("Camp at 6")
         ui.onNodeWithText("Send").performClick()
-        ui.onNodeWithContentDescription("Send: Need assistance").performScrollTo().performClick()
+        ui.onNodeWithContentDescription("Send: Need assistance").performClick()
         ui.runOnIdle {
             assertEquals(listOf(GROUP to "Camp at 6", GROUP to "Need assistance"), sent)
         }
@@ -227,9 +228,10 @@ class V1GroupChatUiTest {
 
     /** I-601: a long press, then the menu. */
     private fun choose(action: String, text: String) {
-        ui.onNodeWithText(action).assertDoesNotExist()
+        val item = hasText(action) and !androidx.compose.ui.test.hasContentDescription("Edit quick messages")
+        ui.onNode(item).assertDoesNotExist()
         ui.onNodeWithText(text).performScrollTo().performTouchInput { longClick() }
-        ui.onNodeWithText(action).performClick()
+        ui.onNode(item).performClick()
     }
 
     /** D-481: the button says Queue only while nobody has the text before; texts still on this phone have buttons. */
@@ -280,7 +282,8 @@ class V1GroupChatUiTest {
         }
         ui.onNodeWithText("Crew").performClick()
         ui.onAllNodesWithText("Need assistance").onFirst().performScrollTo().performTouchInput { longClick() }
-        ui.onNodeWithText("Edit").performClick()
+        // The menu's, not the quick messages' Edit.
+        ui.onNode(hasText("Edit") and !androidx.compose.ui.test.hasContentDescription("Edit quick messages")).performClick()
         ui.onNodeWithText("Save").performClick()
         ui.onNodeWithText("Need assistance is already on its way, so it wasn't sent a second time.").assertExists()
         ui.onNodeWithText("This message was already being sent, so it wasn't changed.").assertDoesNotExist()
@@ -384,12 +387,12 @@ class V1GroupChatUiTest {
         ui.onNodeWithText("Crew").performClick()
         ui.onNodeWithText(stopped).assertExists()
         ui.onNodeWithContentDescription("Try again: Lunch").assertExists()
-        ui.onNodeWithContentDescription("Send: Need assistance").performScrollTo().performClick()
+        ui.onNodeWithContentDescription("Send: Need assistance").performClick()
         ui.runOnIdle { chat.value = V1GroupChatState(true, listOf(held(1, "Lunch", V1GroupHold.UNCONFIRMED),
             held(2, "Left path", V1GroupHold.UNCONFIRMED), held(3, "Ice", V1GroupHold.QUEUED))) }
         ui.onNodeWithText("Queued messages wait", substring = true).assertDoesNotExist()
         ui.onNodeWithText(stopped).assertDoesNotExist()
-        ui.onNodeWithContentDescription("Send: Need assistance").performScrollTo().performClick()
+        ui.onNodeWithContentDescription("Send: Need assistance").performClick()
         ui.runOnIdle {
             assertEquals(listOf("Need assistance", "Need assistance"), sent)
             chat.value = V1GroupChatState(true, listOf(held(1, "Lunch", V1GroupHold.STOPPED)))
@@ -429,6 +432,8 @@ class V1GroupChatUiTest {
         ui.waitForIdle()
         ui.onNodeWithContentDescription("Back to Messages").assertIsDisplayed()
         ui.onNodeWithText("Crew").assertIsDisplayed()
+        // I-635: in its chat the call stays on top until it is answered or hidden.
+        ui.onNodeWithText("Member 2 needs assistance").assertIsDisplayed()
         ui.onNodeWithText("Open").assertDoesNotExist()
         ui.onNodeWithContentDescription(V1_UNREAD_MESSAGES_DESCRIPTION, useUnmergedTree = true).assertDoesNotExist()
     }

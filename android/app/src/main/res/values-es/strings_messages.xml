@@ -17,14 +17,13 @@
     <string name="messages_queue_unavailable">No se pudieron abrir ni actualizar los mensajes guardados.</string>
     <string name="messages_templates_unreadable">MeshTrail no pudo leer tus mensajes rápidos guardados.</string>
     <string name="messages_quick_title">Mensajes rápidos</string>
-    <string name="messages_quick_done">Listo</string>
-    <string name="messages_quick_body">Los estados rápidos van al otro dispositivo emparejado.\nLos mensajes guardados se quedan en este teléfono hasta que los envíes.</string>
+    <string name="messages_quick_body">Los mensajes guardados se quedan en este teléfono hasta que los envíes.</string>
     <string name="messages_draft_kept">Tu borrador sigue aquí porque MeshTrail no pudo confirmar el guardado.</string>
     <string name="messages_quick_label_new">Tu mensaje rápido</string>
     <string name="messages_quick_label_edit">Editar mensaje rápido</string>
     <string name="messages_quick_stale">Este mensaje rápido cambió. Cancela la edición antes de elegirlo otra vez.</string>
-    <string name="messages_quick_invalid">Escribe un mensaje distinto de 1–160 caracteres de texto simple.</string>
-    <string name="messages_quick_counter">%1$d/160 · %2$d/12 mensajes propios</string>
+    <string name="messages_quick_invalid">Escribe un mensaje distinto de 1–80 caracteres de texto simple.</string>
+    <string name="messages_quick_counter">%1$d/80 · %2$d/12 mensajes propios</string>
     <string name="messages_quick_save_new">Guardar mensaje rápido</string>
     <string name="messages_quick_save_edit">Guardar cambios</string>
     <string name="messages_quick_cancel">Cancelar edición</string>

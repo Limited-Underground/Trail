@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2027-01-01 (D-192, I-635 and I-642 urgent bar and quick messages). Needs a native speaker's review before release. -->
+<resources>
+    <string name="call_needs">%1$s ha bisogno di aiuto</string>
+    <string name="call_answer">Rispondi</string>
+    <string name="call_hide">Nascondi</string>
+    <string name="call_hide_here">Nascondi su questo telefono</string>
+    <string name="call_you_go">Stai arrivando</string>
+    <string name="call_you_help">Hai detto che l’aiuto è in arrivo</string>
+    <string name="call_asked">%1$s ha chiesto alle %2$s</string>
+    <string name="call_you">Tu</string>
+    <string name="call_you_asked">Hai chiesto aiuto</string>
+    <string name="call_no_answer">Ancora nessuna risposta</string>
+    <string name="call_ok_now">Ora sto bene</string>
+    <string name="call_mistake">Inviato per errore</string>
+    <string name="call_show_all">Mostra tutto</string>
+    <string name="call_show_fewer">Mostra meno</string>
+    <string name="call_names_first">%1$s. La prima alle %2$s.</string>
+    <string name="call_private">Chat privata</string>
+    <string name="call_open">Apri</string>
+    <string name="quick_edit">Modifica</string>
+    <string name="quick_edit_all">Modifica messaggi rapidi</string>
+    <string name="quick_back">Indietro</string>
+    <string name="quick_fixed">Sempre il primo e sempre urgente. Non si può modificare né rimuovere.</string>
+    <string name="quick_settings_help">I pulsanti sopra la casella del messaggio.</string>
+    <string name="quick_limit">Fino a 80 caratteri; le lettere accentate e le emoji ne occupano più di uno.</string>
+    <string name="quick_counter_long">Troppo lungo: %1$d/80 · %2$d/12 messaggi personali</string>
+    <string name="quick_long">Troppo lungo da inviare: %1$d di 80. Tocca Edit per accorciarlo.</string>
+    <string name="quick_long_groups">Troppo lungo per i gruppi: %1$d di 80. Nelle chat private funziona ancora.</string>
+    <plurals name="call_people">
+        <item quantity="one">%1$d persona ha bisogno di aiuto</item>
+        <item quantity="many">%1$d di persone hanno bisogno di aiuto</item>
+        <item quantity="other">%1$d persone hanno bisogno di aiuto</item>
+    </plurals>
+</resources>

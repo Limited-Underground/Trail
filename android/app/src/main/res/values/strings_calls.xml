@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- I-635, I-642: an open "Need assistance" on top of a chat, and the quick messages. -->
+<resources>
+    <string name="call_needs">%1$s needs assistance</string>
+    <string name="call_answer">Answer</string>
+    <string name="call_hide">Hide</string>
+    <string name="call_hide_here">Hide on this phone</string>
+    <string name="call_you_go">You\'re on the way</string>
+    <string name="call_you_help">You said help is on the way</string>
+    <string name="call_asked">%1$s asked at %2$s</string>
+    <string name="call_you">You</string>
+    <string name="call_you_asked">You asked for assistance</string>
+    <string name="call_no_answer">No answer yet</string>
+    <string name="call_ok_now">I\'m OK now</string>
+    <string name="call_mistake">Sent by mistake</string>
+    <string name="call_show_all">Show all</string>
+    <string name="call_show_fewer">Show fewer</string>
+    <string name="call_names_first">%1$s. First at %2$s.</string>
+    <string name="call_private">Private chat</string>
+    <string name="call_open">Open</string>
+    <string name="quick_edit">Edit</string>
+    <string name="quick_edit_all">Edit quick messages</string>
+    <string name="quick_back">Back</string>
+    <string name="quick_fixed">Always first and always urgent. It can\'t be changed or removed.</string>
+    <string name="quick_settings_help">The buttons above the message box.</string>
+    <string name="quick_limit">Up to 80 characters; accented letters and emoji take more than one.</string>
+    <string name="quick_counter_long">Too long: %1$d/80 · %2$d/12 custom messages</string>
+    <string name="quick_long">Too long to send: %1$d of 80. Tap Edit to shorten it.</string>
+    <string name="quick_long_groups">Too long for groups: %1$d of 80. It still works in private chats.</string>
+    <plurals name="call_people">
+        <item quantity="one">%1$d person needs assistance</item>
+        <item quantity="other">%1$d people need assistance</item>
+    </plurals>
+</resources>
