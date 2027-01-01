@@ -101,6 +101,15 @@ class V1CallsUiTest {
         }
     }
 
+    @Test fun withLargeTextEveryAnswerCanStillBeReached() {
+        org.robolectric.RuntimeEnvironment.setFontScale(2f)
+        texts = listOf(false to "Need assistance")
+        direct()
+        ui.onNodeWithText("Megan needs assistance").performClick()
+        ui.onNodeWithText("Hide on this phone").performScrollTo().assertIsDisplayed().performClick()
+        ui.onNodeWithText("Megan needs assistance").assertDoesNotExist()
+    }
+
     @Test fun herImOkLeavesTheBarRedUntilItIsHiddenAndItCanStillBeAnswered() {
         texts = listOf(false to "Need assistance", false to "I'm OK")
         direct()

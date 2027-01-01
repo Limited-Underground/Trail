@@ -1,6 +1,7 @@
 package io.github.nbjelanovic.otclient
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -35,7 +36,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -201,8 +207,12 @@ internal fun V1CallBars(
     val others = calls.filter { !it.own }
     // What is left of the page stays usable; the bars scroll.
     val most = windowHeight().let { if (it < LOW_WINDOW) it / 3 else it / 2 }
-    Column(Modifier.fillMaxWidth().testTag(V1_CALL_BAR_TAG).heightIn(max = most).verticalScroll(rememberScrollState())
-        .padding(horizontal = 8.dp, vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    val scroll = rememberScrollState()
+    val calm = calls.last().calm
+    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp).testTag(V1_CALL_BAR_TAG).heightIn(max = most)
+        .clip(RoundedCornerShape(12.dp)).moreBelow(scroll, if (calm) MaterialTheme.colorScheme.surfaceContainerHighest
+            else MaterialTheme.colorScheme.errorContainer, if (calm) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onErrorContainer)
+        .verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         calls.firstOrNull { it.own }?.let { OwnCall(it, canSend, nowMillis, slim, onSend) }
         val many = others.size >= if (slim) 2 else 3
         if (many) {
@@ -221,6 +231,20 @@ internal fun V1CallBars(
                 onAnswer = { text -> if (onSend(text)) { V1CallMarks.answer(call, text); open = "" } },
                 onHide = { V1CallMarks.hide(call); open = "" })
         }
+    }
+}
+
+/** With large text the answers don't all fit: the last of them fade out under an arrow, so it shows there is more. */
+private fun Modifier.moreBelow(scroll: ScrollState, paper: Color, ink: Color) = drawWithContent {
+    drawContent()
+    // Not for a last bit of padding, which would only dim what is readable.
+    if (scroll.maxValue - scroll.value > 16.dp.toPx()) {
+        val top = size.height - 40.dp.toPx()
+        drawRect(Brush.verticalGradient(0f to paper.copy(alpha = 0f), 0.6f to paper, startY = top, endY = size.height), Offset(0f, top))
+        val x = size.width / 2
+        val y = size.height - 8.dp.toPx()
+        val side = 7.dp.toPx()
+        listOf(-side, side).forEach { drawLine(ink, Offset(x + it, y - side), Offset(x, y), 2.dp.toPx(), StrokeCap.Round) }
     }
 }
 
