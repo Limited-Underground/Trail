@@ -294,6 +294,14 @@ void copies_retries_and_replays() {
     }
     for (int i = 0; i < 50; ++i) CHECK(r->on_frame(e.view(), t += 60000) == Result::too_often);
     CHECK(drain(*r, t) == 0);
+    // A key renewal frame may go twice as often, then no more either.
+    const auto keys = wrap_renewal(ana, bob, renewal(ana, 6));
+    for (int i = 0; i < RepeaterRelay::kMaximumRenewalPasses; ++i) {
+        t += 2500;
+        CHECK(r->on_frame(keys.view(), t) == Result::passed_on && drain(*r, t) == 1);
+        CHECK(r->on_frame(keys.view(), t + 1000) == Result::copy);
+    }
+    for (int i = 0; i < 20; ++i) CHECK(r->on_frame(keys.view(), t += 60000) == Result::too_often);
     // The same number and counter under other keys, or an answer, is another frame.
     CHECK(r->on_frame(wrap(ana, packet(ana, bob, 1, 1, false, 90, 4)).view(), t) == Result::passed_on);
     CHECK(r->on_frame(wrap(bob, packet(bob, ana, 1, 1, true)).view(), t) == Result::passed_on);

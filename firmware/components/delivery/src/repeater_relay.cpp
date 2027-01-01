@@ -63,7 +63,8 @@ RepeaterRelay::Result RepeaterRelay::decide(radio::ByteView frame, std::uint64_t
     for (auto& s : seen_)
         if (s.passes && s.mark == mark) { seen = &s; break; }
     if (seen && now - seen->at_ms < kCopyMs) return Result::copy;
-    if (seen && seen->passes >= kMaximumPasses) return Result::too_often;
+    const auto passes = view.kind == relay::Kind::renewal ? kMaximumRenewalPasses : kMaximumPasses;
+    if (seen && seen->passes >= passes) return Result::too_often;
     if (!sender->allowance.room(now, kSenderBurst, kSenderEveryMs)) return Result::sender_limit;
     if (!total_.room(now, kTotalBurst, kTotalEveryMs)) return Result::total_limit;
     if (queued_ == queue_.size()) return Result::queue_full;

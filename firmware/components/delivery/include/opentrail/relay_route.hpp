@@ -27,6 +27,12 @@ public:
     // the repeater's copy is over.
     static constexpr std::uint64_t kAnswerWaitMs = 400;
     static constexpr std::size_t kContacts = 16;
+    // Relayed copies of one key renewal frame are at least this far apart: the
+    // repeater drops the same frame within 2 s.
+    static constexpr std::uint64_t kRenewalGapMs = 2500;
+    // A contact reached only through the repeater still gets every so many
+    // copies of a renewal frame directly.
+    static constexpr std::uint8_t kRelayedRenewals = 3;
 
     // How a frame came: directly, in the relay form from its sender's own radio,
     // or as the repeater's copy.
@@ -58,6 +64,23 @@ public:
                std::uint64_t now_ms);
     [[nodiscard]] bool via_repeater(const relay::PublicKey& contact, std::uint64_t now_ms) const;
 
+    // Key renewals (relay kind 2). How the next copy of this frame goes: wait
+    // a moment, through a repeater, or directly (neither). Directly and relayed
+    // in turn, the first copy directly; to a contact reached only through the
+    // repeater, relayed at once. Without a repeater for both: always directly.
+    struct Way {
+        bool wait{false};
+        std::uint32_t repeater{0};
+    };
+    [[nodiscard]] Way choose_renewal(const relay::PublicKey& contact, radio::ByteView frame,
+                                     std::uint64_t now_ms) const;
+    // The radio took this copy.
+    void renewal_sent(radio::ByteView frame, bool relayed, std::uint64_t now_ms);
+    // The repeater's copy of a renewal frame just heard from its sender itself.
+    [[nodiscard]] bool is_renewal_copy(radio::ByteView frame, Came came, std::uint64_t now_ms) const;
+    // The contact's renewal frame was accepted (its signature and place hold).
+    void renewal_taken(const relay::PublicKey& contact, radio::ByteView frame, Came came, std::uint64_t now_ms);
+
 private:
     struct Contact {
         relay::PublicKey key{};
@@ -67,6 +90,8 @@ private:
     };
     using Tag = std::array<std::uint8_t, relay::kPacketTagBytes>;
     static bool tag_of(radio::ByteView packet, Tag& out);
+    static bool renewal_tag(radio::ByteView frame, Tag& out);
+    void reached(const relay::PublicKey& contact, Came came, std::uint64_t now_ms);
     const Contact* find(const relay::PublicKey& key) const;
     Contact& place(const relay::PublicKey& key);
 
@@ -85,6 +110,18 @@ private:
     std::uint32_t answers_id_{0};
     bool answer_relayed_{false};
     std::uint64_t answer_from_ms_{0};
+    // Key renewals: the frame being sent, the last one accepted from
+    // its sender in the relay form, and the last one accepted at all.
+    Tag renewal_out_{};
+    bool renewal_any_{false};         // renewal_out_ holds one
+    std::uint8_t renewal_run_{0};     // relayed copies since the last direct one
+    std::uint64_t renewal_relayed_ms_{0};
+    bool renewal_relayed_{false};     // one of its copies was relayed
+    Tag renewal_heard_{};
+    std::uint64_t renewal_heard_ms_{0};
+    bool renewal_heard_any_{false};
+    std::uint64_t renewal_from_ms_{0};  // the repeater's copy is over by then
+    Tag renewal_in_{};
 };
 
 }  // namespace opentrail::delivery
