@@ -333,8 +333,12 @@ public sealed partial class Main
         };
     }
 
-    private Conversation Listed(Group g) => new(g.Key, g.Title, g.Assistance?.Text ?? (g.Texts.LastOrDefault() is { } last ? $"{(last.Mine ? "You" : g.NameOf(last))}: {last.Text}" : "No messages yet."),
-        Words.When(Local(g.LastAt), LocalNow), g.Unread, g.Key == openChat, g.Assistance is not null);
+    private Conversation Listed(Group g)
+    {
+        var red = CallsIn(g).Any(Red);
+        return new(g.Key, g.Title, red ? Urgent.Text : g.Texts.LastOrDefault() is { } last ? $"{(last.Mine ? "You" : g.NameOf(last))}: {last.Text}" : "No messages yet.",
+            Words.When(Local(g.LastAt), LocalNow), g.Unread, g.Key == openChat, red);
+    }
 
     private Line Row(Group g, GroupText t, string day = "")
     {
@@ -362,7 +366,7 @@ public sealed partial class Main
         if (editing is { } id && !(g.Open && g.Texts.Exists(t => t.Mine && t.Id == id))) editing = null;
         var draft = editing is null ? Draft(g.Key) : changed;
         var urgent = Urgent.Is(draft.Text.Trim());
-        var full = editing is null && g.Full && !urgent;
+        var full = editing is null && g.Full && Calls.Rank(draft.Text.Trim()) == 2;
         var others = g.Members.Where(m => m != g.You).Select(m => m.Name).ToList();
         return WithQuick(new MessagesPage(conversations, lines, places)
         {
@@ -371,6 +375,7 @@ public sealed partial class Main
             Subtitle = others.Count == 0 ? g.Members.Count == 0 ? "Group" : "Group · only you" : $"Group · {string.Join(", ", others)}{(g.You is null ? "" : " and you")}",
             OptionsLabel = "Group options",
             Cards = GroupCards(g),
+            Calls = Bars(CallsIn(g), g.Open, g.Open),
             Note = editing is not null ? "Edit queued message" : GroupNote(g, link),
             Draft = draft,
             Counter = $"{ChatClient.Size(draft.Text)} of {GroupCommand.TextBytes}",

@@ -115,7 +115,7 @@ public sealed partial class Main(IComputer computer, ISessionLog log, MainTiming
                 break;
             case "cancel":
                 if (saving) return;
-                if (DoQuick(action, about)) break;
+                if (DoQuick(action, about) || DoCalls(action, about)) break;
                 if (dialog is YourCodeDialog or EnterCodeDialog) StopStarting();
                 else if (dialog is not null) dialog = null;
                 else if (editing is not null) editing = null;
@@ -156,12 +156,6 @@ public sealed partial class Main(IComputer computer, ISessionLog log, MainTiming
                 screen = (Screen)(action[^1] - '1');
                 notice = "";
                 break;
-            case "open-assistance" when step is null && Book.Assistance is { } from:
-                if (dialog is YourCodeDialog or EnterCodeDialog) StopStarting();
-                dialog = null;
-                screen = Screen.Messages;
-                OpenChat(from);
-                break;
             case "refresh" when OnDevicePage:
                 readAt = TimeSpan.MinValue;
                 Read();
@@ -176,7 +170,7 @@ public sealed partial class Main(IComputer computer, ISessionLog log, MainTiming
                 dialog = new ForgetDialog();
                 break;
             default:
-                if (!DoQuick(action, about) && !DoGroups(action, about)) DoChats(action, about);
+                if (!DoQuick(action, about) && !DoCalls(action, about) && !DoGroups(action, about)) DoChats(action, about);
                 break;
         }
         Show();
@@ -595,12 +589,12 @@ public sealed partial class Main(IComputer computer, ISessionLog log, MainTiming
         };
         CheckPress();
         var firmware = readings.Last?.FirmwareVersion;
-        var assistance = step is null ? Book.Assistance : null;
+        var strip = Strip();
         Shell = new ShellModel(page, step is null ? savedName ?? board?.Name ?? "" : "", "", firmware is null ? "" : $"Firmware {firmware}",
             Words.Link(link), link == ConnectionState.Connected, LastMessage(), dialog, typing) 
         {
             Notice = notice, Light = computer.Light, Bubbles = computer.Bubbles,
-            Assistance = assistance is null ? "" : Book.Group(assistance)?.Title ?? Name(assistance),
+            Assistance = strip.Title, AssistanceAbout = strip.About,
         };
         Changed?.Invoke(Shell);
     }

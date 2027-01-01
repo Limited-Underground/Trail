@@ -134,11 +134,13 @@ public sealed partial class Main
     }
 
     /// <summary>Goes like a written one; what stands in the message box stays there.</summary>
-    private void SendQuick(string text)
+    /// <param name="written">Done before it is saved and goes.</param>
+    private void SendQuick(string text, Action? written = null)
     {
         notice = "";
         if (OpenGroup is { } group) groups.Write(group, text);
         else if (Open is { } chat) chats.Write(chat, text);
+        written?.Invoke();
         Save();
         Round();
     }
@@ -170,7 +172,7 @@ public sealed partial class Main
             quick.Clear();
             foreach (var text in texts) quick.Add(new(text));
         }
-        foreach (var q in quick) q.Set(ready && !full, waits);
+        foreach (var q in quick) q.Set(ready && (!full || Calls.Rank(q.Text) < 2), waits);
         help.Set(ready, false);
         return page with { Help = help, Quick = quick };
     }

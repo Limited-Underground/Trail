@@ -10,8 +10,11 @@ public sealed partial class SetupView : UserControl { public SetupView() => Aval
 public sealed partial class BubblesContactsView : UserControl { public BubblesContactsView() => AvaloniaXamlLoader.Load(this); }
 public sealed partial class BubblesDeviceView : UserControl { public BubblesDeviceView() => AvaloniaXamlLoader.Load(this); }
 
-/// <summary>A "Need assistance" nobody has seen here stays across the top of every page, also over a dialog, until its chat is opened.</summary>
+/// <summary>A call for assistance stays across the top of every other page, also over a dialog, until it is answered or hidden in its chat.</summary>
 public sealed partial class AssistanceStrip : UserControl { public AssistanceStrip() => AvaloniaXamlLoader.Load(this); }
+
+/// <summary>The open calls for assistance, on top of their chat in both looks.</summary>
+public sealed partial class CallBars : UserControl { public CallBars() => AvaloniaXamlLoader.Load(this); }
 
 /// <summary>The messages that go with one click, above the message box in both looks.</summary>
 public sealed partial class QuickBar : UserControl { public QuickBar() => AvaloniaXamlLoader.Load(this); }

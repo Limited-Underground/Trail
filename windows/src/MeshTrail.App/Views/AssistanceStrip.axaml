@@ -3,8 +3,11 @@
   <Border Background="{DynamicResource Alarm}" Padding="18,7">
     <DockPanel>
       <Button DockPanel.Dock="Right" Classes="alarm" Tag="open-assistance" Content="Open" MinWidth="84" />
-      <TextBlock Foreground="{DynamicResource OnAlarm}" FontSize="17" FontWeight="Bold" VerticalAlignment="Center" Text="Need assistance"
-                 AutomationProperties.Name="{Binding AssistanceName}" AutomationProperties.LiveSetting="Assertive" />
+      <StackPanel Orientation="Horizontal" Spacing="14">
+        <TextBlock Foreground="{DynamicResource OnAlarm}" FontSize="17" FontWeight="Bold" VerticalAlignment="Center" Text="{Binding Assistance}"
+                   AutomationProperties.LiveSetting="Assertive" />
+        <TextBlock Foreground="{DynamicResource OnAlarm}" VerticalAlignment="Center" Text="{Binding AssistanceAbout}" TextTrimming="CharacterEllipsis" />
+      </StackPanel>
     </DockPanel>
   </Border>
 </UserControl>

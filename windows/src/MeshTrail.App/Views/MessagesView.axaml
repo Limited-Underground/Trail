@@ -46,7 +46,9 @@
           <TextBlock Classes="head" Text="{Binding Title}" /><TextBlock Classes="quiet" Text="{Binding Subtitle}" TextTrimming="CharacterEllipsis" />
         </DockPanel>
       </DockPanel>
-      <ItemsControl Grid.Row="1" ItemsSource="{Binding Cards}" Margin="0,6,0,8">
+      <v:CallBars Grid.Row="1" Margin="0,6,0,8" IsVisible="{Binding HasCalls}" />
+      <!-- A call takes the place of the boxes. -->
+      <ItemsControl Grid.Row="1" ItemsSource="{Binding Cards}" Margin="0,6,0,8" IsVisible="{Binding !HasCalls}">
         <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" ColumnSpacing="10" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
       </ItemsControl>
       <Grid Grid.Row="2" ColumnDefinitions="86,70,*,56,276" Margin="0,0,10,2">

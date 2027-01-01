@@ -50,6 +50,7 @@ public sealed partial class Main
             computer.Chats.SetAside();
             notice = $"{e.Message} They start empty, and the old file is kept.";
         }
+        KeepCallsFromNow(book);
         chats = new ChatClient(book, Save, log, clock, times.Chats);
         chats.Resume();
         groups = new GroupClient(book, Save, log, clock, times.Chats);
@@ -420,9 +421,12 @@ public sealed partial class Main
         return last.Length == 0 ? "" : $"Last message {Words.When(Local(last.Max()), LocalNow)}";
     }
 
-    private Conversation Listed(Chat c) => new(c.Peer, Name(c.Peer),
-        c.Assistance?.Text ?? (c.Texts.LastOrDefault() is { } last ? last.Mine ? $"You: {last.Text}" : last.Text : "No messages yet."),
-        Words.When(Local(c.LastAt), LocalNow), c.Unread, c.Peer == openChat, c.Assistance is not null);
+    private Conversation Listed(Chat c)
+    {
+        var red = CallsIn(c).Any(Red);
+        return new(c.Peer, Name(c.Peer), red ? Urgent.Text : c.Texts.LastOrDefault() is { } last ? last.Mine ? $"You: {last.Text}" : last.Text : "No messages yet.",
+            Words.When(Local(c.LastAt), LocalNow), c.Unread, c.Peer == openChat, red);
+    }
 
     private MessagesPage Messages(ConnectionState link)
     {
@@ -446,7 +450,7 @@ public sealed partial class Main
         if (editing is { } changing && (chat.Closed || !chat.Texts.Exists(t => t.Mine && t.Id == changing))) editing = null;
         var draft = editing is null ? Draft(chat.Peer) : changed;
         var urgent = Urgent.Is(draft.Text.Trim());
-        var full = editing is null && chat.Full && !urgent;
+        var full = editing is null && chat.Full && Calls.Rank(draft.Text.Trim()) == 2;
         var id = DeviceId.Of(Convert.FromHexString(chat.Peer)) ?? "";
         return WithQuick(new MessagesPage(conversations, lines, places)
         {
@@ -455,6 +459,7 @@ public sealed partial class Main
             Subtitle = $"Chat · {State(chat, link)} · {id}",
             Id = id,
             Cards = ChatCards(chat, link),
+            Calls = Bars(CallsIn(chat), !chat.Closed, chat is { Closed: false, Ready: true }),
             Note = editing is not null ? "Edit queued message" : Note(chat, link),
             Draft = draft,
             Counter = $"{ChatClient.Size(draft.Text)} of {DirectCommand.SendTextBytes}",

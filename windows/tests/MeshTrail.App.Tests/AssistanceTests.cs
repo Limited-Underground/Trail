@@ -11,7 +11,7 @@ using Xunit;
 
 namespace MeshTrail.App.Tests;
 
-/// <summary>"Need assistance" stands out, and stays across the top until its chat is opened.</summary>
+/// <summary>"Need assistance" stands out, and stays across the top of every other page until it is dealt with.</summary>
 public sealed partial class AppTests
 {
     private static void WithAnaMarkoAndCrew(FakeComputer computer)
@@ -55,7 +55,7 @@ public sealed partial class AppTests
     }
 
     [Theory, InlineData(false), InlineData(true)]
-    public Task A_call_for_assistance_stays_on_every_page_until_its_chat_is_opened(bool bubbles) => Run(async b =>
+    public Task A_call_for_assistance_stays_on_every_page_but_its_own_chat(bool bubbles) => Run(async b =>
     {
         await Choose(b, "Ana");
         b.Board.Chats.Slots[3]!.Says("Road is open again");
@@ -65,7 +65,8 @@ public sealed partial class AppTests
         b.Board.Chats.Slots[3]!.Says("By the big pine");
         await b.Until(() => Chat(b).Conversations.Any(c => c is { Name: "Marko", Unread: 3 }), "it came");
         Assert.Contains(Chat(b).Conversations, c => c is { Name: "Marko", Urgent: true, Preview: Urgent.Text }); // also behind a newer one
-        Assert.Equal("Need assistance from Marko", b.Shell.AssistanceName);
+        Assert.Equal("Marko needs assistance", b.Shell.Assistance);
+        Assert.StartsWith("Private chat · ", b.Shell.AssistanceAbout);
         foreach (var page in new[] { "page1", "page2", "page3" })
         {
             b.Main.Do(page);
@@ -81,26 +82,40 @@ public sealed partial class AppTests
         Assert.True(b.Shell.HasDialog);
         b.Click("Open");
         await b.Until(() => b.Shell is { HasDialog: false, Page: MessagesPage { Title: "Marko" } }, "its chat is open");
-        await b.Until(() => !Strip(b), "seen");
-        Assert.Contains(Chat(b).Conversations, c => c is { Name: "Marko", Unread: 0, Urgent: false, Preview: "By the big pine" });
+        await b.Until(() => !Strip(b), "it stands in the chat now");
+        Assert.Contains(Chat(b).Conversations, c => c is { Name: "Marko", Unread: 0, Urgent: true, Preview: Urgent.Text });
         Assert.Equal((Named(b, "Alarm"), Named(b, "OnAlarm"), FontWeight.Bold), Looks(b, Urgent.Text));
         Assert.NotEqual(Named(b, "Alarm"), Looks(b, "By the big pine").Ground);
+        b.Main.Do("page2");
+        await b.Until(() => Strip(b), "seen, but not dealt with");
+        b.Main.Do("page1");
+        b.Main.Do("call-hide", Bar(b));
+        b.Main.Do("page2");
+        await b.Until(() => !Strip(b), "hidden");
+        b.Main.Do("page1");
+        Assert.Contains(Chat(b).Conversations, c => c is { Name: "Marko", Urgent: false, Preview: "By the big pine" });
     }, WithAnaMarkoAndCrew, bubbles);
 
     [Theory, InlineData(false), InlineData(true)]
-    public Task The_newest_call_is_opened_first_and_then_the_one_before(bool bubbles) => Run(async b =>
+    public Task The_oldest_call_is_opened_first_and_the_strip_says_who(bool bubbles) => Run(async b =>
     {
         await Choose(b, "Ana");
         b.Board.Chats.Slots[3]!.Says(Urgent.Text);
-        await b.Until(() => b.Shell.Assistance == "Marko", "from Marko");
+        await b.Until(() => b.Shell.Assistance == "Marko needs assistance", "from Marko");
         b.Board.Groups.Says(Ridge, 13, 5, Urgent.Text);
-        await b.Until(() => b.Shell.Assistance == "Ridge Crew", "in the group");
+        await b.Until(() => b.Shell.Assistance == "2 people need assistance", "and in the group");
+        Assert.Equal("Marko, Ivana", b.Shell.AssistanceAbout);
         Assert.Contains(Chat(b).Conversations, c => c is { Name: "Ridge Crew", Urgent: true, Preview: Urgent.Text });
         b.Press(PhysicalKey.A);
-        await b.Until(() => Chat(b).Title == "Ridge Crew" && b.Shell.Assistance == "Marko" && Strip(b), "the other one is left");
+        await b.Until(() => Chat(b).Title == "Marko" && b.Shell.Assistance == "Ivana needs assistance" && Strip(b), "the other one is left");
+        Assert.StartsWith("Ridge Crew · ", b.Shell.AssistanceAbout);
         Assert.Equal((Named(b, "Alarm"), Named(b, "OnAlarm"), FontWeight.Bold), Looks(b, Urgent.Text));
         b.Press(PhysicalKey.A);
-        await b.Until(() => Chat(b).Title == "Marko" && !Strip(b), "both seen");
+        await b.Until(() => Chat(b).Title == "Ridge Crew" && b.Shell.Assistance == "Marko needs assistance", "the first is not dealt with");
+        b.Main.Do("call-answers", Bar(b));
+        b.Main.Do("call-answer", Bar(b).Replies[0]);
+        await Choose(b, "Marko");
+        await b.Until(() => !Strip(b), "answered");
         b.Press(PhysicalKey.A);
         Assert.Equal("Marko", Chat(b).Title);
     }, WithAnaMarkoAndCrew, bubbles);
@@ -125,28 +140,12 @@ public sealed partial class AppTests
     }, WithAnaMarkoAndCrew, bubbles);
 
     [Fact]
-    public Task A_call_in_the_open_chat_stays_until_the_window_is_looked_at() => Run(async b =>
-    {
-        await InChat(b);
-        b.Main.SetInFront(false);
-        b.Board.Chats.Slots[2]!.Says(Urgent.Text);
-        await b.Until(() => Chat(b).Lines.Count == 1, "it came");
-        Assert.True(Strip(b));
-        b.Main.SetInFront(true);
-        await b.Until(() => !Strip(b), "seen");
-        b.Board.Chats.Slots[2]!.Says(Urgent.Text);
-        await b.Until(() => Chat(b).Lines.Count == 2, "another, in front of the person");
-        Assert.False(Strip(b));
-    }, WithAna);
-
-    [Fact]
     public Task A_call_nobody_saw_is_still_there_after_a_restart() => Run(async b =>
     {
         await b.Until(() => b.Shell.Page is MessagesPage { Title: "Ana" }, "the newest chat is open");
         Assert.True(Strip(b));
         b.Click("Open");
-        await b.Until(() => Chat(b).Title == "Marko" && !Strip(b), "opened");
-        await b.Until(() => b.Computer.Kept().Chats.All(c => c.Assistance is null), "and that is saved");
+        await b.Until(() => Chat(b).Title == "Marko" && !Strip(b) && Bars(b).Length == 1, "opened");
     }, computer =>
     {
         WithAnaMarkoAndCrew(computer);
@@ -157,7 +156,7 @@ public sealed partial class AppTests
             Peer = Convert.ToHexString(computer.Board.Chats.Slots[slot]!.Peer), Unread = unread, Since = now.AddDays(-1),
             Texts = [new() { Id = 1, Text = text, At = now.AddMinutes(-minutes) }],
         };
-        computer.Chats.Save(new ChatBook { Chats = [Of(2, 0, 1, "Ten minutes out"), Of(3, 1, 20, Urgent.Text)], NextId = 10 });
+        computer.Chats.Save(new ChatBook { Chats = [Of(2, 0, 1, "Ten minutes out"), Of(3, 1, 20, Urgent.Text)], NextId = 10, CallsSince = now.AddHours(-1) });
     });
 
     [Fact]

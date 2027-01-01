@@ -31,10 +31,11 @@ public sealed record ShellModel(object Page, string Device = "", string Id = "",
     public bool Light { get; init; }
     /// <summary>The look with cards and chat bubbles instead of the terminal one. It shows the same things.</summary>
     public bool Bubbles { get; init; }
-    /// <summary>Who sent the newest "Need assistance" nobody has seen here, or in which group it came; empty when there is none.</summary>
+    /// <summary>Who needs assistance in the chats that are not on the screen; empty when nobody does.</summary>
     public string Assistance { get; init; } = "";
     public bool HasAssistance => Assistance.Length > 0;
-    public string AssistanceName => $"{Urgent.Text} from {Assistance}";
+    /// <summary>Where and when, or the names.</summary>
+    public string AssistanceAbout { get; init; } = "";
     public bool HasNotice => Notice.Length > 0;
     public bool HasId => Id.Length > 0;
     public string PageName => Page switch { MessagesPage => "Messages", ContactsPage => "Contacts", DevicePage => "Device", _ => "Set up" };
@@ -159,6 +160,9 @@ public sealed record MessagesPage(IReadOnlyList<Conversation> Conversations, IRe
     /// <summary>False when the chat is only for reading: there is no message box then.</summary>
     public bool CanWrite { get; init; } = true;
     public bool Editing { get; init; }
+    /// <summary>The open calls for assistance of this chat.</summary>
+    public IReadOnlyList<CallBar> Calls { get; init; } = [];
+    public bool HasCalls => Calls.Count > 0;
     public UrgentQuick Help { get; init; } = new(Urgent.Text);
     /// <summary>The other messages that go with one click.</summary>
     public IReadOnlyList<QuickButton> Quick { get; init; } = [];
@@ -273,6 +277,57 @@ public sealed class UrgentQuick(string text) : QuickButton(text)
     {
         if ((Armed, Red, Hint) == (armed, red, hint)) return;
         (Armed, Red, Hint) = (armed, red, hint);
+        Changed();
+    }
+}
+
+public enum CallKind { Own, Other, Many }
+
+/// <summary>One of the ready answers to a call.</summary>
+public sealed record CallReply(CallBar Bar, string Text)
+{
+    public bool First => Text == Calls.OnMyWay;
+    public override string ToString() => Text;
+}
+
+/// <summary>An open call on top of its chat, or several in one. It changes in place, so its buttons keep the keyboard.</summary>
+public sealed class CallBar : Changing
+{
+    public CallBar(uint id, CallKind kind)
+    {
+        (Id, Kind) = (id, kind);
+        Replies = kind == CallKind.Other ? [.. Calls.Answers.Select(text => new CallReply(this, text))] : [];
+    }
+
+    public uint Id { get; }
+    public CallKind Kind { get; }
+    public IReadOnlyList<CallReply> Replies { get; }
+    public string Title { get; private set; } = "";
+    public string About { get; private set; } = "";
+    /// <summary>Somebody is on it from here, so it is no longer red.</summary>
+    public bool Calm { get; private set; }
+    public bool CanSend { get; private set; }
+    /// <summary>The answers are shown, or each of several calls.</summary>
+    public bool Opened { get; private set; }
+    private bool writable;
+    private bool saysOk;
+
+    public bool Own => Kind == CallKind.Own;
+    public bool Many => Kind == CallKind.Many;
+    public bool Answers => Kind == CallKind.Other && Opened;
+    public bool CanAnswer => Kind == CallKind.Other && writable;
+    /// <summary>The person's own call ends with their own words; where none can be sent any more it can be hidden.</summary>
+    public bool CanClose => Own && writable;
+    public bool CanHide => !Many && !Opened && (!writable || Calm || saysOk);
+    public string AnswerLabel => Opened ? "Close" : "Answer";
+    public string AnswerName => $"{AnswerLabel}: {Title}";
+    public string HideName => $"Hide: {Title}";
+    public string AllLabel => Opened ? "Show fewer" : "Show all";
+
+    public void Set(string title, string about, bool calm, bool canSend, bool canWrite, bool opened, bool callerSaysOk)
+    {
+        if ((Title, About, Calm, CanSend, writable, Opened, saysOk) == (title, about, calm, canSend, canWrite, opened, callerSaysOk)) return;
+        (Title, About, Calm, CanSend, writable, Opened, saysOk) = (title, about, calm, canSend, canWrite, opened, callerSaysOk);
         Changed();
     }
 }

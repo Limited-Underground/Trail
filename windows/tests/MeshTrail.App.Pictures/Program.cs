@@ -437,15 +437,34 @@ void Assistance(ThemeVariant look)
     Until(() => main.Shell.Page is DevicePage { Fills.Count: 3 });
     Save(window, "35-assistance-device", look);
     main.Do("open-assistance");
-    Until(() => main.Shell is { HasAssistance: false, Page: MessagesPage { Title: "Marko" } });
+    Until(() => main.Shell is { HasAssistance: false, Page: MessagesPage { Title: "Marko", HasCalls: true } });
     Save(window, "36-assistance-received", look);
+    main.Do("call-answers", Calls()[0]);
+    Save(window, "55-call-answers", look);
+    main.Do("call-answer", Calls()[0].Replies[0]);
+    Until(() => Calls() is [{ Calm: true }] && main.Shell.Page is MessagesPage { Lines: [.., { Status: Delivery.Delivered }] });
+    Save(window, "56-call-answered", look);
     Open("Ana");
     computer.Board.Groups.Says(0x51, 13, 5, "Need assistance");
-    Until(() => main.Shell.Assistance == "Ridge Crew");
+    Until(() => main.Shell.HasAssistance);
     Save(window, "37-assistance-strip-group", look);
     main.Do("open-assistance");
-    Until(() => main.Shell is { HasAssistance: false, Page: MessagesPage { Title: "Ridge Crew" } });
+    Until(() => main.Shell is { HasAssistance: false, Page: MessagesPage { Title: "Ridge Crew", HasCalls: true } });
+    computer.Board.Groups.Says(0x51, 11, 5, "On my way");
+    Until(() => Calls()[0].About.Contains("Marko"));
     Save(window, "38-assistance-received-group", look);
+    computer.Board.Groups.Says(0x51, 12, 5, "Need assistance");
+    computer.Board.Groups.Says(0x51, 11, 6, "Need assistance");
+    Until(() => Calls() is [{ Many: true }]);
+    Save(window, "57-three-calls", look);
+    main.Do("call-all");
+    Save(window, "58-three-calls-all", look);
+    Open("Ana");
+    Save(window, "59-strip-three", look);
+    Open("Ridge Crew");
+    foreach (var bar in Calls().Where(c => !c.Many).ToList()) main.Do("call-hide", bar);
+    main.Do("call-all");
+    PlaceCall("Ridge Crew", 1);
     Open("Luka");
     Save(window, "39-assistance-sent", look);
     Open("Lake Weekend");
@@ -503,6 +522,32 @@ void Assistance(ThemeVariant look)
     Until(() => main.Shell.Dialog is SettingsDialog);
     Save(window, "54-settings-small", look);
     Close(main, window);
+
+    CallBar[] Calls() => [.. ((MessagesPage)main.Shell.Page).Calls];
+
+    // The person's own call, and the answer of somebody else.
+    void PlaceCall(string chat, int answers)
+    {
+        Open(chat);
+        ((MessagesPage)main.Shell.Page).Draft.Text = Urgent.Text;
+        main.Do("send");
+        Until(() => Calls() is [{ Own: true }]);
+        Save(window, "60-own-call", look);
+        computer.Board.Groups.Says(0x51, 13, 5 + (uint)answers, "Help is on the way");
+        Until(() => Calls()[0].About.Contains("Ivana"));
+        Save(window, "61-own-call-answered", look);
+        main.Do("call-ok", Calls()[0]);
+        Until(() => Calls().Length == 0);
+        Save(window, "62-own-call-over", look);
+        computer.Board.Groups.Says(0x51, 12, 6, "Need assistance");
+        computer.Board.Groups.Says(0x51, 11, 7, "Need assistance");
+        Until(() => Calls().Length == 2);
+        (window.Width, window.Height) = (window.MinWidth, window.MinHeight);
+        main.Do("call-answers", Calls()[0]);
+        Save(window, "63-calls-small-window", look);
+        (window.Width, window.Height) = (1180, 760);
+        foreach (var bar in Calls()) main.Do("call-hide", bar);
+    }
 
     void Open(string name)
     {

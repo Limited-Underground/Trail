@@ -46,6 +46,7 @@
     </Border>
     <Border Grid.Column="1" Classes="card" IsVisible="{Binding HasChat}">
       <Grid RowDefinitions="Auto,*,Auto,Auto,Auto">
+        <StackPanel Spacing="8">
         <DockPanel HorizontalSpacing="14">
           <Button DockPanel.Dock="Right" Classes="small" Tag="options" Content="{Binding OptionsLabel}" VerticalAlignment="Center" />
           <StackPanel>
@@ -57,6 +58,8 @@
             </DockPanel>
           </StackPanel>
         </DockPanel>
+        <v:CallBars IsVisible="{Binding HasCalls}" />
+        </StackPanel>
         <TextBlock Grid.Row="1" Classes="quiet" Text="{Binding NoLinesText}" IsVisible="{Binding NoLines}" Margin="0,12" />
         <ScrollViewer Name="Scroll" Grid.Row="1" Margin="0,8,0,0">
           <ItemsControl ItemsSource="{Binding Lines}" Margin="0,0,12,0" VerticalAlignment="Bottom">
