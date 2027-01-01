@@ -150,6 +150,10 @@ public:
     // full) while a location frame is still taken.
     std::optional<Received> take_received(std::uint64_t now, bool text_room = true);
     void service(std::uint64_t now);
+    // Its DATA waits only for the radio.
+    [[nodiscard]] bool offer_due(std::uint64_t now) const { return delivery_.offer_due(now); }
+    // Its DATA never left the radio: not an attempt, offered again at once.
+    void unsent(std::uint64_t now) { delivery_.unsent(now); }
     bool frame_eligible(radio::ByteView exact_frame, std::uint64_t now);
     SendState send_state() const { return send_state_; }
     [[nodiscard]] bool location_in_flight() const { return location_queued_; }

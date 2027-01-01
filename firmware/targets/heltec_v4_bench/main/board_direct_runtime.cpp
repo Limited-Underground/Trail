@@ -82,6 +82,9 @@ public:
     radio::SendResult send(radio::ByteView frame, std::uint64_t now) override {
         return lora_ ? lora_->send(frame, now) : radio::SendResult{radio::RadioError::not_ready, 0};
     }
+    radio::SendResult send_as(radio::ByteView frame, std::uint64_t now, radio::AirPriority priority) override {
+        return lora_ ? lora_->send_as(frame, now, priority) : radio::SendResult{radio::RadioError::not_ready, 0};
+    }
     radio::ReceiveResult receive(radio::MutableByteView) override { return {}; }
     void service(std::uint64_t) override {}
 private:

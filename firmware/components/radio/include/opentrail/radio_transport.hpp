@@ -3,6 +3,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "opentrail/air_access.hpp"
+
 namespace opentrail::radio {
 
 // Storage ceiling for transport implementations. Each concrete adapter reports
@@ -94,6 +96,10 @@ public:
     // Accepts and copies a frame for non-blocking transmission. Success means
     // queued by the transport, not delivered or acknowledged by another node.
     virtual SendResult send(ByteView frame, std::uint64_t now_ms) = 0;
+
+    // The same, with how soon it may go when others want the air too. A
+    // transport without such an order sends it like any other.
+    virtual SendResult send_as(ByteView frame, std::uint64_t now_ms, AirPriority) { return send(frame, now_ms); }
 
     // Retrieves one complete frame. A buffer-too-small result must leave the
     // frame queued so the caller can retry with adequate storage.

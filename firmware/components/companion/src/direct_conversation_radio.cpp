@@ -455,7 +455,7 @@ radio::SendResult DirectConversationRadio::queue(radio::ByteView frame, std::uin
             else ++relay_counters_.not_signed;
         }
     }
-    auto sent = radio_.send(air, now);
+    auto sent = radio_.send_as(air, now, air_priority(frame, kind));
     if (sent.accepted() && sent.accepted_bytes == air.size) {
         sent.accepted_bytes = frame.size;
         if (routed) route_.sent(frame);
@@ -566,6 +566,33 @@ void DirectConversationRadio::send_offer(std::uint64_t now) {
         spread = ((std::uint64_t{bytes[0]} << 8) | bytes[1]) % (kReofferSpreadMs + 1);
     next_offer_ms_ = now + (accepted_offers_ < kQuickOffers ? kRetryMs
                                                             : (start ? kReofferMs : kHandshakeReofferMs) + spread);
+}
+
+// How soon a frame may go. Nothing in the frame says it.
+radio::AirPriority DirectConversationRadio::air_priority(radio::ByteView frame, Queued kind) const {
+    // Keys: the first frame starts something, the others answer one.
+    if (kind == Queued::rekey)
+        return frame.size > 5 && frame.data[5] == 1 ? radio::AirPriority::normal : radio::AirPriority::prompt;
+    if (!packet_data(frame.data, frame.size)) return radio::AirPriority::prompt;  // a confirmation
+    if (text_ && (text_->location_in_flight() || text_->name_in_flight())) return radio::AirPriority::background;
+    if (text_ && text_first_ && text_->send_state() == DirectTextSession::SendState::queued &&
+        !text_->receipt_in_flight() && !text_->secret_in_flight())
+        return radio::AirPriority::urgent;
+    return radio::AirPriority::normal;
+}
+
+bool DirectConversationRadio::urgent_waiting() const {
+    if (!text_ || !live_) return false;
+    if (text_first_ && text_->send_state() == DirectTextSession::SendState::queued)
+        return text_->offer_due(port_.now_ms());
+    return !text_->data_waiting() && std::any_of(held_.begin(), held_.end(), [&](const Held& h) {
+        return h.used && h.first && h.slot == live_->slot && h.binding == live_->binding;
+    });
+}
+
+void DirectConversationRadio::launch_busy() {
+    if (queued_ == Queued::text && text_ && packet_data(queued_copy_.bytes.data(), queued_copy_.size))
+        text_->unsent(port_.now_ms());
 }
 
 void DirectConversationRadio::launch_dropped() {
@@ -1509,6 +1536,7 @@ void DirectConversationRadio::send_held(std::uint64_t now) {
             next = &h;
     if (next == nullptr) return;
     if (!text_->send_text(next->id, {next->bytes.data(), next->size}, now)) return;  // tried again next pass
+    text_first_ = next->first;
     if (auto* sent = find_sent(next->slot, next->binding, next->id)) sent->phase = DirectConfigurationDelivery::queued;
     sodium_memzero(next->bytes.data(), next->bytes.size());
     *next = {};
@@ -1572,6 +1600,7 @@ DirectResult DirectConversationRadio::submit(std::size_t slot, std::uint64_t gen
         }
         return DirectResult::refused;
     }
+    text_first_ = first;
     // A resend (same id, I-213) reuses its record.
     auto& place = earlier ? *earlier : outbox_place();
     place = Outbound{true, slot, binding, id, DirectConfigurationDelivery::queued, ++order_};

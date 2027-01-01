@@ -157,6 +157,7 @@ void DeliveryController::service(std::uint64_t now_ms) {
         }
 
         ++pending.attempts;
+        last_handed_ = pending.message_id;
         pending.last_transport_error = radio::RadioError::none;
         if (!pending.policy.requires_acknowledgement) {
             complete(slot, DeliveryOutcome::sent_unconfirmed);
@@ -165,6 +166,17 @@ void DeliveryController::service(std::uint64_t now_ms) {
                 now_ms,
                 pending.policy.retry_interval_ms);
         }
+    }
+}
+
+void DeliveryController::unsent(std::uint64_t now_ms) {
+    const auto id = last_handed_;
+    last_handed_ = 0;
+    for (auto& pending : pending_) {
+        if (!pending.used || id == 0 || pending.message_id != id || pending.attempts == 0) continue;
+        --pending.attempts;
+        pending.next_attempt_at_ms = now_ms;
+        return;
     }
 }
 

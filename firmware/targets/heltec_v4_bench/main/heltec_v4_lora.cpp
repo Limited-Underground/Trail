@@ -84,7 +84,6 @@ static_assert(tx_dbm_allowed(kBuiltBoard, kBenchProfile.power_dbm),
 constexpr std::uint64_t kMaximumTransmitMs = 2000;
 // Four CAD symbols take about 1 ms at SF7/BW500. Bound missing DIO1 separately.
 constexpr std::int64_t kCadTimeoutUs = 30'000;
-constexpr unsigned kMaximumBackoffs = 3;
 
 }  // namespace
 
@@ -295,7 +294,7 @@ radio::TransportStatus HeltecV4Lora::status() const {
             counters_.rx_errors + counters_.rx_dropped};
 }
 
-radio::SendResult HeltecV4Lora::send(radio::ByteView frame, std::uint64_t) {
+radio::SendResult HeltecV4Lora::send_as(radio::ByteView frame, std::uint64_t, radio::AirPriority priority) {
     if (!running_) return {radio::RadioError::not_ready, 0};
     if (frame.data == nullptr || frame.size == 0) {
         return {radio::RadioError::invalid_argument, 0};
@@ -304,8 +303,8 @@ radio::SendResult HeltecV4Lora::send(radio::ByteView frame, std::uint64_t) {
     if (tx_bytes_ != 0 || transmitting_) return {radio::RadioError::queue_full, 0};
     std::copy_n(frame.data, frame.size, tx_.begin());
     tx_bytes_ = frame.size;
-    retry_at_ms_ = 0;
-    backoffs_ = 0;
+    tx_priority_ = priority;
+    access_started_ = false;
     return {radio::RadioError::none, frame.size};
 }
 
@@ -468,23 +467,31 @@ std::int16_t HeltecV4Lora::detect_channel_activity() {
 }
 
 void HeltecV4Lora::back_off(std::uint64_t now_ms) {
-    std::uint32_t random = 0;
-    if (backoffs_ == kMaximumBackoffs ||
-        !random_.fill(reinterpret_cast<std::uint8_t*>(&random), sizeof(random)).ok()) {
+    bool drawn = false;
+    const auto random = random_number(drawn);
+    if (!drawn || !access_.busy(now_ms, random)) {
         ++counters_.tx_busy_dropped;
         discard_queued();
         return;
     }
 
-    const auto airtime_us = radio_.getTimeOnAir(tx_bytes_);
-    const auto slots = 1U + random % 3U;
-    const auto delay_ms = (static_cast<std::uint64_t>(airtime_us) * slots + 999U) / 1000U;
-    retry_at_ms_ = now_ms + delay_ms;
-    ++backoffs_;
     ++counters_.cad_backoffs_scheduled;
-    ESP_LOGI("lora_link", "CAD busy: backoff=%lu ms airtime=%lu us slots=%u retry=%u/%u",
-             static_cast<unsigned long>(delay_ms), static_cast<unsigned long>(airtime_us),
-             static_cast<unsigned>(slots), backoffs_, kMaximumBackoffs);
+    ESP_LOGI("lora_link", "CAD busy: wait=%lu ms priority=%u waited=%lu ms",
+             static_cast<unsigned long>(access_.try_ms() - now_ms), static_cast<unsigned>(access_.priority()),
+             static_cast<unsigned long>(access_.waited_ms(now_ms)));
+}
+
+std::uint32_t HeltecV4Lora::random_number(bool& ok) {
+    std::uint32_t random = 0;
+    ok = random_.fill(reinterpret_cast<std::uint8_t*>(&random), sizeof(random)).ok();
+    return ok ? random : 0;
+}
+
+void HeltecV4Lora::raise_queued(radio::AirPriority priority, std::uint64_t now_ms) {
+    if (tx_bytes_ == 0 || tx_priority_ <= priority) return;
+    tx_priority_ = priority;
+    bool drawn = false;
+    if (access_started_) access_.raise(priority, now_ms, random_number(drawn));
 }
 
 void HeltecV4Lora::launch_queued(std::uint64_t now_ms) {
@@ -494,7 +501,13 @@ void HeltecV4Lora::launch_queued(std::uint64_t now_ms) {
         discard_queued();
         return;
     }
-    if (now_ms < retry_at_ms_) return;
+    if (!access_started_) {
+        access_started_ = true;
+        bool drawn = false;
+        const auto waits = radio::AirAccess::waits(tx_priority_);
+        access_.queued(tx_priority_, now_ms, waits.first_to != 0 ? random_number(drawn) : 0);
+    }
+    if (!access_.may_try(now_ms)) return;
 
     // Standby ends RX without clearing the IRQs. Preserve a frame that
     // completed after service() but before standby. CAD would clear it.

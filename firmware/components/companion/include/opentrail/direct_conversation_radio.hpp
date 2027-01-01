@@ -398,6 +398,11 @@ public:
     // Asked by the driver before launch: the exact queued copy is still current.
     [[nodiscard]] bool launch_allowed();
     [[nodiscard]] bool has_work() const;
+    // I-633: "Need assistance" of the chat on the radio waits for its turn.
+    [[nodiscard]] bool urgent_waiting() const;
+    // The queued frame found the channel busy for too long and never left.
+    // Asked before launch_dropped().
+    void launch_busy();
     // I-419 (bench 2026-12-17 late): the chat's only work is a key renewal
     // whose START the other board has not answered: nothing queued, no text,
     // position, receipt or name in flight. That can last minutes (the other
@@ -653,6 +658,8 @@ private:
         }
     };
     std::array<Held, kHeld> held_{};
+    bool text_first_{false};  // the text handed to the session last is urgent
+    [[nodiscard]] radio::AirPriority air_priority(radio::ByteView frame, Queued kind) const;
     bool held_waiting(std::size_t slot, const DirectBinding& binding) const;
     bool is_held(const Outbound& sent) const;
     DirectResult submit(std::size_t slot, std::uint64_t generation, std::uint32_t id, const std::uint8_t* bytes,
