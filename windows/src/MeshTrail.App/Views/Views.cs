@@ -13,6 +13,9 @@ public sealed partial class BubblesDeviceView : UserControl { public BubblesDevi
 /// <summary>A "Need assistance" nobody has seen here stays across the top of every page, also over a dialog, until its chat is opened.</summary>
 public sealed partial class AssistanceStrip : UserControl { public AssistanceStrip() => AvaloniaXamlLoader.Load(this); }
 
+/// <summary>The messages that go with one click, above the message box in both looks.</summary>
+public sealed partial class QuickBar : UserControl { public QuickBar() => AvaloniaXamlLoader.Load(this); }
+
 /// <summary>Everything around a page, once for each look. Both have a "PagePlace" and a "DialogPlace".</summary>
 public sealed partial class TerminalShell : UserControl { public TerminalShell() => AvaloniaXamlLoader.Load(this); }
 public sealed partial class BubblesShell : UserControl { public BubblesShell() => AvaloniaXamlLoader.Load(this); }

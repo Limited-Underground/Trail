@@ -294,6 +294,8 @@ public sealed class ChatBook
     public List<Group> Groups { get; set; } = [];
     /// <summary>Group texts already shown (group, sender, number). Stays when a chat is deleted: the device may offer them again.</summary>
     public List<string> GroupSeen { get; set; } = [];
+    /// <summary>The person's own quick messages, in their order.</summary>
+    public List<QuickMessage> Quick { get; set; } = [];
 
     public Chat? Chat(string peer) => Chats.Find(c => c.Peer == peer);
     public Contact? Contact(string peer) => Contacts.Find(c => c.Peer == peer);

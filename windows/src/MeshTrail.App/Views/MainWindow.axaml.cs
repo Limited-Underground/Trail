@@ -22,6 +22,8 @@ public sealed partial class MainWindow : Window
     private double textSize = 1;
     /// <summary>When the last letter came after the message box went away under someone who was writing.</summary>
     private long? stillWriting;
+    /// <summary>The message box had the keyboard when a button that sends was clicked.</summary>
+    private bool wasWriting;
     private readonly LayoutTransformControl larger = new();
 
     /// <summary>The look that is chosen.</summary>
@@ -50,9 +52,13 @@ public sealed partial class MainWindow : Window
         AddHandler(Button.ClickEvent, (_, e) =>
         {
             if (e.Source is not Button { Tag: string action } button) return;
-            if (action == "copy" && button.DataContext is InviteDialog invite) Copy(invite.Code);
-            else main.Do(action, button.DataContext);
+            var about = button.DataContext; // a row that is replaced loses it
+            if (action == "copy" && about is InviteDialog invite) Copy(invite.Code);
+            else main.Do(action, about);
+            AfterClick(action, about);
         });
+        AddHandler(LostFocusEvent, (_, e) => wasWriting =
+            e is FocusChangedEventArgs { NavigationMethod: NavigationMethod.Pointer, OldFocusedElement: TextBox { Name: "Write" }, NewFocusedElement: Button { Tag: "quick" } }, handledEventsToo: true);
         Activated += (_, _) =>
         {
             main.SetInFront(true);
@@ -88,6 +94,24 @@ public sealed partial class MainWindow : Window
         larger.Child = bubbles ? new BubblesShell() : new TerminalShell();
     }
 
+    private void AfterClick(string action, object? about)
+    {
+        if (action == "quick")
+        {
+            // The person goes on writing. A key that is held down must not send it again.
+            if (wasWriting) Chat?.FindControl<TextBox>("Write")!.Focus();
+            else FocusManager?.Focus(null);
+        }
+        else if (action is "quick-up" or "quick-down" && about is OwnQuick moved)
+            Dispatcher.UIThread.Post(() =>
+            {
+                UpdateLayout(); // the message has new buttons in its new place
+                this.GetVisualDescendants().OfType<Button>()
+                    .Where(b => b.DataContext is OwnQuick row && row.Text == moved.Text && b.Tag is "quick-up" or "quick-down" && b.IsEffectivelyEnabled)
+                    .OrderByDescending(b => b.Tag as string == action).FirstOrDefault()?.Focus(NavigationMethod.Tab);
+            }, DispatcherPriority.Loaded);
+    }
+
     private async void Copy(string code)
     {
         if (Clipboard is null) return;
@@ -117,9 +141,9 @@ public sealed partial class MainWindow : Window
         if (Application.Current!.RequestedThemeVariant != look) Application.Current.RequestedThemeVariant = look;
         if (model.Place == place) return;
         place = model.Place;
-        // After the new controls are laid out.
         Dispatcher.UIThread.Post(() =>
         {
+            UpdateLayout(); // else a new dialog may have no box yet, and the keyboard goes nowhere
             var inside = Shell.FindControl<ContentControl>(model.HasDialog ? "DialogPlace" : "PagePlace")!
                 .GetVisualDescendants().OfType<Control>().Where(c => c.IsEffectivelyVisible && c.IsEffectivelyEnabled).ToList();
             // The Messages page waits for "m": its letters are shortcuts until then.
@@ -152,7 +176,9 @@ public sealed partial class MainWindow : Window
             Avalonia.Input.Key.F1 => "help",
             Avalonia.Input.Key.Enter when Typing => EnterAction(main.Shell),
             Avalonia.Input.Key.Enter when main.Shell is { HasDialog: false, Page: ContactsPage } => "open-chat",
-            Avalonia.Input.Key.Up or Avalonia.Input.Key.Down when !Typing && MoveChoice(e.Key == Avalonia.Input.Key.Down) => "",
+            Avalonia.Input.Key.Up or Avalonia.Input.Key.Down when !Typing && MoveChoice("pick", e.Key == Avalonia.Input.Key.Down) => "",
+            Avalonia.Input.Key.Left or Avalonia.Input.Key.Right when FocusManager?.GetFocusedElement() is Button { Tag: "quick" } &&
+                MoveChoice("quick", e.Key == Avalonia.Input.Key.Right) => "",
             Avalonia.Input.Key.Up when !Typing => "up",
             Avalonia.Input.Key.Down when !Typing => "down",
             Avalonia.Input.Key.PageUp or Avalonia.Input.Key.PageDown when Chat is { } chat => Scroll(chat, e.Key == Avalonia.Input.Key.PageDown),
@@ -164,6 +190,10 @@ public sealed partial class MainWindow : Window
         if (action is null) return;
         e.Handled = true;
         if (action == "write") Chat?.FindControl<TextBox>("Write")!.Focus();
+        else if (action == "quick-messages")
+            // Not on "Need assistance": one more key would send it.
+            Chat?.GetVisualDescendants().OfType<Button>().FirstOrDefault(b => b.Classes.Contains("quick") && !b.Classes.Contains("help") && b.IsEffectivelyEnabled)
+                ?.Focus(NavigationMethod.Tab);
         else if (action.Length > 0) main.Do(action);
     }
 
@@ -199,6 +229,7 @@ public sealed partial class MainWindow : Window
         (EnterCodeDialog, _) => "connect",
         (NicknameDialog, _) => "save-nickname",
         (CreateGroupDialog, _) => "create-now",
+        (QuickMessagesDialog, _) => "save-quick",
         (null, MessagesPage) => "send",
         (null, SetupPage { Step: SetupStep.Pair }) => "pair",
         (null, SetupPage { Step: SetupStep.Name }) => "save-name",
@@ -209,16 +240,16 @@ public sealed partial class MainWindow : Window
     {
         "1" => "page1", "2" => "page2", "3" => "page3",
         "r" => "refresh", "c" => "change-name", "t" => "theme", "?" => "help",
-        "m" => "write", "n" => "start-chat", "e" => "enter-code", "o" => "options", "k" => "nickname",
+        "m" => "write", "q" => "quick-messages", "n" => "start-chat", "e" => "enter-code", "o" => "options", "k" => "nickname",
         "a" => "open-assistance", "j" => "join-group", "g" => "create-group",
         _ => null,
     };
 
-    /// <summary>Up and down go through the found devices; Enter then presses the button that has the keyboard.</summary>
-    private bool MoveChoice(bool down)
+    /// <summary>The arrows go through the found devices or the quick messages; Enter then presses the button that has the keyboard.</summary>
+    private bool MoveChoice(string kind, bool down)
     {
         var picks = this.GetVisualDescendants().OfType<Button>()
-            .Where(b => b.Classes.Contains("pick") && b.IsEffectivelyVisible && b.IsEffectivelyEnabled).ToList();
+            .Where(b => b.Classes.Contains(kind) && b.IsEffectivelyVisible && b.IsEffectivelyEnabled).ToList();
         if (picks.Count == 0) return false;
         var at = picks.IndexOf((FocusManager?.GetFocusedElement() as Button)!);
         picks[at < 0 ? 0 : Math.Clamp(at + (down ? 1 : -1), 0, picks.Count - 1)].Focus(NavigationMethod.Directional);
