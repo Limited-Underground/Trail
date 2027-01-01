@@ -7,3 +7,7 @@
 CONFIG_NVS_ENCRYPTION=y
 CONFIG_NVS_SEC_KEY_PROTECT_USING_HMAC=y
 CONFIG_NVS_SEC_HMAC_EFUSE_KEY_ID=5
+# I-597: with NVS encryption the same setting would also move the storage keys to
+# PSRAM, which is readable from outside the chip until flash encryption is on.
+# Turn it on here together with flash encryption.
+CONFIG_NVS_ALLOCATE_CACHE_IN_SPIRAM=n
