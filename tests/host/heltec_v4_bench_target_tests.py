@@ -2186,6 +2186,9 @@ def test_application_surface() -> None:
             "policy still admits exactly one" in sdkconfig_defaults and
             "CONFIG_LOG_MAXIMUM_LEVEL=3" in sdkconfig_defaults,
             "pairing build must retain one transient bond and compile out DEBUG passkey logs")
+    require("CONFIG_NVS_ALLOCATE_CACHE_IN_SPIRAM=y" in sdkconfig_defaults.splitlines() and
+            "CONFIG_SPIRAM_USE_CAPS_ALLOC=y" in sdkconfig_defaults.splitlines(),
+            "I-597: the storage library's tables belong in PSRAM")
     require("fields.mfg_data" not in nimble_runtime and
             "ble_hs_id_copy_addr" not in nimble_runtime and
             "ESP_LOG" not in nimble_runtime,
@@ -4893,8 +4896,9 @@ def test_v1_production_nvs_encryption() -> None:
     defaults = (TARGET / "sdkconfig.v1-production.defaults").read_text(encoding="utf-8")
     settings = {line.strip() for line in defaults.splitlines() if line.strip() and not line.startswith("#")}
     require(settings == {"CONFIG_NVS_ENCRYPTION=y", "CONFIG_NVS_SEC_KEY_PROTECT_USING_HMAC=y",
-                         "CONFIG_NVS_SEC_HMAC_EFUSE_KEY_ID=5"},
-            "the production defaults set exactly NVS encryption, the HMAC scheme and KEY5")
+                         "CONFIG_NVS_SEC_HMAC_EFUSE_KEY_ID=5", "CONFIG_NVS_ALLOCATE_CACHE_IN_SPIRAM=n"},
+            "the production defaults set exactly NVS encryption, the HMAC scheme and KEY5, and keep the "
+            "storage keys out of PSRAM until flash encryption is on (I-597)")
     for name in ("sdkconfig.defaults", "sdkconfig.lora-link-test.defaults", "sdkconfig.confirmation-eval.defaults"):
         text = (TARGET / name).read_text(encoding="utf-8")
         require("CONFIG_NVS_ENCRYPTION=y" not in text and "NVS_SEC_KEY_PROTECT_USING_HMAC=y" not in text,
