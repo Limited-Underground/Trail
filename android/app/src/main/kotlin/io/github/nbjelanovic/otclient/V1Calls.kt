@@ -178,7 +178,7 @@ internal const val V1_CALL_BAR_TAG = "call-bar"
 private val LOW_WINDOW = 480.dp
 
 @Composable
-private fun windowHeight() = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+internal fun v1WindowHeight() = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
 
 /** The open calls of one chat, on top of it until each is answered or hidden. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -191,6 +191,8 @@ internal fun V1CallBars(
     readOnly: Boolean = false,
     nowMillis: Long,
     onSend: (String) -> Boolean,
+    onAnswered: (V1OpenCall, String) -> Unit = { call, text -> V1CallMarks.answer(call, text); V1Tips.done(V1Tip.ANSWER) },
+    onHidden: (V1OpenCall) -> Unit = { V1CallMarks.hide(it); V1Tips.done(V1Tip.ANSWER) },
     /** The keyboard is open: one line each, so what is being written and the last messages stay in view. */
     slim: Boolean = WindowInsets.isImeVisible,
 ) {
@@ -200,10 +202,12 @@ internal fun V1CallBars(
     val focus = LocalFocusManager.current
     val others = calls.filter { !it.own }
     // What is left of the page stays usable; the bars scroll.
-    val most = windowHeight().let { if (it < LOW_WINDOW) it / 3 else it / 2 }
+    val most = v1WindowHeight().let { if (it < LOW_WINDOW) it / 3 else it / 2 }
     Column(Modifier.fillMaxWidth().testTag(V1_CALL_BAR_TAG).heightIn(max = most).verticalScroll(rememberScrollState())
         .padding(horizontal = 8.dp, vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        calls.firstOrNull { it.own }?.let { OwnCall(it, canSend, nowMillis, slim, onSend) }
+        calls.firstOrNull { it.own }?.let { call ->
+            OwnCall(call, canSend, nowMillis, slim) { text -> onSend(text).also { if (it) V1Tips.done(V1Tip.OK) } }
+        }
         val many = others.size >= if (slim) 2 else 3
         if (many) {
             val title = pluralStringResource(R.plurals.call_people, others.size, others.size)
@@ -218,8 +222,8 @@ internal fun V1CallBars(
         if (!many || all && !slim) others.forEach { call ->
             OtherCall(call, canSend, readOnly, nowMillis, slim, expanded = open == call.id && !slim,
                 onToggle = { if (slim) focus.clearFocus(); open = if (open == call.id && !slim) "" else call.id },
-                onAnswer = { text -> if (onSend(text)) { V1CallMarks.answer(call, text); open = "" } },
-                onHide = { V1CallMarks.hide(call); open = "" })
+                onAnswer = { text -> if (onSend(text)) { onAnswered(call, text); open = "" } },
+                onHide = { onHidden(call); open = "" })
         }
     }
 }
@@ -325,11 +329,11 @@ internal class V1CallElsewhere(val chat: V1ConversationKey, val place: String?, 
 
 /** On every other page, until each call is answered or hidden in its chat. */
 @Composable
-internal fun V1CallStrip(calls: List<V1CallElsewhere>, nowMillis: Long, onOpen: (V1ConversationKey) -> Unit) {
+internal fun V1CallStrip(calls: List<V1CallElsewhere>, nowMillis: Long, practicing: Boolean = false, onOpen: (V1ConversationKey) -> Unit) {
     val first = calls.minByOrNull { it.atMillis } ?: return
     val title = if (calls.size == 1) stringResource(R.string.call_needs, first.name)
         else pluralStringResource(R.plurals.call_people, calls.size, calls.size)
-    val sub = if (calls.size == 1) listOfNotNull(first.place, V1ConversationRules.timeLabel(first.atMillis, nowMillis)
+    val sub = if (practicing) stringResource(R.string.practice_real) else if (calls.size == 1) listOfNotNull(first.place, V1ConversationRules.timeLabel(first.atMillis, nowMillis)
         .takeIf { it.isNotEmpty() }).joinToString(" · ") else calls.joinToString { it.name }
     Surface(color = MaterialTheme.colorScheme.errorContainer, contentColor = MaterialTheme.colorScheme.onErrorContainer,
         modifier = Modifier.fillMaxWidth()) {
@@ -338,9 +342,9 @@ internal fun V1CallStrip(calls: List<V1CallElsewhere>, nowMillis: Long, onOpen: 
             Icon(V1ChatIcons.Warning, contentDescription = null)
             Column(Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Assertive }) {
                 // One line in a low window, so it leaves room for the page; the chat shows who and when.
-                val low = windowHeight() < LOW_WINDOW
+                val low = v1WindowHeight() < LOW_WINDOW
                 Text(title, style = MaterialTheme.typography.titleMedium, maxLines = if (low) 1 else 2, overflow = TextOverflow.Ellipsis)
-                if (sub.isNotEmpty() && !low) Text(sub, style = MaterialTheme.typography.bodySmall, maxLines = 2,
+                if (sub.isNotEmpty() && (!low || practicing)) Text(sub, style = MaterialTheme.typography.bodySmall, maxLines = 2,
                     overflow = TextOverflow.Ellipsis)
             }
             Button({ onOpen(first.chat) }, Modifier.heightIn(min = 48.dp), colors = callButton(false)) {

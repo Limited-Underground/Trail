@@ -369,15 +369,17 @@ internal fun V1DirectConversationScreen(
     /** I-642: opens the quick message editor; [templatesReadable] false: the saved ones can't be read. */
     onCustomize: () -> Unit = {},
     templatesReadable: Boolean = true,
+    /** I-640: a made-up chat. Nothing of it is kept or counts as read, and the quick messages are off. */
+    practice: V1PracticeChat? = null,
 ) {
     val key = chat.key.key
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle, key) {
         val observer = LifecycleEventObserver { _, _ ->
-            V1ConversationOnScreen.openKey = key.takeIf { lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) }
+            V1ConversationOnScreen.openKey = key.takeIf { practice == null && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) }
         }
         lifecycle.addObserver(observer)
-        V1ConversationOnScreen.openKey = key.takeIf { lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) }
+        V1ConversationOnScreen.openKey = key.takeIf { practice == null && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) }
         onDispose {
             lifecycle.removeObserver(observer)
             if (V1ConversationOnScreen.openKey == key) V1ConversationOnScreen.openKey = null
@@ -386,11 +388,11 @@ internal fun V1DirectConversationScreen(
     val lifecycleState by lifecycle.currentStateAsState()
     val newest = chat.messages.filter { !it.outgoing }.maxOfOrNull { it.atMillis } ?: 0L
     LaunchedEffect(newest, lifecycleState) {
-        if (lifecycleState.isAtLeast(Lifecycle.State.RESUMED) && newest > 0L) V1DirectChatReadMarks.mark(key, newest)
+        if (practice == null && lifecycleState.isAtLeast(Lifecycle.State.RESUMED) && newest > 0L) V1DirectChatReadMarks.mark(key, newest)
     }
     val context = LocalContext.current
     LaunchedEffect(key, lifecycleState, newest) {
-        if (lifecycleState.isAtLeast(Lifecycle.State.RESUMED)) AndroidV1MessageNotifications(context).clear(chat.key)
+        if (practice == null && lifecycleState.isAtLeast(Lifecycle.State.RESUMED)) AndroidV1MessageNotifications(context).clear(chat.key)
     }
     val historyScroll = rememberScrollState()
     var followNewest by remember { mutableStateOf(true) }
@@ -446,7 +448,7 @@ internal fun V1DirectConversationScreen(
             V1BackArrowButton(stringResource(R.string.back_label_messages), onBack)  // Visual Batch 2 item 2.10
             // Tapping the name opens Chat options too (PROPOSAL.md section 3).
             Column(Modifier.weight(1f).heightIn(min = 48.dp)
-                .clickable(onClickLabel = V1ChatOptionsText.OPTIONS, role = Role.Button, onClick = onOptions),
+                .clickable(enabled = practice == null, onClickLabel = V1ChatOptionsText.OPTIONS, role = Role.Button, onClick = onOptions),
                 verticalArrangement = Arrangement.Center) {
                 Text(personName ?: chat.name, style = MaterialTheme.typography.titleLarge)
                 lookalike?.let { V1LookalikeWarning(it) }
@@ -459,11 +461,15 @@ internal fun V1DirectConversationScreen(
                     Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            IconButton(onClick = onOptions) { Icon(V1ChatIcons.Info, contentDescription = V1ChatOptionsText.OPTIONS) }
+            if (practice == null) IconButton(onClick = onOptions) { Icon(V1ChatIcons.Info, contentDescription = V1ChatOptionsText.OPTIONS) }
         }
-        val marks = rememberV1CallMarks()
+        val marks = practice?.marks ?: rememberV1CallMarks()
         val seen by V1DirectChatReadMarks.seen.collectAsState()
-        V1CallBars(V1Calls.of(V1Calls.lines(chat, personName ?: chat.name, seen), marks), canSend, nowMillis = nowMillis(), onSend = ::send)
+        val calls = V1Calls.of(V1Calls.lines(chat, personName ?: chat.name, seen), marks)
+        if (practice == null) V1CallBars(calls, canSend, nowMillis = nowMillis(), onSend = ::send)
+        // The answer is sent by the practice itself, together with its step.
+        else V1CallBars(calls, canSend, nowMillis = nowMillis(), onSend = { if (V1Calls.ok(it)) send(it) else true },
+            onAnswered = practice.onAnswer, onHidden = practice.onHide)
         Column(Modifier.weight(1f).fillMaxWidth().testTag(V1_CONVERSATION_HISTORY_TAG).verticalScroll(historyScroll)
             .padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             // While Connected the title bar is enough (Chat options says "Connected"); otherwise this says why Send is off.
@@ -501,8 +507,10 @@ internal fun V1DirectConversationScreen(
         }
         // D-428: Need assistance always goes, ahead of the queue; the other quick messages are queued like a text.
         V1QuickRow(choices, queue.waits,
-            enabled = { canSend && queue.allows(it) && V1DirectChatRules.refusal(it) == null },
-            onSend = { send(it) }, onEdit = onCustomize, editable = templatesReadable)
+            // A real call can't be made from the practice, so its button doesn't look as if it could.
+            enabled = { practice == null && canSend && queue.allows(it) && V1DirectChatRules.refusal(it) == null },
+            onSend = { send(it) }, onEdit = { V1Tips.done(V1Tip.EDIT); onCustomize() }, editable = templatesReadable)
+        if (practice == null) V1TipLine(calls)
         val written = if (editing != null) editText else draft
         val refusal = V1DirectChatRules.refusal(written).takeIf { written.isNotEmpty() }
         val full = editing == null && canSend && queue.full

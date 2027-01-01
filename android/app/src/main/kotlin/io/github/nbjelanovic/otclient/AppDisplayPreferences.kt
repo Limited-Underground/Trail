@@ -22,4 +22,16 @@ internal class AppDisplayPreferences(context: Context) : LookStore {
 
     fun setLastVersionRun(version: String): Boolean =
         preferences.edit().putString("last-version-run", version).commit()
+
+    /** I-640: "open" while the practice is offered after an update, then "closed"; null: not decided yet. */
+    fun practiceOffer(): String? = preferences.getString("practice-offer", null)
+
+    fun setPracticeOffer(state: String): Boolean =
+        preferences.edit().putString("practice-offer", state).commit()
+
+    /** I-640: the hints that were read or aren't needed any more. */
+    fun tipsDone(): Set<String> = preferences.getString("tips-done", null).orEmpty().split(',').filterTo(HashSet()) { it.isNotEmpty() }
+
+    fun setTipsDone(keys: Set<String>): Boolean =
+        preferences.edit().putString("tips-done", keys.sorted().joinToString(",")).commit()
 }

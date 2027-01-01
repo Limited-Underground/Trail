@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2027-01-01 (D-192, I-640 practice, hints and Ready check). Needs a native speaker's review before release. -->
+<resources>
+    <string name="practice_title">Vježba</string>
+    <string name="practice_first">Prvo vježbajte (1 minuta)</string>
+    <string name="practice_offer_title">Novo: hitne poruke i odgovori</string>
+    <string name="practice_offer">Isprobajte ih u vježbi od jedne minute. Ništa se ne šalje.</string>
+    <string name="practice_start">Počni vježbu</string>
+    <string name="practice_no">Ne, hvala</string>
+    <string name="practice_help">Isprobajte slanje, hitnu poruku i odgovor s izmišljenom osobom. Traje oko minute i ništa se ne šalje.</string>
+    <string name="practice_step">VJEŽBA · %1$d od %2$d</string>
+    <string name="practice_done_title">VJEŽBA · Gotovo</string>
+    <string name="practice_skip">Preskoči</string>
+    <string name="practice_close">Zatvori</string>
+    <string name="practice_person">Robin</string>
+    <string name="practice_hello">Zdravo</string>
+    <string name="practice_hi">Zdravo! Čitam te.</string>
+    <string name="practice_send">Robin je izmišljena osoba i ništa ne napušta ovaj telefon. Dodirnite Pošalji.</string>
+    <string name="practice_ok">Recimo da ste zatražili pomoć. Robin dolazi. Kad budete dobro, dodirnite Sad sam dobro.</string>
+    <string name="practice_answer">Sada Robin treba vas. Dodirnite crvenu traku i odaberite odgovor.</string>
+    <string name="practice_done">To je sve. Ponovno možete vježbati u Pomoć i podrška.</string>
+    <string name="practice_real">Ovo je stvarno. Otvaranje završava vježbu.</string>
+    <string name="tip_answer">Dodirnite crvenu traku za odgovor.</string>
+    <string name="tip_ok">Dodirnite Sad sam dobro kad budete dobro.</string>
+    <string name="tip_edit">Dodirnite Uredi za vlastite gumbe.</string>
+    <string name="tip_got_it">Razumijem</string>
+    <string name="ready_title">Provjera spremnosti</string>
+    <string name="ready_help">Pitajte sve jesu li spremni za polazak.</string>
+    <string name="ready_start">Počni provjeru spremnosti</string>
+    <string name="ready_go">Spremni za polazak?</string>
+    <string name="ready_asks">%1$s pita sve</string>
+    <string name="ready_im">Spreman sam</string>
+    <string name="ready_count">Spremno: %1$d od %2$d</string>
+    <string name="ready_asked">pitanje poslano u %1$s</string>
+    <string name="ready_at">Spremno · %1$s</string>
+    <string name="ready_again">Ponovno pitaj ostale</string>
+    <string name="ready_finish">Završi</string>
+    <plurals name="ready_ago">
+        <item quantity="one">prije %1$d minutu</item>
+        <item quantity="few">prije %1$d minute</item>
+        <item quantity="other">prije %1$d minuta</item>
+    </plurals>
+</resources>

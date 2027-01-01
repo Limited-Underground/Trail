@@ -511,8 +511,9 @@ def test_ot088_source_privacy_boundary_is_explicit() -> None:
     # (so an update says "Updated to") are the only other keys; no first-open chooser state.
     assert re.findall(r'getBoolean\("([^"\n]+)"', display) == ["show-build-label"]
     assert re.findall(r'putBoolean\("([^"\n]+)"', display) == ["show-build-label"]
-    assert re.findall(r'getString\("([^"\n]+)"', display) == ["look", "last-version-run"]
-    assert re.findall(r'putString\("([^"\n]+)"', display) == ["look", "last-version-run"]
+    # OT-0775 (I-640): whether the practice is still offered after an update, and which hints were read.
+    assert re.findall(r'getString\("([^"\n]+)"', display) == ["look", "last-version-run", "practice-offer", "tips-done"]
+    assert re.findall(r'putString\("([^"\n]+)"', display) == ["look", "last-version-run", "practice-offer", "tips-done"]
     for forbidden in ("getStringSet(", "putStringSet(",
                       "getLong(", "putLong(", "getInt(", "putInt(", "getFloat(", "putFloat("):
         assert forbidden not in display

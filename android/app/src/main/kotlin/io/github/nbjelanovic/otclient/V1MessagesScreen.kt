@@ -124,6 +124,8 @@ internal fun V1MessagesScreen(
     onHideFromNearby: () -> Boolean = { false },
     /** I-642: the quick message editor, opened from Settings ([V1_OPEN_QUICK_EDITOR]), was closed. */
     onSettingsEditorClosed: () -> Unit = {},
+    /** I-640: on top of the chats, the offer to practice; null: none. */
+    practiceOffer: (@Composable () -> Unit)? = null,
 ) {
     var page by rememberSaveable {
         mutableStateOf(when {
@@ -456,6 +458,7 @@ internal fun V1MessagesScreen(
             onTryAgain = { value -> chooseText(value) },
         )
         V1MessagesPage.LIST -> V1ConversationList(
+            practiceOffer = practiceOffer,
             connectionStatus = connectionStatus,
             onConnect = onConnect,
             hasConversation = hasConversation,
@@ -551,6 +554,7 @@ internal fun V1AfterBlockDialog(
 
 @Composable
 private fun V1ConversationList(
+    practiceOffer: (@Composable () -> Unit)?,
     connectionStatus: String,
     onConnect: () -> Unit,
     hasConversation: Boolean,
@@ -589,6 +593,7 @@ private fun V1ConversationList(
             }
         }
         TextButton(onClick = onConnect) { Text(connectionStatus) }
+        practiceOffer?.invoke()
         if (shared.isNotEmpty()) V1SharingBanner(shared, onSharing)
         // D-271 request cards (I-415): a chat request the device holds for this person.
         directChat.requests.forEach { card -> V1ChatRequestCardView(card, directChat.busy, onAnswerRequest) }
@@ -767,7 +772,8 @@ private fun V1ConversationScreen(
         V1QuickRow(choices, waits = false, enabled = { value ->
             if (V1QuickStatusComposer.fromTemplate(value) != null) quickStatus.recipient != null
             else textMessages.recipient != null && V1TextComposer.refusal(value) == null && textMessages.pause.allows(value)
-        }, onSend = onChoose, onEdit = onCustomize, editable = templatesReadable)
+        }, onSend = onChoose, onEdit = { V1Tips.done(V1Tip.EDIT); onCustomize() }, editable = templatesReadable)
+        V1TipLine(emptyList())
         // D-219 rule 8: the box and Send stay at the bottom, above the keyboard.
         val refusal = V1TextComposer.refusal(draft).takeIf { draft.isNotEmpty() }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),

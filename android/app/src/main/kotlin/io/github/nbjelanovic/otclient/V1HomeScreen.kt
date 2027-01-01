@@ -103,7 +103,13 @@ internal fun V1HomeScreen(
         listOfNotNull(assistance?.let { V1CallElsewhere(V1ConversationKey.Paired, null, V1_PAIRED_CONVERSATION_NAME, it.atMillis) })
     var openConversationRequest by rememberSaveable { mutableIntStateOf(0) }
     var openConversationTarget by rememberSaveable { mutableStateOf(V1ConversationKey.Paired.key) }
+    // I-640: over every page, and gone once a real chat is opened.
+    var practice by rememberAcrossRotation<V1Practice?> { null }
+    val displayPreferences = remember(context) { AppDisplayPreferences(context) }
+    var practiceOffered by remember { mutableStateOf(v1PracticeOffered(displayPreferences, launch?.kind)) }
+    fun startPractice() { displayPreferences.setPracticeOffer("closed"); practiceOffered = false; practice = V1Practice() }
     fun openConversation(target: V1ConversationKey) {
+        practice = null
         // D-398: a request to join is answered on the Group tab.
         if (target == V1ConversationKey.GroupRequests) {
             navigation = navigation.select(V1AppDestination.GROUP)
@@ -136,7 +142,11 @@ internal fun V1HomeScreen(
         }
         handledEditorRequest = quickEditorRequest
     }
-    V1CallStrip(calls, System.currentTimeMillis(), ::openConversation)
+    V1CallStrip(calls, System.currentTimeMillis(), practicing = practice != null, onOpen = ::openConversation)
+    practice?.let { now ->
+        V1PracticeScreen(now, onChange = { practice = it }, onClose = { practice = null })
+        return@Column
+    }
     V1AppShell(
         state = V1AppNavigationState.empty().select(destination),
         onDestinationSelected = { navigation = navigation.select(it) },
@@ -156,6 +166,9 @@ internal fun V1HomeScreen(
                 publicName = readySession?.configuration?.publicName,
                 discoverable = readySession?.configuration?.publiclyDiscoverable,
                 onReadPublicProfile = onReadPublicProfile,
+                practiceOffer = if (practiceOffered) { {
+                    V1PracticeOffer(onStart = ::startPractice, onNo = { displayPreferences.setPracticeOffer("closed"); practiceOffered = false })
+                } } else null,
                 onOpenGroupTab = { navigation = navigation.select(V1AppDestination.GROUP) },
                 // I-642: the editor was opened from Settings, so it goes back there.
                 onSettingsEditorClosed = {
@@ -184,6 +197,7 @@ internal fun V1HomeScreen(
                 onOpenChat = if (groupChat.available == true) { group ->
                     openConversation(V1ConversationKey.Group(group.groupId))
                 } else null,
+                ready = if (groupChat.available == true) V1ReadyMessages({ groupChat }, System::currentTimeMillis, onSubmitGroupText) else null,
                 // I-583: Clear offers to delete the group's chat when this phone has one.
                 hasChat = { group -> groupChat.messages.any { it.groupId == group } },
                 // Visual Batch 2 item 2.9 (D-349 Q4): a member's page opens their chat, or else their contact page.
@@ -231,7 +245,7 @@ internal fun V1HomeScreen(
                     retainedDevicePages.SaveableStateProvider("support") {
                         V1SupportScreen(v1SupportSnapshot(state), deviceReading = readySession?.deviceParameters,
                             connectionCode = runtime.connectionSupportCode(), onBack = { support = false },
-                            compatibility = configuration?.compatibility)
+                            compatibility = configuration?.compatibility, onPractice = ::startPractice)
                     }
                 }
             } else {
@@ -243,10 +257,12 @@ internal fun V1HomeScreen(
                         additionalDeviceTools()
                     }
                     Box(Modifier.weight(1f)) {
-                        deviceContent(
-                            { scope -> navigation = navigation.finish(scope, currentRuntime) },
-                            { navigation = navigation.select(V1AppDestination.MESSAGES) },
-                        )
+                        CompositionLocalProvider(LocalV1StartPractice provides ::startPractice) {
+                            deviceContent(
+                                { scope -> navigation = navigation.finish(scope, currentRuntime) },
+                                { navigation = navigation.select(V1AppDestination.MESSAGES) },
+                            )
+                        }
                     }
                 }
             }

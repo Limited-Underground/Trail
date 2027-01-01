@@ -58,6 +58,8 @@ internal fun V1SupportScreen(
     onBack: (() -> Unit)? = null,
     /** D-352: what the version check found on this link; null when no device is connected. */
     compatibility: V1DeviceCompatibility? = null,
+    /** I-640: starts the practice. */
+    onPractice: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val logger = remember(context) { MeshTrailOperationLogging.from(context) }
@@ -116,6 +118,10 @@ internal fun V1SupportScreen(
         if (onBack != null) V1PageHeader(title, stringResource(R.string.back_label_device), onBack)
         else Text(title, style = MaterialTheme.typography.headlineMedium,
             modifier = Modifier.semantics { heading() })
+        if (onPractice != null) V1SettingsCard(stringResource(R.string.practice_title)) {
+            Text(stringResource(R.string.practice_help))
+            OutlinedButton(onClick = onPractice, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.practice_start)) }
+        }
         V1SettingsCard(stringResource(R.string.support_pairing_title)) {
             Text(androidSystemPairingInstructions(DeviceAuthorizationPurpose.AUTHORIZE_THIS_PHONE).beforeActionBody)
         }

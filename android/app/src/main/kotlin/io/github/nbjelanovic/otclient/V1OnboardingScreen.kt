@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -219,10 +220,17 @@ private fun V1OnboardingFields(
                 ) { Text(stringResource(R.string.setup_save_profile)) }
             }
         }
-        V1SetupStage.COMPLETE -> Button(
-            onClick = { onAction(V1OnboardingUiAction.Finish) }, enabled = enabled,
-            modifier = Modifier.fillMaxWidth(),
-        ) { Text(stringResource(R.string.setup_open_messages)) }
+        V1SetupStage.COMPLETE -> {
+            Button(
+                onClick = { onAction(V1OnboardingUiAction.Finish) }, enabled = enabled,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text(stringResource(R.string.setup_open_messages)) }
+            // I-640: Messages open behind it, so that is where the practice ends.
+            LocalV1StartPractice.current?.let { practice ->
+                OutlinedButton(onClick = { practice(); onAction(V1OnboardingUiAction.Finish) }, enabled = enabled,
+                    modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.practice_first)) }
+            }
+        }
     }
     if (state.stage != V1SetupStage.COMPLETE) {
         TextButton(onClick = { onAction(V1OnboardingUiAction.Back) }, enabled = !state.isBusy) {

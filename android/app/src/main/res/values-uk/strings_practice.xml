@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2027-01-01 (D-192, I-640 practice, hints and Ready check). Needs a native speaker's review before release. -->
+<resources>
+    <string name="practice_title">Тренування</string>
+    <string name="practice_first">Спершу потренуватися (1 хвилина)</string>
+    <string name="practice_offer_title">Нове: термінові повідомлення й відповіді</string>
+    <string name="practice_offer">Спробуйте їх за одну хвилину. Нічого не надсилається.</string>
+    <string name="practice_start">Почати тренування</string>
+    <string name="practice_no">Ні, дякую</string>
+    <string name="practice_help">Спробуйте надсилання, термінове повідомлення й відповідь із вигаданою людиною. Це триває близько хвилини, і нічого не надсилається.</string>
+    <string name="practice_step">ТРЕНУВАННЯ · %1$d із %2$d</string>
+    <string name="practice_done_title">ТРЕНУВАННЯ · Готово</string>
+    <string name="practice_skip">Пропустити</string>
+    <string name="practice_close">Закрити</string>
+    <string name="practice_person">Робін</string>
+    <string name="practice_hello">Привіт</string>
+    <string name="practice_hi">Привіт! Читаю тебе.</string>
+    <string name="practice_send">Робін — вигадана людина, і ніщо не залишає цей телефон. Натисніть «Надіслати».</string>
+    <string name="practice_ok">Припустімо, ви попросили про допомогу. Робін у дорозі. Коли все буде добре, натисніть «Тепер зі мною все гаразд».</string>
+    <string name="practice_answer">Тепер ви потрібні Робіну. Натисніть на червону смугу й виберіть відповідь.</string>
+    <string name="practice_done">Це все. Потренуватися знову можна в розділі «Довідка й підтримка».</string>
+    <string name="practice_real">Це насправді. Якщо відкрити, тренування закінчиться.</string>
+    <string name="tip_answer">Натисніть на червону смугу, щоб відповісти.</string>
+    <string name="tip_ok">Натисніть «Тепер зі мною все гаразд», коли все буде добре.</string>
+    <string name="tip_edit">Натисніть «Змінити», щоб створити власні кнопки.</string>
+    <string name="tip_got_it">Зрозуміло</string>
+    <string name="ready_title">Перевірка готовності</string>
+    <string name="ready_help">Запитайте всіх, чи готові вони йти.</string>
+    <string name="ready_start">Почати перевірку готовності</string>
+    <string name="ready_go">Готові йти?</string>
+    <string name="ready_asks">%1$s запитує всіх</string>
+    <string name="ready_im">Я вже можу йти</string>
+    <string name="ready_count">Готові: %1$d із %2$d</string>
+    <string name="ready_asked">запитано о %1$s</string>
+    <string name="ready_at">Є готовність · %1$s</string>
+    <string name="ready_again">Запитати решту ще раз</string>
+    <string name="ready_finish">Завершити</string>
+    <plurals name="ready_ago">
+        <item quantity="one">%1$d хвилину тому</item>
+        <item quantity="few">%1$d хвилини тому</item>
+        <item quantity="many">%1$d хвилин тому</item>
+        <item quantity="other">%1$d хвилини тому</item>
+    </plurals>
+</resources>

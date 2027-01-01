@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2027-01-01 (D-192, I-640 practice, hints and Ready check). Needs a native speaker's review before release. -->
+<resources>
+    <string name="practice_title">Prova</string>
+    <string name="practice_first">Prima fai una prova (1 minuto)</string>
+    <string name="practice_offer_title">Novità: messaggi urgenti e risposte</string>
+    <string name="practice_offer">Provali in un minuto. Non viene inviato nulla.</string>
+    <string name="practice_start">Inizia la prova</string>
+    <string name="practice_no">No, grazie</string>
+    <string name="practice_help">Prova a inviare, un messaggio urgente e una risposta con una persona inventata. Dura circa un minuto e non viene inviato nulla.</string>
+    <string name="practice_step">PROVA · %1$d di %2$d</string>
+    <string name="practice_done_title">PROVA · Finita</string>
+    <string name="practice_skip">Salta</string>
+    <string name="practice_close">Chiudi</string>
+    <string name="practice_person">Robin</string>
+    <string name="practice_hello">Ciao</string>
+    <string name="practice_hi">Ciao! Ti leggo.</string>
+    <string name="practice_send">Robin è una persona inventata e nulla lascia questo telefono. Tocca Invia.</string>
+    <string name="practice_ok">Immagina di aver chiesto aiuto. Robin sta arrivando. Quando stai bene, tocca Ora sto bene.</string>
+    <string name="practice_answer">Ora Robin ha bisogno di te. Tocca la barra rossa e scegli una risposta.</string>
+    <string name="practice_done">È tutto. Puoi rifare la prova in Aiuto e assistenza.</string>
+    <string name="practice_real">Questo è reale. Aprendolo la prova finisce.</string>
+    <string name="tip_answer">Tocca la barra rossa per rispondere.</string>
+    <string name="tip_ok">Tocca Ora sto bene quando stai bene.</string>
+    <string name="tip_edit">Tocca Modifica per creare i tuoi pulsanti.</string>
+    <string name="tip_got_it">Ho capito</string>
+    <string name="ready_title">Controllo: tutti pronti?</string>
+    <string name="ready_help">Chiedi a tutti se sono pronti a partire.</string>
+    <string name="ready_start">Chiedi se sono pronti</string>
+    <string name="ready_go">Pronti a partire?</string>
+    <string name="ready_asks">%1$s chiede a tutti</string>
+    <string name="ready_im">Ci sono</string>
+    <string name="ready_count">%1$d di %2$d pronti</string>
+    <string name="ready_asked">chiesto alle %1$s</string>
+    <string name="ready_at">Pronto · %1$s</string>
+    <string name="ready_again">Chiedi di nuovo agli altri</string>
+    <string name="ready_finish">Termina</string>
+    <plurals name="ready_ago">
+        <item quantity="one">%1$d minuto fa</item>
+        <item quantity="many">%1$d di minuti fa</item>
+        <item quantity="other">%1$d minuti fa</item>
+    </plurals>
+</resources>
