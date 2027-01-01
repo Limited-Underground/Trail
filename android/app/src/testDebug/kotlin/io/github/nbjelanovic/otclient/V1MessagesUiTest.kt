@@ -94,7 +94,7 @@ class V1MessagesUiTest {
         assertEquals(1, manager.activeNotifications.size)
         showApp(pairedApp())
         assertEquals(1, manager.activeNotifications.size)
-        ui.onNodeWithText("Need assistance").assertIsDisplayed()
+        ui.onNodeWithText("$V1_PAIRED_CONVERSATION_NAME needs assistance").assertIsDisplayed()
         ui.onNodeWithContentDescription(V1_UNREAD_MESSAGES_DESCRIPTION, useUnmergedTree = true).assertExists()
         // The banner shows on every tab.
         ui.onNode(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab) and
@@ -144,7 +144,7 @@ class V1MessagesUiTest {
         ui.setContent { MaterialTheme { V1MessagesScreen("Device connected", {}, initiallyOpen = true,
             quickStatus = V1QuickStatusState(V1QuickStatusRecipient()),
             onSubmitQuickStatus = { _, status -> statuses += status; true }) } }
-        ui.onNodeWithContentDescription("Send: Need assistance").performScrollTo().performClick()
+        ui.onNodeWithContentDescription("Send: Need assistance").performClick()
         ui.runOnIdle { assertEquals(listOf(CompanionQuickStatus.NEED_ASSISTANCE), statuses) }
     }
 

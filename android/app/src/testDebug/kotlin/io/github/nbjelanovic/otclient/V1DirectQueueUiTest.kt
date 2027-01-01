@@ -43,6 +43,9 @@ class V1DirectQueueUiTest {
 
     private val binding = CompanionDirectBinding(ByteArray(32) { (1 + it).toByte() }, ByteArray(32) { (0x41 + it).toByte() })
     private val help = V1DirectChatRules.assistanceLabel
+    /** The message's menu, not the quick messages' Edit, which has a spoken name of its own. */
+    private val menuEdit = androidx.compose.ui.test.hasText("Edit") and
+        !androidx.compose.ui.test.hasContentDescription("Edit quick messages")
     private fun sent(id: UInt, text: String, delivery: CompanionDirectDelivery?, onPhone: Boolean = false) =
         V1DirectMessage(id, true, text, delivery, 1_000L * id.toLong(), 3uL, onPhone = onPhone)
     private fun entry(messages: List<V1DirectMessage>) =
@@ -57,7 +60,7 @@ class V1DirectQueueUiTest {
             val chat = entry(messages)
             V1DirectConversationScreen(chat, V1DirectChatState(available = true, chats = listOf(chat)),
                 onAction = { actions += it; accept }, onBack = {}, nowMillis = { 10_000L },
-                choices = listOf("On my way", help), draft = draft, onDraftChange = { draft = it })
+                choices = listOf("On my way", "Camp here", help), draft = draft, onDraftChange = { draft = it })
         }
     }
 
@@ -74,7 +77,7 @@ class V1DirectQueueUiTest {
     @Test fun nothingShowsUnderAQueuedMessageAndALongPressOpensTheMenu() {
         messages = listOf(sent(1u, "Leaving now", CompanionDirectDelivery.QUEUED), sent(2u, "At the bridge", null, onPhone = true))
         show()
-        compose.onNodeWithText("Edit").assertDoesNotExist()
+        compose.onNode(menuEdit).assertDoesNotExist()
         compose.onNodeWithText("Delete").assertDoesNotExist()
         // One that can't be changed any more doesn't react.
         compose.onNodeWithText("Leaving now").performTouchInput { longClick() }
@@ -85,12 +88,12 @@ class V1DirectQueueUiTest {
         assertEquals("Edit or delete", spoken[SemanticsActions.OnLongClick].label)
         assertEquals(listOf("Edit", "Delete"), offered("At the bridge"))
         compose.onNodeWithText("At the bridge").performTouchInput { longClick() }
-        compose.onNodeWithText("Edit").assertExists()
+        compose.onNode(menuEdit).assertExists()
         compose.onNodeWithText("Delete").assertExists()
         // It goes out while the menu is open: the menu closes, and nothing was changed.
         messages = listOf(messages[0].copy(delivery = CompanionDirectDelivery.COLLECTED),
             messages[1].copy(onPhone = false, delivery = CompanionDirectDelivery.QUEUED))
-        compose.onNodeWithText("Edit").assertDoesNotExist()
+        compose.onNode(menuEdit).assertDoesNotExist()
         compose.onNodeWithText("Delete").assertDoesNotExist()
         compose.runOnIdle { assertTrue(actions.isEmpty()) }
     }
@@ -122,7 +125,9 @@ class V1DirectQueueUiTest {
         messages = messages + (2u..11u).map { sent(it, "Text $it", null, onPhone = true) }
         compose.onNodeWithText("Queue").assertIsNotEnabled()
         compose.onNodeWithText("Queue is full").assertExists()
-        compose.onNodeWithContentDescription("Queue: On my way").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Queue: Camp here").assertIsNotEnabled()
+        // D-557: an answer to a call is never refused for a full queue.
+        compose.onNodeWithContentDescription("Queue: On my way").assertIsEnabled()
         compose.onNodeWithContentDescription("Send: $help").assertIsEnabled()
 
         messages = messages.map { it.copy(delivery = CompanionDirectDelivery.COLLECTED, onPhone = false) }

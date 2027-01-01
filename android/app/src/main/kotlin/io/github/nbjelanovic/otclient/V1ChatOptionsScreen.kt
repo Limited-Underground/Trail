@@ -188,6 +188,13 @@ internal object V1ChatIcons {
         moveTo(12f, 7.5f); lineTo(12f, 7.6f)
     }
 
+    /** A triangle with "!": Need assistance. */
+    val Warning: ImageVector = outline("Warning") {
+        moveTo(12f, 3.5f); lineTo(21.5f, 20f); lineTo(2.5f, 20f); close()
+        moveTo(12f, 10f); lineTo(12f, 14f)
+        moveTo(12f, 17f); lineTo(12f, 17.1f)
+    }
+
     /** A person on a card: Contacts. */
     val Contacts: ImageVector = outline("Contacts") {
         moveTo(5f, 3f); lineTo(19f, 3f); lineTo(19f, 21f); lineTo(5f, 21f); close()

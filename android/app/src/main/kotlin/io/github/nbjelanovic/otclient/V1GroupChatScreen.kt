@@ -1,7 +1,6 @@
 package io.github.nbjelanovic.otclient
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,7 +14,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -24,13 +22,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -108,6 +106,8 @@ internal class V1GroupConversationEntry(
 ) {
     val key get() = V1ConversationKey.Group(groupId)
     fun senderName(tag: String) = V1GroupChatRules.senderName(tag, group, administrator, lastMembers, lines)
+    /** [senderName] without the role, for a sentence. */
+    fun plainName(tag: String) = senderName(tag).removeSuffix(" · Administrator")
 }
 
 @Composable
@@ -280,6 +280,10 @@ internal fun V1GroupConversationScreen(
                 Icon(V1ChatIcons.Info, contentDescription = V1ChatOptionsText.OPTIONS)
             }
         }
+        val marks = rememberV1CallMarks()
+        val seen by V1GroupChatReadMarks.seen.collectAsState()
+        V1CallBars(V1Calls.of(V1Calls.lines(entry, messages, seen), marks).filter { left == null || !it.own }, canSend,
+            readOnly = left != null, nowMillis = nowMillis(), onSend = ::send)
         Column(Modifier.weight(1f).fillMaxWidth().testTag(V1_CONVERSATION_HISTORY_TAG).verticalScroll(historyScroll)
             .padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (left == null) Text(V1GroupChatRules.reachText(entry.administrator), style = MaterialTheme.typography.bodySmall,
@@ -337,18 +341,10 @@ internal fun V1GroupConversationScreen(
         // An old group's chat is for reading only (I-158 / D-231 for one that ended).
         if (left != null) return@Column
         // Quick messages go to the group as ordinary text (statuses in groups come later).
-        Row(Modifier.fillMaxWidth().testTag(V1_QUICK_MESSAGES_TAG).horizontalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            choices.forEach { value ->
-                // D-481: Need assistance always goes, ahead of the queue; the other quick messages are queued like a text.
-                val spoken = stringResource(if (queue.waits && !V1GroupQueue.urgent(value)) R.string.direct_queue_quick
-                    else R.string.direct_send_quick, value)
-                SuggestionChip(onClick = { send(value) },
-                    enabled = canSend && queue.allows(value) && V1GroupChatRules.refusal(value) == null,
-                    label = { Text(value) }, modifier = Modifier.semantics { contentDescription = spoken })
-            }
-            AssistChip(onClick = onCustomize, enabled = templatesReadable, label = { Text("Customize") })
-        }
+        // D-481: Need assistance always goes, ahead of the queue; the other quick messages are queued like a text.
+        V1QuickRow(choices, queue.waits,
+            enabled = { canSend && queue.allows(it) && V1GroupChatRules.refusal(it) == null },
+            onSend = { send(it) }, onEdit = onCustomize, editable = templatesReadable)
         val written = if (editing != null) editText else draft
         val refusal = V1GroupChatRules.refusal(written).takeIf { written.isNotEmpty() }
         val full = editing == null && canSend && queue.full
@@ -424,7 +420,8 @@ private fun V1GroupMessageBubble(message: V1GroupChatMessage, entry: V1GroupConv
                             LocalResources.current)).takeIf { !message.incoming },
                     ).joinToString(" · ")
                     if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.bodySmall,
-                        color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                        color = if (failed) MaterialTheme.colorScheme.error
+                            else if (urgent) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant)
                     onAgain?.let {
                         if (message.hold == V1GroupHold.STOPPED)
                             DirectBubbleButton(R.string.group_try_again, R.string.group_try_again_spoken, message.text, it)

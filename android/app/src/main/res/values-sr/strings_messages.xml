@@ -17,14 +17,13 @@
     <string name="messages_queue_unavailable">Сачуване поруке нису могле да се отворе ни ажурирају.</string>
     <string name="messages_templates_unreadable">MeshTrail није могао да прочита ваше сачуване брзе поруке.</string>
     <string name="messages_quick_title">Брзе поруке</string>
-    <string name="messages_quick_done">Готово</string>
-    <string name="messages_quick_body">Брзи статуси иду на други упарени уређај.\nСачуване поруке остају на овом телефону док их не пошаљете.</string>
+    <string name="messages_quick_body">Сачуване поруке остају на овом телефону док их не пошаљете.</string>
     <string name="messages_draft_kept">Ваш нацрт је још овде јер MeshTrail није могао да потврди чување.</string>
     <string name="messages_quick_label_new">Ваша брза порука</string>
     <string name="messages_quick_label_edit">Уреди брзу поруку</string>
     <string name="messages_quick_stale">Ова брза порука се променила. Откажите уређивање пре него што је поново изаберете.</string>
-    <string name="messages_quick_invalid">Унесите другу поруку од 1–160 знакова обичног текста.</string>
-    <string name="messages_quick_counter">%1$d/160 · %2$d/12 сопствених порука</string>
+    <string name="messages_quick_invalid">Унесите другу поруку од 1–80 знакова обичног текста.</string>
+    <string name="messages_quick_counter">%1$d/80 · %2$d/12 сопствених порука</string>
     <string name="messages_quick_save_new">Сачувај брзу поруку</string>
     <string name="messages_quick_save_edit">Сачувај промене</string>
     <string name="messages_quick_cancel">Откажи уређивање</string>

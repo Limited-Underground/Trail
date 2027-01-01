@@ -644,11 +644,18 @@ class V1DirectConversations(
         fun no(guard: V1DirectSendGuard): Boolean { refused(guard); return false }
         conversation(binding)?.takeIf { it.composerEnabled } ?: return no(V1DirectSendGuard.CHAT_NOT_READY)
         if (!fits(text)) return no(V1DirectSendGuard.NOT_ENCODABLE)
-        val list = messages[binding].orEmpty()
         val urgent = V1DirectQueue.urgent(text)
+        // D-557: an "I'm OK" that never left is taken back, or it would arrive after this call as if it were about it.
+        if (urgent) messages[binding]?.removeAll { it.retrying && it.onPhone && V1Calls.ok(it.text) }
+        val list = messages[binding].orEmpty()
         val now = elapsedMillis()
-        if (!(urgent && list.any { it.retrying && V1DirectQueue.urgent(it.text) })) {
-            if (!urgent && V1DirectQueue.of(list).full) return no(V1DirectSendGuard.QUEUE_FULL)
+        val full = V1DirectQueue.of(list).full
+        // One that left was for the call before it, so this is a new one.
+        val already = if (urgent) list.drop(list.indexOfLast { it.outgoing && V1Calls.ok(it.text) } + 1)
+            .any { it.retrying && V1DirectQueue.urgent(it.text) }
+            else full && V1Calls.prompt(text) && list.any { it.retrying && it.onPhone && it.text == text }
+        if (!already) {
+            if (full && V1Calls.rank(text) == 2) return no(V1DirectSendGuard.QUEUE_FULL)
             val id = nextMessageId
             // The board keeps ids with the top bit set for location frames (requirement 7): text stays below.
             nextMessageId = if (id >= TEXT_ID_MAX) 1u else id + 1u
@@ -708,13 +715,13 @@ class V1DirectConversations(
         return resend(conversation, binding, list, index, now).also { save() }
     }
 
-    /** The next copy that is due in any of [chats]: Need assistance first, then the one due the longest. */
+    /** The next copy that is due in any of [chats]: Need assistance first, then answers to it, then the one due the longest. */
     fun resendNext(chats: List<CompanionDirectBinding>): CompanionDirectCommand? {
         val now = elapsedMillis()
         return chats.mapNotNull { chat ->
             val list = messages[chat].orEmpty()
             dueIndex(chat, list, now)?.let { chat to list[it] }
-        }.minWithOrNull(compareBy({ !V1DirectQueue.urgent(it.second.text) }, { it.second.nextAttemptMillis }))
+        }.minWithOrNull(compareBy({ V1Calls.rank(it.second.text) }, { it.second.nextAttemptMillis }))
             ?.let { resendDue(it.first) }
     }
 
@@ -1480,10 +1487,13 @@ internal object V1DirectQueue {
 
     fun urgent(text: String) = text == V1DirectChatRules.assistanceLabel
 
-    /** The place in [messages] (one chat, oldest first) of the message on its way; -1: none. */
+    /**
+     * The place in [messages] (one chat, oldest first) of the message on its way; -1: none. D-557: an answer to a call
+     * or "I'm OK" goes before the others that wait, and never takes the place of one that already went out.
+     */
     fun head(messages: List<V1DirectMessage>): Int {
-        val urgent = messages.indexOfFirst { it.retrying && urgent(it.text) }
-        return if (urgent >= 0) urgent else messages.indexOfFirst { it.retrying }
+        fun first(which: (V1DirectMessage) -> Boolean) = messages.indexOfFirst { it.retrying && which(it) }.takeIf { it >= 0 }
+        return first { urgent(it.text) } ?: first { !it.onPhone } ?: first { V1Calls.prompt(it.text) } ?: first { true } ?: -1
     }
 
     fun of(messages: List<V1DirectMessage>): V1DirectQueueState {
@@ -1525,8 +1535,8 @@ data class V1DirectQueueState(
 ) {
     val waits: Boolean get() = current != null
     val full: Boolean get() = queued >= V1DirectQueue.LIMIT
-    /** Need assistance is never refused for a full queue. */
-    fun allows(text: String) = !full || V1DirectQueue.urgent(text)
+    /** Need assistance, an answer to it and "I'm OK" are never refused for a full queue. */
+    fun allows(text: String) = !full || V1Calls.rank(text) < 2
     /** Whether [message] waits in the queue, behind the one on its way. */
     fun queued(message: V1DirectMessage) = message.retrying && message.messageId != current
 }

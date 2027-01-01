@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -106,7 +107,8 @@ internal fun V1BluetoothOffBanner(onTurnOn: () -> Unit) {
             Text(stringResource(R.string.bluetooth_off_title), style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onErrorContainer,
                 modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
-            TextButton(onClick = onTurnOn) { Text(stringResource(R.string.bluetooth_off_turn_on)) }
+            TextButton(onClick = onTurnOn, colors = ButtonDefaults.textButtonColors(
+                contentColor = MaterialTheme.colorScheme.onErrorContainer)) { Text(stringResource(R.string.bluetooth_off_turn_on)) }
         }
     }
 }

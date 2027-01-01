@@ -25,7 +25,8 @@ class V1QuickStatusUiTest {
     }
     /** A quick message chip, scrolled into the chip row first (task 3, D-221 Q-2). */
     private fun chip(text: String): SemanticsNodeInteraction {
-        return ui.onNodeWithContentDescription("Send: $text").performScrollTo()
+        // Need assistance is always in view and doesn't scroll.
+        return ui.onNodeWithContentDescription("Send: $text").let { if (text == "Need assistance") it else it.performScrollTo() }
     }
     @Test fun absentAuthorityKeepsFixedAndTypedSendsDisabledWithVisibleReasons() {
         check(prefs.edit().putString("template-0","Free text fixture").commit())

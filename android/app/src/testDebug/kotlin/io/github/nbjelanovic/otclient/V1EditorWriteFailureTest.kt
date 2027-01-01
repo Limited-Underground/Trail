@@ -151,7 +151,8 @@ class V1EditorWriteFailureTest {
         // Disabled fields intentionally expose no SetText action; locate the field by its label.
         ui.onNodeWithText("Your quick message").assertIsNotEnabled()
         ui.onNodeWithText("Save quick message").assertIsNotEnabled()
-        ui.onNodeWithText("Done").assertIsNotEnabled()
+        // I-642: the way back is an arrow and always works.
+        ui.onNodeWithContentDescription("Back").assertExists()
         assertArrayEquals(originalXml, preferenceFile.readBytes())
         assertEquals(mapOf("template-0" to 7), durableValues())
     }

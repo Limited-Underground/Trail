@@ -17,14 +17,13 @@
     <string name="messages_queue_unavailable">Impossibile aprire o aggiornare i messaggi salvati.</string>
     <string name="messages_templates_unreadable">MeshTrail non è riuscito a leggere i tuoi messaggi rapidi salvati.</string>
     <string name="messages_quick_title">Messaggi rapidi</string>
-    <string name="messages_quick_done">Fatto</string>
-    <string name="messages_quick_body">Gli stati rapidi vanno all’altro dispositivo associato.\nI messaggi salvati restano su questo telefono finché non li invii.</string>
+    <string name="messages_quick_body">I messaggi salvati restano su questo telefono finché non li invii.</string>
     <string name="messages_draft_kept">La bozza è ancora qui perché MeshTrail non ha potuto confermare il salvataggio.</string>
     <string name="messages_quick_label_new">Il tuo messaggio rapido</string>
     <string name="messages_quick_label_edit">Modifica messaggio rapido</string>
     <string name="messages_quick_stale">Questo messaggio rapido è cambiato. Annulla la modifica prima di sceglierlo di nuovo.</string>
-    <string name="messages_quick_invalid">Inserisci un messaggio diverso di 1–160 caratteri di testo semplice.</string>
-    <string name="messages_quick_counter">%1$d/160 · %2$d/12 messaggi personali</string>
+    <string name="messages_quick_invalid">Inserisci un messaggio diverso di 1–80 caratteri di testo semplice.</string>
+    <string name="messages_quick_counter">%1$d/80 · %2$d/12 messaggi personali</string>
     <string name="messages_quick_save_new">Salva messaggio rapido</string>
     <string name="messages_quick_save_edit">Salva modifiche</string>
     <string name="messages_quick_cancel">Annulla modifica</string>

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2027-01-01 (D-192, I-635 and I-642 urgent bar and quick messages). Needs a native speaker's review before release. -->
+<resources>
+    <string name="call_needs">%1$s: потрібна допомога</string>
+    <string name="call_answer">Відповісти</string>
+    <string name="call_hide">Сховати</string>
+    <string name="call_hide_here">Сховати на цьому телефоні</string>
+    <string name="call_you_go">Ви в дорозі</string>
+    <string name="call_you_help">Ви повідомили, що допомога в дорозі</string>
+    <string name="call_asked">%1$s: запит о %2$s</string>
+    <string name="call_you">Ви</string>
+    <string name="call_you_asked">Ви попросили про допомогу</string>
+    <string name="call_no_answer">Ще немає відповіді</string>
+    <string name="call_ok_now">Тепер зі мною все гаразд</string>
+    <string name="call_mistake">Надіслано помилково</string>
+    <string name="call_show_all">Показати всі</string>
+    <string name="call_show_fewer">Показати менше</string>
+    <string name="call_names_first">%1$s. Перший запит о %2$s.</string>
+    <string name="call_private">Приватний чат</string>
+    <string name="call_open">Відкрити</string>
+    <string name="quick_edit">Змінити</string>
+    <string name="quick_edit_all">Змінити швидкі повідомлення</string>
+    <string name="quick_back">Назад</string>
+    <string name="quick_fixed">Завжди перше й завжди термінове. Його не можна змінити чи вилучити.</string>
+    <string name="quick_settings_help">Кнопки над полем повідомлення.</string>
+    <string name="quick_limit">До 80 латинських літер; кирилиця, літери зі знаками та емодзі займають більше.</string>
+    <string name="quick_counter_long">Задовге: %1$d/80 · %2$d/12 власних повідомлень</string>
+    <string name="quick_long">Задовге для надсилання: %1$d із 80. Натисніть Edit, щоб скоротити.</string>
+    <string name="quick_long_groups">Задовге для груп: %1$d із 80. У приватних чатах воно працює.</string>
+    <plurals name="call_people">
+        <item quantity="one">%1$d людині потрібна допомога</item>
+        <item quantity="few">%1$d людям потрібна допомога</item>
+        <item quantity="many">%1$d людям потрібна допомога</item>
+        <item quantity="other">%1$d людини просять про допомогу</item>
+    </plurals>
+</resources>

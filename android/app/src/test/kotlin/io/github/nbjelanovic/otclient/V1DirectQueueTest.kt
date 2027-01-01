@@ -417,4 +417,53 @@ class V1DirectQueueTest {
         arrives(one)
         assertTrue(disk.bytes[0].toInt() < 3)
     }
+
+    // ---- D-557: answers and "I'm OK" ----
+
+    @Test
+    fun anAnswerGoesBeforeTheOthersThatWaitAndBehindNeedAssistance() {
+        val one = write("one")
+        assertEquals("one", goes())
+        write("two")
+        val answer = write(V1Calls.ON_MY_WAY)
+        // The one on its way keeps its turn: one at a time (D-428).
+        assertEquals(one, m.queue(alice).current)
+        assertNull(goes())
+        val call = write(help)
+        assertEquals(help, goes())
+        arrives(call)
+        pass(60_000L)
+        assertEquals(one, m.queue(alice).current)
+        arrives(one)
+        assertEquals(V1Calls.ON_MY_WAY, goes())
+        arrives(answer)
+        assertEquals("two", goes())
+    }
+
+    @Test
+    fun aFullQueueTakesAnAnswerOnce() {
+        write("first")
+        goes()
+        repeat(V1DirectQueue.LIMIT) { write("text $it") }
+        assertFalse(m.write(alice, "one more"))
+        assertTrue(m.queue(alice).allows(V1Calls.OK))
+        repeat(3) { assertTrue(m.write(alice, V1Calls.OK)) }
+        assertEquals(1, m.messages(alice).count { it.text == V1Calls.OK })
+    }
+
+    /** An "I'm OK" written before the next call must not arrive after it. */
+    @Test
+    fun anImOkThatNeverLeftIsTakenBackByANewCallAndOneThatLeftMakesItANewCall() {
+        val call = write(help)
+        goes()
+        write(V1Calls.OK)
+        write(help)
+        assertEquals(listOf(help), m.messages(alice).map { it.text }, "the first one is still on its way")
+        arrives(call)
+        write(V1Calls.OK)
+        assertEquals(V1Calls.OK, goes())
+        write(help)
+        assertEquals(listOf(help, V1Calls.OK, help), m.messages(alice).map { it.text })
+        assertEquals(help, goes())
+    }
 }

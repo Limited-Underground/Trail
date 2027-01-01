@@ -17,14 +17,13 @@
     <string name="messages_queue_unavailable">Spremljene poruke nisu se mogle otvoriti ni ažurirati.</string>
     <string name="messages_templates_unreadable">MeshTrail nije mogao pročitati vaše spremljene brze poruke.</string>
     <string name="messages_quick_title">Brze poruke</string>
-    <string name="messages_quick_done">Gotovo</string>
-    <string name="messages_quick_body">Brzi statusi idu na drugi upareni uređaj.\nSpremljene poruke ostaju na ovom telefonu dok ih ne pošaljete.</string>
+    <string name="messages_quick_body">Spremljene poruke ostaju na ovom telefonu dok ih ne pošaljete.</string>
     <string name="messages_draft_kept">Vaša skica je još ovdje jer MeshTrail nije mogao potvrditi spremanje.</string>
     <string name="messages_quick_label_new">Vaša brza poruka</string>
     <string name="messages_quick_label_edit">Uredi brzu poruku</string>
     <string name="messages_quick_stale">Ova brza poruka se promijenila. Otkažite uređivanje prije nego što je ponovno odaberete.</string>
-    <string name="messages_quick_invalid">Upišite drugu poruku od 1–160 znakova običnog teksta.</string>
-    <string name="messages_quick_counter">%1$d/160 · %2$d/12 vlastitih poruka</string>
+    <string name="messages_quick_invalid">Upišite drugu poruku od 1–80 znakova običnog teksta.</string>
+    <string name="messages_quick_counter">%1$d/80 · %2$d/12 vlastitih poruka</string>
     <string name="messages_quick_save_new">Spremi brzu poruku</string>
     <string name="messages_quick_save_edit">Spremi promjene</string>
     <string name="messages_quick_cancel">Otkaži uređivanje</string>

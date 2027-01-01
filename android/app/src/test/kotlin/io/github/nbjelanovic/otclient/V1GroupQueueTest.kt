@@ -590,4 +590,50 @@ class V1GroupQueueTest {
         assertNull(V1GroupChatSnapshotCodec.decode(bytes.copyOf().also { it[it.size - 9] = 9 }))
         assertNull(V1GroupChatSnapshotCodec.decode(bytes.copyOf(bytes.size - 1)))
     }
+
+    /** D-557: answers and "I'm OK" go before the other waiting texts, also past one that waits for the person. */
+    @Test fun anAnswerGoesBeforeTheOthersThatWait() {
+        session.sendText(5uL, "One")
+        taken()
+        session.sendText(5uL, "Two")
+        session.sendText(5uL, V1Calls.ON_MY_WAY)
+        session.sendText(6uL, "Other group")
+        taken(6uL)
+        assertEquals(listOf("One", "Other group"), sent)
+        got(1, of = 1u)
+        assertTrue(session.sendWaiting())
+        assertEquals(V1Calls.ON_MY_WAY, sent[2])
+        assertFalse("Two" in sent)
+    }
+
+    @Test fun aFullGroupQueueTakesAnAnswerOnce() {
+        session.sendText(5uL, "First")
+        taken()
+        repeat(V1GroupQueue.LIMIT) { assertTrue(session.sendText(5uL, "Text $it")) }
+        assertFalse(session.sendText(5uL, "One more"))
+        repeat(3) { assertTrue(session.sendText(5uL, V1Calls.OK)) }
+        assertEquals(1, store.messages.count { it.text == V1Calls.OK })
+    }
+
+    /** It would arrive after the new call as if it were about it, also after an app restart. */
+    @Test fun anImOkThatNeverLeftIsTakenBackByANewCall() {
+        session.sendText(5uL, help)
+        taken()
+        session.sendText(5uL, V1Calls.OK)
+        assertEquals(V1GroupHold.QUEUED, hold(V1Calls.OK))
+        assertTrue(session.sendText(5uL, help))
+        assertEquals(listOf(help), store.messages.map { it.text }, "the first one is still on its way")
+        appRestart()
+        assertEquals(listOf(help), store.messages.map { it.text })
+    }
+
+    @Test fun afterAnImOkThatLeftAnotherCallIsANewOne() {
+        session.sendText(5uL, help)
+        taken()
+        got(1)
+        session.sendText(5uL, V1Calls.OK)
+        taken()
+        assertTrue(session.sendText(5uL, help))
+        assertEquals(listOf(help, V1Calls.OK, help), sent)
+    }
 }

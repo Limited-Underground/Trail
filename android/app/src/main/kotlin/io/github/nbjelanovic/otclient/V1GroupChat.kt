@@ -208,7 +208,10 @@ internal object V1GroupQueue {
     fun next(messages: List<V1GroupChatMessage>, now: Long, paused: Boolean): V1GroupChatMessage? {
         messages.firstOrNull { goes(it) && urgent(it.text) && it.retry?.due(now) != false }?.let { return it }
         // One still to be tried again keeps the others back, or they could take the place on the device it waits for.
-        if (paused || messages.any { nobodyYet(it) || stopped(it) || goes(it) && urgent(it.text) }) return null
+        if (paused || messages.any { nobodyYet(it) || goes(it) && urgent(it.text) }) return null
+        // D-557: an answer to a call and "I'm OK" go before the other waiting texts.
+        messages.firstOrNull { goes(it) && V1Calls.prompt(it.text) }?.let { return it.takeIf { m -> m.retry?.due(now) != false } }
+        if (messages.any(::stopped)) return null
         return messages.firstOrNull { goes(it) && !urgent(it.text) }?.takeIf { it.retry?.due(now) != false }
     }
 
@@ -228,7 +231,7 @@ internal data class V1GroupQueueState(
     val stopped: Boolean = false,
 ) {
     val full: Boolean get() = held >= V1GroupQueue.LIMIT
-    fun allows(text: String) = !full || V1GroupQueue.urgent(text)
+    fun allows(text: String) = !full || V1Calls.rank(text) < 2
 }
 
 /** D-481: what a person does with a text still on this phone. */
@@ -907,10 +910,24 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
         add(V1GroupChatMessage(nextId++, groupId, false, "", text, nowMillis(), 0u, hold = V1GroupHold.QUEUED, traced = traced))
     }
 
-    /** Need assistance pressed while one is on its way that nobody has: true, and one still on this phone is tried now. */
+    /**
+     * Need assistance pressed while one is on its way that nobody has: true, and one still on this phone is tried now.
+     * Also true for an answer that waits already when the queue is full.
+     */
     internal fun callsAlready(groupId: ULong, text: String): Boolean {
-        if (!V1GroupQueue.urgent(text)) return false
+        if (!V1GroupQueue.urgent(text)) return messages.any {
+            it.groupId == groupId && V1GroupQueue.goes(it) && it.text == text && V1Calls.prompt(text)
+        } && V1GroupQueue.of(messages.filter { it.groupId == groupId }).full
+        // D-557: an "I'm OK" that never left is taken back, or it would arrive after this call as if it were about it.
+        val late = messages.filter { it.groupId == groupId && V1Calls.ok(it.text) && V1GroupQueue.mayChange(it) }
+        if (late.isNotEmpty()) {
+            late.forEach { if (it.traced > 0) trace.tell { groupNotSent(it.traced) } }
+            messages = messages - late.toSet()
+            save()
+        }
         val call = messages.lastOrNull { it.groupId == groupId && V1GroupQueue.calling(it) } ?: return false
+        // One that left was for that call, so this is a new one.
+        if (messages.any { it.groupId == groupId && !it.incoming && it.id > call.id && V1Calls.ok(it.text) }) return false
         if (V1GroupQueue.goes(call)) replace(call.id) { it.held(checkNotNull(it.hold), it.retry?.asked()) }
         return true
     }
@@ -920,7 +937,7 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
         if (messages.none(V1GroupQueue::goes)) return null
         val now = nowMillis()
         return messages.groupBy { it.groupId }.filterKeys { it in groups }.values.mapNotNull { V1GroupQueue.next(it, now, paused) }
-            .minWithOrNull(compareBy({ !V1GroupQueue.urgent(it.text) }, { it.id }))
+            .minWithOrNull(compareBy({ V1Calls.rank(it.text) }, { it.id }))
     }
 
     private fun replace(id: Long, new: (V1GroupChatMessage) -> V1GroupChatMessage) {

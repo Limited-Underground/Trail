@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2027-01-01 (D-192, I-635 and I-642 urgent bar and quick messages). Needs a native speaker's review before release. -->
+<resources>
+    <string name="call_needs">%1$s braucht Hilfe</string>
+    <string name="call_answer">Antworten</string>
+    <string name="call_hide">Ausblenden</string>
+    <string name="call_hide_here">Auf diesem Telefon ausblenden</string>
+    <string name="call_you_go">Du bist unterwegs</string>
+    <string name="call_you_help">Du hast gesagt, dass Hilfe unterwegs ist</string>
+    <string name="call_asked">%1$s hat um %2$s gefragt</string>
+    <string name="call_you">Du</string>
+    <string name="call_you_asked">Du hast um Hilfe gebeten</string>
+    <string name="call_no_answer">Noch keine Antwort</string>
+    <string name="call_ok_now">Mir geht es gut</string>
+    <string name="call_mistake">Versehentlich gesendet</string>
+    <string name="call_show_all">Alle anzeigen</string>
+    <string name="call_show_fewer">Weniger anzeigen</string>
+    <string name="call_names_first">%1$s. Zuerst um %2$s.</string>
+    <string name="call_private">Privater Chat</string>
+    <string name="call_open">Öffnen</string>
+    <string name="quick_edit">Bearbeiten</string>
+    <string name="quick_edit_all">Schnellnachrichten bearbeiten</string>
+    <string name="quick_back">Zurück</string>
+    <string name="quick_fixed">Immer zuerst und immer dringend. Sie kann nicht geändert oder entfernt werden.</string>
+    <string name="quick_settings_help">Die Tasten über dem Nachrichtenfeld.</string>
+    <string name="quick_limit">Bis zu 80 Zeichen; Umlaute, Akzente und Emojis zählen mehr als eins.</string>
+    <string name="quick_counter_long">Zu lang: %1$d/80 · %2$d/12 eigene Nachrichten</string>
+    <string name="quick_long">Zu lang zum Senden: %1$d von 80. Tippe auf Edit, um sie zu kürzen.</string>
+    <string name="quick_long_groups">Zu lang für Gruppen: %1$d von 80. In privaten Chats geht sie weiterhin.</string>
+    <plurals name="call_people">
+        <item quantity="one">%1$d Person braucht Hilfe</item>
+        <item quantity="other">%1$d Personen brauchen Hilfe</item>
+    </plurals>
+</resources>

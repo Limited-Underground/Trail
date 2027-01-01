@@ -224,6 +224,7 @@ fun TrailApp(controller: TrailUiController, additionalTools: @Composable () -> U
     // rotation); closing Settings starts it on This device next time.
     var settingsTab by rememberSaveable { mutableIntStateOf(0) }
     var settingsChip by rememberSaveable { mutableStateOf(V1SettingsChip.NAME) }
+    var quickEditorRequest by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(settingsOpen) { if (!settingsOpen) { settingsTab = 0; settingsChip = V1SettingsChip.NAME } }
     androidx.activity.compose.BackHandler(enabled = diagnosticsOpen) { diagnosticsOpen = false }
     LaunchedEffect(settingsOpen) { if (!settingsOpen) diagnosticsOpen = false }
@@ -355,6 +356,8 @@ fun TrailApp(controller: TrailUiController, additionalTools: @Composable () -> U
                     appSettings = appSettings,
                     onBack = { settingsOpen = false },
                     onOpenDiagnostics = if (V1_DIAGNOSTICS_AVAILABLE) { { diagnosticsOpen = true } } else null,
+                    // I-642: the editor is a page of Messages; closing it comes back here.
+                    onEditQuickMessages = { quickEditorRequest++; settingsOpen = false },
                     tab = settingsTab, onTab = { settingsTab = it },
                     chip = settingsChip, onChip = { settingsChip = it },
                 )
@@ -393,6 +396,8 @@ fun TrailApp(controller: TrailUiController, additionalTools: @Composable () -> U
             onReadPublicProfile = controller::readPublicProfile,
             phoneBluetoothOn = bluetoothPower,
             additionalDeviceTools = { if (landscape) additionalTools() },
+            quickEditorRequest = quickEditorRequest,
+            onQuickEditorClosed = { settingsTab = 1; settingsOpen = true },
         ) { onSetupComplete, onSetUpLater ->
           if (bluetoothOff) {
             // I-207: not setup and not the connect card: the phone's Bluetooth is off.
@@ -1021,6 +1026,7 @@ private fun SettingsScreen(
     appSettings: @Composable () -> Unit,
     onBack: () -> Unit,
     onOpenDiagnostics: (() -> Unit)? = null,
+    onEditQuickMessages: () -> Unit = {},
     tab: Int = 0,
     onTab: (Int) -> Unit = {},
     chip: V1SettingsChip = V1SettingsChip.NAME,
@@ -1068,6 +1074,12 @@ private fun SettingsScreen(
                 }
             } else {
                 appSettings()
+                V1SettingsCard(stringResource(R.string.messages_quick_title)) {
+                    Text(stringResource(R.string.quick_settings_help))
+                    OutlinedButton(onClick = onEditQuickMessages, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.quick_edit_all))
+                    }
+                }
                 if (onOpenDiagnostics != null) {
                     V1SettingsCard("Diagnostics") {
                         Text("Live signal strength and device readings, for testing.")

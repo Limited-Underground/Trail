@@ -101,9 +101,9 @@ class V1ScreenSizeMatrixTest(private val window: String, private val fontScale: 
         checkActions("Messages")
         if (press(V1_PAIRED_CONVERSATION_NAME)) {
             checkActions("Conversation")
-            if (press("Customize")) {
+            if (press("Edit")) {
                 checkActions("Quick messages")
-                press("Done")
+                pressBack("Back")
             }
             pressBack("Back to Messages")
         }
@@ -329,7 +329,11 @@ class V1ScreenSizeMatrixTest(private val window: String, private val fontScale: 
             try {
                 if (hasAnyAncestor(hasScrollAction()).matches(node.fetchSemanticsNode())) node.performScrollTo()
                 ui.waitForIdle()
-                checkWhole(label, node, rootBounds)
+                // I-642: beside Need assistance and Edit a quick message can be longer than the room for it, and scrolls.
+                val quick = androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.hasTestTag(V1_QUICK_MESSAGES_TAG))
+                    .matches(node.fetchSemanticsNode())
+                val seen = node.getBoundsInRoot()
+                if (!quick || seen.right - seen.left < 64.dp || seen.bottom - seen.top < 32.dp) checkWhole(label, node, rootBounds)
             } catch (error: AssertionError) {
                 problems += "$label: ${error.message?.lineSequence()?.first()}"
             }
