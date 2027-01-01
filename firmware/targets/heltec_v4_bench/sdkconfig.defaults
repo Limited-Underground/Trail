@@ -28,6 +28,10 @@ CONFIG_SPIRAM_BOOT_INIT=y
 CONFIG_SPIRAM_IGNORE_NOTFOUND=n
 CONFIG_SPIRAM_MEMTEST=y
 CONFIG_SPIRAM_USE_CAPS_ALLOC=y
+# I-597: the storage library's tables (pages, index of the records, and the list
+# of all records it makes while it opens) go to PSRAM. In internal memory they
+# took about 40 KB on a board with 201 records and grew with every record.
+CONFIG_NVS_ALLOCATE_CACHE_IN_SPIRAM=y
 CONFIG_BT_ENABLED=y
 CONFIG_BT_CONTROLLER_ENABLED=y
 CONFIG_BT_NIMBLE_ENABLED=y
