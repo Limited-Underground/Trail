@@ -1,13 +1,16 @@
+using MeshTrail.Core.Protocol;
+
 namespace MeshTrail.Core.Chats;
 
 /// <summary>One of the person's own quick messages. A record, so a saved file can say more about each one later.</summary>
 public sealed record QuickMessage(string Text);
 
-/// <summary>Messages that go with one click, with the Android app's words and rules (V1QuickMessages.kt).</summary>
+/// <summary>Messages that go with one click, with the Android app's words and rules (V1QuickMessages.kt), but none that is too long to send.</summary>
 public static class QuickMessages
 {
     public const int MostOwn = 12;
-    public const int MostChars = 160;
+    /// <summary>What a group message can hold; a private one can hold a little more.</summary>
+    public const int MostBytes = GroupCommand.TextBytes;
 
     /// <summary>In the order they are shown. "Need assistance" has its own place before them.</summary>
     public static IReadOnlyList<string> BuiltIn { get; } =
@@ -43,7 +46,7 @@ public static class QuickMessages
     private static string? Usable(IReadOnlyList<QuickMessage> own, string text, int besides)
     {
         var said = text.Trim();
-        return said.Length is > 0 and <= MostChars && !said.Any(char.IsControl) && !Urgent.Is(said) && !BuiltIn.Contains(said) &&
+        return GroupClient.Refusal(said) is null && !said.Any(char.IsControl) && !Urgent.Is(said) && !BuiltIn.Contains(said) &&
             !own.Where((m, i) => i != besides && m.Text == said).Any() ? said : null;
     }
 }

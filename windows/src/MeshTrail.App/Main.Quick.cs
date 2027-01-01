@@ -81,7 +81,7 @@ public sealed partial class Main
 
     /// <param name="ready">A message can be written now.</param>
     /// <param name="waits">An ordinary one would be queued.</param>
-    private MessagesPage WithQuick(MessagesPage page, bool ready, bool full, bool waits, Func<string, string?> refusal)
+    private MessagesPage WithQuick(MessagesPage page, bool ready, bool full, bool waits)
     {
         var texts = QuickMessages.All(Book.Quick);
         if (!texts.SequenceEqual(quick.Select(q => q.Text)))
@@ -89,7 +89,7 @@ public sealed partial class Main
             quick.Clear();
             foreach (var text in texts) quick.Add(new(text));
         }
-        foreach (var q in quick) q.Set(ready && !full && refusal(q.Text) is null, waits);
+        foreach (var q in quick) q.Set(ready && !full, waits);
         help.Set(ready, false);
         return page with { Help = help, Quick = quick };
     }
@@ -97,16 +97,12 @@ public sealed partial class Main
     private QuickMessagesDialog Quick()
     {
         var own = Book.Quick;
-        Sync(ownQuick, [.. own.Select((m, i) => new OwnQuick(m.Text, i > 0, i < own.Count - 1, editingQuick is null)
-        {
-            // A group message has the least room.
-            Remark = ChatClient.Refusal(m.Text) ?? (GroupClient.Refusal(m.Text) is null ? "" : "Too long for groups."),
-        })]);
+        Sync(ownQuick, [.. own.Select((m, i) => new OwnQuick(m.Text, i > 0, i < own.Count - 1, editingQuick is null))]);
         var typed = editingQuick is null ? newQuick : changedQuick;
         var fits = (editingQuick is { } old ? QuickMessages.Edit(own, old, typed.Text) : QuickMessages.Add(own, typed.Text)) is not null;
         return new QuickMessagesDialog(ownQuick, typed, editingQuick is not null, fits,
             typed.Text.Length > 0 && !fits && own.Count < QuickMessages.MostOwn + (editingQuick is null ? 0 : 1)
-                ? $"Enter a different message with 1–{QuickMessages.MostChars} characters of plain text."
-                : $"{typed.Text.Length}/{QuickMessages.MostChars} · {own.Count}/{QuickMessages.MostOwn} custom messages");
+                ? $"Enter a different message. Up to {QuickMessages.MostBytes} characters; accented letters and emoji take more than one."
+                : $"{ChatClient.Size(typed.Text)} of {QuickMessages.MostBytes} · {own.Count} of {QuickMessages.MostOwn} custom messages");
     }
 }

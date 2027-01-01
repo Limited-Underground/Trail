@@ -330,9 +330,6 @@ public sealed record GroupOptionsDialog(string Key, string Name, IReadOnlyList<F
 /// <summary>One of the person's own quick messages in the editor.</summary>
 public sealed record OwnQuick(string Text, bool CanUp, bool CanDown, bool Free)
 {
-    /// <summary>Why it can't be sent everywhere.</summary>
-    public string Remark { get; init; } = "";
-    public bool HasRemark => Remark.Length > 0;
     public bool Up => Free && CanUp;
     public bool Down => Free && CanDown;
 }

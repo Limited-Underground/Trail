@@ -378,7 +378,7 @@ public sealed partial class Main
             CanSend = !full && g.Open,
             CanWrite = g.Open,
             Editing = editing is not null,
-        }, g.Open, g.Full, g.Blocked, GroupClient.Refusal);
+        }, g.Open, g.Full, g.Blocked);
     }
 
     private static string GroupNote(Group g, ConnectionState link) =>

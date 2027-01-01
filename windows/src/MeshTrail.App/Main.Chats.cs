@@ -462,7 +462,7 @@ public sealed partial class Main
             CanSend = !full && !chat.Closed,
             CanWrite = !chat.Closed,
             Editing = editing is not null,
-        }, chat is { Closed: false, Ready: true }, chat.Full, chat.OnItsWay is not null, ChatClient.Refusal);
+        }, chat is { Closed: false, Ready: true }, chat.Full, chat.OnItsWay is not null);
     }
 
     private string State(Chat chat, ConnectionState link) => link != ConnectionState.Connected ? "Your device is not connected" : chat.State switch

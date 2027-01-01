@@ -108,7 +108,7 @@ public sealed partial class AppTests
         }
         await SameInBoth(b, "the editor");
         await Show(b, bubbles);
-        foreach (var text in new[] { "Camp is set", "On my way", Urgent.Text, " " })
+        foreach (var text in new[] { "Camp is set", "On my way", Urgent.Text, " ", new string('ž', 41) })
         {
             Editor().Text.Text = text;
             await b.Until(() => !Editor().CanSave, $"'{text}' can't be added");
@@ -165,14 +165,13 @@ public sealed partial class AppTests
         Assert.NotEqual(Named(b, "Alarm"), Of(Ready(b, "I'm OK").Background));
         // There is still room to read, and the buttons can be reached.
         Assert.True(b.Window.GetVisualDescendants().OfType<ScrollViewer>().Single(x => x.Name == "Scroll" && x.IsEffectivelyVisible).Bounds.Height > 60);
-        Assert.False(Ready(b, Long(0)).IsEffectivelyEnabled); // too long to send
     }, computer =>
     {
         WithAna(computer);
         computer.Chats.Save(new ChatBook { Quick = [.. Enumerable.Range(0, QuickMessages.MostOwn).Select(i => new QuickMessage(Long(i)))] });
     }, bubbles);
 
-    private static string Long(int i) => $"{i} {new string('m', 150)}";
+    private static string Long(int i) => $"{i} {new string('m', 76)}";
 
     [Fact]
     public Task A_quick_message_that_cannot_be_saved_is_not_shown_as_saved() => Run(async b =>

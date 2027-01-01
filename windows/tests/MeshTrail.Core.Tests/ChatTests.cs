@@ -19,12 +19,17 @@ public class ChatTests
         List<QuickMessage> Of(params string[] texts) => [.. texts.Select(t => new QuickMessage(t))];
         var own = Of("A", "B", "C");
         Assert.Equal(Of("A", "B", "C", "Camp is set"), QuickMessages.Add(own, "  Camp is set "));
-        foreach (var bad in new[] { "", " ", "A", " A ", "a\nb", new string('x', 161), "On my way", Urgent.Text })
+        foreach (var bad in new[] { "", " ", "A", " A ", "a\nb", new string('x', 81), new string('ž', 41), "On my way", Urgent.Text })
         {
             Assert.Null(QuickMessages.Add(own, bad));
             Assert.Null(QuickMessages.Edit(own, "B", bad));
         }
-        Assert.Equal(Of("A", new string('x', 160), "C"), QuickMessages.Edit(own, "B", new string('x', 160)));
+        foreach (var longest in new[] { new string('x', 80), new string('ž', 40) })
+        {
+            Assert.Equal(Of("A", longest, "C"), QuickMessages.Edit(own, "B", longest));
+            Assert.Null(GroupClient.Refusal(longest));
+            Assert.Null(ChatClient.Refusal(longest));
+        }
         Assert.Equal(own, QuickMessages.Edit(own, "B", "B"));
         Assert.Null(QuickMessages.Edit(own, "gone", "D"));
         var full = Of([.. Enumerable.Range(1, 12).Select(i => $"M{i}")]);

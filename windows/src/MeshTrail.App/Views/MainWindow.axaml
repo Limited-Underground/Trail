@@ -219,10 +219,7 @@
               <ItemsControl.ItemTemplate>
                 <DataTemplate DataType="v:OwnQuick">
                   <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16" Margin="0,3">
-                    <StackPanel>
-                      <TextBlock Classes="said" Text="{Binding Text}" />
-                      <TextBlock Classes="said quiet" Text="{Binding Remark}" IsVisible="{Binding HasRemark}" />
-                    </StackPanel>
+                    <TextBlock Classes="said" Text="{Binding Text}" />
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="16" VerticalAlignment="Top">
                       <Button Classes="word" Tag="quick-edit" Content="Edit" IsEnabled="{Binding Free}" AutomationProperties.HelpText="{Binding Text}" />
                       <Button Classes="word" Tag="quick-up" Content="Up" IsEnabled="{Binding Up}" AutomationProperties.HelpText="{Binding Text}" />
@@ -236,7 +233,7 @@
           </ScrollViewer>
           <StackPanel Spacing="4">
             <TextBlock Classes="strong" Text="{Binding Label}" />
-            <TextBox Text="{Binding Text.Text}" MaxLength="160" AutomationProperties.Name="{Binding Label}" />
+            <TextBox Text="{Binding Text.Text}" MaxLength="80" AutomationProperties.Name="{Binding Label}" />
             <TextBlock Classes="said quiet" Text="{Binding Help}" AutomationProperties.LiveSetting="Polite" />
           </StackPanel>
           <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right">
