@@ -36,6 +36,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -76,7 +77,7 @@ internal data class V1Practice(
     fun answered(call: V1OpenCall, text: String) = copy(step = V1PracticeStep.DONE, marks = marks.copy(answers = marks.answers + (call.id to text)))
     fun hidden(call: V1OpenCall) = copy(step = V1PracticeStep.DONE, marks = marks.copy(hidden = marks.hidden + call.ids))
 
-    val chat get() = V1DirectChatEntry(V1DirectConversation(0, CompanionDirectState.READY, 0uL, NOBODY), messages)
+    val chat get() = V1DirectChatEntry(V1DirectConversation(0, CompanionDirectState.READY, 1uL, NOBODY), messages)
 
     private companion object {
         /** No device has these numbers. */
@@ -199,7 +200,7 @@ internal object V1Tips {
     }?.takeIf { it.key !in seen }
 }
 
-/** Above the message box; not while the keyboard takes the room. */
+/** Above the message box; not while the keyboard or large text takes the room. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun V1TipLine(calls: List<V1OpenCall>) {
@@ -207,7 +208,7 @@ internal fun V1TipLine(calls: List<V1OpenCall>) {
     val store = remember(context) { V1Tips.also { it.open(context) } }
     val seen by store.seen.collectAsState()
     val tip = V1Tips.next(calls, seen) ?: return
-    if (WindowInsets.isImeVisible) return
+    if (WindowInsets.isImeVisible || v1WindowHeight() / LocalDensity.current.fontScale < 400.dp) return
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.End) {
         Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest,
             contentColor = MaterialTheme.colorScheme.onSurface) {

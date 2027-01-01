@@ -208,7 +208,7 @@ internal fun V1CallBars(
     val focus = LocalFocusManager.current
     val others = calls.filter { !it.own }
     // What is left of the page stays usable; the bars scroll.
-    val most = windowHeight().let { if (it < LOW_WINDOW) it / 3 else it / 2 }
+    val most = v1WindowHeight().let { if (it < LOW_WINDOW) it / 3 else it / 2 }
     val scroll = rememberScrollState()
     val calm = calls.last().calm
     Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp).testTag(V1_CALL_BAR_TAG).heightIn(max = most)

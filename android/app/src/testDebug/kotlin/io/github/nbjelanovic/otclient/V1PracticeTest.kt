@@ -58,7 +58,7 @@ class V1PracticeTest {
             MaterialTheme {
                 CompositionLocalProvider(LocalV1Launch provides V1Launch(kind, { true }, alreadyShown = true)) {
                     V1HomeScreen(state, liveRuntime = { null }, onDirectAction = { sent += it.toString(); true },
-                        onSubmitText = { sent += it; true }, onSubmitGroupText = { _, text -> sent += text; true }) { _, _ -> }
+                        onSubmitText = { _, text -> sent += text; true }, onSubmitGroupText = { _, text -> sent += text; true }) { _, _ -> }
                 }
             }
         }

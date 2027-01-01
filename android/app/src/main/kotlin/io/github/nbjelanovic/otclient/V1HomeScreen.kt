@@ -273,7 +273,7 @@ internal fun V1HomeScreen(
 }
 
 @Composable
-private fun v1SupportSnapshot(state: TrailAppUiState): V1SafeDiagnosticSnapshot {
+internal fun v1SupportSnapshot(state: TrailAppUiState): V1SafeDiagnosticSnapshot {
     val context = LocalContext.current
     fun label(value: String) = V1PublicDiagnosticLabel.create(value) ?: V1PublicDiagnosticLabel.create("Not available")!!
     val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "Not available" }

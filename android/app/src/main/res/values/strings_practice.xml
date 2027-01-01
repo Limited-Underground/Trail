@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- I-640: the practice, the hints and the Ready check. -->
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="practice_title">Practice</string>
     <string name="practice_first">Practice first (1 minute)</string>
     <string name="practice_offer_title">New: urgent messages and answers</string>
@@ -30,7 +30,7 @@
     <string name="ready_go">Ready to go?</string>
     <string name="ready_asks">%1$s asks everyone</string>
     <string name="ready_im">I\'m ready</string>
-    <string name="ready_count">%1$d of %2$d ready</string>
+    <string name="ready_count" tools:ignore="PluralsCandidate">%1$d of %2$d ready</string>
     <string name="ready_asked">asked at %1$s</string>
     <string name="ready_at">Ready · %1$s</string>
     <string name="ready_again">Ask the others again</string>
