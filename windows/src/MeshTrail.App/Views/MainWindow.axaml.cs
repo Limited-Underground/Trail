@@ -210,7 +210,7 @@ public sealed partial class MainWindow : Window
         "1" => "page1", "2" => "page2", "3" => "page3",
         "r" => "refresh", "c" => "change-name", "t" => "theme", "?" => "help",
         "m" => "write", "n" => "start-chat", "e" => "enter-code", "o" => "options", "k" => "nickname",
-        "j" => "join-group", "g" => "create-group",
+        "a" => "open-assistance", "j" => "join-group", "g" => "create-group",
         _ => null,
     };
 

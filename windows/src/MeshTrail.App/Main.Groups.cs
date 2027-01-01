@@ -332,8 +332,8 @@ public sealed partial class Main
         };
     }
 
-    private Conversation Listed(Group g) => new(g.Key, g.Title, g.Texts.LastOrDefault() is { } last ? $"{(last.Mine ? "You" : g.NameOf(last))}: {last.Text}" : "No messages yet.",
-        Words.When(Local(g.LastAt), LocalNow), g.Unread, g.Key == openChat);
+    private Conversation Listed(Group g) => new(g.Key, g.Title, g.Assistance?.Text ?? (g.Texts.LastOrDefault() is { } last ? $"{(last.Mine ? "You" : g.NameOf(last))}: {last.Text}" : "No messages yet."),
+        Words.When(Local(g.LastAt), LocalNow), g.Unread, g.Key == openChat, g.Assistance is not null);
 
     private Line Row(Group g, GroupText t, string day = "")
     {
@@ -343,6 +343,7 @@ public sealed partial class Main
         if (t.Conflict) remarks.Add("This message may not match what was sent. Check with the sender.");
         return new(t.Id, Words.Time(Local(t.At)), t.Mine ? "You" : g.NameOf(t), t.Text, Words.Group(g, t, off), Words.Took(t.Took), t.Mine, Day: day)
         {
+            Urgent = t.Urgent,
             Good = t.Mine && t.Reached > 0 && t.Reached == t.Total,
             CanEdit = g.Open && t.Here && g.ShownAs(t, off) == Shown.Queued,
             CanDelete = t.Mine && GroupClient.MayDelete(g, t, off),

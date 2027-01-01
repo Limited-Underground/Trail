@@ -18,6 +18,8 @@
           <SolidColorBrush x:Key="Track" Color="#4A4A4A" />
           <SolidColorBrush x:Key="Bad" Color="#FFB4AB" />
           <SolidColorBrush x:Key="OnBad" Color="#690005" />
+          <SolidColorBrush x:Key="Alarm" Color="#93000A" />
+          <SolidColorBrush x:Key="OnAlarm" Color="#FFDAD6" />
           <SolidColorBrush x:Key="Shade" Color="#C80E0E0E" />
           <SolidColorBrush x:Key="RouteLine" Color="#F2F2EE" />
           <SolidColorBrush x:Key="RouteNode" Color="#46EDAE" />
@@ -35,6 +37,8 @@
           <SolidColorBrush x:Key="Track" Color="#B0B0B0" />
           <SolidColorBrush x:Key="Bad" Color="#B3261E" />
           <SolidColorBrush x:Key="OnBad" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="Alarm" Color="#B3261E" />
+          <SolidColorBrush x:Key="OnAlarm" Color="#FFFFFF" />
           <SolidColorBrush x:Key="Shade" Color="#C8FFFFFF" />
           <SolidColorBrush x:Key="RouteLine" Color="#0B1F17" />
           <SolidColorBrush x:Key="RouteNode" Color="#00A06F" />

@@ -1,6 +1,8 @@
 <UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:v="using:MeshTrail.App.Views" xmlns:l="using:MeshTrail.App.Look"
              x:Class="MeshTrail.App.Views.BubblesShell" x:DataType="v:ShellModel">
+  <DockPanel>
+  <v:AssistanceStrip DockPanel.Dock="Top" IsVisible="{Binding HasAssistance}" />
   <Panel>
     <Grid RowDefinitions="Auto,Auto,*,Auto">
       <Border Background="{DynamicResource Raised}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="18,9">
@@ -48,6 +50,7 @@
       </Border>
     </Border>
   </Panel>
+  </DockPanel>
   <UserControl.DataTemplates>
     <DataTemplate DataType="v:MessagesPage"><v:BubblesMessagesView /></DataTemplate>
     <DataTemplate DataType="v:ContactsPage"><v:BubblesContactsView /></DataTemplate>

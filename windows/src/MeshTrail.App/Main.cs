@@ -148,6 +148,12 @@ public sealed partial class Main(IComputer computer, ISessionLog log, MainTiming
                 screen = (Screen)(action[^1] - '1');
                 notice = "";
                 break;
+            case "open-assistance" when step is null && Book.Assistance is { } from:
+                if (dialog is YourCodeDialog or EnterCodeDialog) StopStarting();
+                dialog = null;
+                screen = Screen.Messages;
+                OpenChat(from);
+                break;
             case "refresh" when OnDevicePage:
                 readAt = TimeSpan.MinValue;
                 Read();
@@ -578,8 +584,13 @@ public sealed partial class Main(IComputer computer, ISessionLog log, MainTiming
             _ => Device(link),
         };
         var firmware = readings.Last?.FirmwareVersion;
+        var assistance = step is null ? Book.Assistance : null;
         Shell = new ShellModel(page, step is null ? savedName ?? board?.Name ?? "" : "", "", firmware is null ? "" : $"Firmware {firmware}",
-            Words.Link(link), link == ConnectionState.Connected, LastMessage(), dialog, typing) { Notice = notice, Light = computer.Light, Bubbles = computer.Bubbles };
+            Words.Link(link), link == ConnectionState.Connected, LastMessage(), dialog, typing) 
+        {
+            Notice = notice, Light = computer.Light, Bubbles = computer.Bubbles,
+            Assistance = assistance is null ? "" : Book.Group(assistance)?.Title ?? Name(assistance),
+        };
         Changed?.Invoke(Shell);
     }
 

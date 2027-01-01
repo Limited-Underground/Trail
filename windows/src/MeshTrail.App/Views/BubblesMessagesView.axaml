@@ -20,7 +20,7 @@
                     </DockPanel>
                     <DockPanel HorizontalSpacing="8">
                       <Border DockPanel.Dock="Right" Classes="new" IsVisible="{Binding HasUnread}"><TextBlock Text="{Binding New}" /></Border>
-                      <TextBlock Classes="quiet" Text="{Binding Preview}" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Classes="quiet" Classes.alarm="{Binding Urgent}" Text="{Binding Preview}" TextTrimming="CharacterEllipsis" />
                     </DockPanel>
                   </StackPanel>
                 </Button>
@@ -65,7 +65,7 @@
                 <StackPanel>
                   <TextBlock Classes="quiet" Text="{Binding Day}" IsVisible="{Binding HasDay}" HorizontalAlignment="Center" Margin="0,8,0,2" />
                   <l:BubbleRow Mine="{Binding Mine}">
-                    <Border Classes="bubble" Classes.mine="{Binding Mine}">
+                    <Border Classes="bubble" Classes.mine="{Binding Mine}" Classes.alarm="{Binding Urgent}">
                       <StackPanel>
                         <TextBlock Classes="who" Text="{Binding From}" IsVisible="{Binding Named}" TextTrimming="CharacterEllipsis" />
                         <TextBlock Classes="said" Text="{Binding Text}" />
