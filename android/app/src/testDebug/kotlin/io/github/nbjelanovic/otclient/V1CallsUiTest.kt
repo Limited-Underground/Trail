@@ -20,6 +20,7 @@ import io.github.nbjelanovic.otprotocol.CompanionDirectBinding
 import io.github.nbjelanovic.otprotocol.CompanionDirectState
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -94,6 +95,10 @@ class V1CallsUiTest {
         // Kept over an app restart.
         V1CallMarks.open(app)
         assertEquals(1, V1CallMarks.state.value.hidden.size)
+        // A hash and the time: nothing kept tells who or which chat.
+        app.getSharedPreferences(V1CallMarks.FILE, 0).all.keys.filter { it != "since" }.forEach {
+            assertTrue(it, Regex("[ha] [0-9a-f]{16}\\|[0-9]+").matches(it))
+        }
     }
 
     @Test fun herImOkLeavesTheBarRedUntilItIsHiddenAndItCanStillBeAnswered() {

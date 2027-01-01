@@ -452,12 +452,25 @@ def test_ot088_source_privacy_boundary_is_explicit() -> None:
     # I-223 (owner: "Yes, fix them", 2026-12-03) keeps the person's Background
     # connection choice: one boolean in its own private store, nothing else.
     background_path = package / "V1BackgroundConnectionChoice.kt"
+    # OT-0774 (I-635) keeps which calls for assistance this phone hid or answered, so the bar stays away after a
+    # restart: a short hash and the time per call, and the ready answer given. No chat, person or received text.
+    call_marks_path = package / "V1CallMarks.kt"
     assert all(
         "SharedPreferences" not in source
         for path, source in production_by_path.items()
         if path not in {gatt_facade_path, templates_path, display_path, read_mark_path, group_names_path,
-                        background_path}
+                        background_path, call_marks_path}
     )
+    call_marks = production_by_path[call_marks_path]
+    assert call_marks.count("getSharedPreferences(") == 1
+    assert 'getSharedPreferences("v1-calls", Context.MODE_PRIVATE)' in call_marks
+    assert re.findall(r'put(?:String|Boolean|Long)\([^()]*\)', call_marks) == [
+        "putLong(SINCE, since)", "putBoolean(HIDDEN + it, true)", "putString(ANSWER + call.id, text)"]
+    for forbidden in ("putStringSet(", "putInt(", "putFloat(", "call.name"):
+        assert forbidden not in call_marks
+    calls = production_by_path[package / "V1Calls.kt"]
+    assert calls.count('V1CallLine(id(it.text, ') == 4
+    assert 'MessageDigest.getInstance("SHA-256")' in calls
     background = production_by_path[background_path]
     assert background.count("getSharedPreferences(") == 1
     assert 'getSharedPreferences("v1-background-connection", Context.MODE_PRIVATE)' in background

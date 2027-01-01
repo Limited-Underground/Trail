@@ -1,7 +1,5 @@
 package io.github.nbjelanovic.otclient
 
-import android.content.Context
-import android.content.SharedPreferences
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -52,7 +50,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.nbjelanovic.otprotocol.CompanionQuickStatus
-import kotlinx.coroutines.flow.MutableStateFlow
+import java.security.MessageDigest
 
 /** One message of a chat, as [V1Calls] reads it. */
 internal class V1CallLine(
@@ -141,12 +139,16 @@ internal object V1Calls {
         }.sortedWith(compareBy({ !it.own }, { it.calm }, { it.atMillis }))
     }
 
+    /** Only calls need one. A short hash, so what the phone keeps of it names no chat and no person. */
+    private fun id(text: String, of: String, atMillis: Long) = if (text != CALL) "" else
+        MessageDigest.getInstance("SHA-256").digest(of.encodeToByteArray()).take(8).joinToString("") { "%02x".format(it) } + "|$atMillis"
+
     fun lines(chat: V1DirectChatEntry, name: String, seen: Map<String, Long>): List<V1CallLine> {
         val key = chat.key.key
         val read = seen[key] ?: 0L
         return chat.messages.map {
-            if (it.outgoing) V1CallLine("$key|o|${it.messageId}|${it.atMillis}", null, "", it.text, it.atMillis, goes = !it.gaveUp)
-            else V1CallLine("$key|i|${it.senderId}|${it.messageId}|${it.atMillis}", name, name, it.text, it.atMillis, it.atMillis <= read)
+            if (it.outgoing) V1CallLine(id(it.text, "$key|o|${it.messageId}", it.atMillis), null, "", it.text, it.atMillis, goes = !it.gaveUp)
+            else V1CallLine(id(it.text, "$key|i|${it.senderId}|${it.messageId}", it.atMillis), name, name, it.text, it.atMillis, it.atMillis <= read)
         }
     }
 
@@ -155,53 +157,10 @@ internal object V1Calls {
         val key = entry.key.key
         val read = seen[entry.groupId] ?: 0L
         return messages.map {
-            if (!it.incoming) V1CallLine("$key|o|${it.atMillis}", null, "", it.text, it.atMillis, goes = it.hold != V1GroupHold.STOPPED)
-            else V1CallLine("$key|i|${it.senderTag}|${it.number}|${it.atMillis}", it.senderTag, entry.plainName(it.senderTag),
+            if (!it.incoming) V1CallLine(id(it.text, "$key|o", it.atMillis), null, "", it.text, it.atMillis, goes = it.hold != V1GroupHold.STOPPED)
+            else V1CallLine(id(it.text, "$key|i|${it.senderTag}|${it.number}", it.atMillis), it.senderTag, entry.plainName(it.senderTag),
                 it.text, it.atMillis, it.id <= read)
         }
-    }
-}
-
-/** Kept on this phone, so a hidden or answered call stays so after an app restart. */
-internal object V1CallMarks {
-    private const val HIDDEN = "h "
-    private const val ANSWER = "a "
-    private const val SINCE = "since"
-    private const val LIMIT = 300
-    const val FILE = "v1-calls"
-    val state = MutableStateFlow(V1CallMarkState())
-    private var file: SharedPreferences? = null
-
-    fun open(context: Context) {
-        val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
-        file = prefs
-        val now = System.currentTimeMillis()
-        // Never ahead of the phone's clock: one that was set back must not make new calls look old.
-        val since = minOf(prefs.getLong(SINCE, now), now)
-        if (since != prefs.getLong(SINCE, 0L)) prefs.edit().putLong(SINCE, since).apply()
-        read(prefs)
-    }
-
-    fun hide(call: V1OpenCall) = write { call.ids.forEach { putBoolean(HIDDEN + it, true) } }
-    fun answer(call: V1OpenCall, text: String) = write { putString(ANSWER + call.id, text) }
-
-    private fun write(change: SharedPreferences.Editor.() -> Unit) {
-        val prefs = file ?: return
-        prefs.edit().also { editor ->
-            val marks = prefs.all.keys.filter { it != SINCE }
-            // The oldest go; each id ends with its message's time.
-            if (marks.size >= LIMIT) marks.sortedBy { it.substringAfterLast('|').toLongOrNull() ?: 0L }.take(LIMIT / 3).forEach(editor::remove)
-            editor.change()
-        }.apply()
-        read(prefs)
-    }
-
-    private fun read(prefs: SharedPreferences) {
-        val all = prefs.all
-        state.value = V1CallMarkState(
-            all.keys.filter { it.startsWith(HIDDEN) }.mapTo(HashSet()) { it.removePrefix(HIDDEN) },
-            all.filterKeys { it.startsWith(ANSWER) }.entries.associate { it.key.removePrefix(ANSWER) to it.value.toString() },
-            minOf(prefs.getLong(SINCE, 0L), System.currentTimeMillis()))
     }
 }
 
