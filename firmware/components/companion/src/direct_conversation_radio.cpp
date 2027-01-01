@@ -449,17 +449,29 @@ radio::SendResult DirectConversationRadio::queue(radio::ByteView frame, std::uin
     RelayFrame relayed{};
     const bool routed = relay_on_ && live_ && kind == Queued::text;
     if (routed) {
-        if (route_.answer_waits(frame, now)) return {radio::RadioError::busy, 0};
+        if (route_.answer_waits(frame, now) || route_.copy_waits(live_->binding.peer, frame, now)) return {radio::RadioError::busy, 0};
         if (const auto repeater = route_.choose(live_->binding.peer, frame, now)) {
             if (const auto size = relay_form(repeater, frame, relayed)) air = {relayed.data(), size};
             else ++relay_counters_.not_signed;
         }
     }
+    const bool keys = relay_on_ && live_ && kind == Queued::rekey;
+    if (keys) {
+        const auto way = route_.choose_renewal(live_->binding.peer, frame, now);
+        if (way.wait) return {radio::RadioError::busy, 0};
+        if (way.repeater) {
+            if (const auto size = delivery::relay::build_renewal(way.repeater, own_key_, live_->binding.peer, frame,
+                                                                 relayed.data(), relayed.size()))
+                air = {relayed.data(), size};
+        }
+    }
+    // The priority is that of the chat frame, in the relay form too.
     auto sent = radio_.send_as(air, now, air_priority(frame, kind));
     if (sent.accepted() && sent.accepted_bytes == air.size) {
         sent.accepted_bytes = frame.size;
-        if (routed) route_.sent(frame);
-        if (air.size != frame.size) ++relay_counters_.sent;
+        if (routed) route_.sent(frame, air.size != frame.size, now);
+        if (keys) route_.renewal_sent(frame, air.size != frame.size, now);
+        if (air.size != frame.size) ++(keys ? relay_counters_.keys_sent : relay_counters_.sent);
         queued_ = kind;
         queued_copy_ = {};
         queued_copy_.size = frame.size;
@@ -496,13 +508,25 @@ void DirectConversationRadio::receive_relay(radio::ByteView frame, std::uint64_t
         return;
     }
     delivery::relay::View view{};
-    if (delivery::relay::parse(frame, view) != delivery::relay::Error::none ||
-        view.kind != delivery::relay::Kind::message || !live_chat_frame(view.inner)) return;
+    if (delivery::relay::parse(frame, view) != delivery::relay::Error::none) return;
+    const bool keys = view.kind == delivery::relay::Kind::renewal;
+    // A renewal names this board; the renewal itself checks whose it is, as for
+    // a direct one, and may belong to a chat that is not live.
+    if (keys ? own_key_ == delivery::relay::PublicKey{} || view.recipient != delivery::relay::alias4(own_key_) : !live_chat_frame(view.inner)) return;
     if (bench_relay_only_ && !view.passed_on) {
         ++relay_counters_.bench_ignored;
         return;
     }
-    (void)take_packet(view.inner, view.passed_on ? Came::through_repeater : Came::relay_form, now);
+    const auto came = view.passed_on ? Came::through_repeater : Came::relay_form;
+    if (!keys) {
+        (void)take_packet(view.inner, came, now);
+        return;
+    }
+    if (route_.is_renewal_copy(view.inner, came, now)) {
+        ++relay_counters_.copies;
+        return;
+    }
+    (void)take_renewal(view.inner.data, view.inner.size, came, now);
 }
 
 void DirectConversationRadio::offer(const Rekey::Frame& frame) {
@@ -600,6 +624,8 @@ void DirectConversationRadio::launch_dropped() {
         --accepted_offers_;
         next_offer_ms_ = 0;
     }
+    // This copy never left: the next one goes the way this one should have.
+    if (queued_ != Queued::none) route_.not_sent();
     queued_ = Queued::none;
 }
 
@@ -609,6 +635,7 @@ bool DirectConversationRadio::launch_allowed() {
     if (queued_ == Queued::rekey) {
         if (!rekey_ || !rekey_->frame_eligible(queued_copy_) || now > queued_latest_ms_) return false;
         if (queued_copy_.size > 5 && queued_copy_.bytes[5] == 1) start_left_ms_ = now;
+        route_.leaves(now);
         return true;
     }
     if (queued_ == Queued::text) {
@@ -623,7 +650,9 @@ bool DirectConversationRadio::launch_allowed() {
             ++location_counters_.dropped_at_launch;
             return false;
         }
-        return text_->frame_eligible({queued_copy_.bytes.data(), queued_copy_.size}, now);
+        if (!text_->frame_eligible({queued_copy_.bytes.data(), queued_copy_.size}, now)) return false;
+        route_.leaves(now);
+        return true;
     }
     return false;
 }
@@ -1355,25 +1384,7 @@ bool DirectConversationRadio::on_receive(const std::uint8_t* frame, std::size_t 
     if (!allowed_ || owner_ == nullptr || frame == nullptr || size == 0 || size > Rekey::Frame{}.bytes.size())
         return false;
     const auto now = port_.now_ms();
-    if (rekey_frame(frame, size)) {
-        if (offer_frame(frame, size) && big_endian(frame + 8, 8) != kPurpose) return false;
-        if (offer_frame(frame, size) && frame[5] == 1) route_start(frame, now);
-        if (!rekey_) return offer_frame(frame, size);
-        Rekey::Frame input{}, response{};
-        input.size = size;
-        std::memcpy(input.bytes.data(), frame, size);
-        const bool accepted = rekey_->receive(input, response);
-        if (rekey_->failed()) {
-            rest_live(now);
-            return true;
-        }
-        if (accepted) {
-            last_frame_heard_ = frame[5] == 7;
-            note_heard(now);
-            answer(response);
-        }
-        return accepted || offer_frame(frame, size);
-    }
+    if (rekey_frame(frame, size)) return take_renewal(frame, size, delivery::RelayRoute::Came::direct, now);
     if (relay_on_ && size >= 2 && frame[0] == delivery::relay::kMagic0 && frame[1] == delivery::relay::kMagic1) {
         receive_relay({frame, size}, now);
         return true;
@@ -1384,6 +1395,35 @@ bool DirectConversationRadio::on_receive(const std::uint8_t* frame, std::size_t 
         return true;
     }
     return take_packet({frame, size}, delivery::RelayRoute::Came::direct, now);
+}
+
+bool DirectConversationRadio::take_renewal(const std::uint8_t* frame, std::size_t size,
+                                           delivery::RelayRoute::Came came, std::uint64_t now) {
+    if (offer_frame(frame, size) && big_endian(frame + 8, 8) != kPurpose) return false;
+    if (bench_relay_only_ && came == delivery::RelayRoute::Came::direct) {
+        ++relay_counters_.bench_ignored;
+        return true;
+    }
+    if (offer_frame(frame, size) && frame[5] == 1) route_start(frame, now);
+    if (!rekey_) return offer_frame(frame, size);
+    Rekey::Frame input{}, response{};
+    input.size = size;
+    std::memcpy(input.bytes.data(), frame, size);
+    const bool accepted = rekey_->receive(input, response);
+    if (rekey_->failed()) {
+        rest_live(now);
+        return true;
+    }
+    if (accepted) {
+        last_frame_heard_ = frame[5] == 7;
+        note_heard(now);
+        if (relay_on_ && live_) {
+            route_.renewal_taken(live_->binding.peer, {frame, size}, came, now);
+            if (came != delivery::RelayRoute::Came::direct) ++relay_counters_.keys_taken;
+        }
+        answer(response);
+    }
+    return accepted || offer_frame(frame, size);
 }
 
 // One Packet-v1 frame, however it came.

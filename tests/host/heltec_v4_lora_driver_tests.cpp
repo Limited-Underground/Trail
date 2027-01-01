@@ -451,6 +451,32 @@ void test_waits_by_priority() {
     EXPECT(mock::count("start_tx") == 1);
 }
 
+// A repeater's copy keeps the times it had: at once, 60 to 270 ms when busy, and
+// no later than about 0.8 s.
+void test_forwarded_copy_keeps_its_times() {
+    using P = opentrail::radio::AirPriority;
+    const std::array<std::uint8_t, 3> bytes{1, 2, 3};
+    mock::reset(); HeltecV4Lora clear{g_random}; begin(clear);
+    EXPECT(clear.send_as({bytes.data(), bytes.size()}, 100, P::forward).accepted());
+    poll(clear, 100);
+    EXPECT(mock::count("start_tx") == 1);
+    for (const std::uint32_t draw : {0U, 210U}) {
+        mock::reset(); HeltecV4Lora d{g_random}; begin(d);
+        EXPECT(d.send_as({bytes.data(), bytes.size()}, 100, P::forward).accepted());
+        g_random.value = draw;
+        mock::cad_result = RADIOLIB_LORA_DETECTED;
+        poll(d, 100);
+        poll(d, 100 + 60 + draw - 1);
+        EXPECT(mock::count("start_cad") == 1);
+        poll(d, 100 + 60 + draw);
+        EXPECT(mock::count("start_cad") == 2);
+        std::uint64_t now = 170 + draw;
+        for (; d.status().transmit_queue_depth == 1 && now < 5000; now += 10) poll(d, now);
+        EXPECT(now <= 950 && d.counters().tx_busy_dropped == 1 && mock::count("start_tx") == 0);
+        EXPECT(draw == 0 || mock::count("start_cad") <= 4);
+    }
+}
+
 // I-633: a check would cut off a frame on its way in. Its header is known, so
 // the channel is busy without one.
 void test_frame_on_its_way_in_is_not_cut() {
@@ -936,13 +962,14 @@ int main() {
     test_always_busy();
     test_waits_by_priority();
     test_frame_on_its_way_in_is_not_cut();
+    test_forwarded_copy_keeps_its_times();
     test_missing_cad_completion();
     test_noise_readings();
     test_permission_at_launch();
     test_late_completion();
     test_discard_retires_only_unlaunched_queue_entry();
     test_command_failures();
-    groups += 12;
+    groups += 13;
     test_receive_queue_order();
     test_pause_reads_radio();
     test_loss_counts();

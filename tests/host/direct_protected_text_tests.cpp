@@ -3252,7 +3252,13 @@ struct RepeaterAir {
     Chat& chat;
     delivery::RepeaterRelay* repeater{nullptr};
     bool in_reach{true};  // the two boards hear each other
-    unsigned direct{0}, relayed{0}, keys{0};  // frames the boards sent
+    unsigned direct{0}, relayed{0}, keys{0}, keys_relayed{0};  // frames the boards sent
+    unsigned loss_percent{0};  // of every frame, on every path
+    std::uint32_t seed{1};
+    std::function<void(const Packet&)> spy{};  // hears every frame the boards send
+    // True: the radio gave this frame up on a busy channel, it never left.
+    std::function<bool(const Packet&, radio::AirPriority)> busy{};
+    bool step1_y{false};  // board Y has step 1 firmware: it reads no relayed renewal
     std::uint32_t passed{0};
     std::optional<Packet> copy{};  // the repeater's, one tick later
 
@@ -3260,23 +3266,44 @@ struct RepeaterAir {
         if (!queue.queued) return;
         const auto frame = *queue.queued;
         const bool allowed = from.launch_allowed();
+        const bool given_up = allowed && busy && busy(frame, queue.asked);
         queue.queued.reset();
-        if (!allowed) from.launch_dropped();
+        if (given_up) from.launch_busy();
+        if (!allowed || given_up) from.launch_dropped();
         from.queue_drained();
-        if (!allowed) return;
-        CHECK(frame.size() <= 236);
-        if (frame[1] == 'R') ++relayed;
+        if (!allowed || given_up) return;
+        CHECK(frame.size() <= 255);
+        const bool relayed_keys = frame[1] == 'R' && frame[3] == 2;
+        if (relayed_keys) ++keys_relayed;
+        else if (frame[1] == 'R') ++relayed;
         else if (frame.size() > 4 && std::memcmp(frame.data(), "OTF5", 4) == 0) ++keys;
         else ++direct;
-        if (in_reach) (void)to.on_receive(frame.data(), frame.size());
-        if (repeater) (void)repeater->on_frame({frame.data(), frame.size()}, chat.sx.now);
+        if (spy) spy(frame);
+        if (in_reach && !lost() && hears(to, frame)) (void)to.on_receive(frame.data(), frame.size());
+        if (repeater && !lost()) (void)repeater->on_frame({frame.data(), frame.size()}, chat.sx.now);
+    }
+    bool lost() {
+        seed = seed * 1103515245U + 12345U;
+        return (seed >> 16) % 100 < loss_percent;
+    }
+    [[nodiscard]] bool hears(const DirectConversationRadio& to, const Packet& frame) const {
+        return !(step1_y && &to == &chat.radio_y && frame[1] == 'R' && (frame[3] & 0x7F) == 2);
+    }
+    // Both boards have keys of a later generation than these; how long it took.
+    std::optional<std::uint64_t> renewed(std::uint64_t gen_x, std::uint64_t gen_y, std::uint64_t limit_ms) {
+        for (std::uint64_t t = 0; t < limit_ms; t += 100) {
+            if (generation(chat.owner_x, *chat.binding_x) > gen_x && generation(chat.owner_y, *chat.binding_y) > gen_y)
+                return t;
+            tick();
+        }
+        return std::nullopt;
     }
     void tick() {
         chat.sx.now += 100;
         chat.sy.now += 100;
         if (copy) {
-            (void)chat.radio_x.on_receive(copy->data(), copy->size());
-            (void)chat.radio_y.on_receive(copy->data(), copy->size());
+            if (!lost()) (void)chat.radio_x.on_receive(copy->data(), copy->size());
+            if (!lost() && hears(chat.radio_y, *copy)) (void)chat.radio_y.on_receive(copy->data(), copy->size());
             copy.reset();
         }
         chat.radio_x.service(true, !chat.qx.queued);
@@ -3398,6 +3425,315 @@ void radio_through_a_repeater() {
     air.repeater = nullptr;
     CHECK(!air.text(true, 10));
     CHECK(repeater.counters().by_result[static_cast<std::size_t>(delivery::RepeaterRelay::Result::bad_signature)] == 0);
+}
+
+// A board restarts: its radio and owner are made anew over the same storage, so
+// keys, the known repeater and the way to its contact are gone.
+template <typename Port, typename Pairing>
+void restart(DirectConversationRadio& radio, Owner& owner, Port& port, QueuedRadio& queue, EndlessRandom& random,
+             MemoryCatalog& catalog, Pairing& pairing) {
+    radio.close();
+    queue.queued.reset();
+    owner.~Owner();
+    radio.~DirectConversationRadio();
+    new (&radio) DirectConversationRadio(port, queue, random);
+    new (&owner) Owner(catalog, pairing, radio);
+    radio.bind(owner);
+    pairing.bind(radio);
+    CHECK(owner.load());
+    radio.use_repeater(true);
+}
+
+// Without a repeater the switch changes nothing: the same two boards send the
+// same bytes at the same times through a restart and texts, on or off.
+void no_repeater_no_difference() {
+    f5_test::active_case = "I-630: no repeater near, the switch on or off";
+    using Sent = std::vector<std::pair<std::uint64_t, Packet>>;
+    const auto session = [](bool on) {
+        fake::reset();
+        Chat chat(1, 81, 7);
+        chat.sx.now = chat.sy.now = 200000;
+        RepeaterAir air{chat};
+        Sent sent;
+        air.spy = [&](const Packet& frame) { sent.emplace_back(chat.sx.now, frame); };
+        chat.radio_x.use_repeater(on);
+        chat.radio_y.use_repeater(on);
+        CHECK(air.renewed(0, 0, 60000));
+        air.run(20000);
+        const auto gen_x = generation(chat.owner_x, *chat.binding_x), gen_y = generation(chat.owner_y, *chat.binding_y);
+        restart(chat.radio_x, chat.owner_x, chat.px, chat.qx, chat.rx, chat.cx, chat.pairing_x);
+        chat.radio_x.use_repeater(on);
+        air.cursor_x = 0;
+        air.loss_percent = 20;
+        CHECK(air.renewed(gen_x, gen_y, 240000));
+        air.loss_percent = 0;
+        air.run(90000);
+        CHECK(air.text(true, 1) && air.text(false, 1));
+        CHECK(air.relayed == 0 && air.keys_relayed == 0);
+        return sent;
+    };
+    const auto off = session(false), on = session(true);
+    CHECK(off.size() > 20 && off == on);
+}
+
+// REPEATER_RELAY_ENVELOPE_V1.md: key renewals through the repeater (I-630).
+void renewals_through_a_repeater() {
+    using Counters = DirectConversationRadio::RelayCounters;
+    using Result = delivery::RepeaterRelay::Result;
+    f5_test::active_case = "I-630: keys renewed through one repeater";
+    Chat chat(1, 81, 7);
+    chat.sx.now = chat.sy.now = 200000;
+    RepeaterAir air{chat};
+    const auto gens = [&] {
+        return std::pair{generation(chat.owner_x, *chat.binding_x), generation(chat.owner_y, *chat.binding_y)};
+    };
+    const auto restart_x = [&] {
+        restart(chat.radio_x, chat.owner_x, chat.px, chat.qx, chat.rx, chat.cx, chat.pairing_x);
+        air.cursor_x = 0;  // its received texts are numbered anew
+    };
+    const auto restart_y = [&] {
+        restart(chat.radio_y, chat.owner_y, chat.py, chat.qy, chat.ry, chat.cy, chat.pairing_y);
+        air.cursor_y = 0;  // its received texts are numbered anew
+    };
+    CHECK(air.renewed(0, 0, 60000));
+    air.run(20000);
+
+    // No repeater near: the switch changes no frame and no time.
+    chat.radio_x.use_repeater(true);
+    chat.radio_y.use_repeater(true);
+    auto before = gens();
+    restart_x();
+    CHECK(air.renewed(before.first, before.second, 60000));
+    air.run(20000);
+    CHECK(air.keys_relayed == 0 && chat.radio_y.relay_counters() == Counters{});
+
+    delivery::RepeaterRelay repeater(0x51A7C0DE);
+    CHECK(repeater.serve(f5_test::local_identity(chat.x)) && repeater.serve(f5_test::local_identity(chat.y)));
+    air.repeater = &repeater;
+    air.run(65000);
+    std::uint32_t id = 1;
+
+    // The boards hear only the repeater; each restarts once, then both.
+    air.in_reach = false;
+    std::vector<Packet> captured;
+    air.spy = [&](const Packet& frame) {
+        if (frame[1] == 'R' && frame[3] == 2) captured.push_back(frame);
+    };
+    for (unsigned round = 0; round < 3; ++round) {
+        before = gens();
+        if (round != 1) restart_x();
+        if (round != 0) restart_y();
+        const auto took = air.renewed(before.first, before.second, 180000);
+        std::fprintf(stderr, "I-630 only the repeater, restart %s: new keys after %llu ms\n",
+                     round == 0 ? "X" : round == 1 ? "Y" : "both", static_cast<unsigned long long>(took.value_or(0)));
+        CHECK(took && *took <= 90000);  // up to a minute until the next announcement
+        air.run(20000);
+        const auto there = air.text(true, id), back = air.text(false, id);
+        ++id;
+        // The renewal already showed the way: no direct attempt first.
+        CHECK(there && back && *there <= 1000 && *back <= 1000);
+    }
+    air.spy = nullptr;
+    CHECK(!captured.empty() && repeater.counters().by_result[static_cast<std::size_t>(Result::bad_signature)] == 0);
+
+    // Forged and old renewals: a changed byte is never passed on; one taken
+    // earlier, or sent as the repeater's copy, changes no keys.
+    f5_test::active_case = "I-630: forged and repeated renewal frames";
+    before = gens();
+    const auto passed_before = repeater.counters().sent;
+    for (const auto& frame : captured) {
+        for (const std::size_t at : {std::size_t{20}, frame.size() - 70, frame.size() - 1}) {
+            auto forged = frame;
+            forged[at] ^= 1;
+            chat.sx.now += 3000;
+            chat.sy.now += 3000;
+            CHECK(repeater.on_frame({forged.data(), forged.size()}, chat.sx.now) != Result::passed_on);
+            forged[3] |= 0x80;
+            (void)chat.radio_x.on_receive(forged.data(), forged.size());
+            (void)chat.radio_y.on_receive(forged.data(), forged.size());
+        }
+        auto old = frame;
+        old[3] |= 0x80;
+        (void)chat.radio_x.on_receive(old.data(), old.size());
+        (void)chat.radio_y.on_receive(old.data(), old.size());
+        CHECK(gens() == before);
+    }
+    CHECK(repeater.counters().sent == passed_before);
+    air.run(90000);
+    CHECK(gens().first >= before.first && air.text(true, id) && air.text(false, id));
+    ++id;
+
+    // Frames lost on every path, the repeater's too.
+    for (const unsigned percent : {20U, 40U}) {
+        f5_test::active_case = "I-630: renewals through the repeater with lost frames";
+        std::uint64_t most = 0, total = 0;
+        constexpr unsigned kRounds = 20;
+        for (unsigned round = 0; round < kRounds; ++round) {
+            before = gens();
+            air.seed = percent * 1000 + round;
+            air.loss_percent = percent;
+            (round & 1) != 0 ? restart_y() : restart_x();
+            const auto took = air.renewed(before.first, before.second, 900000);
+            CHECK(took);
+            most = std::max(most, took.value_or(900000));
+            total += took.value_or(900000);
+            air.loss_percent = 0;
+            air.run(90000);
+        }
+        std::fprintf(stderr, "I-630 %u%% of all frames lost: mean %llu ms, worst %llu ms\n", percent,
+                     static_cast<unsigned long long>(total / kRounds), static_cast<unsigned long long>(most));
+        CHECK(most <= (percent == 20 ? 240000U : 600000U));
+    }
+    CHECK(air.text(true, id) && air.text(false, id));
+    ++id;
+
+    // In reach with a repeater there: new keys as quickly as without one, and
+    // the direct answers end the way through the repeater.
+    f5_test::active_case = "I-630: in reach, with a repeater";
+    air.in_reach = true;
+    before = gens();
+    restart_x();
+    const auto near = air.renewed(before.first, before.second, 60000);
+    CHECK(near && *near <= 15000);
+    air.run(20000);
+    CHECK(air.text(true, id) && !chat.radio_x.via_repeater(chat.sx.now) && !chat.radio_y.via_repeater(chat.sy.now));
+    ++id;
+
+    // The contact has step 1 firmware: relayed renewals are nothing to it, the
+    // direct copies still bring new keys.
+    f5_test::active_case = "I-630: a contact that reads no relayed renewal";
+    air.step1_y = true;
+    for (unsigned round = 0; round < 4; ++round) {
+        air.run(65000);
+        before = gens();
+        (round & 1) != 0 ? restart_y() : restart_x();
+        const auto took = air.renewed(before.first, before.second, 60000);
+        CHECK(took && *took <= 30000);
+    }
+    air.run(20000);
+    CHECK(air.text(true, id) && air.text(false, id));
+    ++id;
+    air.step1_y = false;
+
+    // The repeater goes away: directly again, at the latest when it is given up.
+    f5_test::active_case = "I-630: the repeater is gone";
+    air.repeater = nullptr;
+    before = gens();
+    restart_y();
+    CHECK(air.renewed(before.first, before.second, 60000));
+
+    // The bench switch: renewals too are taken only from the repeater.
+    f5_test::active_case = "I-630: bench switch";
+    air.run(20000);
+    chat.radio_x.bench_relay_only(true);
+    chat.radio_y.bench_relay_only(true);
+    before = gens();
+    restart_x();
+    chat.radio_x.bench_relay_only(true);
+    CHECK(!air.renewed(before.first, before.second, 120000));
+    air.repeater = &repeater;
+    CHECK(air.renewed(before.first, before.second, 240000));
+}
+
+// I-633 with the repeater: a relayed frame has its chat frame's priority, and one
+// the radio gave up on a busy channel is no attempt and no step towards the
+// repeater.
+void priorities_through_a_repeater() {
+    using P = radio::AirPriority;
+    f5_test::active_case = "I-633: priorities through one repeater";
+    fake::reset();
+    Chat chat(1, 81, 7);
+    chat.sx.now = chat.sy.now = 200000;
+    RepeaterAir air{chat};
+    const auto relayed = [](const Packet& f) { return f[1] == 'R'; };
+    const auto inner = [&](const Packet& f) {  // the chat frame inside
+        if (!relayed(f)) return f;
+        return f[3] == 2 ? Packet(f.begin() + 16, f.end()) : Packet(f.begin() + 8, f.end() - 64);
+    };
+    const auto keys = [](const Packet& f) { return f.size() > 5 && std::memcmp(f.data(), "OTF5", 4) == 0 ? f[5] : 0; };
+    const auto data = [](const Packet& f) {
+        return f[0] == 'O' && f[1] == 'T' && f[3] == static_cast<std::uint8_t>(protocol::v1::Type::data);
+    };
+    CHECK(air.renewed(0, 0, 60000));
+    delivery::RepeaterRelay repeater(0x51A7C0DE);
+    CHECK(repeater.serve(f5_test::local_identity(chat.x)) && repeater.serve(f5_test::local_identity(chat.y)));
+    chat.radio_x.use_repeater(true);
+    chat.radio_y.use_repeater(true);
+    air.repeater = &repeater;
+    air.run(65000);
+    air.in_reach = false;
+
+    // Every copy that did not leave is made up for: the direct one first, then
+    // the relayed one, 4 s after the direct one left.
+    std::vector<std::pair<std::uint64_t, bool>> left;
+    unsigned refused_direct = 0, refused_relayed = 0;
+    air.busy = [&](const Packet& f, P) {
+        if (!data(inner(f))) return false;
+        auto& refused = relayed(f) ? refused_relayed : refused_direct;
+        if (refused < 5) {
+            ++refused;
+            return true;
+        }
+        left.emplace_back(chat.sx.now, relayed(f));
+        return false;
+    };
+    CHECK(air.text(true, 1));
+    CHECK(refused_direct == 5 && refused_relayed == 5);
+    CHECK(left.size() == 2 && !left[0].second && left[1].second);
+    const auto between = left[1].first - left[0].first;
+    CHECK(between >= 4000 && between <= 5500);
+
+    // Keys through the repeater, every frame given up once in each form.
+    f5_test::active_case = "I-633: key renewal through one repeater on a busy channel";
+    unsigned starts = 0, answers = 0, confirmations = 0, texts = 0;
+    std::vector<Packet> seen;
+    air.busy = [&](const Packet& f, P asked) {
+        const auto chat_frame = inner(f);
+        if (const auto kind = keys(chat_frame); kind != 0) {
+            CHECK(asked == (kind == 1 ? P::normal : P::prompt));
+            if (relayed(f)) ++(kind == 1 ? starts : answers);
+            if (std::find(seen.begin(), seen.end(), f) == seen.end()) {
+                seen.push_back(f);
+                return true;
+            }
+        } else if (data(chat_frame)) {
+            CHECK(asked == P::normal || asked == P::background);
+            if (relayed(f)) ++texts;
+        } else {
+            CHECK(asked == P::prompt);
+            if (relayed(f)) ++confirmations;
+        }
+        return false;
+    };
+    const auto gen_x = generation(chat.owner_x, *chat.binding_x), gen_y = generation(chat.owner_y, *chat.binding_y);
+    restart(chat.radio_x, chat.owner_x, chat.px, chat.qx, chat.rx, chat.cx, chat.pairing_x);
+    air.cursor_x = 0;
+    const auto took = air.renewed(gen_x, gen_y, 180000);
+    CHECK(took && *took <= 90000);
+    air.run(20000);
+    CHECK(air.text(true, 2) && air.text(false, 2));
+    CHECK(starts > 0 && answers > 0 && confirmations > 0 && texts > 0);
+
+    // "Need assistance" through the repeater is urgent like the direct one.
+    f5_test::active_case = "I-633: need assistance through one repeater";
+    unsigned urgent = 0;
+    air.busy = [&](const Packet& f, P asked) {
+        if (data(inner(f)) && asked == P::urgent && relayed(f)) ++urgent;
+        return false;
+    };
+    const auto slot = *chat.owner_x.scope_slot(*chat.binding_x);
+    const auto gen = generation(chat.owner_x, *chat.binding_x);
+    const Packet help{'h'};
+    DirectResult taken = DirectResult::busy;
+    for (int i = 0; i < 100 && taken != DirectResult::ok; ++i) {
+        taken = chat.radio_x.send_first(slot, gen, 3, help.data(), help.size());
+        if (taken != DirectResult::ok) air.tick();
+    }
+    air.run(2000);
+    DirectConfigurationDelivery phase{};
+    CHECK(chat.radio_x.delivery(slot, gen, 3, phase) == DirectResult::ok &&
+          phase != DirectConfigurationDelivery::queued && phase != DirectConfigurationDelivery::failed);
+    CHECK(urgent == 1);
 }
 
 void radio_scope_names_another_chat() {
@@ -4580,7 +4916,10 @@ int main(int argc, char** argv) {
     // MeshTrail Repeater: two boards that hear only a repeater.
     if (argc == 2 && std::strcmp(argv[1], "repeater") == 0) {
         direct_text_test::radio_through_a_repeater();
-        std::cout << "PASS 1 direct protected text groups (repeater)\n";
+        direct_text_test::no_repeater_no_difference();
+        direct_text_test::renewals_through_a_repeater();
+        direct_text_test::priorities_through_a_repeater();
+        std::cout << "PASS 4 direct protected text groups (repeater)\n";
         return 0;
     }
     // I-191: the scope's verified record names another chat.

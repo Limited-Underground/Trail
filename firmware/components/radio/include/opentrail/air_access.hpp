@@ -12,6 +12,7 @@ enum class AirPriority : std::uint8_t {
     urgent,      // "Need assistance"
     normal,      // texts, keys, member lists
     background,  // locations, names, people nearby, beacons
+    forward,     // a repeater's copy of another board's frame
 };
 
 // When one waiting frame may be tried (I-633). A first wait by priority, then a
@@ -29,12 +30,18 @@ public:
         std::uint16_t first_from, first_to;  // before the first try
         std::uint16_t busy_from, busy_to;    // after the first busy channel
         std::uint16_t busy_most;             // busy_to doubles up to this
+        std::uint16_t limit{kLimitMs};       // given up after this long
     };
     [[nodiscard]] static constexpr Waits waits(AirPriority priority) {
         switch (priority) {
             case AirPriority::prompt: return {0, 0, 10, 80, 160};
             case AirPriority::urgent: return {0, 20, 10, 60, 240};
             case AirPriority::normal: return {20, 100, 60, 240, 960};
+            // As before I-633: one to three frame lengths (92 ms the largest),
+            // three times at most. The sender repeats an unanswered text after
+            // 4 s and its contact takes a copy for one only within 2 s, so a
+            // late copy is worse than none.
+            case AirPriority::forward: return {0, 0, 60, 270, 270, 830};
             case AirPriority::background: break;
         }
         return {60, 300, 120, 480, 1200};
@@ -55,7 +62,7 @@ public:
         const auto to = std::min<std::uint32_t>(w.busy_most, std::uint32_t{w.busy_to} << std::min(busy_, 4U));
         if (busy_ < 4U) ++busy_;
         try_ms_ = now_ms + draw(w.busy_from, to, random);
-        return try_ms_ < queued_ms_ + kLimitMs;
+        return try_ms_ < queued_ms_ + w.limit;
     }
 
     // Something more urgent waits behind this frame: it takes that priority, so

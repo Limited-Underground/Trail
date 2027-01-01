@@ -13,7 +13,7 @@ gateway included.
 
 | Frame | Before the first check | After a busy check | Grows to |
 | --- | --- | --- | --- |
-| Confirmation, an answer another board waits for, pairing, a repeater's copy | none | 10 to 80 ms | 160 ms |
+| Confirmation, an answer another board waits for, pairing | none | 10 to 80 ms | 160 ms |
 | "Need assistance" | 0 to 20 ms | 10 to 60 ms | 240 ms |
 | Text, member list, first frame of new keys, "stopped sharing" | 20 to 100 ms | 60 to 240 ms | 960 ms |
 | Location, name, people and groups nearby, test beacon | 60 to 300 ms | 120 to 480 ms | 1200 ms |
@@ -28,6 +28,17 @@ gateway included.
   turned off, is not offered again.
 - The waits also run in the pause between two passes of the main loop, so they
   are not rounded up to a whole pass.
+
+## Through a repeater
+
+- **The repeater's own copies** keep the times they had: no first wait, 60 to
+  270 ms after a busy check, given up after about 0.8 s. The sender repeats an
+  unanswered text after 4 seconds, so a late copy helps nobody.
+- **A frame in the relay form** has the priority of the chat frame inside it.
+- **A copy that never left** is no step towards the repeater. The direct attempt
+  still comes first, and the relayed one 4 seconds after the direct one left.
+- **Two relayed copies of one frame** are at least 2.5 seconds apart, counted
+  from when the first one left. The repeater drops the same frame within 2 s.
 
 ## One waiting frame
 

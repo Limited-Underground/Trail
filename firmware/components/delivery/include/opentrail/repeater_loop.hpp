@@ -44,7 +44,7 @@ public:
         }
         if (!handed_ && status.transmit_queue_depth == 0 && status.state == radio::RadioState::receiving) {
             const auto next = relay_.next(now_ms);
-            if (next.size) handed_ = radio_.send(next, now_ms).accepted();
+            if (next.size) handed_ = radio_.send_as(next, now_ms, radio::AirPriority::forward).accepted();
         }
         return result;
     }
