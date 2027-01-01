@@ -425,6 +425,51 @@ public sealed class GroupTests
         }
     });
 
+    [Fact]
+    public Task An_answer_to_a_call_goes_before_the_waiting_ones_and_waits_for_no_choice_about_them() => With(async b =>
+    {
+        List<string> Sent() => [.. b.Groups.Sent.Select(s => s.Text)];
+        b.Groups.Reached = (0, 0);
+        b.Write("one");
+        await b.Round();
+        for (var i = 0; i < 10; i++) b.Write($"{i}");
+        var answer = b.Write(Calls.HelpComes);
+        b.Client.Write(b.Crew, Calls.HelpComes);
+        Assert.Equal((1, Shown.Queued), (b.Crew.Texts.Count(t => t.Text == Calls.HelpComes), b.Says(answer)));
+        await b.Round(3);
+        Assert.Equal(["one"], Sent()); // nobody has that one yet
+        b.Groups.Reached = (3, 0);
+        await b.Round(12);
+        await b.Round(3);
+        Assert.Equal(Calls.HelpComes, Sent()[1]);
+        b.Crew.Texts.Clear();
+        b.Groups.Sent.Clear();
+        b.Crew.Texts.Add(new GroupText { Id = 900, Mine = true, Text = "old", Final = true, Failure = GroupFailure.NotTaken });
+        var waits = b.Write("waits");
+        answer = b.Write(Calls.OnMyWay);
+        Assert.Equal((Shown.Queued, Shown.Sending), (b.Says(waits), b.Says(answer)));
+        for (var i = 0; i < 4; i++) await b.Round(3);
+        Assert.Equal([Calls.OnMyWay], Sent());
+    });
+
+    [Fact]
+    public Task A_call_takes_back_an_im_ok_that_never_left_and_is_new_after_one_that_did() => With(async b =>
+    {
+        int Count(string text) => b.Crew.Texts.Count(t => t.Text == text);
+        b.Groups.Reached = (0, 0);
+        b.Write("one");
+        await b.Round();
+        b.Write(Calls.Mistake);
+        b.Write(Urgent.Text);
+        Assert.Equal((0, 1), (Count(Calls.Mistake), Count(Urgent.Text)));
+        await b.Round(3);
+        b.Crew.Texts.Add(new GroupText { Id = 900, Mine = true, Text = Calls.Ok, Number = 77 }); // this one is out
+        b.Write(Urgent.Text);
+        Assert.Equal((1, 2), (Count(Calls.Ok), Count(Urgent.Text)));
+        b.Client.Write(b.Crew, Urgent.Text);
+        Assert.Equal(2, Count(Urgent.Text));
+    });
+
     [Theory]
     [InlineData(GroupStatus.Stale, true)] // urgent texts hold every place
     [InlineData(GroupStatus.Unavailable, true)]

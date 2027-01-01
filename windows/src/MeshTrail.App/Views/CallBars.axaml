@@ -1,0 +1,86 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:v="using:MeshTrail.App.Views" x:Class="MeshTrail.App.Views.CallBars" x:DataType="v:MessagesPage">
+  <UserControl.Styles>
+    <Style Selector="Border.call">
+      <Setter Property="Background" Value="{DynamicResource Alarm}" /><Setter Property="BorderBrush" Value="{DynamicResource Alarm}" />
+      <Setter Property="BorderThickness" Value="1" /><Setter Property="CornerRadius" Value="3" /><Setter Property="Padding" Value="12,7" />
+    </Style>
+    <Style Selector="Window.bubbles Border.call"><Setter Property="CornerRadius" Value="10" /></Style>
+    <Style Selector="Border.call TextBlock.title, Border.call TextBlock.about">
+      <Setter Property="Foreground" Value="{DynamicResource OnAlarm}" /><Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+    <Style Selector="Border.call TextBlock.title"><Setter Property="FontWeight" Value="Bold" /></Style>
+    <Style Selector="Window.bubbles Border.call TextBlock.about"><Setter Property="FontSize" Value="13" /></Style>
+    <Style Selector="Border.call Button">
+      <Setter Property="Background" Value="Transparent" /><Setter Property="BorderBrush" Value="{DynamicResource OnAlarm}" />
+      <Setter Property="Foreground" Value="{DynamicResource OnAlarm}" />
+    </Style>
+    <Style Selector="Border.call Button.first">
+      <Setter Property="Background" Value="{DynamicResource OnAlarm}" /><Setter Property="Foreground" Value="{DynamicResource Alarm}" />
+      <Setter Property="FontWeight" Value="Bold" />
+    </Style>
+    <Style Selector="Border.call Button:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource OnAlarm}" /><Setter Property="BorderBrush" Value="{DynamicResource OnAlarm}" />
+      <Setter Property="Foreground" Value="{DynamicResource Alarm}" />
+    </Style>
+    <!-- The usual grey can't be read on red. -->
+    <Style Selector="Border.call Button:disabled /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="Transparent" /><Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="Foreground" Value="{DynamicResource OnAlarm}" />
+    </Style>
+    <!-- Somebody is on it from here: no longer red. -->
+    <Style Selector="Border.call.calm">
+      <Setter Property="Background" Value="{DynamicResource Chosen}" /><Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+    </Style>
+    <Style Selector="Border.call.calm TextBlock.title, Border.call.calm TextBlock.about"><Setter Property="Foreground" Value="{DynamicResource Text}" /></Style>
+    <Style Selector="Border.call.calm Button">
+      <Setter Property="Background" Value="Transparent" /><Setter Property="BorderBrush" Value="{DynamicResource Text}" />
+      <Setter Property="Foreground" Value="{DynamicResource Text}" /><Setter Property="FontWeight" Value="Normal" />
+    </Style>
+    <Style Selector="Border.call.calm Button:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource Text}" /><Setter Property="BorderBrush" Value="{DynamicResource Text}" />
+      <Setter Property="Foreground" Value="{DynamicResource Ground}" />
+    </Style>
+    <Style Selector="Border.call.calm Button:disabled /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Foreground" Value="{DynamicResource Quiet}" />
+    </Style>
+  </UserControl.Styles>
+  <!-- More of them scroll, so what is written stays in view. -->
+  <ScrollViewer MaxHeight="190" AllowAutoHide="False">
+    <ItemsControl ItemsSource="{Binding Calls}">
+      <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Spacing="4" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+      <ItemsControl.ItemTemplate>
+        <DataTemplate DataType="v:CallBar">
+          <Border Classes="call" Classes.calm="{Binding Calm}">
+            <StackPanel Spacing="7">
+              <DockPanel HorizontalSpacing="12">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                  <Button Classes="first" Tag="call-ok" Content="I'm OK now" IsVisible="{Binding CanClose}" IsEnabled="{Binding CanSend}" />
+                  <Button Tag="call-mistake" Content="Sent by mistake" IsVisible="{Binding CanClose}" IsEnabled="{Binding CanSend}" />
+                  <Button Tag="call-all" Content="{Binding AllLabel}" IsVisible="{Binding Many}" />
+                  <Button Tag="call-answers" Content="{Binding AnswerLabel}" IsVisible="{Binding CanAnswer}" AutomationProperties.Name="{Binding AnswerName}" />
+                  <Button Tag="call-hide" Content="Hide" IsVisible="{Binding CanHide}" AutomationProperties.Name="{Binding HideName}" />
+                </StackPanel>
+                <StackPanel VerticalAlignment="Center">
+                  <TextBlock Classes="title" Text="{Binding Title}" AutomationProperties.LiveSetting="Assertive" />
+                  <TextBlock Classes="about" Text="{Binding About}" />
+                </StackPanel>
+              </DockPanel>
+              <WrapPanel ItemSpacing="8" LineSpacing="6" IsVisible="{Binding Answers}">
+                <ItemsControl ItemsSource="{Binding Replies}">
+                  <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel ItemSpacing="8" LineSpacing="6" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate DataType="v:CallReply">
+                      <Button Classes.first="{Binding First}" Tag="call-answer" Content="{Binding Text}" IsEnabled="{Binding Bar.CanSend}" />
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <Button Tag="call-hide" Content="Hide on this computer" />
+              </WrapPanel>
+            </StackPanel>
+          </Border>
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
+  </ScrollViewer>
+</UserControl>

@@ -81,8 +81,13 @@ public sealed class GroupClient(ChatBook book, Action save, ISessionLog log, Tim
         if (group.Leaving) throw Fail("Not sent: you are leaving this group.");
         if (Refusal(text) is { } why) throw Fail(why);
         var urgent = Urgent.Is(text);
-        if (group.Full && !urgent) throw Fail(ChatClient.QueueFull);
-        if (urgent && group.Texts.Find(t => t is { Urgent: true, Waits: true }) is { } same)
+        if (group.Full && Calls.Rank(text) == 2) throw Fail(ChatClient.QueueFull);
+        if (!urgent && group.Full && group.Texts.Exists(t => t is { Waits: true, Here: true } && t.Text == text)) return;
+        // An "I'm OK" that never left is taken back, or it would arrive after this call as if it were about it.
+        if (urgent) group.Texts.RemoveAll(t => t is { Waits: true, Here: true } && Calls.IsOk(t.Text));
+        // One that left was about the call before it, so this is a new one.
+        if (urgent && group.Texts.FindLast(t => t is { Urgent: true, Waits: true }) is { } same &&
+            !group.Texts.Skip(group.Texts.IndexOf(same)).Any(t => t.Mine && Calls.IsOk(t.Text)))
         {
             (same.Step, same.NextAt) = (0, Now); // the waits start from the shortest again; the time it waited stays
             return;
@@ -141,7 +146,7 @@ public sealed class GroupClient(ChatBook book, Action save, ISessionLog log, Tim
         {
             if (Now >= nextList) await ListAsync(board, cancel);
             if (!Available) return;
-            foreach (var group in book.Groups.Where(g => g.Ready).OrderBy(g => g.Next(Now) is not { Urgent: true }).ToList()) await SendAsync(board, group, cancel);
+            foreach (var group in book.Groups.Where(g => g.Ready).OrderBy(g => Calls.Rank(g.Next(Now)?.Text ?? "")).ToList()) await SendAsync(board, group, cancel);
             await AskDeliveriesAsync(board, cancel);
             if (Now >= nextRead) await ReceiveAsync(board, cancel);
         }

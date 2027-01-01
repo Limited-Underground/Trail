@@ -206,35 +206,42 @@ public class ChatTests
     });
 
     [Fact]
-    public void The_newest_unseen_need_assistance_is_found_in_chats_and_groups()
+    public Task An_answer_to_a_call_goes_before_the_waiting_ones_but_not_before_one_that_left() => With(async b =>
     {
-        var at = DateTimeOffset.UnixEpoch;
-        ChatText In(string text, bool mine = false) => new() { Text = text, Mine = mine, At = at = at.AddMinutes(1) };
-        GroupText InGroup(string text, bool mine = false) => new() { Text = text, Mine = mine, At = at = at.AddMinutes(1) };
-        var book = new ChatBook();
-        Assert.Null(book.Assistance);
-        var (ana, marko, crew) = (new Chat { Peer = "A" }, new Chat { Peer = "B" }, new Group { Id = 0x51 });
-        book.Chats.AddRange([ana, marko]);
-        book.Groups.Add(crew);
+        List<string> Sent() => [.. b.Chats.Sent.Select(s => s.Text).Distinct()];
+        b.Chats.Phase = DeliveryPhase.Failed;
+        b.Write("one");
+        await b.Round();
+        for (var i = 0; i < 10; i++) b.Write($"{i}");
+        Assert.True(b.Ana.Full);
+        var answer = b.Write(Calls.OnMyWay); // not turned away
+        b.Client.Write(b.Ana, Calls.OnMyWay); // and again adds nothing
+        Assert.Equal((1, Shown.Queued), (b.Ana.Texts.Count(t => t.Text == Calls.OnMyWay), b.Says(answer)));
+        await b.Round();
+        Assert.Equal(["one"], Sent());
+        b.Chats.Phase = DeliveryPhase.Collected;
+        b.Clock.Pass(61);
+        for (var i = 0; i < 6; i++) await b.Round();
+        Assert.Equal(["one", Calls.OnMyWay, "0"], Sent().Take(3));
+    });
 
-        (ana.Texts, ana.Unread) = ([In(Urgent.Text), In("Found a way down")], 1);
-        Assert.Null(ana.Assistance); // that one was seen
-        (ana.Texts, ana.Unread) = ([In("one"), In(Urgent.Text), In(Urgent.Text, mine: true), In("two")], 2);
-        Assert.Same(ana.Texts[1], ana.Assistance); // also behind others; your own does not count
-        Assert.Equal("A", book.Assistance);
-        (marko.Texts, marko.Unread) = ([In(Urgent.Text, mine: true), In("need assistance")], 1);
-        Assert.Null(marko.Assistance); // only in just these words
-        (crew.Texts, crew.Unread) = ([InGroup(Urgent.Text), InGroup(Urgent.Text, mine: true)], 1);
-        Assert.Equal(crew.Key, book.Assistance);
-        (marko.Texts, marko.Unread) = ([In(Urgent.Text)], 5); // the older ones are no longer kept
-        Assert.Equal("B", book.Assistance);
-        marko.EndedHere = true;
-        Assert.Equal(crew.Key, book.Assistance);
-        crew.Unread = 0;
-        Assert.Equal("A", book.Assistance);
-        ana.Unread = 0;
-        Assert.Null(book.Assistance);
-    }
+    [Fact]
+    public Task A_call_takes_back_an_im_ok_that_never_left_and_is_new_after_one_that_did() => With(async b =>
+    {
+        int Count(string text) => b.Ana.Texts.Count(t => t.Text == text);
+        b.Chats.Phase = DeliveryPhase.Failed;
+        b.Write("one");
+        await b.Round();
+        b.Write(Calls.Ok);
+        b.Write(Urgent.Text);
+        Assert.Equal((0, 1), (Count(Calls.Ok), Count(Urgent.Text)));
+        await b.Round();
+        b.Ana.Texts.Add(new ChatText { Id = 900, Mine = true, Text = Calls.Ok, Phase = DeliveryPhase.Failed }); // this one may be out
+        b.Write(Urgent.Text);
+        Assert.Equal((1, 2), (Count(Calls.Ok), Count(Urgent.Text)));
+        b.Client.Write(b.Ana, Urgent.Text);
+        Assert.Equal(2, Count(Urgent.Text));
+    });
 
     [Theory]
     [InlineData(true)]

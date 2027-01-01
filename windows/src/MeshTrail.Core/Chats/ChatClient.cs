@@ -108,15 +108,20 @@ public sealed class ChatClient(ChatBook book, Action save, ISessionLog log, Time
 
     /// <summary>
     /// Puts a text into the chat. It goes with the next round when no other is on its way. An urgent one is never too many,
-    /// and while one is still to arrive another adds nothing.
+    /// and while one is still to arrive another adds nothing. Neither is an answer to a call or "I'm OK" too many.
     /// </summary>
     public void Write(Chat chat, string text)
     {
         if (!chat.Ready) throw Fail("Not sent: this chat isn't ready yet.");
         if (Refusal(text) is { } why) throw Fail(why);
         var urgent = Urgent.Is(text);
-        if (chat.Full && !urgent) throw Fail(QueueFull);
-        if (!urgent || !chat.Waiting.Any(t => t.Urgent))
+        if (chat.Full && Calls.Rank(text) == 2) throw Fail(QueueFull);
+        // An "I'm OK" that never left is taken back, or it would arrive after this call as if it were about it.
+        if (urgent) chat.Texts.RemoveAll(t => t is { Waits: true, Here: true } && Calls.IsOk(t.Text));
+        // One that left was about the call before it, so this is a new one.
+        var already = urgent ? chat.Texts.Skip(chat.Texts.FindLastIndex(t => t.Mine && Calls.IsOk(t.Text)) + 1).Any(t => t is { Urgent: true, Waits: true })
+            : chat.Full && chat.Waiting.Any(t => t.Here && t.Text == text);
+        if (!already)
         {
             chat.Texts.Add(new ChatText { Id = book.TakeId(), Mine = true, Text = text, At = Wall, Here = true });
             Trim(chat);
@@ -156,7 +161,7 @@ public sealed class ChatClient(ChatBook book, Action save, ISessionLog log, Time
             if (!Available) return;
             if (listedAt is null || Now - listedAt >= every) await ListAsync(board, cancel);
             if (!Available) return;
-            foreach (var chat in book.Chats.OrderBy(c => c.OnItsWay is not { Urgent: true }).ThenBy(c => c.OnItsWay?.NextAt ?? TimeSpan.MaxValue).ToList())
+            foreach (var chat in book.Chats.OrderBy(c => Calls.Rank(c.OnItsWay?.Text ?? "")).ThenBy(c => c.OnItsWay?.NextAt ?? TimeSpan.MaxValue).ToList())
             {
                 if (chat.Ready && !chat.EndedHere) await PumpAsync(board, chat, cancel);
                 if (chat.Ready && !chat.EndedHere) await ReceiveAsync(board, chat, cancel);

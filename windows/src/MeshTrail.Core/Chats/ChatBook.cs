@@ -14,7 +14,7 @@ public static class Urgent
 }
 
 /// <summary>One text of a chat. What has a public setter is saved; the timers are not.</summary>
-public sealed class ChatText
+public sealed class ChatText : ICallText
 {
     public uint Id { get; set; }
     public bool Mine { get; set; }
@@ -32,6 +32,8 @@ public sealed class ChatText
     public int Tries { get; set; }
     public DateTimeOffset? WentAt { get; set; }
     public DateTimeOffset? ArrivedAt { get; set; }
+    public bool Hidden { get; set; }
+    public string? Answer { get; set; }
 
     [JsonIgnore] public bool Urgent => Chats.Urgent.Is(Text);
     [JsonIgnore] public bool Waits => Mine && Phase != DeliveryPhase.Collected;
@@ -82,13 +84,15 @@ public sealed class Chat
 
     /// <summary>Texts still to arrive, oldest first.</summary>
     [JsonIgnore] public IEnumerable<ChatText> Waiting => Texts.Where(t => t.Waits);
-    /// <summary>The others wait behind it. An urgent one goes before all, also before one the device already had: that one goes on later.</summary>
-    [JsonIgnore] public ChatText? OnItsWay => Waiting.FirstOrDefault(t => t.Urgent) ?? Waiting.FirstOrDefault();
+    /// <summary>
+    /// The others wait behind it. An urgent one goes before all, also before one the device already had: that one goes on later.
+    /// An answer to a call and "I'm OK" go before those that are still here.
+    /// </summary>
+    [JsonIgnore] public ChatText? OnItsWay => Waiting.FirstOrDefault(t => t.Urgent) ?? Waiting.FirstOrDefault(t => !t.Here) ??
+        Waiting.FirstOrDefault(t => Calls.IsPrompt(t.Text)) ?? Waiting.FirstOrDefault();
     [JsonIgnore] public int Queued => Math.Max(0, Waiting.Count() - 1);
     [JsonIgnore] public bool Full => Queued >= ChatClient.QueueLimit;
     [JsonIgnore] public DateTimeOffset LastAt => Texts.Count > 0 ? Texts[^1].At : Since;
-    /// <summary>The newest "Need assistance" that came in and that the person has not seen; null when there is none.</summary>
-    [JsonIgnore] public ChatText? Assistance => Texts.Where(t => !t.Mine).TakeLast(Unread).LastOrDefault(t => t.Urgent);
     internal DirectBinding Binding => new(Peer, Scope);
 
     /// <param name="deviceOff">This person's own device is not connected.</param>
@@ -148,7 +152,7 @@ public sealed class Contact
 }
 
 /// <summary>One text of a group. What has a public setter is saved; the timers are not.</summary>
-public sealed class GroupText
+public sealed class GroupText : ICallText
 {
     public uint Id { get; set; }
     public bool Mine { get; set; }
@@ -181,6 +185,8 @@ public sealed class GroupText
     public int Step { get; set; }
     public DateTimeOffset? WentAt { get; set; }
     public DateTimeOffset? ReachedAt { get; set; }
+    public bool Hidden { get; set; }
+    public string? Answer { get; set; }
 
     [JsonIgnore] public bool Urgent => Chats.Urgent.Is(Text);
     /// <summary>Nobody has it yet, so the next one waits behind it.</summary>
@@ -250,27 +256,29 @@ public sealed class Group
     /// <summary>The device never took a text, so the ones after it wait for the person. An urgent one holds up none.</summary>
     [JsonIgnore] public bool Stopped => Texts.Exists(t => t.Failure == GroupFailure.NotTaken && !t.Urgent);
     [JsonIgnore] public DateTimeOffset LastAt => Texts.Count > 0 ? Texts[^1].At : Since;
-    /// <summary>The newest "Need assistance" that came in and that the person has not seen; null when there is none.</summary>
-    [JsonIgnore] public GroupText? Assistance => Texts.Where(t => !t.Mine).TakeLast(Unread).LastOrDefault(t => t.Urgent);
 
     /// <summary>The person may send it once more. Not an urgent one while another is still on its way.</summary>
     public bool MayGoAgain(GroupText t) => t.Choice && Open && !(t.Urgent && Texts.Exists(o => o is { Urgent: true, Waits: true }));
 
     /// <summary>
     /// What goes to the device now: an urgent text whatever else waits, else the first one when nothing holds it up. An urgent
-    /// one that waits for its next try holds it up too, or it would take the place that becomes free on the device.
+    /// one that waits for its next try holds it up too, or it would take the place that becomes free on the device. An answer to
+    /// a call and "I'm OK" go before the others, and don't wait for the person's choice about one the device never took.
     /// </summary>
     internal GroupText? Next(TimeSpan now)
     {
         var here = Texts.Where(t => t is { Waits: true, Here: true }).ToList();
         if (here.Find(t => t.Urgent && now >= t.NextAt) is { } urgent) return urgent;
-        if (Held || Stopped || Texts.Exists(t => t.Waits && (!t.Here || t.Urgent))) return null;
-        return here.FirstOrDefault() is { } first && now >= first.NextAt ? first : null;
+        return Texts.Exists(t => t.Waits && (!t.Here || t.Urgent)) ? null : InLine is { } first && now >= first.NextAt ? first : null;
     }
 
+    /// <summary>The ordinary text whose turn it is among those that wait here.</summary>
+    private GroupText? InLine => Held ? null : Texts.Find(t => t is { Waits: true, Here: true } && Calls.IsPrompt(t.Text)) ??
+        (Stopped ? null : Texts.Find(t => t is { Waits: true, Here: true, Urgent: false }));
+
     /// <summary>It waits here: behind another one, for the person's choice, or until the device takes it.</summary>
-    public bool IsQueued(GroupText t) => t is { Waits: true, Here: true } && (t.Declined > 0 || !t.Urgent && (Held || Stopped ||
-        Texts.Exists(o => o.Waits && (!o.Here || o.Urgent)) || Texts.Find(o => o is { Waits: true, Urgent: false }) != t));
+    public bool IsQueued(GroupText t) => t is { Waits: true, Here: true } && (t.Declined > 0 || !t.Urgent &&
+        (Texts.Exists(o => o.Waits && (!o.Here || o.Urgent)) || InLine != t));
 
     /// <summary>What stands next to a text nobody has yet; null for any other.</summary>
     /// <param name="deviceOff">This person's own device is not connected.</param>
@@ -301,9 +309,8 @@ public sealed class ChatBook
     public Contact? Contact(string peer) => Contacts.Find(c => c.Peer == peer);
     public Group? Group(string key) => Groups.Find(g => g.Key == key);
 
-    /// <summary>The chat or group with the newest "Need assistance" nobody has seen here; null when there is none.</summary>
-    [JsonIgnore] public string? Assistance => Chats.Where(c => !c.EndedHere).Select(c => (c.Assistance?.At, Key: c.Peer))
-        .Concat(Groups.Select(g => (g.Assistance?.At, g.Key))).Where(x => x.At is not null).OrderByDescending(x => x.At).Select(x => x.Key).FirstOrDefault();
+    /// <summary>When this computer began to keep calls open. Those from before it count as dealt with once they were seen.</summary>
+    public DateTimeOffset? CallsSince { get; set; }
 
     internal uint TakeId()
     {
