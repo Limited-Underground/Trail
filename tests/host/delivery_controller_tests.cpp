@@ -170,6 +170,38 @@ void test_busy_radio_is_asked_again_after_its_own_interval() {
     EXPECT(controller.next_event().event.attempts == 2);
 }
 
+// I-633: a frame the radio took and never sent costs no attempt.
+void test_frame_that_never_left_is_no_attempt() {
+    FakeRadioTransport radio(32);
+    DeliveryController controller(radio);
+    EXPECT(!controller.offer_due(0));
+    EXPECT(controller.enqueue(7, MessageClass::chat, {true, 2, 5000, 20000, 250}, {frame.data(), frame.size()}, 0)
+               .accepted());
+    EXPECT(controller.offer_due(0));
+    for (std::uint64_t t = 0; t < 3; ++t) {
+        controller.service(t * 100);
+        EXPECT(!controller.offer_due(t * 100 + 50));
+        controller.unsent(t * 100 + 50);
+        controller.unsent(t * 100 + 50);  // told twice: given back once
+        EXPECT(controller.offer_due(t * 100 + 50));
+    }
+    radio.service(900);  // the test radio holds four frames
+    controller.service(1000);
+    controller.service(6000);
+    EXPECT(!controller.next_event().has_event);
+    controller.service(11000);
+    const auto ended = controller.next_event();
+    EXPECT(ended.has_event && ended.event.outcome == DeliveryOutcome::attempts_exhausted && ended.event.attempts == 2);
+    controller.unsent(11000);  // nothing waits any more
+    // Its own time still ends a message that never gets out.
+    EXPECT(controller.enqueue(8, MessageClass::chat, {true, 2, 5000, 1000, 250}, {frame.data(), frame.size()}, 20000)
+               .accepted());
+    controller.service(20000);
+    controller.unsent(20500);
+    controller.service(21000);
+    EXPECT(controller.next_event().event.outcome == DeliveryOutcome::expired);
+}
+
 void test_unacknowledged_transient_rejection_uses_bounded_backoff() {
     FakeRadioTransport radio(32);
     DeliveryController controller(radio);
@@ -274,6 +306,7 @@ int main() {
     test_unacknowledged_class_sends_once();
     test_transient_transport_rejection_does_not_burn_attempt();
     test_busy_radio_is_asked_again_after_its_own_interval();
+    test_frame_that_never_left_is_no_attempt();
     test_unacknowledged_transient_rejection_uses_bounded_backoff();
     test_permanent_transport_rejection_and_enqueue_validation();
     test_duplicate_message_id_and_queue_capacity();
@@ -282,6 +315,6 @@ int main() {
         std::cerr << failures << " delivery controller assertion(s) failed\n";
         return EXIT_FAILURE;
     }
-    std::cout << "PASS: 10 delivery controller scenarios\n";
+    std::cout << "PASS: 11 delivery controller scenarios\n";
     return EXIT_SUCCESS;
 }

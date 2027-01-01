@@ -264,7 +264,7 @@ public:
     void use_repeater(bool on) { relay_on_ = on; }
 #if OPENTRAIL_BENCH_RELAY_ONLY
     // Bench only, compiled into no other build: this board does not take a
-    // chat frame it hears from the contact's own radio, only the repeater's copy.
+    // chat or key renewal frame it hears from the contact's own radio, only the repeater's copy.
     void bench_relay_only(bool on) { bench_relay_only_ = on; }
     // This board's public identity key, for the repeater's list; all zero until
     // a chat first opened.
@@ -273,13 +273,15 @@ public:
     struct RelayCounters {
         std::uint32_t announcements{0};  // of any repeater
         std::uint32_t sent{0};           // chat frames handed to the radio in the relay form
+        std::uint32_t keys_sent{0}, keys_taken{0};  // key renewal frames in the relay form
         std::uint32_t not_signed{0};     // sent directly instead
         std::uint32_t from_repeater{0}, from_sender{0};  // relay frames taken, by whose radio
         std::uint32_t copies{0};         // taken a moment ago already
         std::uint32_t bench_ignored{0};  // by the bench switch
         std::uint32_t sign_most_us{0};
         bool operator==(const RelayCounters& o) const {
-            return announcements == o.announcements && sent == o.sent && not_signed == o.not_signed &&
+            return announcements == o.announcements && sent == o.sent && keys_sent == o.keys_sent &&
+                   keys_taken == o.keys_taken && not_signed == o.not_signed &&
                    from_repeater == o.from_repeater && from_sender == o.from_sender && copies == o.copies &&
                    bench_ignored == o.bench_ignored && sign_most_us == o.sign_most_us;
         }
@@ -398,6 +400,11 @@ public:
     // Asked by the driver before launch: the exact queued copy is still current.
     [[nodiscard]] bool launch_allowed();
     [[nodiscard]] bool has_work() const;
+    // I-633: "Need assistance" of the chat on the radio waits for its turn.
+    [[nodiscard]] bool urgent_waiting() const;
+    // The queued frame found the channel busy for too long and never left.
+    // Asked before launch_dropped().
+    void launch_busy();
     // I-419 (bench 2026-12-17 late): the chat's only work is a key renewal
     // whose START the other board has not answered: nothing queued, no text,
     // position, receipt or name in flight. That can last minutes (the other
@@ -523,11 +530,16 @@ private:
 
     radio::SendResult queue(radio::ByteView frame, std::uint64_t now, Queued kind);
     // The relay form of a chat frame; its size, 0 when it could not be signed.
-    using RelayFrame = std::array<std::uint8_t, delivery::relay::kMessageOverheadBytes +
-                                                    delivery::relay::kPacketMaximumBytes>;
+    using RelayFrame = std::array<std::uint8_t, delivery::relay::kRenewalOverheadBytes +
+                                                    delivery::relay::kRenewalOfferBytes>;
+    static_assert(std::tuple_size<RelayFrame>::value >= delivery::relay::kMessageOverheadBytes +
+                                                            delivery::relay::kPacketMaximumBytes);
     std::size_t relay_form(std::uint32_t repeater, radio::ByteView packet, RelayFrame& out);
     [[nodiscard]] bool live_chat_frame(radio::ByteView packet) const;
     void receive_relay(radio::ByteView frame, std::uint64_t now);
+    // One key renewal frame (OTF5), however it came.
+    bool take_renewal(const std::uint8_t* frame, std::size_t size, delivery::RelayRoute::Came came,
+                      std::uint64_t now);
     bool take_packet(radio::ByteView packet, delivery::RelayRoute::Came came, std::uint64_t now);
     bool open(std::size_t slot, const DirectBinding& binding);
     void close_live();
@@ -653,6 +665,8 @@ private:
         }
     };
     std::array<Held, kHeld> held_{};
+    bool text_first_{false};  // the text handed to the session last is urgent
+    [[nodiscard]] radio::AirPriority air_priority(radio::ByteView frame, Queued kind) const;
     bool held_waiting(std::size_t slot, const DirectBinding& binding) const;
     bool is_held(const Outbound& sent) const;
     DirectResult submit(std::size_t slot, std::uint64_t generation, std::uint32_t id, const std::uint8_t* bytes,

@@ -66,6 +66,11 @@ public:
     }
     // A group frame this runtime queued is still in the radio queue.
     [[nodiscard]] bool frame_queued() const { return queued_; }
+    // I-633: "Need assistance" waits for the radio; the queued frame never left.
+    [[nodiscard]] bool urgent_waiting() { return messenger_ != nullptr && messenger_->urgent_waiting(); }
+    void frame_unsent(std::uint64_t now_ms) {
+        if (queued_ && messenger_ != nullptr) messenger_->frame_unsent(now_ms);
+    }
     void queue_drained() {
         queued_ = false;
         if (messenger_ != nullptr) messenger_->queue_drained();

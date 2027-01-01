@@ -292,17 +292,20 @@ void test_pause_reads_radio() {
     // One frame that arrives then is kept.
     EXPECT((run_loop({{100, 150, 1}, {200, 291, 2}}, 0, true, 300) == Marks{1, 2}));
 
-    // The pause sleeps every tick and only completes: nothing is launched.
+    // The pause sleeps every tick, and the waiting frame goes in it (I-633),
+    // but not before a received frame that waits has been handled.
     mock::reset(); HeltecV4Lora d{g_random}; begin(d);
     queue(d);
+    mock::irq = RADIOLIB_SX126X_IRQ_RX_DONE | RADIOLIB_SX126X_IRQ_HEADER_VALID;
     unsigned slept = 0;
     std::uint64_t now = 100;
     const auto tick = [&] { ++slept; now += 10; };
     const auto clock = [&] { return now; };
     opentrail::target::heltec_v4_bench::pause_reading_radio(d, 10, tick, clock);
     EXPECT(slept == 10 && mock::count("start_cad") == 0 && mock::count("start_tx") == 0);
+    EXPECT(take(d));
+    opentrail::target::heltec_v4_bench::pause_reading_radio(d, 1, tick, clock);
     // A transmission that ends during the pause is over at once: the board listens again.
-    d.launch_queued(now);
     EXPECT(mock::chip_mode == mock::Mode::tx);
     opentrail::target::heltec_v4_bench::pause_reading_radio(
         d, 1, [&] { tick(); mock::irq = RADIOLIB_SX126X_IRQ_TX_DONE; }, clock);
@@ -344,13 +347,15 @@ void test_loss_counts() {
 }
 
 void test_busy_then_clear() {
-    for (std::uint32_t draw = 0; draw < 3; ++draw) {
+    // Without a priority it goes at once, and waits 10 to 80 ms when busy,
+    // whatever its length.
+    for (const std::uint32_t draw : {0U, 1U, 70U}) {
         mock::reset(); HeltecV4Lora d{g_random}; begin(d);
         queue(d);
         g_random.value = draw;
         mock::cad_result = RADIOLIB_LORA_DETECTED;
         poll(d, 100);
-        EXPECT(g_random.fills == 1 && mock::measured_bytes == 3);
+        EXPECT(g_random.fills == 1);
         EXPECT(mock::count("start_cad") == 1 && d.counters().tx_attempts == 0);
         EXPECT(d.status().transmit_queue_depth == 1 && mock::chip_mode == mock::Mode::rx);
 
@@ -358,7 +363,7 @@ void test_busy_then_clear() {
         mock::irq = RADIOLIB_SX126X_IRQ_RX_DONE | RADIOLIB_SX126X_IRQ_HEADER_VALID;
         d.service(101);
         EXPECT(take(d));
-        const auto retry_ms = 100 + (mock::airtime_us * (draw + 1) + 999) / 1000;
+        const auto retry_ms = 110 + draw;
         mock::cad_result = RADIOLIB_CHANNEL_FREE;
         poll(d, retry_ms - 1);
         EXPECT(mock::count("start_cad") == 1 && mock::count("start_tx") == 0);
@@ -374,23 +379,126 @@ void test_always_busy() {
     mock::reset(); HeltecV4Lora d{g_random}; begin(d);
     queue(d);
     mock::cad_result = RADIOLIB_LORA_DETECTED;
-    for (unsigned i = 0; i < 4; ++i) poll(d, 100 + i * 32);
-    EXPECT(g_random.fills == 3 && mock::count("start_cad") == 4);
+    // Given up by time, not after a few checks (I-633).
+    std::uint64_t now = 100;
+    for (; d.status().transmit_queue_depth == 1 && now < 10000; now += 10) poll(d, now);
+    EXPECT(now >= 100 + opentrail::radio::AirAccess::kLimitMs - 20 && now <= 110 + opentrail::radio::AirAccess::kLimitMs);
+    const auto checks = mock::count("start_cad");
+    EXPECT(checks > 100 && g_random.fills == checks);
     EXPECT(d.counters().tx_busy_dropped == 1 && d.counters().tx_attempts == 0);
     EXPECT(d.counters().tx_prelaunch_dropped == 1);
     EXPECT(d.status().transmit_queue_depth == 0 && mock::chip_mode == mock::Mode::rx);
-    poll(d, 300);
-    EXPECT(mock::count("start_cad") == 4 && d.counters().tx_prelaunch_dropped == 1);
+    poll(d, now + 300);
+    EXPECT(mock::count("start_cad") == checks && d.counters().tx_prelaunch_dropped == 1);
 
-    // Accepting a new frame starts its own retry budget.
+    // Accepting a new frame starts its own time. Without random numbers a busy
+    // channel ends it: boards must not wait the same time.
     queue(d);
-    poll(d, 400);
-    EXPECT(g_random.fills == 4 && d.status().transmit_queue_depth == 1);
+    poll(d, now + 400);
+    EXPECT(d.status().transmit_queue_depth == 1);
     g_random.ready = false;
-    poll(d, 432);
+    poll(d, now + 432);
     EXPECT(d.counters().tx_busy_dropped == 2 && d.status().transmit_queue_depth == 0);
     EXPECT(d.counters().tx_prelaunch_dropped == 2);
     EXPECT(mock::count("start_tx") == 0);
+}
+
+// I-633: how long a frame waits before its first check, by what it is, and
+// "Need assistance" behind a waiting frame.
+void test_waits_by_priority() {
+    using opentrail::radio::AirAccess;
+    using P = opentrail::radio::AirPriority;
+    const std::array<std::uint8_t, 3> bytes{1, 2, 3};
+    for (const auto p : {P::prompt, P::urgent, P::normal, P::background}) {
+        for (const bool most : {false, true}) {
+            mock::reset(); HeltecV4Lora d{g_random}; begin(d);
+            const auto w = AirAccess::waits(p);
+            g_random.value = most ? w.first_to - w.first_from : 0U;
+            EXPECT(d.send_as({bytes.data(), bytes.size()}, 0, p).accepted());
+            const std::uint64_t wait = most ? w.first_to : w.first_from;
+            poll(d, 100);  // the first chance: the wait runs from here
+            if (wait != 0) {
+                EXPECT(mock::count("start_cad") == 0);
+                poll(d, 100 + wait - 1);
+                EXPECT(mock::count("start_cad") == 0 && mock::chip_mode == mock::Mode::rx);  // it still listens
+                poll(d, 100 + wait);
+            }
+            EXPECT(mock::count("start_tx") == 1);
+        }
+    }
+    // Nothing in the frame tells: the same bytes go out.
+    EXPECT(mock::transmitted_bytes == 3 && mock::transmitted[0] == 1 && mock::transmitted[2] == 3);
+
+    mock::reset(); HeltecV4Lora d{g_random}; begin(d);
+    g_random.value = 240;
+    EXPECT(d.send_as({bytes.data(), bytes.size()}, 0, P::background).accepted());
+    poll(d, 100);
+    g_random.value = 5;
+    d.raise_queued(P::urgent, 110);
+    d.raise_queued(P::normal, 110);  // no way back
+    poll(d, 114);
+    EXPECT(mock::count("start_tx") == 0);
+    poll(d, 115);
+    EXPECT(mock::count("start_tx") == 1);
+    d.raise_queued(P::urgent, 116);  // an empty queue
+    EXPECT(d.status().transmit_queue_depth == 0);
+    // Raised before its first chance.
+    mock::reset(); HeltecV4Lora e{g_random}; begin(e);
+    g_random.value = 0;
+    EXPECT(e.send_as({bytes.data(), bytes.size()}, 0, P::background).accepted());
+    e.raise_queued(P::urgent, 50);
+    poll(e, 100);
+    EXPECT(mock::count("start_tx") == 1);
+}
+
+// A repeater's copy keeps the times it had: at once, 60 to 270 ms when busy, and
+// no later than about 0.8 s.
+void test_forwarded_copy_keeps_its_times() {
+    using P = opentrail::radio::AirPriority;
+    const std::array<std::uint8_t, 3> bytes{1, 2, 3};
+    mock::reset(); HeltecV4Lora clear{g_random}; begin(clear);
+    EXPECT(clear.send_as({bytes.data(), bytes.size()}, 100, P::forward).accepted());
+    poll(clear, 100);
+    EXPECT(mock::count("start_tx") == 1);
+    for (const std::uint32_t draw : {0U, 210U}) {
+        mock::reset(); HeltecV4Lora d{g_random}; begin(d);
+        EXPECT(d.send_as({bytes.data(), bytes.size()}, 100, P::forward).accepted());
+        g_random.value = draw;
+        mock::cad_result = RADIOLIB_LORA_DETECTED;
+        poll(d, 100);
+        poll(d, 100 + 60 + draw - 1);
+        EXPECT(mock::count("start_cad") == 1);
+        poll(d, 100 + 60 + draw);
+        EXPECT(mock::count("start_cad") == 2);
+        std::uint64_t now = 170 + draw;
+        for (; d.status().transmit_queue_depth == 1 && now < 5000; now += 10) poll(d, now);
+        EXPECT(now <= 950 && d.counters().tx_busy_dropped == 1 && mock::count("start_tx") == 0);
+        EXPECT(draw == 0 || mock::count("start_cad") <= 4);
+    }
+}
+
+// I-633: a check would cut off a frame on its way in. Its header is known, so
+// the channel is busy without one.
+void test_frame_on_its_way_in_is_not_cut() {
+    mock::reset(); HeltecV4Lora d{g_random}; begin(d);
+    queue(d);
+    mock::irq = RADIOLIB_SX126X_IRQ_HEADER_VALID;
+    for (std::uint64_t now = 100; now < 190; now += 10) poll(d, now);
+    EXPECT(mock::count("standby") == 0 && mock::count("start_cad") == 0);
+    EXPECT(d.counters().cad_backoffs_scheduled >= 5 && d.status().transmit_queue_depth == 1);
+    mock::irq = RADIOLIB_SX126X_IRQ_RX_DONE | RADIOLIB_SX126X_IRQ_HEADER_VALID;
+    poll(d, 190);
+    EXPECT(take(d) && d.counters().rx_frames == 1);
+    mock::irq = 0;
+    poll(d, 210);
+    EXPECT(mock::count("start_tx") == 1);
+    // A header whose frame never ends does not hold the radio for ever.
+    mock::reset(); HeltecV4Lora e{g_random}; begin(e);
+    queue(e);
+    mock::irq = RADIOLIB_SX126X_IRQ_HEADER_VALID;
+    std::uint64_t now = 100;
+    for (; mock::count("start_tx") == 0 && now < 1000; now += 10) poll(e, now);
+    EXPECT(now >= 100 + HeltecV4Lora::kLongestFrameMs && now <= 130 + HeltecV4Lora::kLongestFrameMs);
 }
 
 void test_missing_cad_completion() {
@@ -852,13 +960,16 @@ int main() {
     test_rx_before_tx();
     test_busy_then_clear();
     test_always_busy();
+    test_waits_by_priority();
+    test_frame_on_its_way_in_is_not_cut();
+    test_forwarded_copy_keeps_its_times();
     test_missing_cad_completion();
     test_noise_readings();
     test_permission_at_launch();
     test_late_completion();
     test_discard_retires_only_unlaunched_queue_entry();
     test_command_failures();
-    groups += 10;
+    groups += 13;
     test_receive_queue_order();
     test_pause_reads_radio();
     test_loss_counts();

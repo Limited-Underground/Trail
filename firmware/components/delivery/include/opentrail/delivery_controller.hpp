@@ -114,6 +114,19 @@ public:
         radio::ByteView frame,
         std::uint64_t now_ms);
     void service(std::uint64_t now_ms);
+    // The frame this controller handed over last never left the radio: its
+    // attempt is given back and it is offered again at once (I-633). The
+    // message's own time still ends it.
+    void unsent(std::uint64_t now_ms);
+    // A message waits only for the radio: its next attempt is due, or the
+    // radio had no room for it a moment ago.
+    [[nodiscard]] bool offer_due(std::uint64_t now_ms) const {
+        for (const auto& pending : pending_)
+            if (pending.used &&
+                (now_ms >= pending.next_attempt_at_ms || pending.last_transport_error != radio::RadioError::none) &&
+                pending.attempts < pending.policy.maximum_attempts) return true;
+        return false;
+    }
     [[nodiscard]] bool acknowledge(
         std::uint32_t message_id,
         std::uint64_t now_ms);
@@ -153,6 +166,7 @@ private:
     std::size_t event_tail_{0};
     std::size_t event_count_{0};
     DeliveryStatus counters_{};
+    std::uint32_t last_handed_{0};  // the message whose frame the radio took last
 };
 
 }  // namespace opentrail::delivery

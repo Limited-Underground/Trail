@@ -935,7 +935,7 @@ void test_waiting_text_outlives_unreadable_records() {
         expect(d && d->total == 1 && d->failed == 0 && d->delivered == 0, "still waiting while unreadable");
         (identity ? a.port->lose_local : a.port->unreadable) = false;
         w.drop_to_second = false;
-        w.run(300);
+        w.run(3200);  // the next timed try (I-533): at most five minutes
         d = a.messenger->delivery(kGroup, sent.number);
         expect(inbox_has(b, "still waiting") && d && d->delivered == 1 && d->failed == 0, "it arrives afterwards");
         expect(a.port->drops.empty(), "nothing dropped");
@@ -3523,6 +3523,147 @@ void test_urgent_places_full() {
 
 // I-564: what a phone may send again. "not_taken" is never sent later, also
 // after a restart; "uncertain" may be. (No place: test_urgent_places_full.)
+// ---- I-633: who goes first, frames that never left, the member list ----
+
+// Frames the admin sends in ten minutes for one text to a member who is away,
+// and how the member gets it once back.
+void test_member_list_not_after_every_text() {
+    {
+        QuietPair q(90);
+        expect(say(q.a, "one", q.w.now).status == Messenger::Status::ok, "a first text");
+        q.w.run(40);
+        expect(inbox_has(q.b, "one"), "it arrived");
+        const auto lists = q.a.messenger->counters().rosters_sent;
+        q.w.apart = true;
+        q.w.first_sent = 0;
+        expect(say(q.a, "two", q.w.now).status == Messenger::Status::ok, "a text to a member away");
+        q.w.run(300);
+        expect(q.w.first_sent == 4, "its four frames and no member list");
+        q.w.run(5700);
+        std::fprintf(stderr, "  ten minutes away: %u frames for one text\n", q.w.first_sent);
+        expect(q.w.first_sent <= 24, "few frames while it is away");
+        q.w.apart = false;
+        q.w.run(18600);  // silent for long: one try in 30 minutes, as before (I-533)
+        expect(inbox_has(q.b, "two") && q.a.messenger->counters().rosters_sent <= lists + 1, "arrived");
+    }
+    {   // "Need assistance" to a member away for five minutes: within a minute of its return.
+        QuietPair q(100);
+        q.w.apart = true;
+        say(q.a, kUrgent, q.w.now);
+        q.w.run(3000);
+        q.w.apart = false;
+        const auto began = q.w.now;
+        while (!inbox_has(q.b, kUrgent) && q.w.now < began + 300000) q.w.step();
+        std::fprintf(stderr, "  need assistance, back after five minutes: shown after %llu s\n",
+                     static_cast<unsigned long long>((q.w.now - began) / 1000));
+        expect(q.w.now < began + 60000, "need assistance soon after the return");
+    }
+    for (const bool proven : {false, true}) {
+        // The member really lost the list. It gets it again within a minute
+        // when it is heard, and then shows the text.
+        QuietPair q(proven ? 92 : 94);
+        if (proven) {
+            expect(say(q.a, "before", q.w.now).status == Messenger::Status::ok, "a text");
+            q.w.run(40);
+            expect(inbox_has(q.b, "before"), "confirmed under this list");
+        }
+        q.b.port->held = false;
+        q.b.messenger->invalidate();
+        const auto sent = say(q.a, "after", q.w.now);
+        const auto began = q.w.now;
+        while (!inbox_has(q.b, "after") && q.w.now < began + 300000) q.w.step();
+        const auto d = q.a.messenger->delivery(kGroup, sent.number);
+        std::fprintf(stderr, "  member list lost%s: text shown after %llu s\n", proven ? " after a confirmed text" : "",
+                     static_cast<unsigned long long>((q.w.now - began) / 1000));
+        expect(q.b.port->held && inbox_has(q.b, "after"), "the list came again, and the text");
+        q.w.run(20);
+        expect(q.a.messenger->delivery(kGroup, sent.number)->delivered == 1 && d, "delivered");
+        expect(q.w.now < began + (proven ? 130000 : 60000), "soon");
+    }
+    std::fprintf(stderr, "  I-633 the member list goes only when needed: ok\n");
+}
+
+struct Asked {
+    Messenger* messenger{};
+    std::vector<radio::AirPriority> data, answers;
+    std::vector<std::size_t> sizes;
+};
+
+void test_air_priorities() {
+    QuietPair q(96);
+    Asked asked{q.a.messenger.get(), {}, {}, {}};
+    q.a.air.on_send_context = &asked;
+    q.a.air.on_send = [](void* context, const std::uint8_t* frame, std::size_t) {
+        auto& a = *static_cast<Asked*>(context);
+        const bool data = frame[3] == static_cast<std::uint8_t>(protocol::v1::Type::data);
+        (data ? a.data : a.answers).push_back(a.messenger->air_priority(data));
+        a.messenger->frame_taken(data);
+    };
+    using P = radio::AirPriority;
+    say(q.a, "routine", q.w.now);
+    q.w.run(20);
+    expect(asked.data == std::vector{P::normal}, "a routine text");
+    say(q.a, kUrgent, q.w.now);
+    expect(!q.a.messenger->urgent_waiting() || q.a.air.sent.empty(), "nothing on the air yet");
+    q.w.run(20);
+    expect(asked.data == (std::vector{P::normal, P::urgent}), "need assistance");
+    expect(!q.a.messenger->urgent_waiting(), "nothing urgent waits once confirmed");
+    say(q.b, "back", q.w.now);
+    q.w.run(20);
+    expect(asked.answers == std::vector{P::prompt}, "a confirmation");
+
+    // The radio is taken: "Need assistance" waits, and says so. Then it goes
+    // before a routine text that was written first.
+    q.a.air.busy = true;
+    say(q.a, "routine two", q.w.now);
+    say(q.a, kUrgent, q.w.now);
+    q.w.step();
+    expect(q.a.messenger->urgent_waiting(), "it waits for the radio");
+    q.a.air.busy = false;
+    asked.data.clear();
+    q.w.run(40);
+    expect(asked.data == (std::vector{P::urgent, P::normal}), "need assistance first");
+    q.a.air.on_send = nullptr;
+    std::fprintf(stderr, "  I-633 how soon each frame may go: ok\n");
+}
+
+// A frame the radio gave up on a busy channel costs no attempt: ten times, and
+// the text still has its four attempts.
+void test_frame_that_never_left() {
+    QuietPair q(98);
+    auto& a = *q.a.messenger;
+    Asked asked{&a, {}, {}, {}};
+    q.a.air.on_send_context = &asked;
+    q.a.air.on_send = [](void* context, const std::uint8_t* frame, std::size_t) {
+        static_cast<Asked*>(context)->messenger->frame_taken(
+            frame[3] == static_cast<std::uint8_t>(protocol::v1::Type::data));
+    };
+    const auto sent = say(q.a, "in a crowd", q.w.now);
+    unsigned never_left = 0;
+    for (int i = 0; i < 100 && never_left < 10; ++i) {
+        q.w.now += 100;
+        a.service(q.w.now);
+        if (q.a.air.take().empty()) continue;
+        ++never_left;
+        a.frame_unsent(q.w.now);
+        a.queue_drained();
+    }
+    expect(never_left == 10, "offered again each time, at once");
+    unsigned left = 0;
+    for (int i = 0; i < 250 && left < 3; ++i) {
+        q.w.now += 100;
+        a.service(q.w.now);
+        left += static_cast<unsigned>(q.a.air.take().size());
+        a.queue_drained();
+    }
+    expect(left == 3, "three attempts lost on the air");
+    q.w.run(60);
+    expect(inbox_has(q.b, "in a crowd") && a.delivery(kGroup, sent.number)->delivered == 1, "the fourth arrives");
+    expect(a.counters().text_waits == 0, "within one round");
+    q.a.air.on_send = nullptr;
+    std::fprintf(stderr, "  I-633 a frame that never left is no attempt: ok\n");
+}
+
 void test_send_answers() {
     const auto outbox = [](UrgentPair& p) { return p.a.kv.count("ot_group_out"); };
     // The board starts again and B is in reach: does "x" arrive?
@@ -3606,6 +3747,9 @@ int main() {
     test_urgent_stays_within_the_window();
     test_urgent_places_full();
     test_send_answers();
+    test_member_list_not_after_every_text();
+    test_air_priorities();
+    test_frame_that_never_left();
     test_roster_update_first();
     test_end_group_reaches_the_member();
     test_ended_progress_record();
@@ -3646,6 +3790,6 @@ int main() {
     test_direct_gateway_forget();
     std::printf("PASS 11 direct message groups over real pairs\n");
 #endif
-    std::printf("PASS 55 F8 member message groups\n");
+    std::printf("PASS 58 F8 member message groups\n");
     return 0;
 }

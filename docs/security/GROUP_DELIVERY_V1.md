@@ -77,10 +77,12 @@ So an acknowledged text could be lost. The same probably happened to "gA from A"
 - **Timed tries (I-533, OT-0676).** A member that is near but has nothing to send is never heard, so waiting for that alone could take hours. The first waiting text therefore also goes again on a timer:
   - 1, 2 and 5 minutes after each unanswered round, then every 10 minutes, or every 30 minutes once the member has been silent for 10 minutes (the D-313 rate for positions);
   - one text per round, at most 4 frames in about 20 s. Its ACK counts as hearing the member, and the other waiting texts follow;
+  - "Need assistance" goes again every 30 seconds while the member was heard in the last 10 minutes (OT-0769);
   - one timed round at a time on the whole board, and none for 30 s after an unanswered one. So silent members use at most one of the three open links;
   - being heard, or a new text to that member, starts the short waits again. A restart does too: each waiting text's member gets one try at once.
 - Each resend is a new Packet-v1 DATA over the pair. The group message number is unchanged, so the receiver's window de-duplicates it.
 - A recipient stops counting (failed) when its pair ends or is replaced, or when the pair at its position names another peer after a restart. Clear and Stop Trust drop the group's kept texts (`forget_outbound`).
+- **Member list (OT-0769).** The administrator's board no longer sends the member list again after every unanswered text. When it does is in [Waiting for the channel](../protocol/AIR_ACCESS_V1.md#member-list).
 - A text waiting only for members not heard since their last unanswered round is not "work" (`has_work`) until its next timed try is due.
 
 **Delivery line:** "delivered n of m". A member that has not confirmed shows as waiting (not delivered, not failed) until 24 h of running time pass; then it shows as failed. An evicted text is no longer known to the board: the delivery answer for its number is "missing", which the app shows as not delivered.

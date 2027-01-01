@@ -15,6 +15,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 #include "heltec_board_selection.hpp"
 #include "heltec_v4_radio_hal.hpp"
@@ -97,6 +98,8 @@ public:
     // I-512: channel power read while receiving and no packet waits, at most
     // every kNoiseMs; the readings since the last call.
     static constexpr std::uint64_t kNoiseMs = 250;
+    // No frame is longer on the air (255 bytes: 100 ms), with a margin.
+    static constexpr std::uint64_t kLongestFrameMs = 120;
     void measure_noise(bool on) { measure_noise_ = on; }  // off unless a bench build asks
     [[nodiscard]] ChannelNoise::Reading take_noise() { return noise_.take(); }
     // One short SPI read; false when the radio is off or the read failed.
@@ -104,7 +107,14 @@ public:
 
     [[nodiscard]] std::size_t mtu() const override { return kMtu; }
     [[nodiscard]] radio::TransportStatus status() const override;
-    radio::SendResult send(radio::ByteView frame, std::uint64_t now_ms) override;
+    // Without a priority: no wait before the first try, as for an answer.
+    radio::SendResult send(radio::ByteView frame, std::uint64_t now_ms) override {
+        return send_as(frame, now_ms, radio::AirPriority::prompt);
+    }
+    radio::SendResult send_as(radio::ByteView frame, std::uint64_t now_ms, radio::AirPriority priority) override;
+    // I-633: something this urgent waits behind the queued frame, which then
+    // takes its waits. No effect on an empty queue or a more urgent frame.
+    void raise_queued(radio::AirPriority priority, std::uint64_t now_ms);
     radio::ReceiveResult receive(radio::MutableByteView destination) override;
     // Poll completions without launching. The app handles receive() and services
     // pairing before it calls launch_queued().
@@ -124,6 +134,7 @@ private:
     [[nodiscard]] bool transmit_permitted() const;
     std::int16_t detect_channel_activity();
     void back_off(std::uint64_t now_ms);
+    [[nodiscard]] std::uint32_t random_number(bool& ok);
     void fault();
     void fem_off();
     // V4.3: the SX1262 reports standby (GetStatus) after BUSY went low; the
@@ -174,8 +185,10 @@ private:
     std::size_t tx_bytes_{0};
     security::SecureRandomSource& random_;
     std::uint64_t tx_started_ms_{0};
-    std::uint64_t retry_at_ms_{0};
-    unsigned backoffs_{0};
+    radio::AirAccess access_{};
+    radio::AirPriority tx_priority_{radio::AirPriority::prompt};
+    std::optional<std::uint64_t> header_since_ms_{};  // a frame on its way in was first seen
+    bool access_started_{false};  // its first wait runs from the first chance to launch
     LoraCounters counters_{};
     std::array<std::uint8_t, 3> last_packet_status_{};
     ChannelNoise noise_{};

@@ -1029,16 +1029,35 @@ void GroupMemberMessenger::finish(std::size_t pair, bool acknowledged) {
                 state.text_try_at = now_ms_ + (state.text_tries < kFirstTextTriesMs.size()
                                                    ? kFirstTextTriesMs[state.text_tries++]
                                                    : silent ? kSilentCheckInMs : kTextTryMs);
+                if (sent->urgent && !silent) state.text_try_at = std::min(state.text_try_at, now_ms_ + kUrgentTryMs);
                 state.texts_held = true;
                 state.held_heard = state.heard_at;
                 ++counters_.text_waits;
             }
         }
         // A member that does not acknowledge texts may not hold the roster
-        // they name (its board refused it, or lost it): send it again.
-        if (!acknowledged) {
-            state.roster_done = 0;
-            state.roster_offset = 0;
+        // they name (its board refused it, or lost it). I-633: mostly the
+        // frames were lost, so the list does not go again each time. At once:
+        // when the member was heard since this round began or since the last
+        // unanswered one (it is near and does not take the text), and the first time under a list it never confirmed a text
+        // with. Otherwise after the second unanswered round in a row.
+        if (acknowledged) {
+            state.texts_missed = 0;
+            state.missed_at = 0;
+            state.roster_proven = state.roster_done;
+        } else if (state.roster_done != 0) {
+            const bool near = state.heard && state.heard_at >= (state.missed_at != 0 ? state.missed_at : state.text_started);
+            state.missed_at = now_ms_;
+            const bool doubt = state.roster_proven != state.roster_done && state.roster_doubted != state.roster_done;
+            if (++state.texts_missed >= 2 || near || doubt) {
+                state.roster_doubted = state.roster_done;
+                state.texts_missed = 0;
+                state.roster_again = true;
+                state.roster_done = 0;
+                // Others' texts get this link first.
+                if (!near) state.roster_retry_at = now_ms_ + kDoubtGapMs;
+                state.roster_offset = 0;
+            }
         }
 #if OPENTRAIL_SERVER_DIRECT
     } else if (flight == Flight::direct) {
@@ -1067,6 +1086,12 @@ void GroupMemberMessenger::finish(std::size_t pair, bool acknowledged) {
     } else if (flight == Flight::roster) {
         if (acknowledged) {
             state.roster_offset = static_cast<std::uint16_t>(state.roster_offset + state.flight_bytes);
+        } else if (GroupMemberView view{}; state.roster_again && cached_view(state.group, view) &&
+                   view.version == state.roster_version) {
+            // Only to be sure, and nobody there: the texts ask again, not the list.
+            state.roster_again = false;
+            state.roster_offset = 0;
+            state.roster_done = state.roster_version;
         } else {
             state.roster_offset = 0;
             state.retry_at = now_ms_ + kRetryMs;
@@ -1096,6 +1121,7 @@ bool GroupMemberMessenger::send_roster_piece(std::size_t pair, Live& live, std::
     }
     if (state.roster_offset >= size) {
         state.roster_done = state.roster_version;
+        state.roster_again = false;
         state.removal_taken = std::none_of(decoded.members.begin(), decoded.members.begin() + decoded.member_count,
                                            [&](const roster::Member& m) { return m.key == state.peer; });
         ++counters_.rosters_sent;
@@ -1256,6 +1282,7 @@ void GroupMemberMessenger::pump(std::size_t pair, std::uint64_t now_ms) {
         if (!live->channel->send(id, {text->plain.data(), text->size}, now_ms)) return;
         if (state.texts_held) timed_pair_ = pair;
         state.flight = Flight::text;
+        state.text_started = now_ms;
         state.flight_id = id;
         state.flight_number = text->number;
         return;
@@ -1899,26 +1926,37 @@ bool GroupMemberMessenger::any_stop_at(std::size_t index, std::uint64_t now_ms, 
 void GroupMemberMessenger::service(std::uint64_t now_ms) {
     now_ms_ = now_ms;
     refresh(now_ms);
-    for (std::size_t i = 0; i < live_.size(); ++i) {
-        if (!live_[i]) continue;
-        auto& live = *live_[i];
-        if (!live.channel) {
-            drop_live(i);
-            continue;
-        }
-        handing_ = live.pair;
-        live.channel->service(now_ms);
-        handing_.reset();
-        const auto failed = live.channel->take_failure();
-        auto& state = pairs_[live.pair];
-        if (failed && state.flight != Flight::none && state.flight_id == *failed) finish(live.pair, false);
-        if (!live.channel->usable()) drop_live(i);
-    }
-    for (std::size_t pair = 0; pair < pairs_.size(); ++pair) {
+    // I-633: "Need assistance" first, the new ones and those on their way; the
+    // radio takes one frame at a time.
+    std::uint64_t first = 0;
+    for (std::size_t pair = 0; pair < pairs_.size(); ++pair)
+        if (urgent_for(pair)) first |= bit_of(pair);
+    const auto pump_pair = [&](std::size_t pair) {
         handing_ = pair;
         pump(pair, now_ms);
         handing_.reset();
+    };
+    for (std::size_t pair = 0; first != 0 && pair < pairs_.size(); ++pair)
+        if (first & bit_of(pair)) pump_pair(pair);
+    for (const bool urgent : {true, false}) {
+        for (std::size_t i = 0; i < live_.size(); ++i) {
+            if (!live_[i] || ((first & bit_of(live_[i]->pair)) != 0) != urgent) continue;
+            auto& live = *live_[i];
+            if (!live.channel) {
+                drop_live(i);
+                continue;
+            }
+            handing_ = live.pair;
+            live.channel->service(now_ms);
+            handing_.reset();
+            const auto failed = live.channel->take_failure();
+            auto& state = pairs_[live.pair];
+            if (failed && state.flight != Flight::none && state.flight_id == *failed) finish(live.pair, false);
+            if (!live.channel->usable()) drop_live(i);
+        }
     }
+    for (std::size_t pair = 0; pair < pairs_.size(); ++pair)
+        if (!(first & bit_of(pair))) pump_pair(pair);
     wipe_ended_keys(now_ms);
 }
 
@@ -1937,9 +1975,56 @@ void GroupMemberMessenger::wipe_ended_keys(std::uint64_t now_ms) {
     }
 }
 
+radio::AirPriority GroupMemberMessenger::air_priority(bool data) const {
+    if (!data) return radio::AirPriority::prompt;  // a confirmation
+    if (!handing_ || *handing_ >= pairs_.size()) return radio::AirPriority::normal;
+    const auto& state = pairs_[*handing_];
+    if (state.flight == Flight::position && !state.flight_stop) return radio::AirPriority::background;
+    if (state.flight != Flight::text) return radio::AirPriority::normal;
+    const auto urgent = std::any_of(sent_.begin(), sent_.end(), [&](const Sent& s) {
+        return s.used && s.urgent && s.group == state.group && s.number == state.flight_number;
+    });
+    return urgent ? radio::AirPriority::urgent : radio::AirPriority::normal;
+}
+
+bool GroupMemberMessenger::urgent_for(std::size_t pair) const {
+    return pairs_[pair].used && std::any_of(sent_.begin(), sent_.end(), [&](const Sent& s) {
+        return s.used && s.urgent && (s.recipients & ~(s.delivered | s.failed) & bit_of(pair)) != 0;
+    });
+}
+
+bool GroupMemberMessenger::urgent_waiting() {
+    for (const auto& s : sent_) {
+        if (!s.used || !s.urgent) continue;
+        const auto waiting = s.recipients & ~(s.delivered | s.failed);
+        for (std::size_t p = 0; p < pairs_.size(); ++p) {
+            const auto& state = pairs_[p];
+            if (!(waiting & bit_of(p)) || !state.used) continue;
+            // On its way already: it waits for the radio only between attempts.
+            if (state.flight == Flight::text && state.flight_number == s.number && state.group == s.group) {
+                const auto live = std::find_if(live_.begin(), live_.end(),
+                                               [&](const std::optional<Live>& l) { return l && l->pair == p; });
+                if (live != live_.end() && (*live)->channel && (*live)->channel->offer_due(now_ms_)) return true;
+            } else if (!texts_wait(state) && (state.retry_at == 0 || now_ms_ >= state.retry_at)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+void GroupMemberMessenger::frame_unsent(std::uint64_t now_ms) {
+    if (!taken_pair_) return;
+    for (auto& live : live_)
+        if (live && live->pair == *taken_pair_ && live->channel) live->channel->unsent(now_ms);
+    taken_pair_.reset();
+}
+
 void GroupMemberMessenger::frame_taken(bool data) {
     queued_position_.reset();
+    taken_pair_.reset();
     if (!data || !handing_ || *handing_ >= pairs_.size()) return;
+    taken_pair_ = *handing_;
     const auto& state = pairs_[*handing_];
     if (state.used && state.flight == Flight::position && !state.flight_stop)
         queued_position_ = QueuedPosition{*handing_, state.group, state.peer};

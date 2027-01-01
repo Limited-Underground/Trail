@@ -103,6 +103,10 @@ public:
     [[nodiscard]] View last_plain() const;
     // Launches a waiting ACK and runs the delivery retries.
     void service(std::uint64_t now_ms);
+    // Its DATA waits only for the radio.
+    [[nodiscard]] bool offer_due(std::uint64_t now_ms) const { return delivery_ && delivery_->offer_due(now_ms); }
+    // Its DATA never left the radio: not an attempt, offered again at once.
+    void unsent(std::uint64_t now_ms) { if (delivery_) delivery_->unsent(now_ms); }
     // The ID of a DATA whose delivery failed (expired, refused or link
     // closed), once. The link is closed afterwards and must be reopened.
     [[nodiscard]] std::optional<std::uint32_t> take_failure();

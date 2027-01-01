@@ -306,6 +306,11 @@ public:
     // the member is silent for kSilentMs (as D-313 for positions).
     static constexpr std::array<std::uint32_t, 3> kFirstTextTriesMs{60000, 120000, 300000};
     static constexpr std::uint64_t kTextTryMs = 600000;
+    // I-633: "Need assistance" is tried again this soon while the member was
+    // heard within kSilentMs. The member list, sent again after every
+    // unanswered text, used to find such a member; it no longer goes each time.
+    static constexpr std::uint64_t kUrgentTryMs = 30000;
+    static constexpr std::uint64_t kDoubtGapMs = 2000;
     // One timed round at a time on the whole board, and this long after an
     // unanswered one: silent members never take more than one of the kLive
     // links, and people-nearby frames get their turn between rounds.
@@ -511,7 +516,17 @@ public:
     // port's radio when it accepts a frame). data: a Packet-v1 DATA, which is
     // that pair's flight; an ACK the board owes is never held back.
     void frame_taken(bool data);
-    void queue_drained() { queued_position_.reset(); }
+    // I-633, asked while the messenger hands a frame to the radio: how soon it
+    // may go. Known to this board only.
+    [[nodiscard]] radio::AirPriority air_priority(bool data) const;
+    // "Need assistance" that could go now waits for the radio.
+    [[nodiscard]] bool urgent_waiting();
+    // The frame taken last found the channel busy for too long and never left.
+    void frame_unsent(std::uint64_t now_ms);
+    void queue_drained() {
+        queued_position_.reset();
+        taken_pair_.reset();
+    }
     // Asked before every launch: a position goes only while this board still
     // shares with that group under a rule that allows it (stop wins).
     [[nodiscard]] bool launch_allowed();
@@ -574,6 +589,17 @@ private:
         // the wait), so an ended group's roster to a member that cleared it or
         // is away does not go every kRetryMs for ever.
         std::uint64_t roster_retry_at{0};
+        // I-633: when the text round under way began, when the last one ended
+        // unanswered (0: none since a confirmed text), the unanswered ones in a
+        // row, the member list a text was confirmed under, the one already sent
+        // again because of its first unanswered text, and whether the list goes
+        // once more only to be sure.
+        std::uint64_t text_started{0};
+        std::uint64_t missed_at{0};
+        std::uint8_t texts_missed{0};
+        std::uint32_t roster_proven{0};
+        std::uint32_t roster_doubted{0};
+        bool roster_again{false};
         // I-314 (member side): when this board first saw the group ended, and
         // when it may next try to wipe the group's pair keys.
         std::uint64_t ended_seen{0}, ended_wipe_at{0};
@@ -768,6 +794,8 @@ private:
         identity::roster::PublicKey peer{};
     };
     std::optional<QueuedPosition> queued_position_;
+    std::optional<std::size_t> taken_pair_;  // whose DATA the radio took last
+    [[nodiscard]] bool urgent_for(std::size_t pair) const;
 };
 
 }  // namespace opentrail::companion

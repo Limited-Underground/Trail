@@ -294,6 +294,14 @@ void copies_retries_and_replays() {
     }
     for (int i = 0; i < 50; ++i) CHECK(r->on_frame(e.view(), t += 60000) == Result::too_often);
     CHECK(drain(*r, t) == 0);
+    // A key renewal frame may go twice as often, then no more either.
+    const auto keys = wrap_renewal(ana, bob, renewal(ana, 6));
+    for (int i = 0; i < RepeaterRelay::kMaximumRenewalPasses; ++i) {
+        t += 2500;
+        CHECK(r->on_frame(keys.view(), t) == Result::passed_on && drain(*r, t) == 1);
+        CHECK(r->on_frame(keys.view(), t + 1000) == Result::copy);
+    }
+    for (int i = 0; i < 20; ++i) CHECK(r->on_frame(keys.view(), t += 60000) == Result::too_often);
     // The same number and counter under other keys, or an answer, is another frame.
     CHECK(r->on_frame(wrap(ana, packet(ana, bob, 1, 1, false, 90, 4)).view(), t) == Result::passed_on);
     CHECK(r->on_frame(wrap(bob, packet(bob, ana, 1, 1, true)).view(), t) == Result::passed_on);
@@ -479,6 +487,68 @@ void direct_first_then_through_the_repeater() {
     ++groups;
 }
 
+// I-633: a copy the radio gave up on a busy channel never left, and one that
+// waited long in the radio left later than it was handed over.
+void a_copy_that_never_left_is_none() {
+    std::uint64_t t = 1000;
+    RelayRoute a;
+    a.set_own_key(ana.key);
+    CHECK(a.on_announcement(announcement(kRepeater, 1, {&ana, &bob}).view(), t));
+    const auto data = packet(ana, bob, 1, 1);
+    // The first direct copy is still the first, however often it did not leave.
+    for (int i = 0; i < 3; ++i) {
+        CHECK(a.choose(bob.key, data.view(), t) == 0);
+        a.sent(data.view(), false, t);
+        a.not_sent();
+    }
+    a.not_sent();  // nothing more to take back
+    CHECK(a.choose(bob.key, data.view(), t) == 0);
+    a.sent(data.view(), false, t);
+    a.leaves(t + 10);
+    // The second one goes relayed, also after it did not leave.
+    t += 4000;
+    CHECK(a.choose(bob.key, data.view(), t) == kRepeater);
+    a.sent(data.view(), true, t);
+    a.not_sent();
+    CHECK(a.choose(bob.key, data.view(), t) == kRepeater && !a.copy_waits(bob.key, data.view(), t));
+    a.sent(data.view(), true, t);
+    a.leaves(t + 2900);
+    // Bob reads this form: the third is relayed too, but not as an echo.
+    a.taken(bob.key, packet(bob, ana, 5, 5).view(), Came::through_repeater, true, t + 3000);
+    CHECK(a.choose(bob.key, data.view(), t + 4000) == kRepeater);
+    CHECK(a.copy_waits(bob.key, data.view(), t + 4000));
+    CHECK(a.copy_waits(bob.key, data.view(), t + 2900 + RelayRoute::kRelayedGapMs - 1));
+    CHECK(!a.copy_waits(bob.key, data.view(), t + 2900 + RelayRoute::kRelayedGapMs));
+    CHECK(!a.copy_waits(bob.key, packet(ana, bob, 2, 2).view(), t + 4000));
+    // A confirmation in between takes nothing back.
+    a.sent(packet(ana, bob, 5, 5, true).view(), true, t + 4000);
+    a.not_sent();
+    CHECK(a.copy_waits(bob.key, data.view(), t + 4000));
+
+    // Key renewals: direct and relayed in turn.
+    RelayRoute k;
+    k.set_own_key(ana.key);
+    t = 1000;
+    CHECK(k.on_announcement(announcement(kRepeater, 1, {&ana, &bob}).view(), t));
+    const auto keys = renewal(ana, 1);
+    const auto way = [&](std::uint64_t at) { return k.choose_renewal(bob.key, keys.view(), at); };
+    k.renewal_sent(keys.view(), false, t);
+    k.not_sent();
+    CHECK(!way(t).wait && way(t).repeater == 0);
+    k.renewal_sent(keys.view(), false, t);
+    CHECK(way(t + 1000).repeater == kRepeater);
+    k.renewal_sent(keys.view(), true, t + 1000);
+    k.not_sent();
+    CHECK(way(t + 1100).repeater == kRepeater);  // at once, no gap to keep
+    k.renewal_sent(keys.view(), true, t + 1100);
+    k.leaves(t + 3000);
+    k.renewal_sent(keys.view(), false, t + 3100);
+    // The gap to the next relayed one runs from when this one left.
+    CHECK(way(t + 3000 + RelayRoute::kRelayedGapMs - 1).repeater == 0);
+    CHECK(way(t + 3000 + RelayRoute::kRelayedGapMs).repeater == kRepeater);
+    ++groups;
+}
+
 void contacts_are_bounded() {
     RelayRoute route;
     route.set_own_key(ana.key);
@@ -515,7 +585,8 @@ struct FakeRadio {
         signal.rssi_valid = true;
         return {opentrail::radio::RadioError::none, f.size, signal};
     }
-    opentrail::radio::SendResult send(ByteView f, std::uint64_t) {
+    opentrail::radio::SendResult send_as(ByteView f, std::uint64_t, opentrail::radio::AirPriority p) {
+        CHECK(p == opentrail::radio::AirPriority::forward);  // the repeater's own waits (I-633)
         if (waiting || sending) return {opentrail::radio::RadioError::queue_full, 0};
         waiting.emplace();
         std::memcpy(waiting->bytes.data(), f.data, f.size);
@@ -651,6 +722,7 @@ int main() {
     a_board_without_a_repeater_sends_as_before();
     presence_ends_and_old_announcements_do_not_count();
     direct_first_then_through_the_repeater();
+    a_copy_that_never_left_is_none();
     contacts_are_bounded();
     the_loop_sends_only_what_passed();
     messages_are_counted_once_and_confirmations_never();

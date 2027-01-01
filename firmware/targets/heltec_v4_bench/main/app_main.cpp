@@ -1044,6 +1044,9 @@ extern "C" void app_main() {
             if (g_pairing_frame_queued && !g_board_pairing.active()) g_lora.discard_queued();
             // Give any received frame the poll to itself. Launch previously
             // queued work only after pairing has serviced the receive phase.
+            if (g_group_messages.urgent_waiting() ||
+                opentrail::target::heltec_v4_bench::direct_radio().urgent_waiting())
+                g_lora.raise_queued(opentrail::radio::AirPriority::urgent, elapsed_ms);
             if (!got.has_frame()) g_lora.launch_queued(elapsed_ms);
             const bool pairing_dropped = g_pairing_frame_queued &&
                 g_lora.counters().tx_prelaunch_dropped != before.tx_prelaunch_dropped;
@@ -1054,6 +1057,12 @@ extern "C" void app_main() {
             if (join_dropped) g_group_join.unsent();
             else if (g_join_frame_queued && g_lora.status().transmit_queue_depth == 0) g_group_join.launched();
             auto& direct = opentrail::target::heltec_v4_bench::direct_radio();
+            // I-633: a frame given up on a busy channel was no attempt. One
+            // refused before launch (sharing ended, say) was.
+            if (g_lora.counters().tx_busy_dropped != before.tx_busy_dropped) {
+                if (direct.frame_queued()) direct.launch_busy();
+                g_group_messages.frame_unsent(elapsed_ms);
+            }
             if (direct.frame_queued() && g_lora.counters().tx_prelaunch_dropped != before.tx_prelaunch_dropped)
                 direct.launch_dropped();
             if (g_lora.status().transmit_queue_depth == 0) {
@@ -1175,7 +1184,8 @@ extern "C" void app_main() {
                 std::size_t discovery_size = 0;
                 if (opentrail::target::heltec_v4_bench::direct_discovery_next_frame(
                         elapsed_ms, discovery_out.data(), discovery_size, discovery_answers_only)) {
-                    const bool accepted = g_lora.send({discovery_out.data(), discovery_size}, elapsed_ms).accepted();
+                    const bool accepted = g_lora.send_as({discovery_out.data(), discovery_size}, elapsed_ms,
+                                                          opentrail::radio::AirPriority::background).accepted();
                     discovery_sent = accepted;
                     if (accepted) g_discovery_frame_queued = true;
                     ESP_LOGI(kLogTag, "people_nearby tx type=%u bytes=%u accepted=%u",
@@ -1194,7 +1204,8 @@ extern "C" void app_main() {
                 std::uint8_t nearby_out[opentrail::target::heltec_v4_bench::kGroupNearbyFrameBytes]{};
                 std::size_t nearby_size = 0;
                 if (opentrail::target::heltec_v4_bench::group_nearby_next_frame(elapsed_ms, nearby_out, nearby_size)) {
-                    const bool accepted = g_lora.send({nearby_out, nearby_size}, elapsed_ms).accepted();
+                    const bool accepted = g_lora.send_as({nearby_out, nearby_size}, elapsed_ms,
+                                                          opentrail::radio::AirPriority::background).accepted();
                     discovery_sent = accepted;
                     if (accepted) g_group_nearby_frame_queued = true;
                     ESP_LOGI(kLogTag, "groups_nearby tx type=%u bytes=%u accepted=%u",
@@ -1210,7 +1221,8 @@ extern "C" void app_main() {
                 link_test::Beacon outgoing{};
                 if (beaconer.due(elapsed_ms, outgoing)) {
                     const auto frame = link_test::encode(outgoing);
-                    const auto sent = g_lora.send({frame.data(), frame.size()}, elapsed_ms);
+                    const auto sent = g_lora.send_as({frame.data(), frame.size()}, elapsed_ms,
+                                                     opentrail::radio::AirPriority::background);
                     ESP_LOGI(kLogTag, "lora_link tx seq=%lu heard_from=%08lx heard_seq=%lu queued=%u",
                              static_cast<unsigned long>(outgoing.sequence),
                              static_cast<unsigned long>(outgoing.heard_from),

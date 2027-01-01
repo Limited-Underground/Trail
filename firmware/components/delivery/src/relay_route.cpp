@@ -76,7 +76,7 @@ std::uint32_t RelayRoute::choose(const relay::PublicKey& contact, radio::ByteVie
     if (facts.ack) return answer_relayed_ && facts.message_id == answers_id_ ? repeater : 0;
     if (via_repeater(contact, now_ms)) return repeater;
     Tag tag{};
-    const unsigned earlier = tag_of(packet, tag) && tag == out_ ? copies_ : 0;
+    const unsigned earlier = tag_of(packet, tag) && data_.any && tag == data_.tag ? data_.count : 0;
     if (earlier == 0) return 0;
     return earlier == 1 || find(contact) ? repeater : 0;
 }
@@ -87,15 +87,43 @@ bool RelayRoute::answer_waits(radio::ByteView packet, std::uint64_t now_ms) cons
            now_ms < answer_from_ms_;
 }
 
-void RelayRoute::sent(radio::ByteView packet) {
+bool RelayRoute::copy_waits(const relay::PublicKey& contact, radio::ByteView packet, std::uint64_t now_ms) const {
+    Tag tag{};
+    return data_.any && data_.relayed && within(data_.relayed_ms, now_ms, kRelayedGapMs) && tag_of(packet, tag) &&
+           tag == data_.tag && choose(contact, packet, now_ms) != 0;
+}
+
+RelayRoute::Copies& RelayRoute::begin_copy(Copies& of, const Tag& tag, bool relayed) {
+    last_ = &of;
+    before_ = of;
+    last_relayed_ = relayed;
+    if (!of.any || tag != of.tag) {
+        of = {};
+        of.tag = tag;
+        of.any = true;
+    }
+    return of;
+}
+
+void RelayRoute::sent(radio::ByteView packet, bool relayed, std::uint64_t now_ms) {
+    last_ = nullptr;
     relay::PacketFacts facts{};
     Tag tag{};
     if (!relay::parse_packet(packet, facts) || facts.ack || !tag_of(packet, tag)) return;
-    if (tag != out_) {
-        out_ = tag;
-        copies_ = 0;
-    }
-    if (copies_ != UINT8_MAX) ++copies_;
+    auto& copies = begin_copy(data_, tag, relayed);
+    if (copies.count != UINT8_MAX) ++copies.count;
+    if (!relayed) return;
+    copies.relayed = true;
+    copies.relayed_ms = now_ms;
+}
+
+void RelayRoute::leaves(std::uint64_t now_ms) {
+    if (last_ && last_relayed_) last_->relayed_ms = now_ms;
+}
+
+void RelayRoute::not_sent() {
+    if (last_) *last_ = before_;
+    last_ = nullptr;
 }
 
 bool RelayRoute::is_copy(radio::ByteView packet, std::uint64_t now_ms) const {
@@ -116,7 +144,11 @@ void RelayRoute::taken(const relay::PublicKey& contact, radio::ByteView packet, 
         answer_relayed_ = came != Came::direct;
         answer_from_ms_ = now_ms + (came == Came::relay_form ? kAnswerWaitMs : 0);
     }
-    if (!fresh) return;
+    if (fresh) reached(contact, came, now_ms);
+}
+
+// A new frame of this contact proves which way it is reached.
+void RelayRoute::reached(const relay::PublicKey& contact, Came came, std::uint64_t now_ms) {
     if (came == Came::direct) {
         for (auto& c : contacts_) if (c.used && c.key == contact) c.via_until_ms = 0;
         return;
@@ -126,6 +158,64 @@ void RelayRoute::taken(const relay::PublicKey& contact, radio::ByteView packet, 
     if (came == Came::relay_form) c.via_until_ms = 0;  // heard from the contact itself
     // Not longer with every frame: direct has its turn again.
     else if (now_ms >= c.via_until_ms) c.via_until_ms = now_ms + kViaRepeaterMs;
+}
+
+// A renewal frame ends in its sender's signature.
+bool RelayRoute::renewal_tag(radio::ByteView frame, Tag& out) {
+    if (!frame.data || frame.size < relay::kSignatureBytes) return false;
+    std::memcpy(out.data(), frame.data + frame.size - relay::kSignatureBytes, out.size());
+    return true;
+}
+
+RelayRoute::Way RelayRoute::choose_renewal(const relay::PublicKey& contact, radio::ByteView frame,
+                                           std::uint64_t now_ms) const {
+    Tag tag{};
+    const auto repeater = repeater_for(contact, now_ms);
+    if (!repeater || !renewal_tag(frame, tag)) return {};
+    if (now_ms < renewal_from_ms_) return {true, 0};
+    const bool again = renewal_.any && tag == renewal_.tag;
+    const bool soon = again && renewal_.relayed && within(renewal_.relayed_ms, now_ms, kRelayedGapMs);
+    if (via_repeater(contact, now_ms)) {
+        if (again && renewal_.count >= kRelayedRenewals) return {};
+        return soon ? Way{true, 0} : Way{false, repeater};
+    }
+    if (!again || renewal_.count || soon) return {};
+    return {false, repeater};
+}
+
+void RelayRoute::renewal_sent(radio::ByteView frame, bool relayed, std::uint64_t now_ms) {
+    last_ = nullptr;
+    Tag tag{};
+    if (!renewal_tag(frame, tag)) return;
+    auto& copies = begin_copy(renewal_, tag, relayed);
+    if (!relayed) {
+        copies.count = 0;
+        return;
+    }
+    if (copies.count != UINT8_MAX) ++copies.count;
+    copies.relayed = true;
+    copies.relayed_ms = now_ms;
+}
+
+bool RelayRoute::is_renewal_copy(radio::ByteView frame, Came came, std::uint64_t now_ms) const {
+    Tag tag{};
+    return came == Came::through_repeater && renewal_heard_any_ && renewal_tag(frame, tag) &&
+           tag == renewal_heard_ && within(renewal_heard_ms_, now_ms, kCopyMs);
+}
+
+void RelayRoute::renewal_taken(const relay::PublicKey& contact, radio::ByteView frame, Came came,
+                               std::uint64_t now_ms) {
+    Tag tag{};
+    if (!renewal_tag(frame, tag)) return;
+    if (came == Came::relay_form) {
+        renewal_heard_ = tag;
+        renewal_heard_ms_ = now_ms;
+        renewal_heard_any_ = true;
+        renewal_from_ms_ = now_ms + kAnswerWaitMs;
+    }
+    if (tag == renewal_in_) return;  // a repeat proves nothing
+    renewal_in_ = tag;
+    reached(contact, came, now_ms);
 }
 
 }  // namespace opentrail::delivery

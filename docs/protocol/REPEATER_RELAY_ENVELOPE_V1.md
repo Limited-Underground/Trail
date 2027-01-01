@@ -69,7 +69,7 @@ A refused frame never causes a transmission, and each refusal is counted with it
 | Limit | Value | Reason |
 | --- | --- | --- |
 | Echo window | 2 s | Shorter than the 4 s between a chat's attempts, so a real second attempt goes. |
-| Passes per frame | 4 | A sender uses at most 3 relayed attempts. |
+| Passes per frame | 4; key renewal 8 | A sender uses at most 3 relayed attempts of a text. A renewal frame goes again until its answer comes, for up to a minute. |
 | Per sender | 10 at once, then one per 2 s | A text and its confirmation are one frame each. |
 | All together | 20 at once, then one per second | At 92 ms a frame, at most about 9 % of the air. |
 | Signature checks | 20 at once, then 5 per second | Forged frames can't take the processor. Only a valid signature spends a sender's share. |
@@ -120,10 +120,23 @@ one confirmation. If the confirmation is lost, the sender's
 next attempt asks for it again, as today. "Delivered" still means only that the other person's device confirmed it; the
 repeater confirms nothing.
 
-**Key renewals** have their form and the repeater's side now, because a chat can't go on without them. Boards send them
-that way in step 2. Until then, two devices that never hear each other can text through the repeater only as long as
-their current keys last: until either restarts, about 6 hours have passed, or either board turns to another chat (a board
-keeps one chat's keys at a time).
+**Key renewals** (the seven `OTF5` frames) go through the repeater too, so a chat goes on after either board restarts,
+after about 6 hours, or when a board turns to another chat (a board keeps one chat's keys at a time).
+
+| Situation | Copies of one renewal frame |
+| --- | --- |
+| No repeater for both devices | All direct, at the same times as without this page |
+| Repeater there | Direct and relayed in turn, the first one direct |
+| Contact reached only through the repeater | Relayed at once; after three relayed copies one direct |
+
+- Relayed copies of one frame are at least 2.5 s apart, because the repeater drops the same frame within 2 s.
+- An answer to a relayed frame heard from its sender itself waits the same 400 ms, and the repeater's copy of it is
+  dropped.
+- A renewal frame that the board accepted for the first time shows which way the contact is reached, like a text. So the
+  first text after a restart need not try directly first.
+- The board checks a relayed renewal exactly as a direct one. The names and the bit around it decide nothing else.
+- A board that restarted knows no repeater until its next announcement, up to a minute later. Until then it asks directly.
+- A contact with step 1 firmware ignores relayed renewals. It gets about half the copies directly while a repeater is there.
 
 **The chat's other frames** (name, collected receipt, position) are protected frames like a text and follow the same
 table. A position has one attempt, so it is relayed only while the contact is reached through the repeater.
@@ -176,5 +189,5 @@ and saved replay state. They stay as they are until the first relay passes on th
 ## Still open
 
 - The time of one signature check on the board, and everything on the air: the bench of step 1.
-- Boards sending renewals, group messages and joins' later traffic through the repeater: step 2.
+- Group messages and joins' later traffic through the repeater: step 2.
 - Setting the list from the app: step 3. Until then a bench build takes it from a local file.

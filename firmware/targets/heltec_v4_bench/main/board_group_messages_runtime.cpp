@@ -76,13 +76,14 @@ radio::SendResult BoardGroupMessagesRuntime::Air::send(radio::ByteView frame, st
     if (!owner.may_send_ || owner.queued_ || status.transmit_queue_depth != 0 ||
         status.state == radio::RadioState::transmitting)
         return {radio::RadioError::busy, 0};
-    const auto sent = owner.radio_.send(frame, now_ms);
+    const bool data = frame.size > 3 && frame.data[3] == static_cast<std::uint8_t>(protocol::v1::Type::data);
+    const auto sent = owner.radio_.send_as(
+        frame, now_ms, owner.messenger_ != nullptr ? owner.messenger_->air_priority(data) : radio::AirPriority::normal);
     if (sent.accepted()) {
         owner.queued_ = true;
         // Which member's DATA it is, for the check before launch (stop wins).
         if (owner.messenger_ != nullptr)
-            owner.messenger_->frame_taken(frame.size > 3 && frame.data[3] ==
-                                          static_cast<std::uint8_t>(protocol::v1::Type::data));
+            owner.messenger_->frame_taken(data);
     }
     ESP_LOGI(kTag, "tx bytes=%u type=%u accepted=%u", static_cast<unsigned>(frame.size),
              static_cast<unsigned>(frame.size > 3 ? frame.data[3] : 0), static_cast<unsigned>(sent.accepted()));
