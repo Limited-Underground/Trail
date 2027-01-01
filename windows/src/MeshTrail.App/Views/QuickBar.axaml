@@ -1,0 +1,30 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:v="using:MeshTrail.App.Views" x:Class="MeshTrail.App.Views.QuickBar" x:DataType="v:MessagesPage">
+  <!-- "Need assistance" and the way to change the others never scroll away. -->
+  <StackPanel Spacing="6">
+    <DockPanel HorizontalSpacing="10">
+      <Button DockPanel.Dock="Left" Classes="quick help" Tag="quick" DataContext="{Binding Help}" x:DataType="v:QuickButton" IsEnabled="{Binding On}"
+              AutomationProperties.Name="{Binding Spoken}">
+        <StackPanel Orientation="Horizontal" Spacing="7">
+          <Path Width="16" Height="15" VerticalAlignment="Center" Fill="{Binding $self.(TextElement.Foreground)}"
+                Data="M8,0 L16,15 L0,15 Z M7.1,5 L8.9,5 L8.6,10 L7.4,10 Z M7.1,11.2 L8.9,11.2 L8.9,13 L7.1,13 Z" />
+          <TextBlock Text="{Binding Text}" />
+        </StackPanel>
+      </Button>
+      <Button DockPanel.Dock="Right" Classes="small" Tag="edit-quick-messages" Content="Edit quick messages" VerticalAlignment="Center" />
+      <TextBlock Classes="quiet" Text="One click sends." VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+    </DockPanel>
+    <ScrollViewer Classes="quick" AllowAutoHide="False">
+      <ItemsControl ItemsSource="{Binding Quick}">
+        <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel ItemSpacing="6" LineSpacing="6" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate>
+          <DataTemplate DataType="v:QuickButton">
+            <Button Classes="quick" Tag="quick" IsEnabled="{Binding On}" ToolTip.Tip="{Binding Text}" AutomationProperties.Name="{Binding Spoken}">
+              <TextBlock Text="{Binding Text}" TextTrimming="CharacterEllipsis" />
+            </Button>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </ScrollViewer>
+  </StackPanel>
+</UserControl>

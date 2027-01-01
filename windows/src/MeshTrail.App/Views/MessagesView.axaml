@@ -39,7 +39,7 @@
       <TextBlock Classes="said quiet" Text="Keep both devices close until the chat opens." />
       <TextBlock Classes="said" Text="To talk to several people at once, create a group and invite them, or join one with the invite code you were given." />
     </StackPanel>
-    <Grid Grid.Column="1" RowDefinitions="Auto,Auto,Auto,*,Auto,Auto" IsVisible="{Binding HasChat}">
+    <Grid Grid.Column="1" RowDefinitions="Auto,Auto,Auto,*,Auto,Auto,Auto" IsVisible="{Binding HasChat}">
       <DockPanel>
         <Button DockPanel.Dock="Right" Tag="options" Content="{Binding OptionsLabel}" VerticalAlignment="Top" />
         <DockPanel HorizontalSpacing="14" VerticalAlignment="Center">
@@ -90,7 +90,8 @@
       </ScrollViewer>
       <TextBlock Grid.Row="4" Classes="said" Classes.head="{Binding Editing}" Text="{Binding Note}" IsVisible="{Binding HasNote}" Margin="0,6,0,0"
                  AutomationProperties.LiveSetting="Polite" />
-      <Grid Grid.Row="5" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="12" Margin="0,8,0,0" IsVisible="{Binding CanWrite}">
+      <v:QuickBar Grid.Row="5" Margin="0,8,0,0" IsVisible="{Binding CanWrite}" />
+      <Grid Grid.Row="6" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="12" Margin="0,8,0,0" IsVisible="{Binding CanWrite}">
         <TextBox Name="Write" Text="{Binding Draft.Text}" AutomationProperties.Name="Message" />
         <!-- Avalonia's own hint is drawn at half strength, too faint to read. -->
         <TextBlock Classes="quiet" Text="Message" Margin="10,0" VerticalAlignment="Center" IsHitTestVisible="False"

@@ -39,7 +39,7 @@ public sealed record ShellModel(object Page, string Device = "", string Id = "",
     public bool HasId => Id.Length > 0;
     public string PageName => Page switch { MessagesPage => "Messages", ContactsPage => "Contacts", DevicePage => "Device", _ => "Set up" };
     /// <summary>When this changes, the writing cursor or the main button gets the keyboard.</summary>
-    public string Place => $"{Dialog?.GetType().Name} {(Page as SetupPage)?.Step} {(Page as SetupPage)?.AskDigits} {(Page as MessagesPage)?.Editing} {PageName} {Bubbles}";
+    public string Place => $"{Dialog?.GetType().Name} {(Page as SetupPage)?.Step} {(Page as SetupPage)?.AskDigits} {(Page as MessagesPage)?.Editing} {(Dialog as QuickMessagesDialog)?.Editing} {PageName} {Bubbles}";
     /// <summary>The Messages page shows this itself and needs the room for its shortcuts.</summary>
     public string Note => Page is MessagesPage ? "" : Last;
     public bool HasDevice => Device.Length > 0;
@@ -59,13 +59,14 @@ public sealed record ShellModel(object Page, string Device = "", string Id = "",
         (JoinGroupDialog { CanJoin: true }, _) => [new("Enter", "join group"), new("Esc", "cancel")],
         (CreateGroupDialog { Creating: false }, _) => [new("Enter", "create group"), new("Esc", "cancel")],
         (InviteDialog or GroupOptionsDialog or JoinGroupDialog { Busy: true }, _) => [new("Esc", "close")],
+        (QuickMessagesDialog d, _) => [new("Enter", "save"), new("Esc", d.Editing ? "cancel edit" : "close")],
         (HelpDialog or AppearanceDialog, _) => [new("Esc", "close")],
         (not null, _) => [new("Esc", "cancel")],
         (_, MessagesPage { Editing: true }) when Typing => [new("Enter", "save"), new("Esc", "leave it as it was")],
         (_, MessagesPage { CanWrite: true } m) when Typing => [new("Enter", m.SendLabel.ToLowerInvariant()), new("Esc", "stop writing"), new("Ctrl+1-3", "pages"), new("PgUp PgDn", "scroll")],
         (_, MessagesPage { HasChat: false }) => [new("1-3", "pages"), new("n", "start a chat"), new("e", "enter code"), new("j", "join group"),
             new("g", "create group"), new("t", "theme"), new("?", "help")],
-        (_, MessagesPage m) => [new("1-3", "pages"), new("↑↓", "choose"), .. m.CanWrite ? [new Key("m", "write")] : Array.Empty<Key>(), new("n", "start a chat"), new("e", "enter code"),
+        (_, MessagesPage m) => [new("1-3", "pages"), new("↑↓", "choose"), .. m.CanWrite ? [new Key("m", "write"), new Key("q", "quick")] : Array.Empty<Key>(), new("n", "start a chat"), new("e", "enter code"),
             new("j", "join"), new("g", "create group"), new("o", "options"), new("t", "theme"), new("?", "help")],
         (_, ContactsPage { HasPeople: false }) => [new("1-3", "pages"), new("n", "start a chat"), new("e", "enter code"), new("t", "theme"), new("?", "help")],
         (_, ContactsPage) => [new("1-3", "pages"), new("↑↓", "choose"), new("Enter", "open chat"), new("k", "nickname"),
@@ -158,6 +159,9 @@ public sealed record MessagesPage(IReadOnlyList<Conversation> Conversations, IRe
     /// <summary>False when the chat is only for reading: there is no message box then.</summary>
     public bool CanWrite { get; init; } = true;
     public bool Editing { get; init; }
+    public QuickButton Help { get; init; } = new(Urgent.Text);
+    /// <summary>The other messages that go with one click.</summary>
+    public IReadOnlyList<QuickButton> Quick { get; init; } = [];
     public string OptionsLabel { get; init; } = "Chat options";
     public bool HasChat => Peer.Length > 0;
     public bool HasNote => Note.Length > 0;
@@ -238,6 +242,22 @@ public sealed class NearbyDevice(string code, string distance, string signal, st
     }
 }
 
+/// <summary>A message that goes with one click. It changes in place, so it keeps the keyboard.</summary>
+public sealed class QuickButton(string text) : Changing
+{
+    public string Text => text;
+    public bool On { get; private set; }
+    private bool waits;
+    public string Spoken => $"{(waits ? "Queue" : "Send")}: {text}";
+
+    public void Set(bool on, bool queued)
+    {
+        if ((On, waits) == (on, queued)) return;
+        (On, waits) = (on, queued);
+        Changed();
+    }
+}
+
 public enum SetupStep { Find, Pair, Name, Region }
 
 public sealed record SetupPage(IReadOnlyList<State> Steps, double Done, IReadOnlyList<Card> Cards, IReadOnlyList<NearbyDevice> Devices, string? ChosenCode, Field Digits)
@@ -305,6 +325,23 @@ public sealed record GroupOptionsDialog(string Key, string Name, IReadOnlyList<F
     public bool CanEnd { get; init; }
     public bool CanClear { get; init; }
     public bool CanDelete { get; init; }
+}
+
+/// <summary>One of the person's own quick messages in the editor.</summary>
+public sealed record OwnQuick(string Text, bool CanUp, bool CanDown, bool Free)
+{
+    public bool Up => Free && CanUp;
+    public bool Down => Free && CanDown;
+}
+
+/// <param name="Editing">One of the saved ones is being changed.</param>
+public sealed record QuickMessagesDialog(IReadOnlyList<OwnQuick> Own, Field Text, bool Editing, bool CanSave, string Help)
+{
+    public string BuiltIn { get; } = string.Join(" · ", QuickMessages.BuiltIn.Prepend(Urgent.Text));
+    public bool HasOwn => Own.Count > 0;
+    public string Label => Editing ? "Edit quick message" : "Your quick message";
+    public string SaveLabel => Editing ? "Save changes" : "Save quick message";
+    public string CloseLabel => Editing ? "Cancel edit" : "Done";
 }
 
 public sealed record NameDialog(Field Name);

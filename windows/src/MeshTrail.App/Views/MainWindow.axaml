@@ -209,6 +209,40 @@
         </StackPanel>
       </HeaderedContentControl>
     </DataTemplate>
+    <DataTemplate DataType="v:QuickMessagesDialog">
+      <HeaderedContentControl Classes="frame" Header="Quick messages">
+        <StackPanel Spacing="10" Margin="6,4">
+          <TextBlock Classes="said quiet" Text="{Binding BuiltIn}" />
+          <TextBlock Classes="said" Text="Your own messages come after these. They stay on this computer until you send them." />
+          <ScrollViewer MaxHeight="190" IsVisible="{Binding HasOwn}">
+            <ItemsControl ItemsSource="{Binding Own}" Margin="0,0,14,0">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate DataType="v:OwnQuick">
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16" Margin="0,3">
+                    <TextBlock Classes="said" Text="{Binding Text}" />
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="16" VerticalAlignment="Top">
+                      <Button Classes="word" Tag="quick-edit" Content="Edit" IsEnabled="{Binding Free}" AutomationProperties.HelpText="{Binding Text}" />
+                      <Button Classes="word" Tag="quick-up" Content="Up" IsEnabled="{Binding Up}" AutomationProperties.HelpText="{Binding Text}" />
+                      <Button Classes="word" Tag="quick-down" Content="Down" IsEnabled="{Binding Down}" AutomationProperties.HelpText="{Binding Text}" />
+                      <Button Classes="word danger" Tag="quick-remove" Content="Remove" IsEnabled="{Binding Free}" AutomationProperties.HelpText="{Binding Text}" />
+                    </StackPanel>
+                  </Grid>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+          <StackPanel Spacing="4">
+            <TextBlock Classes="strong" Text="{Binding Label}" />
+            <TextBox Text="{Binding Text.Text}" MaxLength="80" AutomationProperties.Name="{Binding Label}" />
+            <TextBlock Classes="said quiet" Text="{Binding Help}" AutomationProperties.LiveSetting="Polite" />
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right">
+            <Button Tag="cancel" Content="{Binding CloseLabel}" />
+            <Button Classes="main" Tag="save-quick" Content="{Binding SaveLabel}" IsEnabled="{Binding CanSave}" />
+          </StackPanel>
+        </StackPanel>
+      </HeaderedContentControl>
+    </DataTemplate>
     <DataTemplate DataType="v:AskDialog">
       <HeaderedContentControl Classes="frame" Header="{Binding Title}">
         <StackPanel Spacing="12" Margin="6,4">

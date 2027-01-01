@@ -75,6 +75,14 @@
   </Style>
   <Style Selector="Window.bubbles Button.small"><Setter Property="Padding" Value="11,3" /><Setter Property="FontSize" Value="13" /></Style>
   <Style Selector="Window.bubbles Button.danger"><Setter Property="Foreground" Value="{DynamicResource Bad}" /></Style>
+  <Style Selector="Window.bubbles Button.quick">
+    <Setter Property="CornerRadius" Value="15" /><Setter Property="Padding" Value="12,4" /><Setter Property="FontSize" Value="14" />
+  </Style>
+  <Style Selector="Window.bubbles ScrollViewer.quick"><Setter Property="MaxHeight" Value="68" /></Style>
+  <Style Selector="Window.bubbles Button.help">
+    <Setter Property="Background" Value="{DynamicResource Alarm}" /><Setter Property="BorderBrush" Value="{DynamicResource Alarm}" />
+    <Setter Property="Foreground" Value="{DynamicResource OnAlarm}" />
+  </Style>
   <Style Selector="Window.bubbles Button.main">
     <Setter Property="Background" Value="{DynamicResource Main}" /><Setter Property="BorderBrush" Value="{DynamicResource Main}" />
     <Setter Property="Foreground" Value="{DynamicResource OnMain}" /><Setter Property="FontWeight" Value="Normal" />

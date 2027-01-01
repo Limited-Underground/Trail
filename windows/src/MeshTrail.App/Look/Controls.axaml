@@ -66,6 +66,18 @@
     <Setter Property="Background" Value="Transparent" /><Setter Property="BorderBrush" Value="{DynamicResource Track}" />
     <Setter Property="Foreground" Value="{DynamicResource Quiet}" />
   </Style>
+  <!-- A message that goes with one click. -->
+  <Style Selector="Button.quick"><Setter Property="Padding" Value="9,3" /><Setter Property="MaxWidth" Value="280" /></Style>
+  <Style Selector="Button.help">
+    <Setter Property="Background" Value="{DynamicResource Alarm}" /><Setter Property="BorderBrush" Value="{DynamicResource Alarm}" />
+    <Setter Property="Foreground" Value="{DynamicResource OnAlarm}" /><Setter Property="FontWeight" Value="Bold" />
+  </Style>
+  <Style Selector="Button.help:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Alarm}" /><Setter Property="BorderBrush" Value="{DynamicResource Text}" />
+    <Setter Property="Foreground" Value="{DynamicResource OnAlarm}" />
+  </Style>
+  <!-- Two rows; more of them scroll. -->
+  <Style Selector="ScrollViewer.quick"><Setter Property="MaxHeight" Value="62" /></Style>
   <!-- One of a few choices. -->
   <Style Selector="Button.choice.on">
     <Setter Property="Background" Value="{DynamicResource Chosen}" /><Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
